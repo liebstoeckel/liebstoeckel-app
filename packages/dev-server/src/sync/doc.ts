@@ -20,8 +20,9 @@ export interface CheckpointRecord {
   authors: Author[];
   message: string;
   /** Why the server wrote it. `compact` and `purge` mark the single commit a
-   *  history rewrite left in place of older checkpoints. */
-  kind: "auto" | "save" | "import" | "compact" | "purge";
+   *  history rewrite left in place of older checkpoints; `restore` brings back the
+   *  files of an earlier checkpoint as a new one. */
+  kind: "auto" | "save" | "import" | "compact" | "purge" | "restore";
   /** Ids this checkpoint had before the server rewrote the history (newest
    *  last, a few at most), so a local copy whose base is an older id still
    *  finds the same state. */

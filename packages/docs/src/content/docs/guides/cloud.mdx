@@ -430,12 +430,41 @@ current version cannot be deleted: make another one current first (the API answe
 **Deleting a deck** removes everything that belongs to it: every version, its view counts,
 live sessions and their results, its source editing history and its assistant conversation.
 
+## The deck workspace
+
+A deck with live sources (written with the assistant, or pushed with `push --source`) opens
+in one page in the dashboard: **Edit** on the deck's page (**View slides** for members who may
+not edit it), or `/decks/<id>/edit`.
+
+- **The slide list** on the left shows every slide as a picture of the deck's current
+  version (the pictures follow a moment after each request to the assistant), numbered,
+  with the slide on the stage outlined. Click a slide to show it.
+- **The stage** in the middle is the live preview: the deck as it is right now, on the slide
+  and step you are on, with previous and next under it.
+- **The side panel** on the right has three tabs. **Assistant** is the chat. **Code** is the
+  live source editor, with the other editors' cursors; once the panel is wide enough the
+  file list sits beside the editor, narrower it is a menu above it. **Versions** lists every
+  saved version (see History below).
+- **Drag the dividers** on both sides of the stage to make the slide list or the side panel
+  wider. The side panel keeps its own width per tab (the code usually wants more room than
+  the chat), and this browser remembers the widths.
+- **Present** opens the deck's page in a new tab. That page shows the version built after the
+  assistant's last request; **Update the page from the latest edits** builds it from your
+  edits first. Owners and admins start a live session from the same menu.
+- **On a phone** the page has two tabs, **Slides** and **Assistant**: the stage with the
+  slides as a strip under it, and the chat.
+- **Viewers** (members who may not edit this deck) see the slides as pictures and the list
+  of versions, without the chat, the code or Restore.
+
+The links of the former pages still work: `/decks/<id>/assistant` opens the workspace on the
+Assistant tab, `/decks/<id>/source` on the Code tab. `?slide=3` opens it on slide 3.
+
 ## Live source editing
 
 A deck pushed with `liebstoeckel push --source` keeps its source files in the cloud: team
-members edit them together in the dashboard (**Edit sources**), the assistant works on
-them, and a developer mirrors them into their own folder with `liebstoeckel dev --live`
-(or merges with `pull`). See the [CLI reference](/reference/cli/#pull-and-sync).
+members edit them together in the dashboard (the **Code** tab of the deck workspace), the
+assistant works on them, and a developer mirrors them into their own folder with
+`liebstoeckel dev --live` (or merges with `pull`). See the [CLI reference](/reference/cli/#pull-and-sync).
 
 **Editing while the assistant works.** You and your team can keep editing while the
 assistant changes the deck. It is told who changed which file, and it never replaces a whole
@@ -443,7 +472,7 @@ file someone changed since it last read it: it reads your version first and buil
 Its progress list shows it, for example *Noticed Anna's edit to slide 3*.
 
 **How the assistant checks its work.** While it works, the assistant builds the deck to find
-mistakes. With the preview open next to its chat or in the editor, your browser answers: the
+mistakes. With the deck workspace open, your browser answers: the
 progress list says *Checked in your browser*, and the assistant also learns how the slides look,
 for example text running off a slide. With no preview open, or one that does not answer within
 about half a minute, the deck is built on our side instead (*Checked on our side*), and the
@@ -453,8 +482,8 @@ for its page, the version share links and the deck list show. If that build fail
 are still saved: the chat says why and offers to update the page again or to ask the assistant to
 fix it.
 
-**The preview.** Next to the editor (and next to the assistant's chat) the deck runs as you
-edit it, on the slide and step you are on. For a deck that uses only the packages liebstoeckel
+**The preview.** On the workspace's stage the deck runs as you edit it, on the slide and step
+you are on. For a deck that uses only the packages liebstoeckel
 provides (the engine, the components, the plugins, React, Motion, the visx charts and the four
 bundled fonts), the preview is built in your own browser: an edit shows in a fraction of a
 second, without a reload. This needs WebAssembly. Where it is turned off, as in Apple's Lockdown
@@ -486,8 +515,13 @@ you fix it. If a key is pasted in the dashboard editor, it is removed again at o
 it is saved or reaches anyone else, and the editor says where and why. Keys belong in
 environment variables, not in slides.
 
-**History.** Edits turn into checkpoints on their own (after a short pause, and on **Save
-version**), credited to whoever edited. Checkpoints older than **90 days** are combined into
+**History.** Edits turn into checkpoints on their own (after a short pause, after each
+request to the assistant, and on **Save version**), credited to whoever edited. The
+workspace's **Versions** tab lists them, newest first, with who and when. **Restore** brings
+an older one back for everyone editing: the edits since the last checkpoint are saved first,
+then the files go back to that version, and the restore is saved as a new version
+(*Restored the version of today, 14:02*), so nothing after it is lost and you can restore the
+newer one again. Restore waits while the assistant is working on the deck. Checkpoints older than **90 days** are combined into
 one, without the names of who made them; newer ones stay as they are, and folders based on
 a recent checkpoint keep merging normally.
 
