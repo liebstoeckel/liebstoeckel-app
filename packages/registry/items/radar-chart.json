@@ -23,6 +23,118 @@
     "exports": "RadarChart",
     "props": "{ data?: RadarSeries[]; width?: number; height?: number }",
     "dataShape": "{ name: string; data: { axis: string; value: number }[] }[]  // 1-2 series",
-    "example": "<RadarChart data={[{ name: 'v2', data: [{ axis: 'Speed', value: 82 }, { axis: 'Cost', value: 58 }] }]} />"
+    "example": "<RadarChart data={[{ name: 'v2', data: [{ axis: 'Speed', value: 82 }, { axis: 'Cost', value: 58 }] }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Radar",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "axis": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "axis",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "name",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "name": "This release",
+              "data": [
+                {
+                  "axis": "Speed",
+                  "value": 82
+                },
+                {
+                  "axis": "Reliability",
+                  "value": 90
+                },
+                {
+                  "axis": "Cost",
+                  "value": 58
+                },
+                {
+                  "axis": "DX",
+                  "value": 74
+                },
+                {
+                  "axis": "Coverage",
+                  "value": 67
+                },
+                {
+                  "axis": "Security",
+                  "value": 88
+                }
+              ]
+            },
+            {
+              "name": "Baseline",
+              "data": [
+                {
+                  "axis": "Speed",
+                  "value": 60
+                },
+                {
+                  "axis": "Reliability",
+                  "value": 70
+                },
+                {
+                  "axis": "Cost",
+                  "value": 80
+                },
+                {
+                  "axis": "DX",
+                  "value": 52
+                },
+                {
+                  "axis": "Coverage",
+                  "value": 45
+                },
+                {
+                  "axis": "Security",
+                  "value": 64
+                }
+              ]
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 440
+        },
+        "height": {
+          "type": "number",
+          "default": 440
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

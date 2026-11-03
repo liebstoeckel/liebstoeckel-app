@@ -23,6 +23,83 @@
     "exports": "TreemapChart",
     "props": "{ data?: TreemapNode; width?: number; height?: number }",
     "dataShape": "{ name: string; value?: number; children?: TreemapNode[] }  // leaves carry value",
-    "example": "<TreemapChart data={{ name: 'Spend', children: [{ name: 'GPU', value: 320 }, { name: 'Storage', value: 210 }] }} />"
+    "example": "<TreemapChart data={{ name: 'Spend', children: [{ name: 'GPU', value: 320 }, { name: 'Storage', value: 210 }] }} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Treemap",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/TreemapNode",
+          "default": {
+            "name": "Spend",
+            "children": [
+              {
+                "name": "Compute",
+                "children": [
+                  {
+                    "name": "GPU",
+                    "value": 320
+                  },
+                  {
+                    "name": "CPU",
+                    "value": 180
+                  }
+                ]
+              },
+              {
+                "name": "Storage",
+                "value": 210
+              },
+              {
+                "name": "Network",
+                "value": 140
+              },
+              {
+                "name": "Observability",
+                "value": 96
+              },
+              {
+                "name": "Other",
+                "value": 58
+              }
+            ]
+          }
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false,
+      "$defs": {
+        "TreemapNode": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TreemapNode"
+              }
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "dataProp": "data"
   }
 }

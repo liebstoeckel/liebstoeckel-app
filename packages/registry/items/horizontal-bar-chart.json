@@ -25,6 +25,64 @@
     "exports": "HorizontalBarChart",
     "props": "{ data?: HorizontalBarChartDatum[]; width?: number; height?: number }",
     "dataShape": "{ label: string; value: number }[]",
-    "example": "<HorizontalBarChart data={[{ label: 'Rust', value: 82 }, { label: 'Go', value: 67 }]} />"
+    "example": "<HorizontalBarChart data={[{ label: 'Rust', value: 82 }, { label: 'Go', value: 67 }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Horizontal bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "TypeScript",
+              "value": 412
+            },
+            {
+              "label": "Rust",
+              "value": 318
+            },
+            {
+              "label": "Python",
+              "value": 286
+            },
+            {
+              "label": "Go",
+              "value": 197
+            },
+            {
+              "label": "Zig",
+              "value": 124
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

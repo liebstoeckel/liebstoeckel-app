@@ -24,8 +24,55 @@
   ],
   "meta": {
     "exports": "Sparkline",
-    "props": "{ data?: number[]; id: string; width?: number; height?: number }",
+    "props": "{ data?: number[]; id: string; color?: string; width?: number; height?: number }",
     "dataShape": "number[]  // note: a unique `id` prop is required",
-    "example": "<Sparkline id=\"rev\" data={[12, 14, 11, 18, 22, 27]} />"
+    "example": "<Sparkline id=\"rev\" data={[12, 14, 11, 18, 22, 27]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Sparkline",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "default": [
+            12,
+            14,
+            11,
+            18,
+            16,
+            22,
+            19,
+            27,
+            24,
+            31,
+            29,
+            38
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "format": "color"
+        },
+        "width": {
+          "type": "number",
+          "default": 280
+        },
+        "height": {
+          "type": "number",
+          "default": 80
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

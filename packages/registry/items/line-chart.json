@@ -28,6 +28,159 @@
     "exports": "LineChart",
     "props": "{ data?: LineSeries[]; width?: number; height?: number }",
     "dataShape": "{ label: string; points: { x: number; y: number }[] }[]",
-    "example": "<LineChart data={[{ label: 'Revenue', points: [{ x: 0, y: 10 }, { x: 1, y: 22 }] }]} />"
+    "example": "<LineChart data={[{ label: 'Revenue', points: [{ x: 0, y: 10 }, { x: 1, y: 22 }] }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Line",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "label",
+              "points"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Organic",
+              "points": [
+                {
+                  "x": 0,
+                  "y": 28
+                },
+                {
+                  "x": 1,
+                  "y": 34
+                },
+                {
+                  "x": 2,
+                  "y": 31
+                },
+                {
+                  "x": 3,
+                  "y": 45
+                },
+                {
+                  "x": 4,
+                  "y": 52
+                },
+                {
+                  "x": 5,
+                  "y": 61
+                },
+                {
+                  "x": 6,
+                  "y": 68
+                }
+              ]
+            },
+            {
+              "label": "Referral",
+              "points": [
+                {
+                  "x": 0,
+                  "y": 18
+                },
+                {
+                  "x": 1,
+                  "y": 22
+                },
+                {
+                  "x": 2,
+                  "y": 26
+                },
+                {
+                  "x": 3,
+                  "y": 24
+                },
+                {
+                  "x": 4,
+                  "y": 33
+                },
+                {
+                  "x": 5,
+                  "y": 38
+                },
+                {
+                  "x": 6,
+                  "y": 49
+                }
+              ]
+            },
+            {
+              "label": "Paid",
+              "points": [
+                {
+                  "x": 0,
+                  "y": 12
+                },
+                {
+                  "x": 1,
+                  "y": 14
+                },
+                {
+                  "x": 2,
+                  "y": 19
+                },
+                {
+                  "x": 3,
+                  "y": 23
+                },
+                {
+                  "x": 4,
+                  "y": 21
+                },
+                {
+                  "x": 5,
+                  "y": 29
+                },
+                {
+                  "x": 6,
+                  "y": 31
+                }
+              ]
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

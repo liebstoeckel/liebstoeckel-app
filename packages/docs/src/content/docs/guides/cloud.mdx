@@ -488,6 +488,24 @@ not edit it), or `/decks/<id>/edit`.
   move again. This works on slides written in MDX. Slides the assistant writes draw their parts
   from a layout, so moving or removing those parts is a request to the assistant. To replace
   an image, ask the assistant too.
+- **Change a chart by hand.** In Edit mode, **Properties** beside the modes opens the slide's
+  charts (and other parts from the registry) in the side panel; with several on the slide,
+  pick one from the list. The chart's data is a table: type into a cell (a value takes `2,1`
+  as well as `2.1`), add a row, delete one, or move it up or down. **Chart type** switches
+  between charts that read the same data (bars, horizontal bars and donut), and the other
+  settings (its size, choices such as a direction) are fields. Each change is a small change
+  to the slide's source, saved at once, which the Code tab shows and the assistant reads; Undo
+  in the edit bar or Ctrl+Z takes it back. What the slide works out in code (data it
+  calculates or loads from another file) shows greyed out with the reason and **Ask the
+  assistant**. Colours always come from the deck's brand: to change one, ask the assistant.
+- **Insert** beside the modes adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
+  question and options come first). On a slide written in MDX, or one the assistant did not
+  build from a layout, the part goes at the end of the slide, or after the part you selected;
+  slides made from a layout (most slides the assistant writes) have fixed places, so the part
+  comes on a new slide right after it, and the menu says so before you choose. A chart starts
+  with sample data to change in Properties; the deck gets the chart's files and packages the
+  first time, and a poll switches the poll on for the whole deck. Undo takes all of it back.
+  Images cannot be inserted by hand yet: ask the assistant.
 - **Slide actions in the list.** Hover a slide in the list for its **⋯** menu: **Duplicate**,
   **Skip when presenting** (or **Show when presenting**), **Move up**, **Move down** and
   **Delete slide**, or drag the slide to a new place (a line shows where it goes). Each is a

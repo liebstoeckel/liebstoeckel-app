@@ -196,7 +196,10 @@ liebstoeckel registry list --json          # JSON (default when piped / not a TT
 ```
 
 `view` returns each component's **`dataShape`**, the exact type of its `data` prop,
-so you (or an agent) can wire data without reading the source. Output is JSON when
+so you (or an agent) can wire data without reading the source. With `--json`, a
+component's `meta.propsSchema` is the JSON Schema of all its props (types, choices,
+defaults) and `meta.dataProp` names the prop that holds its data; see
+[the item format](/guides/scaffolding/#the-item-format). Output is JSON when
 `--json` is passed or stdout isn't a TTY, and a compact human view otherwise. This
 reads the bundled `@liebstoeckel` registry.
 

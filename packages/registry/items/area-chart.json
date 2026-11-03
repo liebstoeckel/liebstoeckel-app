@@ -29,6 +29,84 @@
     "exports": "AreaChart",
     "props": "{ data?: AreaPoint[]; width?: number; height?: number }",
     "dataShape": "{ x: number; y: number }[]",
-    "example": "<AreaChart data={[{ x: 0, y: 120 }, { x: 1, y: 180 }, { x: 2, y: 150 }]} />"
+    "example": "<AreaChart data={[{ x: 0, y: 120 }, { x: 1, y: 180 }, { x: 2, y: 150 }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Area",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "x": 0,
+              "y": 120
+            },
+            {
+              "x": 1,
+              "y": 145
+            },
+            {
+              "x": 2,
+              "y": 138
+            },
+            {
+              "x": 3,
+              "y": 172
+            },
+            {
+              "x": 4,
+              "y": 196
+            },
+            {
+              "x": 5,
+              "y": 188
+            },
+            {
+              "x": 6,
+              "y": 224
+            },
+            {
+              "x": 7,
+              "y": 251
+            },
+            {
+              "x": 8,
+              "y": 243
+            },
+            {
+              "x": 9,
+              "y": 288
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

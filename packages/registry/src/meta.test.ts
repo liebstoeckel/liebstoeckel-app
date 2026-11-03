@@ -44,3 +44,31 @@ describe("registry item agent-metadata", () => {
     }
   });
 });
+
+describe("props schemas (generated from each component's own types)", () => {
+  test("the committed manifests and catalog are what the generator derives from the sources (no drift)", async () => {
+    const { deriveItems, itemText, catalogText } = await import("./gen.ts");
+    const derived = await deriveItems();
+    for (const item of derived) {
+      const committed = await Bun.file(join(REGISTRY_ROOT, "items", `${item.name}.json`)).text();
+      expect(committed, `${item.name}: run \`bun run packages/registry/src/gen.ts\``).toBe(itemText(item));
+    }
+    expect(await Bun.file(join(REGISTRY_ROOT, "src", "catalog.json")).text()).toBe(catalogText(derived));
+  });
+
+  test("every chart has a props schema and names its data prop", () => {
+    for (const it of items.filter((i) => i.type === "registry:chart")) {
+      expect(it.meta!.propsSchema, `${it.name} missing propsSchema`).toBeDefined();
+      expect(it.meta!.dataProp, `${it.name} missing dataProp`).toBeTruthy();
+      expect(it.meta!.propsSchema!.properties[it.meta!.dataProp!]!.default, `${it.name}: its data has a default to insert`).toBeDefined();
+    }
+  });
+
+  test("the terse props string names every prop the schema has", () => {
+    for (const it of items.filter((i) => i.meta?.propsSchema)) {
+      for (const key of Object.keys(it.meta!.propsSchema!.properties)) {
+        expect(it.meta!.props, `${it.name}: meta.props does not mention ${key}`).toMatch(new RegExp(`\\b${key}\\??:`));
+      }
+    }
+  });
+});

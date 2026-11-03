@@ -246,3 +246,73 @@ export function skippedInEntry(source: string | null): boolean[] {
   const array = source === null ? null : slideArray(source);
   return array ? array.items.map((i) => i.skip) : [];
 }
+
+/** A free import name for a new slide: `<hint>`, then `<hint>2` and on. */
+function freeName(source: string, hint: string): string | null {
+  for (let n = 1; n < 100; n++) {
+    const candidate = `${hint}${n === 1 ? "" : n}`;
+    if (IDENT.test(candidate) && uses(source, candidate) === 0) return candidate;
+  }
+  return null;
+}
+
+/** A free file next to `file` for a new slide: `<stem>-<suffix>.tsx`, then `-2`... */
+export function newSlideFile(file: string, suffix: string, exists: (f: string) => boolean): string | null {
+  const slash = file.lastIndexOf("/");
+  const dot = file.lastIndexOf(".");
+  const stem = dot > slash + 1 ? file.slice(0, dot) : file;
+  for (let n = 1; n < 100; n++) {
+    const candidate = `${stem}-${suffix}${n === 1 ? "" : `-${n}`}.tsx`;
+    if (SAFE_FILE.test(candidate) && !exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** Whether a new slide can go after slide `index` by hand: the entry names that
+ *  slide plainly, with a default or namespace import of its file. */
+export function canAddSlideAfter(ctx: EntryContext, index: number): boolean {
+  const source = ctx.read(ctx.entry);
+  const array = source === null ? null : slideArray(source);
+  const item = array?.items[index];
+  if (!source || !array || !item?.ident || array.items.length !== ctx.files.length || !ctx.files[index]) return false;
+  const imp = importOf(source, item.ident);
+  return !!imp && imp.form !== "named";
+}
+
+/**
+ * A new slide after slide `index`: its file (written next to that slide's file,
+ * `text` with `__NAME__` standing for its component's name), an import in the
+ * entry after that slide's import, in the same form, and an item in the slide list
+ * after it.
+ */
+export function planAddSlide(ctx: EntryContext, index: number, suffix: string, nameHint: string, text: string): SlidePlanned & { file?: string } {
+  const entry = ctx.entry;
+  const source = ctx.read(entry);
+  if (source === null) return refuse("stale", SLIDE_WORDS.stale);
+  const array = slideArray(source);
+  if (!array) return refuse("from-code", SLIDE_WORDS.code);
+  const items = array.items;
+  if (items.length !== ctx.files.length) return refuse("stale", SLIDE_WORDS.stale);
+  const item = items[index];
+  const after = ctx.files[index];
+  if (!item || !after) return refuse("stale", SLIDE_WORDS.stale);
+  if (!item.ident) return refuse("from-code", SLIDE_WORDS.code);
+  const imp = importOf(source, item.ident);
+  if (!imp || imp.form === "named") return refuse("from-code", SLIDE_WORDS.code);
+  const file = newSlideFile(after, suffix, ctx.exists);
+  const name = freeName(source, nameHint);
+  const spec = file ? copySpec(imp.spec, after, file) : null;
+  if (!file || !name || !spec) return refuse("invalid", SLIDE_WORDS.invalid);
+  const q = imp.quote;
+  const clause = imp.form === "default" ? name : `* as ${name}`;
+  const line = `${imp.indent}import ${clause} from ${q}${spec}${q}${imp.semi ? ";" : ""}\n`;
+  const endsLine = source[imp.to - 1] === "\n";
+  const component = name[0]!.toUpperCase() + name.slice(1);
+  const splices: Splice[] = [
+    { from: imp.to, to: imp.to, expect: "", insert: endsLine ? line : `\n${line.slice(0, -1)}` },
+    { from: item.to, to: item.to, expect: "", insert: separator(source, array, index) + name },
+  ];
+  const sorted = orderedSplices(splices);
+  if (!sorted || !splicesFit(source, sorted)) return refuse("invalid", SLIDE_WORDS.invalid);
+  return { ok: true, changes: [{ file: entry, splices: sorted }, { file, create: text.replaceAll("__NAME__", component) }], focus: index + 1, file };
+}

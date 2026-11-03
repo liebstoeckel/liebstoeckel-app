@@ -97,6 +97,64 @@ liebstoeckel add chart bar-chart line-chart donut-chart
 
 Categories are `chart`, `hook`, `element`, `component`, `layout`, `motion`.
 
+## The item format
+
+Each item is a manifest, `items/<name>.json`, beside the source files it copies:
+
+```jsonc title="items/bar-chart.json (abridged)"
+{
+  "name": "bar-chart",
+  "type": "registry:chart",
+  "version": "0.1.0",
+  "dependencies": ["@visx/scale", "@visx/shape", "motion"],
+  "registryDependencies": ["chart-text", "use-brand-colors"],
+  "files": [{ "path": "files/charts/BarChart.tsx", "type": "registry:chart", "target": "charts/BarChart.tsx" }],
+  "meta": {
+    "exports": "BarChart",
+    "props": "{ data?: BarChartDatum[]; width?: number; height?: number }",
+    "dataShape": "{ label: string; value: number }[]",
+    "example": "<BarChart data={[{ label: 'Q1', value: 128 }]} />",
+    "dataProp": "data",
+    "propsSchema": {
+      "title": "Bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "label": { "type": "string" }, "value": { "type": "number" } },
+            "required": ["label", "value"],
+            "additionalProperties": false
+          },
+          "default": [{ "label": "Q1", "value": 128 }]
+        },
+        "width": { "type": "number", "default": 560 },
+        "height": { "type": "number", "default": 360 }
+      },
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+- `meta.props` and `meta.dataShape` are short TypeScript-like strings for reading.
+- `meta.propsSchema` is a [JSON Schema](https://json-schema.org/) of the component's props:
+  `string`, `number`, `boolean`, string `enum`s, arrays and objects, a `default` where the
+  component states one, `required` props, and `$defs`/`$ref` for data that nests (a treemap's
+  nodes). A string that holds a colour has `"format": "color"`. Editors build a form from it
+  (the cloud workspace's Properties panel: chart data as a table, choices as menus), and agents
+  can check props against it before writing them.
+- `meta.dataProp` names the prop that holds the component's data (`data` for the charts,
+  `items` for `legend`).
+
+In the bundled registry these two are generated from each component's own TypeScript: the
+props type of its exported function and the defaults its parameters state. The registry's
+tests regenerate them and fail when a manifest no longer matches its source. Hooks have no
+`propsSchema`, and neither do components whose props come from another package
+(`brand-axis`). The package also exports `@liebstoeckel/registry/catalog.json`, every item's
+name, type, targets, exports and schema in one file, for editors.
+
 ## Flags
 
 ```bash

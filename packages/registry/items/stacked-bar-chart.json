@@ -26,6 +26,80 @@
     "exports": "StackedBarChart",
     "props": "{ data?: StackedDatum[]; keys?: string[]; width?: number; height?: number }",
     "dataShape": "{ label: string; [series: string]: number | string }[]  // + keys: string[] of the series",
-    "example": "<StackedBarChart data={[{ label: 'Q1', Direct: 10, Social: 5 }]} keys={['Direct', 'Social']} />"
+    "example": "<StackedBarChart data={[{ label: 'Q1', Direct: 10, Social: 5 }]} keys={['Direct', 'Social']} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Stacked bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "default": [
+            {
+              "label": "Q1",
+              "Direct": 42,
+              "Affiliate": 24,
+              "Social": 18
+            },
+            {
+              "label": "Q2",
+              "Direct": 51,
+              "Affiliate": 28,
+              "Social": 26
+            },
+            {
+              "label": "Q3",
+              "Direct": 48,
+              "Affiliate": 35,
+              "Social": 31
+            },
+            {
+              "label": "Q4",
+              "Direct": 63,
+              "Affiliate": 41,
+              "Social": 38
+            }
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "Direct",
+            "Affiliate",
+            "Social"
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

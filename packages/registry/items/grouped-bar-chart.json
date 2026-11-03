@@ -26,6 +26,80 @@
     "exports": "GroupedBarChart",
     "props": "{ data?: GroupedDatum[]; keys?: string[]; width?: number; height?: number }",
     "dataShape": "{ label: string; [series: string]: number | string }[]  // + keys: string[] of the series",
-    "example": "<GroupedBarChart data={[{ label: 'Q1', '2024': 10, '2025': 14 }]} keys={['2024', '2025']} />"
+    "example": "<GroupedBarChart data={[{ label: 'Q1', '2024': 10, '2025': 14 }]} keys={['2024', '2025']} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Grouped bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "default": [
+            {
+              "2023": 34,
+              "2024": 48,
+              "2025": 61,
+              "label": "EMEA"
+            },
+            {
+              "2023": 52,
+              "2024": 57,
+              "2025": 72,
+              "label": "AMER"
+            },
+            {
+              "2023": 21,
+              "2024": 33,
+              "2025": 49,
+              "label": "APAC"
+            },
+            {
+              "2023": 14,
+              "2024": 22,
+              "2025": 36,
+              "label": "LATAM"
+            }
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "2023",
+            "2024",
+            "2025"
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

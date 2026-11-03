@@ -1,0 +1,1326 @@
+[
+  {
+    "name": "use-brand-colors",
+    "type": "registry:hook",
+    "version": "0.1.0",
+    "targets": [
+      "charts/useBrandColors.ts"
+    ],
+    "exports": "useBrandColors"
+  },
+  {
+    "name": "chart-text",
+    "type": "registry:hook",
+    "version": "0.1.0",
+    "targets": [
+      "charts/chartText.ts"
+    ],
+    "exports": "approxTextWidth, widestWidth, fitLabel, compactNumber, axisNumber, pointNumber"
+  },
+  {
+    "name": "brand-axis",
+    "type": "registry:element",
+    "version": "0.1.0",
+    "targets": [
+      "charts/BrandAxis.tsx"
+    ],
+    "exports": "BrandAxisBottom, BrandAxisLeft"
+  },
+  {
+    "name": "hello-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/HelloChart.tsx"
+    ],
+    "exports": "HelloChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Hello chart",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Mon",
+              "value": 42
+            },
+            {
+              "label": "Tue",
+              "value": 58
+            },
+            {
+              "label": "Wed",
+              "value": 35
+            },
+            {
+              "label": "Thu",
+              "value": 71
+            },
+            {
+              "label": "Fri",
+              "value": 49
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "bar-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/BarChart.tsx"
+    ],
+    "exports": "BarChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Q1",
+              "value": 128
+            },
+            {
+              "label": "Q2",
+              "value": 174
+            },
+            {
+              "label": "Q3",
+              "value": 96
+            },
+            {
+              "label": "Q4",
+              "value": 211
+            },
+            {
+              "label": "Q5",
+              "value": 152
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "horizontal-bar-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/HorizontalBarChart.tsx"
+    ],
+    "exports": "HorizontalBarChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Horizontal bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "TypeScript",
+              "value": 412
+            },
+            {
+              "label": "Rust",
+              "value": 318
+            },
+            {
+              "label": "Python",
+              "value": 286
+            },
+            {
+              "label": "Go",
+              "value": 197
+            },
+            {
+              "label": "Zig",
+              "value": 124
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "stacked-bar-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/StackedBarChart.tsx"
+    ],
+    "exports": "StackedBarChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Stacked bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "default": [
+            {
+              "label": "Q1",
+              "Direct": 42,
+              "Affiliate": 24,
+              "Social": 18
+            },
+            {
+              "label": "Q2",
+              "Direct": 51,
+              "Affiliate": 28,
+              "Social": 26
+            },
+            {
+              "label": "Q3",
+              "Direct": 48,
+              "Affiliate": 35,
+              "Social": 31
+            },
+            {
+              "label": "Q4",
+              "Direct": 63,
+              "Affiliate": 41,
+              "Social": 38
+            }
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "Direct",
+            "Affiliate",
+            "Social"
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "grouped-bar-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/GroupedBarChart.tsx"
+    ],
+    "exports": "GroupedBarChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Grouped bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "default": [
+            {
+              "2023": 34,
+              "2024": 48,
+              "2025": 61,
+              "label": "EMEA"
+            },
+            {
+              "2023": 52,
+              "2024": 57,
+              "2025": 72,
+              "label": "AMER"
+            },
+            {
+              "2023": 21,
+              "2024": 33,
+              "2025": 49,
+              "label": "APAC"
+            },
+            {
+              "2023": 14,
+              "2024": 22,
+              "2025": 36,
+              "label": "LATAM"
+            }
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "2023",
+            "2024",
+            "2025"
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "line-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/LineChart.tsx"
+    ],
+    "exports": "LineChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Line",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "label",
+              "points"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Organic",
+              "points": [
+                {
+                  "x": 0,
+                  "y": 28
+                },
+                {
+                  "x": 1,
+                  "y": 34
+                },
+                {
+                  "x": 2,
+                  "y": 31
+                },
+                {
+                  "x": 3,
+                  "y": 45
+                },
+                {
+                  "x": 4,
+                  "y": 52
+                },
+                {
+                  "x": 5,
+                  "y": 61
+                },
+                {
+                  "x": 6,
+                  "y": 68
+                }
+              ]
+            },
+            {
+              "label": "Referral",
+              "points": [
+                {
+                  "x": 0,
+                  "y": 18
+                },
+                {
+                  "x": 1,
+                  "y": 22
+                },
+                {
+                  "x": 2,
+                  "y": 26
+                },
+                {
+                  "x": 3,
+                  "y": 24
+                },
+                {
+                  "x": 4,
+                  "y": 33
+                },
+                {
+                  "x": 5,
+                  "y": 38
+                },
+                {
+                  "x": 6,
+                  "y": 49
+                }
+              ]
+            },
+            {
+              "label": "Paid",
+              "points": [
+                {
+                  "x": 0,
+                  "y": 12
+                },
+                {
+                  "x": 1,
+                  "y": 14
+                },
+                {
+                  "x": 2,
+                  "y": 19
+                },
+                {
+                  "x": 3,
+                  "y": 23
+                },
+                {
+                  "x": 4,
+                  "y": 21
+                },
+                {
+                  "x": 5,
+                  "y": 29
+                },
+                {
+                  "x": 6,
+                  "y": 31
+                }
+              ]
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "area-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/AreaChart.tsx"
+    ],
+    "exports": "AreaChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Area",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "x": 0,
+              "y": 120
+            },
+            {
+              "x": 1,
+              "y": 145
+            },
+            {
+              "x": 2,
+              "y": 138
+            },
+            {
+              "x": 3,
+              "y": 172
+            },
+            {
+              "x": 4,
+              "y": 196
+            },
+            {
+              "x": 5,
+              "y": 188
+            },
+            {
+              "x": 6,
+              "y": 224
+            },
+            {
+              "x": 7,
+              "y": 251
+            },
+            {
+              "x": 8,
+              "y": 243
+            },
+            {
+              "x": 9,
+              "y": 288
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "sparkline",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/Sparkline.tsx"
+    ],
+    "exports": "Sparkline",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Sparkline",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "default": [
+            12,
+            14,
+            11,
+            18,
+            16,
+            22,
+            19,
+            27,
+            24,
+            31,
+            29,
+            38
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "format": "color"
+        },
+        "width": {
+          "type": "number",
+          "default": 280
+        },
+        "height": {
+          "type": "number",
+          "default": 80
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "donut-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/DonutChart.tsx"
+    ],
+    "exports": "DonutChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Donut",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Direct",
+              "value": 38
+            },
+            {
+              "label": "Organic",
+              "value": 27
+            },
+            {
+              "label": "Referral",
+              "value": 18
+            },
+            {
+              "label": "Social",
+              "value": 11
+            },
+            {
+              "label": "Email",
+              "value": 6
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 420
+        },
+        "height": {
+          "type": "number",
+          "default": 420
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "scatter-plot",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/ScatterPlot.tsx"
+    ],
+    "exports": "ScatterPlot",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Scatter",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "x": 12,
+              "y": 34,
+              "z": 8
+            },
+            {
+              "x": 24,
+              "y": 52,
+              "z": 14
+            },
+            {
+              "x": 31,
+              "y": 41,
+              "z": 6
+            },
+            {
+              "x": 38,
+              "y": 67,
+              "z": 22
+            },
+            {
+              "x": 45,
+              "y": 58,
+              "z": 11
+            },
+            {
+              "x": 52,
+              "y": 79,
+              "z": 17
+            },
+            {
+              "x": 58,
+              "y": 64,
+              "z": 9
+            },
+            {
+              "x": 66,
+              "y": 88,
+              "z": 26
+            },
+            {
+              "x": 71,
+              "y": 72,
+              "z": 13
+            },
+            {
+              "x": 79,
+              "y": 95,
+              "z": 19
+            },
+            {
+              "x": 85,
+              "y": 81,
+              "z": 7
+            },
+            {
+              "x": 92,
+              "y": 104,
+              "z": 30
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "heatmap",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/Heatmap.tsx"
+    ],
+    "exports": "Heatmap",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Heatmap",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "day",
+              "values"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "day": "Mon",
+              "values": [
+                4,
+                18,
+                32,
+                27,
+                9
+              ]
+            },
+            {
+              "day": "Tue",
+              "values": [
+                6,
+                22,
+                41,
+                30,
+                12
+              ]
+            },
+            {
+              "day": "Wed",
+              "values": [
+                3,
+                26,
+                48,
+                36,
+                14
+              ]
+            },
+            {
+              "day": "Thu",
+              "values": [
+                7,
+                24,
+                44,
+                39,
+                18
+              ]
+            },
+            {
+              "day": "Fri",
+              "values": [
+                9,
+                30,
+                52,
+                47,
+                28
+              ]
+            },
+            {
+              "day": "Sat",
+              "values": [
+                12,
+                16,
+                24,
+                41,
+                38
+              ]
+            },
+            {
+              "day": "Sun",
+              "values": [
+                10,
+                12,
+                19,
+                33,
+                31
+              ]
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "treemap",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/Treemap.tsx"
+    ],
+    "exports": "TreemapChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Treemap",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/TreemapNode",
+          "default": {
+            "name": "Spend",
+            "children": [
+              {
+                "name": "Compute",
+                "children": [
+                  {
+                    "name": "GPU",
+                    "value": 320
+                  },
+                  {
+                    "name": "CPU",
+                    "value": 180
+                  }
+                ]
+              },
+              {
+                "name": "Storage",
+                "value": 210
+              },
+              {
+                "name": "Network",
+                "value": 140
+              },
+              {
+                "name": "Observability",
+                "value": 96
+              },
+              {
+                "name": "Other",
+                "value": 58
+              }
+            ]
+          }
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false,
+      "$defs": {
+        "TreemapNode": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TreemapNode"
+              }
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "radar-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/RadarChart.tsx"
+    ],
+    "exports": "RadarChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Radar",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "axis": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "axis",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "name",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "name": "This release",
+              "data": [
+                {
+                  "axis": "Speed",
+                  "value": 82
+                },
+                {
+                  "axis": "Reliability",
+                  "value": 90
+                },
+                {
+                  "axis": "Cost",
+                  "value": 58
+                },
+                {
+                  "axis": "DX",
+                  "value": 74
+                },
+                {
+                  "axis": "Coverage",
+                  "value": 67
+                },
+                {
+                  "axis": "Security",
+                  "value": 88
+                }
+              ]
+            },
+            {
+              "name": "Baseline",
+              "data": [
+                {
+                  "axis": "Speed",
+                  "value": 60
+                },
+                {
+                  "axis": "Reliability",
+                  "value": 70
+                },
+                {
+                  "axis": "Cost",
+                  "value": 80
+                },
+                {
+                  "axis": "DX",
+                  "value": 52
+                },
+                {
+                  "axis": "Coverage",
+                  "value": 45
+                },
+                {
+                  "axis": "Security",
+                  "value": 64
+                }
+              ]
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 440
+        },
+        "height": {
+          "type": "number",
+          "default": 440
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "radial-bar-chart",
+    "type": "registry:chart",
+    "version": "0.1.0",
+    "targets": [
+      "charts/RadialBarChart.tsx"
+    ],
+    "exports": "RadialBarChart",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Radial bars",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Mon",
+              "value": 68
+            },
+            {
+              "label": "Tue",
+              "value": 92
+            },
+            {
+              "label": "Wed",
+              "value": 54
+            },
+            {
+              "label": "Thu",
+              "value": 81
+            },
+            {
+              "label": "Fri",
+              "value": 100
+            },
+            {
+              "label": "Sat",
+              "value": 37
+            },
+            {
+              "label": "Sun",
+              "value": 23
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 440
+        },
+        "height": {
+          "type": "number",
+          "default": 440
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
+  },
+  {
+    "name": "legend",
+    "type": "registry:element",
+    "version": "0.1.0",
+    "targets": [
+      "charts/Legend.tsx"
+    ],
+    "exports": "Legend",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Legend",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string",
+                "format": "color"
+              }
+            },
+            "required": [
+              "label",
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "row",
+            "column"
+          ],
+          "default": "row"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "items"
+  }
+]

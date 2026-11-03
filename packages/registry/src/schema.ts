@@ -58,6 +58,54 @@ export interface RegistryItemMeta {
   dataShape?: string;
   /** A one-line usage example the agent can copy. */
   example?: string;
+  /**
+   * The component's props as a JSON Schema (generated from its TypeScript types and
+   * the defaults its parameters state), for editors that build a form from it and
+   * agents that check props before writing them.
+   */
+  propsSchema?: PropsSchema;
+  /** The prop that holds the component's data (its rows), when it has one. */
+  dataProp?: string;
+}
+
+/**
+ * The subset of JSON Schema (draft 2020-12) a props schema uses: objects, arrays,
+ * strings, numbers, booleans, string enums, defaults, and `$ref` into `$defs` for
+ * recursive shapes. `format: "color"` marks a string that holds a colour.
+ */
+export type PropSchema = {
+  type?: "string" | "number" | "boolean" | "array" | "object" | Array<"string" | "number" | "boolean">;
+  enum?: string[];
+  format?: "color";
+  items?: PropSchema;
+  properties?: Record<string, PropSchema>;
+  required?: string[];
+  /** Schema of keys an object takes beyond `properties` (series columns), or false. */
+  additionalProperties?: PropSchema | false;
+  default?: unknown;
+  $ref?: string;
+  title?: string;
+};
+
+/** A component's props: an object schema, with a short human title for the component. */
+export type PropsSchema = PropSchema & {
+  $schema?: string;
+  type: "object";
+  properties: Record<string, PropSchema>;
+  $defs?: Record<string, PropSchema>;
+};
+
+/** One item as editors read it from `catalog.json`: what it is, where its files go,
+ *  what it exports and the schema of its props. */
+export interface CatalogEntry {
+  name: string;
+  type: RegistryItemType;
+  version: string;
+  /** Deck-relative targets of the item's files; the first holds the component. */
+  targets: string[];
+  exports?: string;
+  propsSchema?: PropsSchema;
+  dataProp?: string;
 }
 
 export interface RegistryIndex {
@@ -96,6 +144,14 @@ export function validateItem(item: unknown): asserts item is RegistryItem {
       throw new Error(`registry item "${it.name}": malformed file entry`);
     }
     assertSafeTarget(f.target);
+  }
+  const ps = it.meta?.propsSchema as Partial<PropsSchema> | undefined;
+  if (ps !== undefined && (!ps || ps.type !== "object" || !ps.properties || typeof ps.properties !== "object")) {
+    throw new Error(`registry item "${it.name}": meta.propsSchema must be an object schema with properties`);
+  }
+  const dp = it.meta?.dataProp;
+  if (dp !== undefined && (typeof dp !== "string" || !ps?.properties?.[dp])) {
+    throw new Error(`registry item "${it.name}": meta.dataProp must name a prop in meta.propsSchema`);
   }
   // Bundler safety is enforced by actually bundling the item's source, see
   // `verifyBundles`, not by inspecting the dependency list here.

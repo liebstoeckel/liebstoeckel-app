@@ -24,6 +24,64 @@
     "exports": "DonutChart",
     "props": "{ data?: DonutDatum[]; width?: number; height?: number }",
     "dataShape": "{ label: string; value: number }[]",
-    "example": "<DonutChart data={[{ label: 'Direct', value: 38 }, { label: 'Organic', value: 27 }]} />"
+    "example": "<DonutChart data={[{ label: 'Direct', value: 38 }, { label: 'Organic', value: 27 }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Donut",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Direct",
+              "value": 38
+            },
+            {
+              "label": "Organic",
+              "value": 27
+            },
+            {
+              "label": "Referral",
+              "value": 18
+            },
+            {
+              "label": "Social",
+              "value": 11
+            },
+            {
+              "label": "Email",
+              "value": 6
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 420
+        },
+        "height": {
+          "type": "number",
+          "default": 420
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

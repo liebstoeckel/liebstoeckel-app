@@ -21,8 +21,45 @@
   ],
   "meta": {
     "exports": "Legend",
-    "props": "{ entries: LegendEntry[]; title?: string }",
-    "dataShape": "{ label: string; color: string }[]  // passed as the `entries` prop",
-    "example": "<Legend entries={[{ label: 'Direct', color: '#6ee7b7' }]} />"
+    "props": "{ items?: LegendEntry[]; direction?: 'row' | 'column' }",
+    "dataShape": "{ label: string; color: string }[]  // passed as the `items` prop",
+    "example": "<Legend items={[{ label: 'Direct', color: '#6ee7b7' }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Legend",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string",
+                "format": "color"
+              }
+            },
+            "required": [
+              "label",
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "row",
+            "column"
+          ],
+          "default": "row"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "items"
   }
 }

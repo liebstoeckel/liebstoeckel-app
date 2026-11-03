@@ -42,7 +42,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
-    "./registry.json": "./registry.json"
+    "./registry.json": "./registry.json",
+    "./catalog.json": "./src/catalog.json"
   },
   "peerDependencies": {
     "react": "^19.2.7",

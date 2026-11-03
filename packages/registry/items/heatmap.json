@@ -24,6 +24,117 @@
     "exports": "Heatmap",
     "props": "{ data?: HeatmapDatum[]; width?: number; height?: number }",
     "dataShape": "{ day: string; values: number[] }[]  // one row per column, values down the column",
-    "example": "<Heatmap data={[{ day: 'Mon', values: [3, 7, 2, 9] }, { day: 'Tue', values: [5, 1, 8, 4] }]} />"
+    "example": "<Heatmap data={[{ day: 'Mon', values: [3, 7, 2, 9] }, { day: 'Tue', values: [5, 1, 8, 4] }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Heatmap",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "day",
+              "values"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "day": "Mon",
+              "values": [
+                4,
+                18,
+                32,
+                27,
+                9
+              ]
+            },
+            {
+              "day": "Tue",
+              "values": [
+                6,
+                22,
+                41,
+                30,
+                12
+              ]
+            },
+            {
+              "day": "Wed",
+              "values": [
+                3,
+                26,
+                48,
+                36,
+                14
+              ]
+            },
+            {
+              "day": "Thu",
+              "values": [
+                7,
+                24,
+                44,
+                39,
+                18
+              ]
+            },
+            {
+              "day": "Fri",
+              "values": [
+                9,
+                30,
+                52,
+                47,
+                28
+              ]
+            },
+            {
+              "day": "Sat",
+              "values": [
+                12,
+                16,
+                24,
+                41,
+                38
+              ]
+            },
+            {
+              "day": "Sun",
+              "values": [
+                10,
+                12,
+                19,
+                33,
+                31
+              ]
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }

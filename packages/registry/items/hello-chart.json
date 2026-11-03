@@ -23,6 +23,64 @@
     "exports": "HelloChart",
     "props": "{ data?: HelloChartDatum[]; width?: number; height?: number }",
     "dataShape": "{ label: string; value: number }[]",
-    "example": "<HelloChart data={[{ label: 'A', value: 10 }, { label: 'B', value: 24 }]} />"
+    "example": "<HelloChart data={[{ label: 'A', value: 10 }, { label: 'B', value: 24 }]} />",
+    "propsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Hello chart",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "default": [
+            {
+              "label": "Mon",
+              "value": 42
+            },
+            {
+              "label": "Tue",
+              "value": 58
+            },
+            {
+              "label": "Wed",
+              "value": 35
+            },
+            {
+              "label": "Thu",
+              "value": 71
+            },
+            {
+              "label": "Fri",
+              "value": 49
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "default": 560
+        },
+        "height": {
+          "type": "number",
+          "default": 360
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataProp": "data"
   }
 }
