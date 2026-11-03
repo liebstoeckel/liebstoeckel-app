@@ -163,6 +163,22 @@ export function editFrame(cfg: EditFrameNames): void {
     const hit = Array.from(range.getClientRects()).some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2);
     return hit ? { node: node as Text, offset } : null;
   };
+  /** The text at a point, or, for a point in a text's own element but beside its
+   *  words (the empty end of a heading's line), the end of that element's text. */
+  const textNear = (x: number, y: number): { node: Text; offset: number } | null => {
+    const hit = textAt(x, y);
+    if (hit) return hit;
+    const root = deckRoot();
+    const el = document.elementFromPoint(x, y);
+    if (!root || !el || el === root || !root.contains(el) || inCode(el)) return null;
+    const owner = el.closest("[data-lst-t]");
+    const host = owner && root.contains(owner) ? owner : el.childNodes.length === 1 && el.firstChild?.nodeType === 3 ? el : null;
+    if (!host) return null;
+    const texts = textChildren(host).filter((t) => t.data.trim());
+    const last = texts[texts.length - 1];
+    return last ? { node: last, offset: last.data.replace(/\s+$/, "").length } : null;
+  };
+
   /** Leaf elements under the slide showing exactly `text`, in page order. */
   const equalLeaves = (text: string): Text[] => {
     const root = deckRoot();
@@ -720,7 +736,7 @@ export function editFrame(cfg: EditFrameNames): void {
       if (!on) return;
       e.stopImmediatePropagation();
       if (session && inSession(e.target)) return setHover(null);
-      const hit = textAt(e.clientX, e.clientY);
+      const hit = textNear(e.clientX, e.clientY);
       if (!hit) return setHover(null);
       const what = editable(hit.node);
       setHover("owner" in what ? what.owner : null);
@@ -744,7 +760,7 @@ export function editFrame(cfg: EditFrameNames): void {
         } else end(s);
       }
       staleClick = null;
-      const hit = textAt(e.clientX, e.clientY);
+      const hit = textNear(e.clientX, e.clientY);
       if (hit) begin(hit);
     },
     true,
