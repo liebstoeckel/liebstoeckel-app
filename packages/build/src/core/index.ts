@@ -5,6 +5,7 @@
 // stylesheets in a lane of its own. Experimental: for hosts, not for decks.
 export { DevCore, type DevCoreOptions, type DevMessage, type DepsManifest, type Served } from "./dev.ts";
 export { MemoryFiles, type Files, type Snapshot, type SnapshotEntry, type Stat } from "./files.ts";
+export { slideMap, type SlideMap, type SlideMapEntry } from "./slides.ts";
 export { hostedTree, type HostedTreeSettings } from "./hosted.ts";
 export type { Esbuild } from "./esbuild.ts";
 export type { BuildMessage } from "./build.ts";
