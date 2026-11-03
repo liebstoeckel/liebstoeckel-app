@@ -1,4 +1,4 @@
-import { barState, readFrameEdit, type BarAction, type BarState, type EditBox, type EditorEditMessage, type Splice } from "../src/edit";
+import { barState, readFrameEdit, type BarAction, type BarState, type BlockTarget, type EditBox, type EditorEditMessage, type LayoutTarget, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
@@ -20,6 +20,9 @@ export interface EditView {
   notice: { text: string; typed?: string } | null;
   canUndo: boolean;
   canRedo: boolean;
+  /** A part selected on the slide to drag and resize: a block, or a chart (and
+   *  whether it moves or only resizes). */
+  part: "block" | "moves" | "resizes" | null;
 }
 
 export interface EditHost {
@@ -33,7 +36,7 @@ export interface EditHost {
   destroy(): void;
 }
 
-type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; file?: unknown; shifts?: unknown; inverse?: unknown };
+type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; file?: unknown; shifts?: unknown; inverse?: unknown; move?: unknown; resize?: unknown; select?: unknown; size?: unknown };
 
 const MISS: Record<string, string> = {
   code: "This text comes from the slide's code or data. Ask your agent to change it.",
@@ -44,7 +47,10 @@ const MISS: Record<string, string> = {
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false };
+  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null };
+  /** What the page selected or picked: the only parts a drag from it may change. */
+  let selected: BlockTarget | null = null;
+  let picked: Extract<LayoutTarget, { kind: "sized" }> | null = null;
   let marks = false;
   const undo: Array<{ file: string; splices: Splice[] }> = [];
   const redo: Array<{ file: string; splices: Splice[] }> = [];
@@ -88,7 +94,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (!m) return;
     if (m.type === "edit-ready") {
       set({ ready: true });
-      if (v.on) post({ type: "edit-mode", on: true });
+      if (v.on) post({ type: "edit-mode", on: true, layout: true });
       return;
     }
     if (!v.on) return;
@@ -123,6 +129,48 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     } else if (m.type === "edit-end") {
       if (m.session === 0) setOn(false);
       else if (v.session?.id === m.session) set({ session: null });
+    } else if (m.type === "edit-block") {
+      picked = null;
+      selected = m.block && m.slide === slide ? m.block : null;
+      set({ part: selected ? "block" : null });
+    } else if (m.type === "edit-sized") {
+      selected = null;
+      picked = null;
+      const deny = (words: string | null) => {
+        post({ type: "edit-sized-allow", seq: m.seq, ok: false, move: false, resize: false });
+        set({ part: null, ...(words ? { notice: { text: words } } : {}) });
+      };
+      if (m.slide !== slide) return deny(null);
+      const a = await ask({ action: "layout-options", slideIndex: slide, target: m.target });
+      if (a.ok !== true) return deny(a.code === "stale" ? null : words(a));
+      const move = a.move === true;
+      const resize = a.resize === true;
+      post({ type: "edit-sized-allow", seq: m.seq, ok: move || resize, move, resize });
+      picked = m.target;
+      set({ part: move ? "moves" : resize ? "resizes" : null, notice: null });
+    } else if (m.type === "edit-layout") {
+      const t = m.target;
+      const known = t.kind === "block" ? !!selected && selected.file === t.file && t.from <= selected.from && selected.to <= t.to : !!picked && picked.width === t.width && picked.height === t.height && picked.nth === t.nth && picked.of === t.of;
+      if (!known || m.slide !== slide) return post({ type: "edit-layout-result", seq: m.seq, ok: false });
+      set({ saving: "saving" });
+      const a = await ask({ action: "layout", slideIndex: slide, target: t, change: m.change });
+      if (a.ok !== true) {
+        post({ type: "edit-layout-result", seq: m.seq, ok: false });
+        set({ saving: null, notice: { text: words(a) } });
+        return;
+      }
+      const sel = a.select as { file: string; from: number; to: number } | undefined;
+      const size = a.size as { width: number; height: number } | undefined;
+      if (sel && selected) selected = { kind: "block", ...sel };
+      if (size && picked) picked = { ...picked, ...size };
+      post({ type: "edit-layout-result", seq: m.seq, ok: true, ...(sel ? { select: sel } : {}), ...(size ? { size } : {}) });
+      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
+        undo.push({ file: a.file, splices: a.inverse as Splice[] });
+        if (undo.length > 50) undo.shift();
+        redo.length = 0;
+      }
+      set({ notice: null });
+      saved();
     } else if (m.type === "edit-undo") {
       void runUndo(m.redo);
     } else if (m.type === "edit-miss") {
@@ -133,8 +181,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
 
   function setOn(on: boolean) {
     if (on === v.on) return;
-    post({ type: "edit-mode", on });
-    set({ on, session: on ? v.session : null, notice: null });
+    post({ type: "edit-mode", on, layout: true });
+    if (!on) {
+      selected = null;
+      picked = null;
+    }
+    set({ on, session: on ? v.session : null, notice: null, part: on ? v.part : null });
   }
 
   return {

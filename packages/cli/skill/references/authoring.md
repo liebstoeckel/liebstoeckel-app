@@ -120,6 +120,14 @@ brand colour (`text`, `muted`, `primary`, `accent`, `accent2`), `size` a fixed s
 pixels (`sm` 18, `md` 24, `lg` 32, `xl` 44, `2xl` 60). It is what editing text by hand writes
 (with `**bold**`, `*italic*`, `~~strike~~` and links), so expect it in edited slides and keep it.
 
+`<Box x y w h>` (no import needed in MDX; from TSX `import { Box } from "@liebstoeckel/components"`)
+is what dragging and resizing a part by hand writes, on lines of its own with blank lines inside so
+the Markdown in it still parses. `x` and `y` are offsets in canvas pixels from the place the
+slide's layout gives the part (a CSS translate, nothing else moves), not positions on the slide;
+`w` and `h` set its size. Keep a Box and its numbers when you change the slide around it, unless
+you are asked to move or resize that part; removing the Box puts the part back where the layout
+has it. A resized chart has its own `width` and `height` changed instead of a Box size.
+
 ## Animated code (code files)
 
 Fenced code blocks in MDX are highlighted at build time. For code that changes

@@ -1,4 +1,5 @@
-import { WORDS, applySplices, checkTarget, isSplice, planEdit, readCommit, readTarget, type SlideFiles } from "./edit";
+import catalogJson from "@liebstoeckel/registry/catalog.json";
+import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, planEdit, planLayout, readCommit, readLayoutChange, readLayoutTarget, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -46,6 +47,8 @@ const MAX_NOTICES = 50;
 // A deck message is one console line; anything longer is cut, not refused.
 const MAX_LOG_CHARS = 4000;
 const MAX_LOG_BODY_BYTES = 16 * 1024;
+/** The registry's items, so a hand resize finds registry charts at their default size. */
+const CATALOG = catalogJson as unknown as CatalogEntry[];
 // Several frames and tabs, or a burst of hot reloads, report the same message
 // within moments; after this long a message counts as new again, so a problem
 // that comes back after a fix is heard again.
@@ -331,7 +334,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
    *  the file on disk, written only where every splice still finds its text, and
    *  refused while the agent holds a batch (its edits would land on half-applied
    *  work, and its revert snapshot would not know them). */
-  function handEdit(body: { action?: unknown; slideIndex?: unknown; target?: unknown; commit?: unknown; file?: unknown; splices?: unknown }): unknown {
+  function handEdit(body: { action?: unknown; slideIndex?: unknown; target?: unknown; commit?: unknown; file?: unknown; splices?: unknown; change?: unknown }): unknown {
     const { readSource, writeSource, slideFiles } = backend;
     if (!readSource || !writeSource || !slideFiles) return { ok: false, code: "invalid", words: "Editing by hand is not available here." };
     if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
@@ -354,6 +357,26 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
       const a = checkTarget(ctx, target);
       return a.ok ? { ok: true, marks: a.marks } : { ok: false, code: a.refusal.code, words: a.refusal.words };
+    }
+    if (body.action === "layout-options" || body.action === "layout") {
+      // Drag and resize: the part by its stamp or its size, the change as numbers.
+      const target = readLayoutTarget(body.target);
+      if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const lctx = { ...ctx, catalog: CATALOG };
+      if (body.action === "layout-options") {
+        const o = layoutOptions(lctx, target);
+        return "ok" in o ? { ok: false, code: o.refusal.code, words: o.refusal.words } : { ok: true, move: o.move, resize: o.resize, why: o.why };
+      }
+      const change = readLayoutChange(body.change);
+      if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const plan = planLayout(lctx, target, change);
+      if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
+      const extra = { ...(plan.select ? { select: plan.select } : {}), ...(plan.size ? { size: plan.size } : {}) };
+      if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...extra };
+      const r = applySplices(readSource(plan.file) ?? "", plan.splices);
+      if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
+      writeSource(plan.file, r.text);
+      return { ok: true, file: plan.file, inverse: r.inverse, ...extra };
     }
     const commit = readCommit(body.commit);
     if (!commit) return { ok: false, code: "invalid", words: WORDS.invalid };

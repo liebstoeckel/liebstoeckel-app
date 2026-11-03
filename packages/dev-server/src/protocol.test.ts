@@ -740,6 +740,25 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("drag and resize: a block is wrapped in a Box, moved again by its numbers, and undone through the file", async () => {
+    const { files, p } = editable();
+    const at = MDX.indexOf("A code-first");
+    const t = { kind: "block", file: "slides/01.mdx", from: at, to: at + "A code-first deck engine.".length };
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "layout-options", slideIndex: 0, target: t })))).toEqual({ ok: true, move: true, resize: true, why: null });
+    const moved = await body<{ ok: boolean; file: string; inverse: unknown[]; select: { from: number; to: number } }>(await p.handleDevRequest(post("/__dev/edit", { action: "layout", slideIndex: 0, target: t, change: { dx: 40, dy: 0 } })));
+    expect(moved).toMatchObject({ ok: true, file: "slides/01.mdx" });
+    expect(files["slides/01.mdx"]).toBe("# Hello deck\n\n<Box x={40}>\n\nA code-first deck engine.\n\n</Box>\n");
+    const again = await body(await p.handleDevRequest(post("/__dev/edit", { action: "layout", slideIndex: 0, target: { kind: "block", file: "slides/01.mdx", ...moved.select }, change: { dx: 8, dy: 0, w: 400 } })));
+    expect(again).toMatchObject({ ok: true });
+    expect(files["slides/01.mdx"]).toContain("<Box x={48} w={400}>");
+    // Numbers out of bounds never reach the planner.
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "layout", slideIndex: 0, target: t, change: { dx: 0.5, dy: 0 } })))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: "slides/01.mdx", splices: (again as { inverse: unknown[] }).inverse })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: moved.file, splices: moved.inverse })))).toMatchObject({ ok: true });
+    expect(files["slides/01.mdx"]).toBe(MDX);
+    p.stop();
+  });
+
   test("refused while an agent holds a batch", async () => {
     const { files, p } = editable();
     await p.handleDevRequest(post("/__dev/annotations", { slideIndex: 0, comments: [{ x: 0, y: 0, text: "t" }] }));

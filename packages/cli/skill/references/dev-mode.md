@@ -51,7 +51,9 @@ has to run to notice them). The `dev` terminal prints the same warnings as
 
 The person can also change text on a slide themselves (**Edit text** in the shell, key E):
 each edit is a small change written straight into the slide's file (typed words, `**bold**`,
-links, `<Text tone size>`), refused while you hold a batch. Read the file again before you
+links, `<Text tone size>`), refused while you hold a batch. They can also drag and resize parts
+of a slide: that writes `<Box x y w h>` around an MDX block (offsets from its place in the layout,
+see the authoring reference) or a chart's own `width` and `height`. Read the file again before you
 change it; never undo those edits unless asked.
 
 ## Handling `apply`

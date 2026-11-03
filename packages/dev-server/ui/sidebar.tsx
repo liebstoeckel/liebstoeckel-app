@@ -682,7 +682,21 @@ export function useEditView(host: EditHost | null | undefined): EditView | null 
 function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
   const v = useEditView(host);
   if (!v) return null;
-  const status = v.notice?.text ?? (v.saving === "saving" ? "Saving..." : v.saving === "saved" ? "Saved to the slide's file" : v.on ? (v.session ? "Enter to finish, Esc to stop." : "Click a text on the slide to change it.") : "Change a slide's text in place. Each edit is a small change to its source.");
+  const status =
+    v.notice?.text ??
+    (v.saving === "saving"
+      ? "Saving..."
+      : v.saving === "saved"
+        ? "Saved to the slide's file"
+        : v.on
+          ? v.session
+            ? "Enter to finish, Esc to stop."
+            : v.part === "block" || v.part === "moves"
+              ? "Drag to move, pull a corner to resize, arrow keys nudge (Shift: 10 px). Esc to let go."
+              : v.part === "resizes"
+                ? "Pull the corner to resize. The slide's layout places this part."
+                : "Click a text on the slide to change it, or a part to move or resize it."
+          : "Change a slide's text in place, move and resize its parts. Each edit is a small change to its source.");
   return (
     <section className="lst-section" aria-labelledby="lst-h-edit">
       <h2 className="lst-section-hdr" id="lst-h-edit">

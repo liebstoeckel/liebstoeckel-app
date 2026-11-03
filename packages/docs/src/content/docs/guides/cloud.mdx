@@ -488,6 +488,18 @@ not edit it), or `/decks/<id>/edit`.
   move again. This works on slides written in MDX. Slides the assistant writes draw their parts
   from a layout, so moving or removing those parts is a request to the assistant. To replace
   an image, ask the assistant too.
+- **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle
+  above its frame) to move it, pull a corner to resize it, or nudge it with the arrow keys (Shift
+  moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
+  layout gives it, and to a grid of 8 pixels; hold Alt to place it freely. On a slide written in
+  MDX the part is moved by wrapping it in [`<Box x y w h>`](/reference/components/#mdx-element-map):
+  `x` and `y` shift it from its place in the layout, so nothing else on the slide moves, and
+  the next drag only changes those numbers. A click on a chart selects the whole chart and opens
+  it in Properties; pulling its corner changes the chart's own width and height, so it is drawn
+  again at the new size rather than stretched. On slides the assistant writes from a layout, the
+  layout places the parts: charts resize by hand there, and moving a part is a request to the
+  assistant. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
+  Edit mode.
 - **Change a chart by hand.** In Edit mode, **Properties** beside the modes opens the slide's
   charts (and other parts from the registry) in the side panel; with several on the slide,
   pick one from the list. The chart's data is a table: type into a cell (a value takes `2,1`

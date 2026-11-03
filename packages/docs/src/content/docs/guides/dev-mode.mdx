@@ -124,6 +124,31 @@ sidebar walks your own edits back, and refuses once the text changed since.
 - Edits are files written by the dev server, so `dev --live` carries them into the cloud like
   any other save.
 
+### Moving and resizing parts
+
+In Edit mode a click on a part of an MDX slide (a heading, a paragraph, a list, an image) selects
+it with a frame: drag it, or the handle above the frame, to move it; pull a corner to resize it;
+or nudge it with the arrow keys (Shift: 10 px). Drags snap to the slide's edges and middle, the
+part's own place and an 8 px grid; Alt turns snapping off. The first move wraps the part in
+[`<Box x y w h>`](/reference/components/#mdx-element-map) on lines of its own, and every later
+move changes only its numbers:
+
+```diff
+ ## Where they come from
+
++<Box x={40} y={-16}>
++
+ Revenue by region, last quarter.
++
++</Box>
+```
+
+`x` and `y` are offsets from the place the slide's layout gives the part, not positions on the
+slide, so your agent keeps them when it changes the layout around them. A chart (an `<svg>` or
+`<img>` with `width` and `height`, a registry chart at its default size included) is selected
+whole by a click, and a resize rewrites its own `width` and `height` instead of stretching it. On
+a TSX slide charts resize the same way; moving parts of a TSX slide is left to your agent.
+
 ## What the agent receives
 
 Each annotation carries the slide index and its resolved source file, your

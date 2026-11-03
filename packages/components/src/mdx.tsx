@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Box } from "./box";
 import { Text } from "./text";
 
 // Maps MDX/Markdown elements → themed components. Authors write plain Markdown;
@@ -34,4 +35,5 @@ export const mdxComponents = {
     ),
   // Available in every MDX slide without an import.
   Text,
+  Box,
 };

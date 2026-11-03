@@ -94,7 +94,8 @@ export function editFrame(cfg: EditFrameNames): void {
   /** The block the person selected (the one around the text they edit, or a part
    *  without text they clicked), and a block to select once the slide shows it. */
   let block: { el: Element; target: { kind: "block" | "item"; file: string; from: number; to: number } } | null = null;
-  let wantBlock: { file: string; from: number; to: number; kind: "block" | "item"; until: number } | null = null;
+  /** `same`: the block may be the one selected now (a drag changed its own range). */
+  let wantBlock: { file: string; from: number; to: number; kind: "block" | "item"; until: number; same?: boolean } | null = null;
 
   // ---- stamps ----
 
@@ -133,7 +134,8 @@ export function editFrame(cfg: EditFrameNames): void {
     "[data-lst-edit-hover]{outline:2px dashed rgba(200,169,106,.85)!important;outline-offset:3px!important;cursor:text!important}" +
     "[data-lst-editing]{outline:2px solid #c8a96a!important;outline-offset:3px!important;box-shadow:0 0 0 5px rgba(0,0,0,.35)!important;cursor:text!important;caret-color:currentColor}" +
     "[data-lst-edit-on] [data-deck-root]{cursor:default}" +
-    "[data-lst-block]{outline:1px solid rgba(200,169,106,.55)!important;outline-offset:7px!important}";
+    "[data-lst-block]{outline:1px solid rgba(200,169,106,.55)!important;outline-offset:7px!important}" +
+    "svg[data-lst-edit-hover],img[data-lst-edit-hover]{cursor:pointer!important}";
   const mountStyle = () => {
     if (!style.isConnected) (document.head || document.documentElement).appendChild(style);
   };
@@ -249,10 +251,13 @@ export function editFrame(cfg: EditFrameNames): void {
     return el.tagName.toLowerCase();
   };
   const selectBlock = (b: NonNullable<typeof block> | null, tell = true) => {
-    if (!blocksOn && b) return;
+    if (!blocksOn && !layoutOn && b) return;
     if (block?.el !== b?.el) block?.el.removeAttribute("data-lst-block");
     block = b;
     b?.el.setAttribute("data-lst-block", "");
+    if (b && sized) unpickSized(false);
+    draw();
+    if (b) keepDrawing();
     if (!tell) return;
     if (!b) return post({ type: "edit-block", slide: slideIndex(), block: null });
     post({ type: "edit-block", slide: slideIndex(), block: b.target, tag: tagOf(b), rect: rectOf(b.el.getBoundingClientRect()), vw: vw(), vh: vh() });
@@ -270,12 +275,561 @@ export function editFrame(cfg: EditFrameNames): void {
     for (const el of Array.from(root.querySelectorAll(`[${attr}]`))) {
       // Kept until it runs out: an element of the old slide can have the same range
       // for a moment, and the new one is selected once it replaces it.
-      if (el.getAttribute(attr) === `${w.file}#${w.from}-${w.to}` && el !== block?.el) {
+      if (el.getAttribute(attr) === `${w.file}#${w.from}-${w.to}` && (el !== block?.el || w.same)) {
+        wantBlock = null;
         selectBlock(blockOf(el));
         return;
       }
     }
   };
+
+  // ---- layout: dragging and resizing a part ----
+  //
+  // The selected block (its top-level block when a bullet is selected) or a picked
+  // part sized by its props (a chart's svg, an image with width and height) gets a
+  // frame with corner handles and a grip. A drag shows the part at its new place at
+  // once (CSS translate, width and height; a chart scales until it is rebuilt at its
+  // new size) and sends only numbers: how far the top-left corner moved and the new
+  // size, in canvas pixels. The editor works out the change from the file; on a
+  // refusal the part goes back.
+
+  const CANVAS_W = 1280;
+  const CANVAS_H = 720;
+  const GRID = 8;
+  /** A pointer has to travel this far (screen px) before a press becomes a drag. */
+  const DRAG_START = 4;
+  /** Snap distance to the canvas's edges and centre, and the part's own place, in screen px. */
+  const SNAP = 6;
+  type SizedTarget = { kind: "sized"; width: number; height: number; nth: number; of: number };
+  type BlockTarget = { kind: "block"; file: string; from: number; to: number };
+  /** The editor offers drag and resize (it said so with Edit mode). */
+  let layoutOn = false;
+  /** A part sized by its props the person picked, and what the editor allows with it. */
+  let sized: { el: Element; target: SizedTarget; seq: number; allow: { move: boolean; resize: boolean } | null } | null = null;
+  /** A part to pick again once the slide shows it at its new size. */
+  let wantSized: { width: number; height: number; until: number } | null = null;
+  interface Saved {
+    el: HTMLElement | SVGElement;
+    translate: string;
+    width: string;
+    height: string;
+    scale: string;
+    origin: string;
+  }
+  interface Gesture {
+    kind: "move" | "resize";
+    /** Which corner a resize pulls: n/s and w/e. */
+    corner: string;
+    pointer: number;
+    x0: number;
+    y0: number;
+    target: BlockTarget | SizedTarget;
+    /** What moves (the block, or the Box around a chart) and what resizes. */
+    moveEl: HTMLElement | SVGElement;
+    sizeEl: HTMLElement | SVGElement;
+    /** The resize goes to the part's own size props (a chart): scale it meanwhile. */
+    scaleSize: boolean;
+    /** Where the moving part's box is on the canvas, its offset now, and the sized part's size. */
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    offX: number;
+    offY: number;
+    sw: number;
+    sh: number;
+    dx: number;
+    dy: number;
+    w: number | undefined;
+    h: number | undefined;
+    saved: Saved[];
+  }
+  let press: { x: number; y: number; pointer: number; el: Element } | null = null;
+  let gesture: Gesture | null = null;
+  /** A change sent and not answered yet: its previews, kept or put back on the answer. */
+  let inflightLayout: { seq: number; saved: Saved[]; sizeEl: Element | null; scaleSize: boolean; until: number } | null = null;
+  let nudge: { dx: number; dy: number; timer: ReturnType<typeof setTimeout>; g: Gesture } | null = null;
+  /** The click that ends a drag is not a click. */
+  let swallowClick = false;
+  const smallTouch = () => !matchMedia("(any-pointer: fine)").matches && Math.min(screen.width, screen.height) < 700;
+
+  const scaleNow = () => {
+    const r = deckRoot()?.getBoundingClientRect();
+    return r && r.width > 0 ? r.width / CANVAS_W : 1;
+  };
+  const canvasRect = (el: Element) => {
+    const root = deckRoot()!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const s = scaleNow();
+    return { left: (r.left - root.left) / s, top: (r.top - root.top) / s, width: r.width / s, height: r.height / s };
+  };
+  const numAttr = (el: Element, name: string): number | null => {
+    const v = el.getAttribute(name);
+    return v !== null && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : null;
+  };
+  /** A part sized by its props under an element: an outermost svg or an image that
+   *  states its width and height. */
+  const sizedAround = (el: Element | null): Element | null => {
+    const root = deckRoot();
+    if (!root || !el || !root.contains(el)) return null;
+    let svg: Element | null = el.closest("svg");
+    while (svg?.parentElement?.closest("svg")) svg = svg.parentElement.closest("svg");
+    const part = svg ?? (el.tagName === "IMG" ? el : null);
+    return part && root.contains(part) && numAttr(part, "width") !== null && numAttr(part, "height") !== null ? part : null;
+  };
+  /** Every part of one size on the slide, in page order. */
+  const sizedLike = (width: number, height: number): Element[] => {
+    const root = deckRoot();
+    if (!root) return [];
+    return Array.from(root.querySelectorAll("svg[width][height], img[width][height]")).filter((e) => !e.parentElement?.closest("svg") && numAttr(e, "width") === width && numAttr(e, "height") === height);
+  };
+  const sizedTarget = (el: Element): SizedTarget | null => {
+    const width = numAttr(el, "width");
+    const height = numAttr(el, "height");
+    if (width === null || height === null) return null;
+    const all = sizedLike(width, height);
+    const nth = all.indexOf(el);
+    return nth < 0 ? null : { kind: "sized", width, height, nth, of: all.length };
+  };
+  /** The top-level block of the selection (a bullet's list). */
+  const layoutBlock = (): { el: HTMLElement | SVGElement; target: BlockTarget } | null => {
+    if (!block) return null;
+    if (block.target.kind === "block") return { el: block.el as HTMLElement, target: { kind: "block", file: block.target.file, from: block.target.from, to: block.target.to } };
+    const top = block.el.parentElement?.closest("[data-lst-b]");
+    const b = top ? blockOf(top) : null;
+    return b && b.target.kind === "block" ? { el: top as HTMLElement, target: { kind: "block", file: b.target.file, from: b.target.from, to: b.target.to } } : null;
+  };
+  /** The one sized part a Box holds (a chart moved by hand). */
+  const sizedChild = (el: Element): Element | null => {
+    if (!el.hasAttribute("data-box") || el.children.length !== 1) return null;
+    const c = el.firstElementChild!;
+    return (c.tagName.toLowerCase() === "svg" || c.tagName === "IMG") && numAttr(c, "width") !== null && numAttr(c, "height") !== null ? c : null;
+  };
+  /** What the frame is drawn around, and what it allows. */
+  const layoutPart = (): { moveEl: HTMLElement | SVGElement; sizeEl: HTMLElement | SVGElement; scaleSize: boolean; target: BlockTarget | SizedTarget; move: boolean; resize: boolean } | null => {
+    if (!on || !layoutOn || smallTouch()) return null;
+    if (sized) {
+      if (!sized.allow || !sized.el.isConnected) return null;
+      const box = sized.el.parentElement?.hasAttribute("data-box") && sized.el.parentElement.children.length === 1 ? sized.el.parentElement : null;
+      return { moveEl: (box ?? sized.el) as HTMLElement, sizeEl: sized.el as SVGElement, scaleSize: true, target: sized.target, move: sized.allow.move, resize: sized.allow.resize };
+    }
+    const b = layoutBlock();
+    if (!b || !b.el.isConnected) return null;
+    const inner = sizedChild(b.el);
+    return { moveEl: b.el, sizeEl: (inner ?? b.el) as HTMLElement, scaleSize: !!inner, target: b.target, move: true, resize: true };
+  };
+
+  // The frame, its handles, the guides and the size label: one layer over the page,
+  // outside the deck's root, so nothing of it is stamped or picked.
+  const layer = document.createElement("div");
+  layer.setAttribute("data-lst-layout", "");
+  layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;contain:strict";
+  const frameBox = document.createElement("div");
+  frameBox.style.cssText = "position:fixed;border:1.5px solid #c8a96a;border-radius:2px;display:none;box-sizing:border-box";
+  layer.appendChild(frameBox);
+  const handles = new Map<string, HTMLDivElement>();
+  for (const c of ["nw", "ne", "sw", "se", "grip"]) {
+    const h = document.createElement("div");
+    h.setAttribute("data-lst-handle", c);
+    h.style.cssText = "position:absolute;pointer-events:auto;background:#c8a96a;border:1.5px solid #10140e;box-sizing:border-box;touch-action:none";
+    frameBox.appendChild(h);
+    handles.set(c, h);
+  }
+  const guideX = document.createElement("div");
+  const guideY = document.createElement("div");
+  guideX.style.cssText = "position:fixed;top:0;bottom:0;width:0;border-left:1px dashed #e0559b;display:none";
+  guideY.style.cssText = "position:fixed;left:0;right:0;height:0;border-top:1px dashed #e0559b;display:none";
+  const label = document.createElement("div");
+  label.style.cssText = "position:fixed;display:none;padding:2px 6px;border-radius:4px;background:#10140e;color:#e9e6d7;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap";
+  layer.append(guideX, guideY, label);
+  const mountLayer = () => {
+    if (!layer.isConnected) document.documentElement.appendChild(layer);
+  };
+
+  let drawQueued = false;
+  const draw = () => {
+    if (drawQueued) return;
+    drawQueued = true;
+    requestAnimationFrame(() => {
+      drawQueued = false;
+      const p = layoutPart();
+      if (!p) {
+        frameBox.style.display = "none";
+        return;
+      }
+      mountLayer();
+      const r = (p.scaleSize ? p.sizeEl : p.moveEl).getBoundingClientRect();
+      const fine = matchMedia("(any-pointer: fine)").matches;
+      const size = fine ? 10 : 20;
+      frameBox.style.display = "block";
+      frameBox.style.left = `${r.left - 2}px`;
+      frameBox.style.top = `${r.top - 2}px`;
+      frameBox.style.width = `${r.width + 4}px`;
+      frameBox.style.height = `${r.height + 4}px`;
+      for (const [c, h] of handles) {
+        // Without a move, only the bottom-right corner resizes (the top-left stays).
+        const shown = c === "grip" ? p.move : p.resize && (p.move || c === "se");
+        h.style.display = shown ? "block" : "none";
+        h.style.width = `${c === "grip" ? size * 2.4 : size}px`;
+        h.style.height = `${size}px`;
+        h.style.borderRadius = c === "grip" ? `${size / 2}px` : "2px";
+        h.style.cursor = c === "grip" ? "move" : c === "nw" || c === "se" ? "nwse-resize" : "nesw-resize";
+        const half = -size / 2 - 1;
+        h.style.left = c === "grip" ? `calc(50% - ${size * 1.2}px)` : c.endsWith("w") ? `${half}px` : "";
+        h.style.right = c !== "grip" && c.endsWith("e") ? `${half}px` : "";
+        h.style.top = c === "grip" ? `${-size * 1.6}px` : c.startsWith("n") ? `${half}px` : "";
+        h.style.bottom = c !== "grip" && c.startsWith("s") ? `${half}px` : "";
+      }
+      // Kept up to date while the part animates or the page resizes.
+      if (gesture || inflightLayout || nudge) draw();
+    });
+  };
+  let ticking = false;
+  /** Follow the part while it is selected (it animates, the page resizes). */
+  const keepDrawing = () => {
+    if (ticking) return;
+    ticking = true;
+    const tick = () => {
+      draw();
+      if (layoutPart()) setTimeout(tick, 250);
+      else ticking = false;
+    };
+    tick();
+  };
+
+  const save = (el: HTMLElement | SVGElement): Saved => ({ el, translate: el.style.translate, width: el.style.width, height: el.style.height, scale: el.style.scale, origin: el.style.transformOrigin });
+  const restore = (list: Saved[]) => {
+    for (const s of list) {
+      s.el.style.translate = s.translate;
+      s.el.style.width = s.width;
+      s.el.style.height = s.height;
+      s.el.style.scale = s.scale;
+      s.el.style.transformOrigin = s.origin;
+    }
+  };
+  /** The CSS translate an element shows now, in canvas px (its own, or a Box's). */
+  const offsetOf = (el: Element): [number, number] => {
+    const t = getComputedStyle(el).translate;
+    if (!t || t === "none") return [0, 0];
+    const [a, b] = t.split(/\s+/).map((v) => parseFloat(v));
+    return [Number.isFinite(a) ? a! : 0, Number.isFinite(b) ? b! : 0];
+  };
+
+  const beginGesture = (kind: "move" | "resize", corner: string, e: { clientX: number; clientY: number; pointerId: number }): Gesture | null => {
+    const p = layoutPart();
+    if (!p || inflightLayout || (kind === "move" && !p.move) || (kind === "resize" && !p.resize)) return null;
+    // Typing in progress is saved first; the change after it is planned on the saved file.
+    if (session) finish(session);
+    const r = canvasRect(p.moveEl);
+    const sr = canvasRect(p.sizeEl);
+    const [offX, offY] = offsetOf(p.moveEl);
+    const saved = [save(p.moveEl)];
+    if (p.sizeEl !== p.moveEl) saved.push(save(p.sizeEl));
+    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, saved };
+  };
+
+  /** Snap a moving edge set to the canvas's lines and the part's own place. */
+  const snapAxis = (start: number, size: number, d: number, home: number, max: number, free: boolean, off: number): { d: number; line: number | null } => {
+    if (free) return { d: Math.round(d), line: null };
+    const t = SNAP / scaleNow();
+    const edges = [start + d, start + d + size / 2, start + d + size];
+    const lines = [0, max / 2, max];
+    let best: { d: number; line: number; dist: number } | null = null;
+    edges.forEach((edge, i) => {
+      for (const line of lines) {
+        const dist = Math.abs(edge - line);
+        if (dist < t && (!best || dist < best.dist)) best = { d: d + (line - edge), line, dist };
+      }
+      if (i === 0 && Math.abs(edge - home) < t && (!best || Math.abs(edge - home) < best.dist)) best = { d: d + (home - edge), line: home, dist: Math.abs(edge - home) };
+    });
+    if (best) return { d: Math.round((best as { d: number }).d), line: (best as { line: number }).line };
+    // Otherwise the offset itself lands on the grid, so the source says round numbers.
+    return { d: Math.round((off + d) / GRID) * GRID - off, line: null };
+  };
+  const showGuides = (x: number | null, y: number | null) => {
+    const root = deckRoot()?.getBoundingClientRect();
+    const s = scaleNow();
+    guideX.style.display = x !== null && root ? "block" : "none";
+    guideY.style.display = y !== null && root ? "block" : "none";
+    if (root && x !== null) guideX.style.left = `${root.left + x * s}px`;
+    if (root && y !== null) guideY.style.top = `${root.top + y * s}px`;
+  };
+  const showLabel = (g: Gesture | null) => {
+    if (!g || g.kind !== "resize") {
+      label.style.display = "none";
+      return;
+    }
+    const r = g.sizeEl.getBoundingClientRect();
+    label.style.display = "block";
+    label.style.left = `${r.right + 8}px`;
+    label.style.top = `${r.bottom + 8}px`;
+    label.textContent = `${g.w ?? Math.round(g.sw)} × ${g.h ?? Math.round(g.sh)}`;
+  };
+
+  /** Show the gesture's result on the part, as it will look. */
+  const preview = (g: Gesture) => {
+    g.moveEl.style.translate = `${g.offX + g.dx}px ${g.offY + g.dy}px`;
+    if (g.kind !== "resize") return;
+    if (g.scaleSize) {
+      // A chart draws itself at its size props: scaled until it is rebuilt.
+      g.sizeEl.style.transformOrigin = "0 0";
+      g.sizeEl.style.scale = `${(g.w ?? g.sw) / g.sw} ${(g.h ?? g.sh) / g.sh}`;
+    } else {
+      if (g.w !== undefined) g.sizeEl.style.width = `${g.w}px`;
+      if (g.h !== undefined) g.sizeEl.style.height = `${g.h}px`;
+    }
+  };
+
+  const track = (g: Gesture, ev: { clientX: number; clientY: number; altKey: boolean }) => {
+    const s = scaleNow();
+    const rx = (ev.clientX - g.x0) / s;
+    const ry = (ev.clientY - g.y0) / s;
+    const free = ev.altKey;
+    if (g.kind === "move") {
+      const sx = snapAxis(g.left, g.width, rx, g.left - g.offX, CANVAS_W, free, g.offX);
+      const sy = snapAxis(g.top, g.height, ry, g.top - g.offY, CANVAS_H, free, g.offY);
+      g.dx = sx.d;
+      g.dy = sy.d;
+      showGuides(sx.line, sy.line);
+    } else {
+      const west = g.corner.endsWith("w");
+      const north = g.corner.startsWith("n");
+      const round = (v: number) => (free ? Math.round(v) : Math.round(v / GRID) * GRID);
+      // An axis counts once the pointer went along it: a resize to the right does
+      // not also write a height.
+      if (g.w !== undefined || Math.abs(ev.clientX - g.x0) >= 3) g.w = Math.min(CANVAS_W, Math.max(8, round(g.sw + (west ? -rx : rx))));
+      if (g.h !== undefined || Math.abs(ev.clientY - g.y0) >= 3) g.h = Math.min(CANVAS_H, Math.max(8, round(g.sh + (north ? -ry : ry))));
+      // Pulling a left or top corner moves that edge: the part's corner follows.
+      g.dx = west && g.w !== undefined ? Math.round(g.sw - g.w) : 0;
+      g.dy = north && g.h !== undefined ? Math.round(g.sh - g.h) : 0;
+    }
+    preview(g);
+    showLabel(g);
+    draw();
+  };
+
+  /** Send a finished gesture (or nudge) to the editor; nothing changed: put it back. */
+  const send = (g: Gesture) => {
+    showGuides(null, null);
+    showLabel(null);
+    const wChanged = g.kind === "resize" && g.w !== undefined && g.w !== Math.round(g.sw);
+    const hChanged = g.kind === "resize" && g.h !== undefined && g.h !== Math.round(g.sh);
+    if (g.dx === 0 && g.dy === 0 && !wChanged && !hChanged) {
+      restore(g.saved);
+      draw();
+      return;
+    }
+    const change: Record<string, number> = { dx: g.dx, dy: g.dy };
+    if (wChanged) change.w = g.w!;
+    if (hChanged) change.h = g.h!;
+    const id = ++seq;
+    inflightLayout = { seq: id, saved: g.saved, sizeEl: g.scaleSize ? g.sizeEl : null, scaleSize: g.scaleSize, until: Date.now() + 8000 };
+    post({ type: "edit-layout", seq: id, slide: slideIndex(), target: g.target, change });
+    draw();
+  };
+
+  /** A chart scaled while it was resized: the scale goes once it is drawn at its
+   *  new size (or after a while, when it never is). */
+  const settleScale = (el: Element, saved: Saved[]) => {
+    const w0 = el.getAttribute("width");
+    const h0 = el.getAttribute("height");
+    const done = () => {
+      mo.disconnect();
+      clearTimeout(t);
+      const mine = saved.filter((s) => s.el === el);
+      for (const s of mine) {
+        s.el.style.scale = s.scale;
+        s.el.style.transformOrigin = s.origin;
+      }
+      draw();
+    };
+    const mo = new MutationObserver(() => {
+      if (!el.isConnected || el.getAttribute("width") !== w0 || el.getAttribute("height") !== h0) done();
+    });
+    mo.observe(el, { attributes: true, attributeFilter: ["width", "height"] });
+    const t = setTimeout(done, 10_000);
+  };
+
+  const layoutResult = (d: { seq?: unknown; ok?: unknown; select?: unknown; size?: unknown }) => {
+    const f = inflightLayout;
+    if (!f || f.seq !== d.seq) return;
+    inflightLayout = null;
+    if (d.ok !== true) {
+      restore(f.saved);
+      draw();
+      return;
+    }
+    if (f.scaleSize && f.sizeEl) settleScale(f.sizeEl, f.saved);
+    const sel = d.select as { file?: unknown; from?: unknown; to?: unknown } | undefined;
+    const size = d.size as { width?: unknown; height?: unknown } | undefined;
+    if (sized && size && typeof size.width === "number" && typeof size.height === "number") {
+      // The part has its new size in the file now (the slide follows): asked for by
+      // it from here on, and picked again if the slide draws it anew.
+      sized.target = { ...sized.target, width: size.width, height: size.height };
+      wantSized = { width: size.width, height: size.height, until: Date.now() + 6000 };
+      trySized();
+    } else if (sel && typeof sel.file === "string" && typeof sel.from === "number" && typeof sel.to === "number") {
+      const target = { kind: "block" as const, file: sel.file, from: sel.from, to: sel.to };
+      // Its new range from here on (a Box changed in place keeps its element), and
+      // selected again where the slide shows it.
+      if (block && block.target.kind === "block") block = { el: block.el, target };
+      wantBlock = { ...target, until: Date.now() + 6000, same: true };
+      trySelectBlock();
+    }
+    draw();
+  };
+
+  const pickSized = (el: Element) => {
+    const target = sizedTarget(el);
+    if (!target) return;
+    selectBlock(null);
+    unpickSized(false);
+    const id = ++seq;
+    sized = { el, target, seq: id, allow: null };
+    el.setAttribute("data-lst-sized", "");
+    post({ type: "edit-sized", seq: id, slide: slideIndex(), target, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh() });
+  };
+  const unpickSized = (redraw = true) => {
+    sized?.el.removeAttribute("data-lst-sized");
+    sized = null;
+    if (redraw) draw();
+  };
+  const trySized = () => {
+    const w = wantSized;
+    if (!w) return;
+    if (Date.now() > w.until) {
+      wantSized = null;
+      return;
+    }
+    const found = sizedLike(w.width, w.height);
+    if (found.length !== 1) return;
+    wantSized = null;
+    // Redrawn in place at its new size: still the picked part.
+    if (found[0] === sized?.el) return draw();
+    pickSized(found[0]!);
+  };
+
+  const nudgeBy = (dx: number, dy: number) => {
+    if (!nudge) {
+      const g = beginGesture("move", "", { clientX: 0, clientY: 0, pointerId: -1 });
+      if (!g) return;
+      nudge = { dx: 0, dy: 0, timer: setTimeout(() => {}, 0), g };
+    }
+    const n = nudge;
+    clearTimeout(n.timer);
+    n.g.dx += dx;
+    n.g.dy += dy;
+    preview(n.g);
+    draw();
+    // One change for a run of key presses.
+    n.timer = setTimeout(() => {
+      nudge = null;
+      send(n.g);
+    }, 400);
+  };
+
+  /** After a drag the browser's click is not a click on the slide. */
+  let swallowUntil = 0;
+  const endGesture = (cancel: boolean) => {
+    const g = gesture;
+    gesture = null;
+    if (!g) return;
+    swallowUntil = Date.now() + 400;
+    if (cancel) {
+      restore(g.saved);
+      showGuides(null, null);
+      showLabel(null);
+      draw();
+    } else send(g);
+  };
+
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!on || !layoutOn || e.button !== 0 || !e.isTrusted) return;
+      // The arrow keys go to the page after a click on the slide (they nudge).
+      if (!document.hasFocus()) window.focus();
+      const t = e.target instanceof Element ? e.target : null;
+      const h = t?.closest("[data-lst-handle]");
+      if (h && layer.contains(h)) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        const c = h.getAttribute("data-lst-handle")!;
+        const g = beginGesture(c === "grip" ? "move" : "resize", c, e);
+        if (!g) return;
+        gesture = g;
+        try {
+          h.setPointerCapture(e.pointerId);
+        } catch {
+          // a pointer that went away
+        }
+        return;
+      }
+      press = t && !inSession(t) && !smallTouch() && !inflightLayout ? { x: e.clientX, y: e.clientY, pointer: e.pointerId, el: t } : null;
+    },
+    true,
+  );
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!on) return;
+      const g = gesture;
+      if (g && e.pointerId === g.pointer) {
+        e.stopImmediatePropagation();
+        // The button came up outside the page: the drag ends there.
+        if (e.buttons === 0) return endGesture(false);
+        track(g, e);
+        return;
+      }
+      const p = press;
+      if (!p || e.pointerId !== p.pointer || Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_START) return;
+      press = null;
+      // What a press-and-drag moves: the picked chart (when it may move), else the
+      // block under the press, selected first.
+      const sz = sizedAround(p.el);
+      if (sz) {
+        if (sized?.el !== sz || !sized.allow?.move) return;
+      } else {
+        const b = blockAround(p.el);
+        if (!b) return;
+        if (session) finish(session);
+        if (session) return;
+        if (block?.el !== b.el) selectBlock(b);
+      }
+      const ng = beginGesture("move", "", { clientX: p.x, clientY: p.y, pointerId: e.pointerId });
+      if (!ng) return;
+      gesture = ng;
+      try {
+        document.documentElement.setPointerCapture(e.pointerId);
+      } catch {
+        // a pointer that went away
+      }
+      e.stopImmediatePropagation();
+      track(ng, e);
+    },
+    true,
+  );
+  window.addEventListener(
+    "pointerup",
+    (e) => {
+      press = null;
+      const g = gesture;
+      if (!on || !g || e.pointerId !== g.pointer) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      track(g, e);
+      endGesture(false);
+    },
+    true,
+  );
+  window.addEventListener(
+    "pointercancel",
+    (e) => {
+      press = null;
+      if (gesture && e.pointerId === gesture.pointer) endGesture(true);
+    },
+    true,
+  );
 
   // ---- a session: one element being edited ----
 
@@ -430,6 +984,15 @@ export function editFrame(cfg: EditFrameNames): void {
     // for the wanted range on every change, not only once the old one is gone.
     if (on && wantBlock) trySelectBlock();
     else if (block && !block.el.isConnected && !wantBlock) selectBlock(null);
+    if (on && wantSized) trySized();
+    else if (sized && !sized.el.isConnected && !gesture) {
+      // Drawn again by a re-render: the same part, found by its size and place.
+      const again = sizedLike(sized.target.width, sized.target.height);
+      if (again.length === sized.target.of && again[sized.target.nth]) {
+        sized.el = again[sized.target.nth]!;
+        sized.el.setAttribute("data-lst-sized", "");
+      } else unpickSized();
+    }
     const s = session;
     if (!s && staleClick && on) {
       const c = staleClick;
@@ -578,6 +1141,16 @@ export function editFrame(cfg: EditFrameNames): void {
     if (d.type === "edit-mode") {
       on = d.on === true;
       blocksOn = on && (d as { blocks?: unknown }).blocks === true;
+      layoutOn = on && (d as { layout?: unknown }).layout === true;
+      if (!layoutOn) {
+        endGesture(true);
+        if (nudge) {
+          clearTimeout(nudge.timer);
+          restore(nudge.g.saved);
+          nudge = null;
+        }
+        unpickSized();
+      }
       if (on) {
         mountStyle();
         document.documentElement.setAttribute("data-lst-edit-on", "");
@@ -638,6 +1211,18 @@ export function editFrame(cfg: EditFrameNames): void {
     } else if (d.type === "edit-stop") {
       pendingBegin = null;
       if (session) finish(session);
+    } else if (d.type === "edit-sized-allow") {
+      const a = d as { seq?: unknown; ok?: unknown; move?: unknown; resize?: unknown };
+      if (!sized || sized.seq !== a.seq) return;
+      if (a.ok !== true) return unpickSized();
+      sized.allow = { move: a.move === true, resize: a.resize === true };
+      draw();
+      keepDrawing();
+    } else if (d.type === "edit-layout-result") {
+      layoutResult(d as Parameters<typeof layoutResult>[0]);
+    } else if (d.type === "edit-nudge") {
+      const n = d as { dx?: unknown; dy?: unknown };
+      if (on && !session && typeof n.dx === "number" && typeof n.dy === "number" && Math.abs(n.dx) <= 10 && Math.abs(n.dy) <= 10) nudgeBy(Math.round(n.dx), Math.round(n.dy));
     } else if (d.type === "edit-select-block") {
       const w = d as { file?: unknown; from?: unknown; to?: unknown; kind?: unknown };
       if (typeof w.file !== "string" || typeof w.from !== "number" || typeof w.to !== "number" || (w.kind !== "block" && w.kind !== "item")) return;
@@ -743,7 +1328,15 @@ export function editFrame(cfg: EditFrameNames): void {
       const s = session;
       const mod = e.ctrlKey || e.metaKey;
       if (!s) {
-        if (e.key === "Escape" && block) selectBlock(null);
+        const arrow = e.key === "ArrowLeft" ? [-1, 0] : e.key === "ArrowRight" ? [1, 0] : e.key === "ArrowUp" ? [0, -1] : e.key === "ArrowDown" ? [0, 1] : null;
+        if (arrow && !mod && layoutPart()?.move) {
+          e.preventDefault();
+          const step = e.shiftKey ? 10 : 1;
+          nudgeBy(arrow[0]! * step, arrow[1]! * step);
+          return;
+        }
+        if (e.key === "Escape" && sized) unpickSized();
+        else if (e.key === "Escape" && block) selectBlock(null);
         else if (e.key === "Escape") post({ type: "edit-end", session: 0 });
         else if (mod && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
           e.preventDefault();
@@ -810,6 +1403,8 @@ export function editFrame(cfg: EditFrameNames): void {
       if (!on) return;
       e.stopImmediatePropagation();
       if (session && inSession(e.target)) return setHover(null);
+      const part = layoutOn ? sizedAround(e.target instanceof Element ? e.target : null) : null;
+      if (part) return setHover(part === sized?.el ? null : part);
       const hit = textNear(e.clientX, e.clientY);
       if (!hit) return setHover(null);
       const what = editable(hit.node);
@@ -823,6 +1418,11 @@ export function editFrame(cfg: EditFrameNames): void {
     (e) => {
       if (!on) return;
       e.stopImmediatePropagation();
+      if (Date.now() < swallowUntil) {
+        swallowUntil = 0;
+        e.preventDefault();
+        return;
+      }
       if (inSession(e.target)) return;
       e.preventDefault();
       const s = session;
@@ -835,6 +1435,14 @@ export function editFrame(cfg: EditFrameNames): void {
       }
       staleClick = null;
       wantBlock = null;
+      wantSized = null;
+      // A chart (a part sized by its props): picked whole, for its frame and Properties.
+      const part = layoutOn ? sizedAround(e.target instanceof Element ? e.target : null) : null;
+      if (part) {
+        if (sized?.el !== part) pickSized(part);
+        return;
+      }
+      if (sized) unpickSized();
       const hit = textNear(e.clientX, e.clientY);
       if (hit) begin(hit);
       // The block around what was clicked: its text's, or the part itself (an image).

@@ -137,7 +137,7 @@ function itemFor(file: string, b: ImportBinding, catalog: readonly CatalogEntry[
 }
 
 /** The JSX elements of a slide file: all of a TSX file's; an MDX file's JSX blocks. */
-function elementsOf(file: string, src: string): JsxElement[] | null {
+export function elementsOf(file: string, src: string): JsxElement[] | null {
   if (file.endsWith(".mdx")) {
     const out: JsxElement[] = [];
     for (const b of mdxBlocks(src)) {
