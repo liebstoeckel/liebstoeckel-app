@@ -386,6 +386,13 @@ export function editFrame(cfg: EditFrameNames): void {
       }
       const shown = t.node.data;
       if (sameText(t, shown, t.latest)) continue;
+      // Nothing of the person's is waiting to be saved here: the slide's new text
+      // (an undo, someone else's edit) is simply the text now.
+      if (!unsaved(s, t) && !s.inflight) {
+        t.original = shown.replace(/\u00a0/g, t.nbsp ? "\u00a0" : " ");
+        t.latest = shown;
+        continue;
+      }
       // The slide wrote this text. Our own saved text arriving late, or older: put
       // the person's text back. Someone else's: it is the source's text now.
       const caret = caretIn(t.node);
@@ -641,7 +648,8 @@ export function editFrame(cfg: EditFrameNames): void {
   window.addEventListener(
     "keydown",
     (e) => {
-      if (!on) return;
+      // Keys the editor sends the deck (its previous and next buttons) are not typing.
+      if (!on || !e.isTrusted) return;
       e.stopImmediatePropagation();
       const s = session;
       const mod = e.ctrlKey || e.metaKey;
