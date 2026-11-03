@@ -63,3 +63,44 @@ export function printRequest(): PrintFlag | null {
   const g = globalThis as Record<string, unknown>;
   return (g[PRINT_FLAG] as PrintFlag | undefined) ?? null;
 }
+
+// ---- the rail view (live slide thumbnails in the hosted editor) ----
+//
+// A third static mode: RAIL_FLAG -> RailView, which draws several slides at once,
+// each still at its final step, in the boxes the page is told about. The host page
+// (the hosted editor's thumbnail frame) dispatches RAIL_EVENT with the boxes of
+// the slides in view; slides without a box are not rendered. RailView answers with
+// RAIL_REPORT_EVENT: the slide count, and the slides that painted since the last
+// report with how long each took from mount to paint.
+
+export const RAIL_FLAG = "__LIEBSTOECKEL_RAIL__";
+export const RAIL_EVENT = "liebstoeckel:rail";
+export const RAIL_REPORT_EVENT = "liebstoeckel:rail-report";
+
+/** Where to draw a slide, in CSS px of the page. */
+export interface RailSlot {
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface RailFlag {
+  /** boxes to draw at once, before the first RAIL_EVENT */
+  slots?: RailSlot[];
+}
+
+export interface RailReport {
+  count: number;
+  /** slides that painted since the last report (mount to second animation frame) */
+  painted: { index: number; ms: number }[];
+  /** slides whose render threw (their box stays empty) */
+  failed: number[];
+}
+
+/** Read the rail request the host page sets before the deck boots. Absent -> not a rail. */
+export function railRequest(): RailFlag | null {
+  const g = globalThis as Record<string, unknown>;
+  return (g[RAIL_FLAG] as RailFlag | undefined) ?? null;
+}

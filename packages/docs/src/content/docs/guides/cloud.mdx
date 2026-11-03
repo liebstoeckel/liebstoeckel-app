@@ -436,9 +436,13 @@ A deck with live sources (written with the assistant, or pushed with `push --sou
 in one page in the dashboard: **Edit** on the deck's page (**View slides** for members who may
 not edit it), or `/decks/<id>/edit`.
 
-- **The slide list** on the left shows every slide as a picture of the deck's current
-  version (the pictures follow a moment after each request to the assistant), numbered,
-  with the slide on the stage outlined. Click a slide to show it.
+- **The slide list** on the left shows every slide, numbered, with the slide on the stage
+  outlined. Click a slide to show it. Where the preview runs in your browser, the list draws
+  the slides as they are now, each at its last step and without animation: an edit in the
+  Code tab or by the assistant shows there as soon as it shows on the stage. Otherwise (the
+  deck needs our servers to build it, or you are on a phone) the list shows pictures of the
+  deck's current version, which follow a moment after each request to the assistant. A slide
+  that draws with WebGL keeps its picture in the list.
 - **The stage** in the middle is the live preview: the deck as it is right now, on the slide
   and step you are on, with previous and next under it.
 - **Following the assistant.** While the assistant works, the stage moves to the slide it is

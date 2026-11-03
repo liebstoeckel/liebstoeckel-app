@@ -7,13 +7,14 @@ import { Deck, type DeckProps } from "./Deck";
 import { BackdropProvider } from "./backdrop";
 import { PresenterView } from "./PresenterView";
 import { CaptureView } from "./CaptureView";
+import { RailView } from "./RailView";
 import { PrintView } from "./PrintView";
 import { LiveProvider, type AudienceSource, type LiveContextValue } from "./live/Plugin";
 import { detectLive } from "./live/detect";
 import { connectLive } from "./live/connect";
 import type { LiveState } from "./live/protocol";
 import { getParticipantId } from "./live/participant";
-import { captureRequest, printRequest } from "./build/capture-protocol";
+import { captureRequest, printRequest, railRequest } from "./build/capture-protocol";
 
 /** Concatenate deck-defined brand themes into one CSS string of `[data-brand]`
  *  blocks (empty when none). Pure, unit-testable without a DOM. */
@@ -38,7 +39,8 @@ export function Present(props: DeckProps) {
   // Gate the live connection on it (hooks still run unconditionally).
   const [capture] = useState(() => captureRequest());
   const [print] = useState(() => printRequest());
-  const info = useMemo(() => (capture || print ? null : detectLive()), [capture, print]);
+  const [rail] = useState(() => railRequest());
+  const info = useMemo(() => (capture || print || rail ? null : detectLive()), [capture, print, rail]);
   const participant = useMemo(() => getParticipantId(undefined, undefined, info?.participant), [info]);
   const theme = useTheme();
   const registry = useMemo(
@@ -131,6 +133,14 @@ export function Present(props: DeckProps) {
       <BackdropProvider backdrop={props.backdrop} slides={props.slides}>
         {brandStyle}
         <CaptureView {...props} />
+      </BackdropProvider>
+    );
+
+  if (rail)
+    return (
+      <BackdropProvider backdrop={props.backdrop} slides={props.slides}>
+        {brandStyle}
+        <RailView {...props} />
       </BackdropProvider>
     );
 
