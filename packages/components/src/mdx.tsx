@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Text } from "./text";
 
 // Maps MDX/Markdown elements → themed components. Authors write plain Markdown;
 // the look comes from these classes resolved against the active brand tokens.
@@ -15,10 +16,11 @@ export const mdxComponents = {
   ul: (p: { children?: ReactNode }) => (
     <ul className="mt-4 space-y-3 font-body text-2xl text-text" {...p} />
   ),
-  li: (p: { children?: ReactNode }) => (
+  // Other props (an editor's source stamps) go to the span that holds the text.
+  li: ({ children, ...rest }: { children?: ReactNode }) => (
     <li className="flex gap-3">
       <span className="text-accent">▹</span>
-      <span>{p.children}</span>
+      <span {...rest}>{children}</span>
     </li>
   ),
   strong: (p: { children?: ReactNode }) => <strong className="font-semibold text-accent" {...p} />,
@@ -30,4 +32,6 @@ export const mdxComponents = {
     ) : (
       <code {...p} />
     ),
+  // Available in every MDX slide without an import.
+  Text,
 };

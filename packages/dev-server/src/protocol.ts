@@ -1,3 +1,4 @@
+import { WORDS, applySplices, checkTarget, isSplice, planEdit, readCommit, readTarget, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -94,6 +95,13 @@ export interface DevBackend {
    *  Restoring a batch puts the tree back to before it, which undoes those
    *  too, so revert reopens them. Empty when the order is unknown. */
   batchesAfter(batchId: string): string[];
+  /** A deck source file's text for a hand edit (deck-relative; only files inside
+   *  the deck, never its packages), or null. */
+  readSource?(rel: string): string | null;
+  /** Write a deck source file a hand edit changed. */
+  writeSource?(rel: string, text: string): void;
+  /** The slide at `index`: its file and the deck files it uses, or null. */
+  slideFiles?(index: number): SlideFiles | null;
   /** Called once when the protocol stops (after polls and SSE clients were told). */
   onStop?(): void;
 }
@@ -318,6 +326,46 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
   }
   requeueDispatched();
 
+  /** A hand edit from the shell's Edit mode: check a text before typing, apply a
+   *  commit from the deck's page, or apply an undo's splices. Planned here against
+   *  the file on disk, written only where every splice still finds its text, and
+   *  refused while the agent holds a batch (its edits would land on half-applied
+   *  work, and its revert snapshot would not know them). */
+  function handEdit(body: { action?: unknown; slideIndex?: unknown; target?: unknown; commit?: unknown; file?: unknown; splices?: unknown }): unknown {
+    const { readSource, writeSource, slideFiles } = backend;
+    if (!readSource || !writeSource || !slideFiles) return { ok: false, code: "invalid", words: "Editing by hand is not available here." };
+    if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
+    if (body.action === "splices") {
+      const file = typeof body.file === "string" ? body.file : null;
+      const splices = Array.isArray(body.splices) ? (body.splices as unknown[]).filter(isSplice) : [];
+      if (!file || splices.length === 0 || splices.length !== (body.splices as unknown[]).length) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const text = readSource(file);
+      const r = text === null ? null : applySplices(text, splices);
+      if (!r || !r.ok) return { ok: false, code: "stale", words: "That edit cannot be undone: the text changed since." };
+      writeSource(file, r.text);
+      return { ok: true, file, inverse: r.inverse };
+    }
+    const index = typeof body.slideIndex === "number" && Number.isInteger(body.slideIndex) && body.slideIndex >= 0 ? body.slideIndex : -1;
+    const slide = index >= 0 ? slideFiles(index) : null;
+    if (!slide) return { ok: false, code: "not-on-slide", words: WORDS["not-on-slide"] };
+    const ctx = { read: readSource, slide };
+    if (body.action === "check") {
+      const target = readTarget(body.target);
+      if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const a = checkTarget(ctx, target);
+      return a.ok ? { ok: true, marks: a.marks } : { ok: false, code: a.refusal.code, words: a.refusal.words };
+    }
+    const commit = readCommit(body.commit);
+    if (!commit) return { ok: false, code: "invalid", words: WORDS.invalid };
+    const plan = planEdit(ctx, commit);
+    if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
+    if (plan.splices.length === 0) return { ok: true, file: plan.file, shifts: [], inverse: [] };
+    const r = applySplices(readSource(plan.file) ?? "", plan.splices);
+    if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
+    writeSource(plan.file, r.text);
+    return { ok: true, file: plan.file, shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]), inverse: r.inverse };
+  }
+
   async function handleDevRequest(req: Request): Promise<Response | null> {
     const url = new URL(req.url);
     const p = url.pathname;
@@ -494,6 +542,13 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       enqueue(buildApplyEvent(batchId, entriesInBatch(store, batchId)) as unknown as PendingEvent["event"]);
       broadcast({ type: "batch_dispatched", batchId, entryIds: open.map((e) => e.id), agentPolling: delivered });
       return json(200, { ok: true, batchId, agentPolling: delivered });
+    }
+
+    if (p === "/__dev/edit" && req.method === "POST") {
+      const body = (await req.json().catch(() => null)) as { token?: string; action?: unknown; slideIndex?: unknown; target?: unknown; commit?: unknown; file?: unknown; splices?: unknown } | null;
+      if (!body) return json(400, { error: "invalid_json" });
+      if (!authorized(body)) return json(401, { error: "unauthorized" });
+      return json(200, handEdit(body));
     }
 
     if (p === "/__dev/revert" && req.method === "POST") {

@@ -1,8 +1,9 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { httpTransport } from "../drawer/http-transport";
+import { createEditHost, type EditHost } from "./edit-host";
 import { createFrameHost } from "./frame-host";
-import { DevShell, DevSidebar } from "./sidebar";
+import { DevEditBar, DevShell, DevSidebar } from "./sidebar";
 import type { FrameEvents, SlideInfo } from "./types";
 
 // The dev shell document served at /: the sidebar on the left, the deck
@@ -21,6 +22,7 @@ function Shell({ token }: { token: string }) {
   const slideRef = useRef(0);
   const [slides, setSlides] = useState<SlideInfo[]>([]);
   const [host, setHost] = useState<ReturnType<typeof createFrameHost> | null>(null);
+  const [edit, setEdit] = useState<EditHost | null>(null);
 
   const loadSlides = useCallback(async () => {
     try {
@@ -39,6 +41,19 @@ function Shell({ token }: { token: string }) {
       if (typeof e.slide === "number") slideRef.current = e.slide;
     });
     setHost(h);
+    const e = createEditHost(iframe, transport, () => slideRef.current);
+    setEdit(e);
+    // E switches Edit mode from anywhere in the shell but a text field (inside the
+    // deck's frame the deck page has the keys; Esc there leaves Edit mode).
+    const onKey = (ev: KeyboardEvent) => {
+      const t = ev.target as HTMLElement | null;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || t?.closest?.("input, textarea, select, [contenteditable]")) return;
+      if ((ev.key === "e" || ev.key === "E") && e.view().ready) {
+        if (!e.view().on) h.bridge.setMode("off");
+        e.setOn(!e.view().on);
+      } else if (ev.key === "Escape" && e.view().on) e.setOn(false);
+    };
+    window.addEventListener("keydown", onKey);
     // A click on a sidebar button moves focus into the shell document, and the
     // deck's keyboard navigation (arrows, space) listens on the frame's own
     // window. Hand focus back to the frame after clicks that did not land on a
@@ -65,6 +80,8 @@ function Shell({ token }: { token: string }) {
       off();
       unsubscribe();
       clearInterval(poll);
+      window.removeEventListener("keydown", onKey);
+      e.destroy();
       h.destroy();
     };
   }, [transport, loadSlides]);
@@ -82,13 +99,14 @@ function Shell({ token }: { token: string }) {
     <DevShell
       sidebar={
         host ? (
-          <DevSidebar transport={transport} bridge={host.bridge} onFrame={onFrame} slides={slides} />
+          <DevSidebar transport={transport} bridge={host.bridge} onFrame={onFrame} slides={slides} edit={edit ?? undefined} />
         ) : (
           <aside className="lst-sidebar" aria-label="liebstoeckel dev" />
         )
       }
     >
       <iframe ref={iframeRef} src={src} title="deck" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, background: "#000" }} />
+      {edit && <DevEditBar host={edit} />}
     </DevShell>
   );
 }

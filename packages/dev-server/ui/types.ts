@@ -1,4 +1,5 @@
 import type { AnnotationEntry, CommentDraft, DevTransport, StrokeDraft } from "../drawer/bridge";
+import type { EditHost } from "./edit-host";
 
 // Contracts between the sidebar (parent document) and the deck frame. The
 // sidebar never touches the deck's DOM: it drives the in-frame bridge through
@@ -39,6 +40,8 @@ export interface DevSidebarProps {
   initialSlide?: number;
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
+  /** Edit mode (text by hand), when the shell runs it. */
+  edit?: EditHost;
 }
 
 export type { AnnotationEntry, CommentDraft, DevTransport, StrokeDraft };

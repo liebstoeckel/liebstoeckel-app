@@ -11,6 +11,8 @@
 // work out on every change, on a server's event loop or in a page.
 
 import { readText, type Files } from "./files.ts";
+
+export type { Files };
 import { dirname, join, normalize } from "./path.ts";
 
 export interface SlideMapEntry {

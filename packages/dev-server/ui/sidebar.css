@@ -671,3 +671,43 @@
     animation: none;
   }
 }
+
+/* ---------------------------------------------------------------- edit bar */
+
+/* Over the text being edited on the slide, inside the frame area. */
+.lst-editbar {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--lst-line);
+  border-radius: var(--lst-radius);
+  background: var(--lst-bg-raised);
+  box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.7);
+  font-family: var(--lst-font);
+  color: var(--lst-fg);
+}
+
+.lst-editbar .lst-btn {
+  height: 1.75rem;
+  padding: 0 0.5rem;
+}
+
+.lst-editbar .lst-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lst-editbar .lst-input {
+  height: 1.75rem;
+  width: 12rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--lst-line);
+  border-radius: var(--lst-radius);
+  background: var(--lst-bg);
+  color: var(--lst-fg);
+  font: inherit;
+  font-size: var(--lst-text-sm);
+}

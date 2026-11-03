@@ -1,0 +1,214 @@
+import { describe, expect, test } from "bun:test";
+import { checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
+import { findLiterals } from "./literals";
+import { applySplices, minimalSplice } from "./splice";
+import { barState, readFrameEdit, readColor } from "./messages";
+
+const MDX = "# Hello deck\n\nA code-first deck engine.\n\nBuilt with **Bun** and <Text tone=\"accent\">MDX</Text>.\n";
+const TSX = `import { BulletsSlide } from "@liebstoeckel/components";
+
+export default function S() {
+  return <BulletsSlide title="Where they come from." bullets={["Yes", 'No', "Yes"]} className="Yes" />;
+}
+`;
+
+function ctx(files: Record<string, string>, slide = { file: "slides/a.mdx", uses: [] as string[] }): PlanContext & { files: Record<string, string> } {
+  return { files, read: (f) => files[f] ?? null, slide };
+}
+
+/** Apply a planned commit to the context's file. */
+function run(c: ReturnType<typeof ctx>, commit: Parameters<typeof planEdit>[1]) {
+  const p = planEdit(c, commit);
+  if (!p.ok) return p;
+  const r = applySplices(c.files[p.file]!, p.splices);
+  if (!r.ok) throw new Error("planned splices did not apply");
+  c.files[p.file] = r.text;
+  return { ...p, text: r.text, inverse: r.inverse };
+}
+
+const stamp = (source: string, text: string, file = "slides/a.mdx", nth = 0): Extract<EditTarget, { kind: "stamp" }> => {
+  let at = -1;
+  for (let i = 0; i <= nth; i++) at = source.indexOf(text, at + 1);
+  return { kind: "stamp", file, from: at, to: at + text.length, exact: true, original: text };
+};
+
+describe("splices", () => {
+  test("all or nothing; a stale splice is refused; the inverse undoes", () => {
+    const r = applySplices("hello world", [{ from: 0, to: 5, expect: "hello", insert: "HELLO" }]);
+    expect(r).toEqual({ ok: true, text: "HELLO world", inverse: [{ from: 0, to: 5, expect: "HELLO", insert: "hello" }] });
+    expect(applySplices("hallo world", [{ from: 0, to: 5, expect: "hello", insert: "x" }])).toEqual({ ok: false, reason: "stale" });
+    expect(applySplices("abc", [{ from: 0, to: 2, expect: "ab", insert: "" }, { from: 1, to: 3, expect: "bc", insert: "" }])).toEqual({ ok: false, reason: "invalid" });
+    expect(minimalSplice(10, "deck", "slide")).toEqual({ from: 10, to: 14, expect: "deck", insert: "slide" });
+  });
+});
+
+describe("MDX text by stamp", () => {
+  test("typing changes only the typed characters, escaped", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const r = run(c, { changes: [{ target: stamp(MDX, "A code-first deck engine."), now: "A code-first *slide* engine {x}." }] });
+    expect(r.ok).toBe(true);
+    expect(c.files["slides/a.mdx"]).toContain("A code-first \\*slide\\* engine \\{x\\}.");
+  });
+
+  test("a no-break space a browser typed is a space", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    run(c, { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello big deck" }] });
+    expect(c.files["slides/a.mdx"]).toStartWith("# Hello big deck\n");
+  });
+
+  test("a heading's typed start that would be markup is escaped at a line start", () => {
+    const source = "Plain line\n";
+    const c = ctx({ "slides/a.mdx": source });
+    run(c, { changes: [{ target: stamp(source, "Plain line"), now: "# not a heading" }] });
+    expect(c.files["slides/a.mdx"]).toBe("\\# not a heading\n");
+  });
+
+  test("a stale stamp is refused, the file is untouched", () => {
+    const c = ctx({ "slides/a.mdx": MDX.replace("deck engine", "slide engine") });
+    const p = planEdit(c, { changes: [{ target: stamp(MDX, "A code-first deck engine."), now: "x" }] });
+    expect(p).toMatchObject({ ok: false, refusal: { code: "stale" } });
+  });
+
+  test("a stamp outside the slide's files, or not MDX, is refused", () => {
+    const c = ctx({ "slides/a.mdx": MDX, "slides/b.mdx": MDX });
+    expect(planEdit(c, { changes: [{ target: stamp(MDX, "Hello deck", "slides/b.mdx"), now: "x" }] })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
+    const uses = ctx({ "slides/a.mdx": MDX, "parts/b.mdx": MDX }, { file: "slides/a.mdx", uses: ["parts/b.mdx"] });
+    expect(planEdit(uses, { changes: [{ target: stamp(MDX, "Hello deck", "parts/b.mdx"), now: "x" }] }).ok).toBe(true);
+  });
+
+  test("a forged stamp over code or JSX is refused, whatever it claims", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const jsx = '<Text tone="accent">MDX</Text>';
+    expect(planEdit(c, { changes: [{ target: stamp(MDX, jsx), now: "x" }] })).toMatchObject({ ok: false, refusal: { code: "stale" } });
+    const esm = "import x from './y'\n\n# T\n";
+    const c2 = ctx({ "slides/a.mdx": esm });
+    expect(planEdit(c2, { changes: [{ target: stamp(esm, "import x from './y'"), now: "x" }] }).ok).toBe(false);
+  });
+
+  test("a non-verbatim node is matched by what it renders and rewritten whole", () => {
+    const source = "Tom &amp; Jerry\n";
+    const c = ctx({ "slides/a.mdx": source });
+    const t = { kind: "stamp" as const, file: "slides/a.mdx", from: 0, to: 15, exact: false, original: "Tom & Jerry" };
+    expect(checkTarget(c, t)).toEqual({ ok: true, file: "slides/a.mdx", marks: true });
+    // The entity stays as it is; only the typed part is new.
+    run(c, { changes: [{ target: t, now: "Tom & Jerry show" }] });
+    expect(c.files["slides/a.mdx"]).toBe("Tom &amp; Jerry show\n");
+    // Marks land at the right place in the escaped source.
+    run(c, { changes: [{ target: { ...t, to: 20, original: "Tom & Jerry show" }, now: "Tom & Jerry show" }], op: { op: "wrap", a: 6, b: 11, with: { kind: "format", format: "bold" } } });
+    expect(c.files["slides/a.mdx"]).toBe("Tom &amp; **Jerry** show\n");
+    const escaped = "Now \\*fast\\* deck\n";
+    const e = ctx({ "slides/a.mdx": escaped });
+    const te = { kind: "stamp" as const, file: "slides/a.mdx", from: 0, to: escaped.length - 1, exact: false, original: "Now *fast* deck" };
+    run(e, { changes: [{ target: te, now: "Now *fast* deck" }], op: { op: "wrap", a: 11, b: 15, with: { kind: "format", format: "italic" } } });
+    expect(e.files["slides/a.mdx"]).toBe("Now \\*fast\\* *deck*\n");
+  });
+
+  test("bold, italic, strikethrough, a link, a colour and a size are one-line changes", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const line = "A code-first deck engine.";
+    run(c, { changes: [{ target: stamp(MDX, line), now: line }], op: { op: "wrap", a: 13, b: 17, with: { kind: "format", format: "bold" } } });
+    expect(c.files["slides/a.mdx"]).toContain("A code-first **deck** engine.");
+    const s1 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s1, "A code-first "), now: "A code-first " }], op: { op: "wrap", a: 2, b: 6, with: { kind: "link", href: "https://liebstoeckel.app" } } });
+    expect(c.files["slides/a.mdx"]).toContain("A [code](https://liebstoeckel.app)-first **deck** engine.");
+    const s2 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s2, " engine."), now: " engine." }], op: { op: "wrap", a: 1, b: 7, with: { kind: "text", attr: "tone", value: "accent" } } });
+    expect(c.files["slides/a.mdx"]).toContain('**deck** <Text tone="accent">engine</Text>.');
+    // A free colour or an unsafe link is refused.
+    const s3 = c.files["slides/a.mdx"]!;
+    expect(planEdit(c, { changes: [{ target: stamp(s3, "Hello deck"), now: "Hello deck" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "link", href: "javascript:alert(1)" } } }).ok).toBe(false);
+    expect(planEdit(c, { changes: [{ target: stamp(s3, "Hello deck"), now: "Hello deck" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "text", attr: "tone", value: "#ff0000" } } }).ok).toBe(false);
+  });
+
+  test("typing and a mark in one commit", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const line = "A code-first deck engine.";
+    run(c, { changes: [{ target: stamp(MDX, line), now: "A code-first slide engine." }], op: { op: "wrap", a: 13, b: 18, with: { kind: "format", format: "italic" } } });
+    expect(c.files["slides/a.mdx"]).toContain("A code-first *slide* engine.");
+  });
+
+  test("removing a mark deletes its markers; a colour on a Text changes its attribute", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    run(c, { changes: [{ target: stamp(MDX, "Bun"), now: "Bun" }], op: { op: "unwrap", mark: "bold" } });
+    expect(c.files["slides/a.mdx"]).toContain("Built with Bun and");
+    const s1 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s1, "MDX", "slides/a.mdx", 0), now: "MDX" }], op: { op: "restyle", attr: "tone", value: "primary" } });
+    expect(c.files["slides/a.mdx"]).toContain('<Text tone="primary">MDX</Text>');
+    const s2 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s2, "Bun"), now: "Bun" }], op: { op: "restyle", attr: "size", value: "lg" } });
+    expect(c.files["slides/a.mdx"]).toContain('<Text size="lg">Bun</Text>');
+  });
+
+  test("undo is the inverse, refused once the text changed since", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const r = run(c, { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello slide" }] });
+    if (!("inverse" in r)) throw new Error("expected an edit");
+    expect(applySplices(c.files["slides/a.mdx"]!, r.inverse)).toMatchObject({ ok: true, text: MDX });
+    const changed = c.files["slides/a.mdx"]!.replace("Hello slide", "Hello sliding");
+    expect(applySplices(changed, r.inverse)).toEqual({ ok: false, reason: "stale" });
+  });
+});
+
+describe("text matched by value (TSX)", () => {
+  const tsx = () => ctx({ "slides/a.tsx": TSX }, { file: "slides/a.tsx", uses: [] });
+
+  test("a quoted prop is found and rewritten in place", () => {
+    const c = tsx();
+    const t = { kind: "literal" as const, original: "Where they come from.", nth: 0, of: 1 };
+    expect(checkTarget(c, t)).toEqual({ ok: true, file: "slides/a.tsx", marks: false });
+    run(c, { changes: [{ target: t, now: "Where they all come from." }] });
+    expect(c.files["slides/a.tsx"]).toContain('title="Where they all come from."');
+  });
+
+  test("equal texts: by order when the slide shows as many as the file has", () => {
+    const c = tsx();
+    // "Yes" twice in the bullets; the className is never text.
+    expect(findLiterals(TSX, "Yes")).toHaveLength(2);
+    expect(checkTarget(c, { kind: "literal", original: "Yes", nth: 0, of: 1 })).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
+    run(c, { changes: [{ target: { kind: "literal", original: "Yes", nth: 1, of: 2 }, now: "Maybe" }] });
+    expect(c.files["slides/a.tsx"]).toContain('bullets={["Yes", \'No\', "Maybe"]}');
+  });
+
+  test("a typed quote switches the string's quotes; both kinds are refused", () => {
+    const c = tsx();
+    run(c, { changes: [{ target: { kind: "literal", original: "No", nth: 0, of: 1 }, now: "Don't" }] });
+    expect(c.files["slides/a.tsx"]).toContain('"Don\'t"');
+    const p = planEdit(c, { changes: [{ target: { kind: "literal", original: "Don't", nth: 0, of: 1 }, now: `"Don't"` }] });
+    expect(p.ok).toBe(false);
+  });
+
+  test("module specifiers, template strings and text the file does not state are refused", () => {
+    const c = tsx();
+    expect(checkTarget(c, { kind: "literal", original: "@liebstoeckel/components", nth: 0, of: 1 })).toMatchObject({ ok: false, refusal: { code: "from-code" } });
+    const tpl = ctx({ "slides/a.tsx": "export default () => <p>{`Hi there`}</p>;\n" }, { file: "slides/a.tsx", uses: [] });
+    expect(checkTarget(tpl, { kind: "literal", original: "Hi there", nth: 0, of: 1 }).ok).toBe(false);
+    expect(checkTarget(c, { kind: "literal", original: "Not in the file", nth: 0, of: 1 })).toMatchObject({ ok: false, refusal: { code: "from-code" } });
+    expect(planEdit(c, { changes: [{ target: { kind: "literal", original: "No", nth: 0, of: 1 }, now: "No" }], op: { op: "wrap", a: 0, b: 1, with: { kind: "format", format: "bold" } } })).toMatchObject({ ok: false, refusal: { code: "no-marks" } });
+  });
+
+  test("JSX text: plain when it can be, a quoted expression when it holds code characters", () => {
+    const source = "export default function S() {\n  return (\n    <h1>\n      Hello there\n    </h1>\n  );\n}\n";
+    const c = ctx({ "slides/a.tsx": source }, { file: "slides/a.tsx", uses: [] });
+    run(c, { changes: [{ target: { kind: "literal", original: "Hello there", nth: 0, of: 1 }, now: "Hello you" }] });
+    expect(c.files["slides/a.tsx"]).toContain("      Hello you\n");
+    run(c, { changes: [{ target: { kind: "literal", original: "Hello you", nth: 0, of: 1 }, now: "a < b {c}" }] });
+    expect(c.files["slides/a.tsx"]).toContain('{"a < b {c}"}');
+  });
+});
+
+describe("messages from the page", () => {
+  test("only known shapes pass", () => {
+    const src = "liebstoeckel-preview";
+    expect(readFrameEdit({ source: src, type: "edit-begin", seq: 1, slide: 0, target: { kind: "stamp", file: "../x.mdx", from: 0, to: 1, exact: true, original: "x" }, rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 10, vh: 10 }, src)).toBeNull();
+    expect(readFrameEdit({ source: src, type: "edit-begin", seq: 1, slide: 0, target: { kind: "literal", original: "x", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 5, h: 5 }, vw: 10, vh: 10 }, src)).toMatchObject({ type: "edit-begin", box: { x: 0, y: 0, w: 0.5, h: 0.5 } });
+    expect(readFrameEdit({ source: "other", type: "edit-undo" }, src)).toBeNull();
+    expect(readFrameEdit({ source: src, type: "edit-commit", seq: 1, session: 1, slide: 0, commit: { changes: [{ target: { kind: "literal", original: "x", nth: 0, of: 1 }, now: "y" }], op: { op: "wrap", a: 0, b: 1, with: { kind: "text", attr: "tone", value: "red" } } } }, src)).toBeNull();
+    expect(readFrameEdit({ source: src, type: "edit-ready", tones: { accent: "#c8a96a", text: "url(javascript:x)" } }, src)).toEqual({ type: "edit-ready", tones: { accent: "#c8a96a" } });
+    expect(readColor("rgb(1 2 3 / 50%)")).toBe("rgb(1 2 3 / 50%)");
+  });
+
+  test("the bar says why marks are off", () => {
+    expect(barState(false, null)).toMatchObject({ marks: false });
+    expect(barState(true, { marks: { bold: true, italic: false, strike: false, link: false, tone: null, size: null }, range: false, whole: false })).toMatchObject({ marks: true, range: false, hint: "Select some words first." });
+  });
+});

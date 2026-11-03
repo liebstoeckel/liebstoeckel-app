@@ -145,6 +145,7 @@ export function httpTransport(token: string): DevTransport {
     async reportLog(level, message) {
       await post("/__dev/log", { level, message });
     },
+    handEdit: (body) => post("/__dev/edit", body),
     subscribe,
   };
 }

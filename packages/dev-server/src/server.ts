@@ -106,6 +106,8 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
     deck = await createDeckDev({
       deckDir,
       base: deckRoute(token),
+      // Where each text of an MDX slide sits in its file, for Edit mode.
+      editStamps: true,
       onProblems: (lines) => {
         // bunfig.toml's plugins come through plugin_status; the build's own problems here.
         const now = checkServePlugins(deckDir);

@@ -11,6 +11,7 @@ import { newLoadContext, extractCandidates, type LoadContext, type Notice } from
 import { dirname, join } from "./path.ts";
 import { NS, vfsPlugin } from "./plugin.ts";
 import { Resolver, type ResolverOptions } from "./resolve.ts";
+import { hasStamps, STAMPED_OUTPUT } from "./stamps.ts";
 
 export interface DeckBuildOptions {
   files: Files;
@@ -170,6 +171,8 @@ export async function buildDeck(opts: DeckBuildOptions): Promise<DeckBuildResult
     .filter((k) => k.startsWith(`${NS}:`))
     .map((k) => k.slice(NS.length + 1))
     .sort();
+  // Edit stamps belong to an editor's preview; a built deck never carries them.
+  if (hasStamps(js)) throw new DeckBuildError([{ text: STAMPED_OUTPUT }]);
   const html = inlineHtml(htmlText, js.trimEnd(), css.trimEnd());
   return {
     html,

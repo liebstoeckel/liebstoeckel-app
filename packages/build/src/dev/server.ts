@@ -36,6 +36,8 @@ export interface DeckDevOptions {
   onNotice?: (line: string) => void;
   /** Progress lines (prebuild timings, reloads). */
   log?: (line: string) => void;
+  /** Stamp the deck's MDX for hand editing (see core/stamps.ts). */
+  editStamps?: boolean;
 }
 
 export interface WsData {
@@ -99,6 +101,7 @@ export async function createDeckDev(opts: DeckDevOptions): Promise<DeckDev> {
     base,
     resolver: tree.resolver,
     deps: EMPTY_DEPS,
+    editStamps: opts.editStamps,
     onNotice: (n) => opts.onNotice?.(`${relative(deckDir, tree.disk.real(n.file)).split(sep).join("/")}: ${n.message}`),
     // Stylesheets come after the module update, from the core's lane.
     onStyles: (messages) => {

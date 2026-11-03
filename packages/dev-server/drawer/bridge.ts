@@ -70,6 +70,8 @@ export interface DevTransport {
   reportLog(level: "warn" | "error", message: string): Promise<void>;
   /** Returns an unsubscribe. */
   subscribe(onMessage: (msg: Record<string, unknown>) => void): () => void;
+  /** A hand edit from Edit mode (`/__dev/edit`): the server's answer as it is. */
+  handEdit?(body: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 // ---------------------------------------------------------------------------

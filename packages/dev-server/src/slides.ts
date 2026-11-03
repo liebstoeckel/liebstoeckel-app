@@ -45,6 +45,13 @@ function deckFiles(deckDir: string): Files {
   };
 }
 
+/** The slide at `index`: its own file and the deck files it uses (a hand edit
+ *  may change only those), or null when the map cannot tell. */
+export function slideFilesOf(deckDir: string, index: number): { file: string; uses: string[] } | null {
+  const s = slideMap(deckFiles(deckDir), "/")?.slides[index];
+  return s?.file ? { file: s.file, uses: s.uses } : null;
+}
+
 /** Ordered slide source files for the deck, null holes where attribution
  *  failed, or null when the entry or slides array could not be found at all. */
 export function resolveSlideFiles(deckDir: string): Array<string | null> | null {

@@ -1,0 +1,229 @@
+// The messages between the edit code in a deck's page (frame.ts) and the editor
+// around it (the dashboard hosted, the dev shell locally), over postMessage. The
+// page runs deck code, so everything it sends is read here as untrusted input:
+// known types and shapes only, numbers checked, text capped. Pure and browser-safe.
+
+import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
+
+/** A box in the page's viewport, as fractions of it (clamped). */
+export interface EditBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Marks on the selection, for the bar's pressed buttons. */
+export interface ActiveMarks {
+  bold: boolean;
+  italic: boolean;
+  strike: boolean;
+  link: boolean;
+  tone: string | null;
+  size: string | null;
+}
+
+/** Page to editor. */
+export type FrameEditMessage =
+  | { type: "edit-ready"; tones: Record<string, string> }
+  | { type: "edit-begin"; seq: number; slide: number; target: EditTarget; box: EditBox }
+  | { type: "edit-select"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean }
+  | { type: "edit-commit"; seq: number; session: number; slide: number; commit: EditCommit }
+  | { type: "edit-end"; session: number }
+  | { type: "edit-undo"; redo: boolean }
+  /** Why a text cannot be changed or saved: built by code, typing that crossed
+   *  formatting, someone else's change to it, or the text gone from the slide (with
+   *  what the person had typed, so it is not lost). */
+  | { type: "edit-miss"; slide: number; box: EditBox; why: MissReason; text?: string };
+
+export type MissReason = "code" | "mixed" | "changed" | "lost";
+const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
+
+/** What the bar asks the page to do with the selection. */
+export type BarAction = { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: "tone" | "size"; value: string };
+
+/** Editor to page. */
+export type EditorEditMessage =
+  | { type: "edit-mode"; on: boolean }
+  /** `code` "stale": the slide is behind its file; the page asks again once it caught up. */
+  | { type: "edit-allow"; seq: number; ok: boolean; marks: boolean; code?: RefusalCode }
+  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]> }
+  | { type: "edit-format"; action: BarAction }
+  | { type: "edit-stop" };
+
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+const int = (v: unknown, max = 1e9): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const text = (v: unknown, max = MAX_TEXT): string | null => (typeof v === "string" && v.length <= max ? v : null);
+const FILE = /^[A-Za-z0-9._@-]+(\/[A-Za-z0-9._@-]+)*$/;
+const isFile = (f: unknown): f is string => typeof f === "string" && f.length <= 300 && FILE.test(f) && !f.split("/").some((s) => s === "." || s === "..");
+const FORMATS = new Set(["bold", "italic", "strike"]);
+const TONE_SET = new Set<string>(TONES.map((t) => t.value));
+const SIZE_SET = new Set<string>(SIZES.map((s) => s.value));
+
+/** A box from the page (viewport px and the viewport's size) as clamped fractions. */
+export function readBox(rect: unknown, vw: unknown, vh: unknown): EditBox | null {
+  const r = obj(rect);
+  const w0 = num(vw);
+  const h0 = num(vh);
+  if (!r || !w0 || !h0 || w0 <= 0 || h0 <= 0) return null;
+  const x = num(r.x);
+  const y = num(r.y);
+  const w = num(r.w);
+  const h = num(r.h);
+  if (x === null || y === null || w === null || h === null || w < 0 || h < 0) return null;
+  const clamp = (n: number) => Math.min(1, Math.max(0, n));
+  const left = clamp(x / w0);
+  const top = clamp(y / h0);
+  return { x: left, y: top, w: clamp((x + w) / w0) - left, h: clamp((y + h) / h0) - top };
+}
+
+export function readTarget(v: unknown): EditTarget | null {
+  const t = obj(v);
+  if (!t) return null;
+  const original = text(t.original);
+  if (original === null) return null;
+  if (t.kind === "stamp") {
+    const from = int(t.from);
+    const to = int(t.to);
+    if (!isFile(t.file) || from === null || to === null || to < from || typeof t.exact !== "boolean") return null;
+    return { kind: "stamp", file: t.file, from, to, exact: t.exact, original };
+  }
+  if (t.kind === "literal") {
+    const nth = int(t.nth, 1000);
+    const of = int(t.of, 1000);
+    if (nth === null || of === null) return null;
+    return { kind: "literal", original, nth, of };
+  }
+  return null;
+}
+
+export function readWrap(v: unknown): Wrap | null {
+  const w = obj(v);
+  if (!w) return null;
+  if (w.kind === "format" && typeof w.format === "string" && FORMATS.has(w.format)) return { kind: "format", format: w.format as Format };
+  if (w.kind === "link" && typeof w.href === "string" && w.href.length <= 2000) return { kind: "link", href: w.href };
+  if (w.kind === "text" && w.attr === "tone" && typeof w.value === "string" && TONE_SET.has(w.value)) return { kind: "text", attr: "tone", value: w.value };
+  if (w.kind === "text" && w.attr === "size" && typeof w.value === "string" && SIZE_SET.has(w.value)) return { kind: "text", attr: "size", value: w.value };
+  return null;
+}
+
+function readOp(v: unknown): EditOp | null | undefined {
+  if (v === undefined) return undefined;
+  const o = obj(v);
+  if (!o) return null;
+  if (o.op === "wrap") {
+    const a = int(o.a);
+    const b = int(o.b);
+    const w = readWrap(o.with);
+    return a !== null && b !== null && w ? { op: "wrap", a, b, with: w } : null;
+  }
+  if (o.op === "unwrap" && typeof o.mark === "string" && (FORMATS.has(o.mark) || o.mark === "link")) return { op: "unwrap", mark: o.mark as Format | "link" };
+  if (o.op === "restyle" && (o.attr === "tone" || o.attr === "size") && typeof o.value === "string" && (o.attr === "tone" ? TONE_SET : SIZE_SET).has(o.value)) return { op: "restyle", attr: o.attr, value: o.value };
+  return null;
+}
+
+export function readCommit(v: unknown): EditCommit | null {
+  const c = obj(v);
+  if (!c || !Array.isArray(c.changes) || c.changes.length === 0 || c.changes.length > MAX_CHANGES) return null;
+  const changes: TextChange[] = [];
+  for (const raw of c.changes) {
+    const ch = obj(raw);
+    const target = readTarget(ch?.target);
+    const now = text(ch?.now);
+    if (!target || now === null) return null;
+    changes.push({ target, now });
+  }
+  const op = readOp(c.op);
+  if (op === null) return null;
+  return op ? { changes, op } : { changes };
+}
+
+const COLOR = /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color)\([0-9a-zA-Z.,%\s/+-]{1,80}\))$/;
+
+/** A colour as the page reported it, only when it is plain colour syntax. */
+export function readColor(v: unknown): string | null {
+  return typeof v === "string" && v.length <= 100 && COLOR.test(v.trim()) ? v.trim() : null;
+}
+
+function readMarks(v: unknown): ActiveMarks {
+  const m = obj(v) ?? {};
+  return {
+    bold: m.bold === true,
+    italic: m.italic === true,
+    strike: m.strike === true,
+    link: m.link === true,
+    tone: typeof m.tone === "string" && TONE_SET.has(m.tone) ? m.tone : null,
+    size: typeof m.size === "string" && SIZE_SET.has(m.size) ? m.size : null,
+  };
+}
+
+/** An edit message from the page, checked; null for anything else (and for the
+ *  page's other messages). `source` is the page's message source name. */
+export function readFrameEdit(data: unknown, source: string): FrameEditMessage | null {
+  const d = obj(data);
+  if (!d || d.source !== source || typeof d.type !== "string" || !d.type.startsWith("edit-")) return null;
+  switch (d.type) {
+    case "edit-ready": {
+      const tones: Record<string, string> = {};
+      const raw = obj(d.tones) ?? {};
+      for (const t of TONES) {
+        const c = readColor(raw[t.value]);
+        if (c) tones[t.value] = c;
+      }
+      return { type: "edit-ready", tones };
+    }
+    case "edit-begin": {
+      const seq = int(d.seq);
+      const slide = int(d.slide, 10_000);
+      const target = readTarget(d.target);
+      const box = readBox(d.rect, d.vw, d.vh);
+      return seq !== null && slide !== null && target && box ? { type: "edit-begin", seq, slide, target, box } : null;
+    }
+    case "edit-select": {
+      const session = int(d.session);
+      const box = readBox(d.rect, d.vw, d.vh);
+      return session !== null && box ? { type: "edit-select", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true } : null;
+    }
+    case "edit-commit": {
+      const seq = int(d.seq);
+      const session = int(d.session);
+      const slide = int(d.slide, 10_000);
+      const commit = readCommit(d.commit);
+      return seq !== null && session !== null && slide !== null && commit ? { type: "edit-commit", seq, session, slide, commit } : null;
+    }
+    case "edit-end": {
+      const session = int(d.session);
+      return session !== null ? { type: "edit-end", session } : null;
+    }
+    case "edit-undo":
+      return { type: "edit-undo", redo: d.redo === true };
+    case "edit-miss": {
+      const slide = int(d.slide, 10_000);
+      const box = readBox(d.rect, d.vw, d.vh);
+      if (slide === null || !box || typeof d.why !== "string" || !MISS.has(d.why)) return null;
+      const t = typeof d.text === "string" ? d.text.slice(0, MAX_TEXT) : undefined;
+      return { type: "edit-miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}) };
+    }
+    default:
+      return null;
+  }
+}
+
+/** What the bar offers for the current selection, and why something is off. */
+export interface BarState {
+  /** Marks can go on this text at all (MDX prose). */
+  marks: boolean;
+  /** A stretch of text is selected (a mark needs one, or the whole node). */
+  range: boolean;
+  active: ActiveMarks;
+  /** Why the marks are off, in words for a tooltip. */
+  hint: string | null;
+}
+
+export function barState(allowedMarks: boolean, select: { marks: ActiveMarks; range: boolean; whole: boolean } | null): BarState {
+  const active = select?.marks ?? { bold: false, italic: false, strike: false, link: false, tone: null, size: null };
+  if (!allowedMarks) return { marks: false, range: false, active, hint: "This text belongs to the slide's layout: you can change its words here. For bold, links, colours or sizes, ask the assistant." };
+  const range = !!select && (select.range || select.whole);
+  return { marks: true, range, active, hint: range ? null : "Select some words first." };
+}

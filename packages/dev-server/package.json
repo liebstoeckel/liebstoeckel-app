@@ -47,6 +47,7 @@
     "./bridge": "./src/bridge.ts",
     "./ui": "./src/ui.ts",
     "./sync": "./src/sync.ts",
+    "./edit": "./src/edit/index.ts",
     "./live-mirror": "./src/live-mirror.ts",
     "./source-files": "./src/source-files.ts",
     "./serve-plugins": "./src/serve-plugins.ts"

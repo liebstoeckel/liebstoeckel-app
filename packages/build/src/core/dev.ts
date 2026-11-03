@@ -82,6 +82,9 @@ export interface DevCoreOptions {
   deps: DepsManifest;
   /** A notice for the author (a deprecation), once per file and message. */
   onNotice?: (n: Notice) => void;
+  /** Stamp the deck's MDX with where its text sits in the source, for an editor
+   *  (see stamps.ts). */
+  editStamps?: boolean;
   /** Messages from the stylesheet lane, after `change()` answered: `css` for a
    *  regenerated stylesheet, and `error` or `ok` when the problems changed. */
   onStyles?: (messages: DevMessage[]) => void;
@@ -142,6 +145,7 @@ export class DevCore {
     this.resolver = new Resolver(opts.files, opts.resolver);
     this.ctx = newLoadContext(opts.files, this.resolver, "development");
     this.ctx.deck = this.deckDir;
+    this.ctx.editStamps = opts.editStamps === true;
     this.ctx.onNotice = (n) => {
       const key = `${n.file}\0${n.message}`;
       if (this.notified.has(key)) return;

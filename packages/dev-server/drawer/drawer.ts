@@ -29,6 +29,7 @@ import {
   LOG_MESSAGE_MAX,
   trusts,
 } from "../src/frame-protocol";
+import { editFrame } from "../src/edit/frame";
 
 const HOST_ID = "lst-dev-host";
 
@@ -46,6 +47,8 @@ const DRAWER_CSS = `
 
 function boot(): void {
   if (window.parent === window || document.getElementById(HOST_ID)) return;
+  // Edit mode (text by hand): the shell turns it on and does the rest.
+  editFrame({ preview: "liebstoeckel-dev-frame", editor: "liebstoeckel-dev-shell" });
   const parent = window.parent;
   // The dev server serves the shell and the deck from one origin, so the only
   // parent allowed to initialise this frame, and the only one greeted before

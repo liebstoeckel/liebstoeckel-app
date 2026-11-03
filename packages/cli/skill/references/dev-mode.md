@@ -47,6 +47,13 @@ Deck warnings only arrive while the dev page is open in a browser (the deck
 has to run to notice them). The `dev` terminal prints the same warnings as
 `⚠ deck: ...` lines.
 
+## Edits the person makes by hand
+
+The person can also change text on a slide themselves (**Edit text** in the shell, key E):
+each edit is a small change written straight into the slide's file (typed words, `**bold**`,
+links, `<Text tone size>`), refused while you hold a batch. Read the file again before you
+change it; never undo those edits unless asked.
+
 ## Handling `apply`
 
 The event carries `id` (the batch id), `deckDir`, and `annotations[]`, each

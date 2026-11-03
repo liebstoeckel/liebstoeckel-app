@@ -2,6 +2,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import "@fontsource-variable/schibsted-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
+import { SIZES, TONES } from "../src/edit/plan";
+import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
 import "./sidebar.css";
 
@@ -61,6 +63,7 @@ const ICONS = {
   close: "M4 4l8 8M12 4l-8 8",
   chevronLeft: "M10 3L5 8l5 5",
   chevronRight: "M6 3l5 5-5 5",
+  text: "M3 3.5h10M8 3.5v9.5M6 13h4",
 } as const;
 
 // ---------------------------------------------------------------- state
@@ -311,7 +314,11 @@ export function DevSidebar(props: DevSidebarProps) {
     }
   }
 
-  const setMode = (next: OverlayMode) => bridge.setMode(frame.mode === next ? "off" : next);
+  const setMode = (next: OverlayMode) => {
+    // Drawing and editing text are two different clicks on the slide: one at a time.
+    props.edit?.setOn(false);
+    bridge.setMode(frame.mode === next ? "off" : next);
+  };
 
   async function save(): Promise<void> {
     if (draftCount === 0) {
@@ -463,6 +470,8 @@ export function DevSidebar(props: DevSidebarProps) {
             <p className="lst-hint">Mark the slide, save, then send. The agent edits the source; hot reload shows it.</p>
           </div>
         </section>
+
+        {props.edit && <EditSection host={props.edit} onOn={() => bridge.setMode("off")} />}
 
         <section className="lst-section" aria-labelledby="lst-h-entries">
           <h2 className="lst-section-hdr" id="lst-h-entries">
@@ -653,5 +662,135 @@ function EntryList({ entries, onDismiss }: { entries: AnnotationEntry[]; onDismi
         </li>
       ))}
     </ul>
+  );
+}
+
+// ---------------------------------------------------------------- edit by hand
+
+/** The edit host's view, as React state. */
+export function useEditView(host: EditHost | null | undefined): EditView | null {
+  const [view, setView] = useState<EditView | null>(() => host?.view() ?? null);
+  useEffect(() => {
+    if (!host) return;
+    setView(host.view());
+    return host.subscribe(setView);
+  }, [host]);
+  return view;
+}
+
+/** The sidebar's Edit section: the mode, undo, and what happened. */
+function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
+  const v = useEditView(host);
+  if (!v) return null;
+  const status = v.notice?.text ?? (v.saving === "saving" ? "Saving..." : v.saving === "saved" ? "Saved to the slide's file" : v.on ? (v.session ? "Enter to finish, Esc to stop." : "Click a text on the slide to change it.") : "Change a slide's text in place. Each edit is a small change to its source.");
+  return (
+    <section className="lst-section" aria-labelledby="lst-h-edit">
+      <h2 className="lst-section-hdr" id="lst-h-edit">
+        <span>Edit text</span>
+      </h2>
+      <div className="lst-tools">
+        <div className="lst-row" role="group" aria-label="Edit by hand">
+          <button
+            type="button"
+            className="lst-btn"
+            aria-pressed={v.on}
+            data-active={String(v.on)}
+            disabled={!v.ready}
+            title={v.ready ? "Edit text on the slide (E)" : "Starts once the deck has loaded"}
+            onClick={() => {
+              if (!v.on) onOn();
+              host.setOn(!v.on);
+            }}
+          >
+            <Icon d={ICONS.text} /> Edit
+          </button>
+          <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()}>
+            <Icon d={ICONS.undo} /> Undo
+          </button>
+        </div>
+        <p className="lst-hint" role="status">
+          {status}
+          {v.notice?.typed && (
+            <>
+              {" "}
+              <q>{v.notice.typed}</q>
+            </>
+          )}
+        </p>
+      </div>
+    </section>
+  );
+}
+
+const TONE_LABELS = TONES;
+const SIZE_LABELS = SIZES;
+
+/** The bar over the text being edited, inside the frame area. */
+export function DevEditBar({ host }: { host: EditHost }) {
+  const v = useEditView(host);
+  const [link, setLink] = useState<string | null>(null);
+  if (!v?.on || !v.session) return null;
+  const { bar, box } = v.session;
+  const above = box.y > 0.12;
+  const off = (on: boolean) => !bar.marks || (!bar.range && !on);
+  const mark = (m: "bold" | "italic" | "strike") => host.format(bar.active[m] ? { unwrap: m } : { wrap: { kind: "format", format: m } });
+  return (
+    <div
+      className="lst-editbar"
+      role="toolbar"
+      aria-label="Format the text"
+      style={{ left: `${Math.min(box.x, 0.55) * 100}%`, ...(above ? { bottom: `${(1 - box.y) * 100 + 1.5}%` } : { top: `${(box.y + box.h) * 100 + 1.5}%` }) }}
+      onMouseDown={(e) => {
+        if (!(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLSelectElement)) e.preventDefault();
+      }}
+      title={bar.hint ?? undefined}
+    >
+      <button type="button" className="lst-btn" aria-pressed={bar.active.bold} data-active={String(bar.active.bold)} disabled={off(bar.active.bold)} onClick={() => mark("bold")}>
+        <b>B</b>
+      </button>
+      <button type="button" className="lst-btn" aria-pressed={bar.active.italic} data-active={String(bar.active.italic)} disabled={off(bar.active.italic)} onClick={() => mark("italic")}>
+        <i>I</i>
+      </button>
+      <button type="button" className="lst-btn" aria-pressed={bar.active.strike} data-active={String(bar.active.strike)} disabled={off(bar.active.strike)} onClick={() => mark("strike")}>
+        <s>S</s>
+      </button>
+      {link === null ? (
+        <button type="button" className="lst-btn" aria-pressed={bar.active.link} data-active={String(bar.active.link)} disabled={off(bar.active.link)} onClick={() => (bar.active.link ? host.format({ unwrap: "link" }) : setLink(""))}>
+          Link
+        </button>
+      ) : (
+        <form
+          className="lst-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = link.trim();
+            const href = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+            if (t) host.format({ wrap: { kind: "link", href } });
+            setLink(null);
+          }}
+        >
+          <input className="lst-input" autoFocus aria-label="Link address" placeholder="liebstoeckel.app" value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setLink(null)} />
+        </form>
+      )}
+      <select className="lst-btn" aria-label="Colour" disabled={!bar.marks} value={bar.active.tone ?? ""} onChange={(e) => e.target.value && host.format({ restyle: "tone", value: e.target.value })}>
+        <option value="">Colour</option>
+        {TONE_LABELS.map((t) => (
+          <option key={t.value} value={t.value}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+      <select className="lst-btn" aria-label="Size" disabled={!bar.marks} value={bar.active.size ?? ""} onChange={(e) => e.target.value && host.format({ restyle: "size", value: e.target.value })}>
+        <option value="">Size</option>
+        {SIZE_LABELS.map((x) => (
+          <option key={x.value} value={x.value}>
+            {x.label}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
+        <Icon d={ICONS.undo} />
+      </button>
+    </div>
   );
 }

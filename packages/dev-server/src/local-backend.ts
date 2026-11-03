@@ -21,7 +21,9 @@ import {
 /** Whole-tree revert snapshots kept on disk; older ones are pruned on each
  *  dispatch (their Revert falls back to git). */
 const MAX_KEPT_SNAPSHOTS = 10;
-import { findEntryFile, resolveSlideFiles } from "./slides";
+/** Files a hand edit may write. */
+const HAND_EDITABLE = /\.(mdx|tsx|jsx|ts|js)$/;
+import { findEntryFile, resolveSlideFiles, slideFilesOf } from "./slides";
 import { type AnnotationStore, emptyStore, parseStore, serializeStore } from "./store";
 
 // The filesystem backend behind the local `liebstoeckel dev` protocol: a JSON
@@ -60,6 +62,23 @@ export function createLocalBackend(opts: LocalBackendOptions): DevBackend {
     saveStore: (store) => saveStore(deckDir, store),
     resolveSlides: () => resolveSlideFiles(deckDir),
     entryFile: () => findEntryFile(deckDir),
+    // Hand edits: only text sources inside the deck itself, never its packages or
+    // anything a link points out of it to.
+    readSource: (rel) => {
+      const ok = withinRoot(deckDir, rel);
+      if (!ok || !HAND_EDITABLE.test(ok) || ok.split("/").some((p) => SKIP_DIRS.has(p)) || !insideRootReal(deckDir, ok)) return null;
+      try {
+        return readFileSync(join(deckDir, ok), "utf-8");
+      } catch {
+        return null;
+      }
+    },
+    writeSource: (rel, text) => {
+      const ok = withinRoot(deckDir, rel);
+      if (!ok || !HAND_EDITABLE.test(ok) || ok.split("/").some((p) => SKIP_DIRS.has(p)) || !insideRootReal(deckDir, ok)) throw new Error(`not a deck source: ${rel}`);
+      writeFileSync(join(deckDir, ok), text, "utf-8");
+    },
+    slideFiles: (index) => slideFilesOf(deckDir, index),
     writeScreenshot: (id, bytes) => {
       const dir = screenshotsDir(deckDir);
       mkdirSync(dir, { recursive: true });

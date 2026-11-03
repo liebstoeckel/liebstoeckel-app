@@ -85,6 +85,9 @@ export interface LoadContext {
   onNotice?: (notice: Notice) => void;
   /** Compiled Tailwind roots, reused across builds and edits. */
   tailwindRoots: Map<string, Promise<TailwindRoot>>;
+  /** Add edit stamps to the deck's own MDX (a dev server or an editor's preview;
+   *  never the single-file build, which refuses stamped output). */
+  editStamps?: boolean;
   /** Per-path results of the expensive steps (MDX, macros), keyed by content. */
   memo: Map<string, { text: string; out: Promise<string> }>;
 }
@@ -121,6 +124,14 @@ export const CODE_STORY_NOTICE =
   "uses the codeStory macro, which still builds but is deprecated: move the code states into a .code.md file " +
   '(one fenced block per state) and import it, e.g. import steps from "./greet.code.md"';
 
+/** The deck-relative path to stamp a module with, or null: only the deck's own
+ *  files (not its packages), and only when the host asked for stamps. */
+function stampFile(ctx: LoadContext, path: string): { file: string } | null {
+  if (!ctx.editStamps || !ctx.deck || path.includes("/node_modules/")) return null;
+  const prefix = ctx.deck === "/" ? "/" : ctx.deck + "/";
+  return path.startsWith(prefix) ? { file: path.slice(prefix.length) } : null;
+}
+
 export async function loadModule(ctx: LoadContext, path: string): Promise<LoadResult | null> {
   const ext = extname(path).toLowerCase();
   if (isAsset(path)) {
@@ -139,7 +150,8 @@ export async function loadModule(ctx: LoadContext, path: string): Promise<LoadRe
   if (!loader) return { contents: text, loader: "text" };
 
   if (ext === ".mdx") {
-    const js = await memoized(ctx, "mdx:" + path, text, () => compileMdx(text));
+    const stamps = stampFile(ctx, path);
+    const js = await memoized(ctx, (stamps ? "mdx+s:" : "mdx:") + path, text, () => compileMdx(text, stamps ?? undefined));
     ctx.onSource?.(path, js);
     return { contents: js, loader: "js" };
   }

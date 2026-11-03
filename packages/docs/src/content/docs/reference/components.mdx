@@ -7,6 +7,21 @@ description: Themed MDX elements, slide components, and the plugin-ui primitives
 
 `mdxComponents` (from `@liebstoeckel/components`, wired by the engine's `MDXProvider`) maps Markdown to themed elements: `h1` (display serif), `h2` (`text-primary`), `p` (`font-body text-muted`), `ul`/`li` (accent bullets), `strong` (`text-accent`), inline `code` (themed pill), and fenced code (Shiki, brand-bound). Just write Markdown. No imports needed for these.
 
+`<Text tone? size?>` is in the map too: inline text in a brand colour and/or a size, with no
+import in MDX (from TSX: `import { Text } from "@liebstoeckel/components"`).
+
+```mdx
+Built with <Text tone="accent">Bun</Text>, set in <Text size="lg">one file</Text>.
+```
+
+- `tone`: `text`, `muted`, `primary`, `accent`, `accent2` (the active brand's colours;
+  a brand without `accent2` shows `accent`).
+- `size`: `sm` (18 px), `md` (24), `lg` (32), `xl` (44), `2xl` (60), in canvas pixels on the
+  1280x720 slide.
+
+Editing text by hand (in the dashboard and in `liebstoeckel dev`) writes exactly this, so a
+colour or a size never turns into inline styles.
+
 ## Slide components
 
 From `@liebstoeckel/engine` (see [Engine API](/reference/engine-api/)):

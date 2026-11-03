@@ -703,3 +703,55 @@ describe("deck log and notices", () => {
     expect(cleanDeckMessage("x".repeat(5000))).toHaveLength(4000);
   });
 });
+
+describe("hand edits (Edit mode)", () => {
+  const MDX = "# Hello deck\n\nA code-first deck engine.\n";
+  function editable() {
+    const files: Record<string, string> = { "slides/01.mdx": MDX, "main.tsx": "export {}" };
+    const backend: MemoryBackend = {
+      ...memoryBackend(),
+      readSource: (rel) => files[rel] ?? null,
+      writeSource: (rel, text) => {
+        files[rel] = text;
+      },
+      slideFiles: (i) => (i === 0 ? { file: "slides/01.mdx", uses: [] } : null),
+    };
+    return { files, p: createDevProtocol(backend, { leaseMs: 60_000 }) };
+  }
+  const target = (text: string, source = MDX) => ({ kind: "stamp", file: "slides/01.mdx", from: source.indexOf(text), to: source.indexOf(text) + text.length, exact: true, original: text });
+
+  test("check, commit and undo go through the file on disk; a stale undo is refused", async () => {
+    const { files, p } = editable();
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: target("Hello deck") })))).toEqual({ ok: true, marks: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 3, target: target("Hello deck") })))).toMatchObject({ ok: false, code: "not-on-slide" });
+    const done = await body<{ ok: boolean; file: string; inverse: unknown[] }>(
+      await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: target("Hello deck"), now: "Hello slide" }] } })),
+    );
+    expect(done).toMatchObject({ ok: true, file: "slides/01.mdx" });
+    expect(files["slides/01.mdx"]).toBe("# Hello slide\n\nA code-first deck engine.\n");
+    // A second commit worked out against the old text is refused, the file stays.
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: target("Hello deck"), now: "x" }] } })))).toMatchObject({ ok: false, code: "stale" });
+    expect(files["slides/01.mdx"]).toContain("Hello slide");
+    // Undo: the inverse, checked against the file.
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: done.file, splices: done.inverse })))).toMatchObject({ ok: true });
+    expect(files["slides/01.mdx"]).toBe(MDX);
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: done.file, splices: done.inverse })))).toMatchObject({ ok: false, code: "stale" });
+    expect((await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: target("Hello deck") }, "nope")))!.status).toBe(401);
+    p.stop();
+  });
+
+  test("refused while an agent holds a batch", async () => {
+    const { files, p } = editable();
+    await p.handleDevRequest(post("/__dev/annotations", { slideIndex: 0, comments: [{ x: 0, y: 0, text: "t" }] }));
+    await p.handleDevRequest(post("/__dev/dispatch", {}));
+    await p.handleDevRequest(get("/__dev/poll?token=tok&timeout=1000"));
+    expect(p.agentBusy()).toBe(true);
+    const r = await body<{ ok: boolean; code: string; words: string }>(
+      await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: target("Hello deck"), now: "Hello slide" }] } })),
+    );
+    expect(r).toMatchObject({ ok: false, code: "busy" });
+    expect(r.words).toContain("agent");
+    expect(files["slides/01.mdx"]).toBe(MDX);
+    p.stop();
+  });
+});

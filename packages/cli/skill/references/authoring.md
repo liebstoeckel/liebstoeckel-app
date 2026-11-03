@@ -108,6 +108,11 @@ A slide can be `.mdx` instead of `.tsx` for prose-heavy content; it still
 default-exports its content and may `export const notes`. Import components at the top
 of the MDX as usual.
 
+`<Text tone size>` (no import needed in MDX) colours or sizes a few words inline: `tone` is a
+brand colour (`text`, `muted`, `primary`, `accent`, `accent2`), `size` a fixed scale in canvas
+pixels (`sm` 18, `md` 24, `lg` 32, `xl` 44, `2xl` 60). It is what editing text by hand writes
+(with `**bold**`, `*italic*`, `~~strike~~` and links), so expect it in edited slides and keep it.
+
 ## Animated code (code files)
 
 Fenced code blocks in MDX are highlighted at build time. For code that changes

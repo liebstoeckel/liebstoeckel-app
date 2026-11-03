@@ -1,0 +1,374 @@
+// From what a person did on the rendered slide to splices on its source. The
+// frame says which text changed and how (its edit stamp or its rendered value);
+// the planner looks at the file itself and decides, so a report from the frame is
+// only ever a request: the file has to agree with it, the file has to belong to the
+// slide on the stage, and what gets written is always plain text inside the text it
+// replaces (MDX prose, a quoted string, a line of JSX text), escaped so it cannot
+// become markup or code. Marks (bold, italic, strikethrough, links, a brand colour
+// or size) are only written into MDX prose. Pure and browser-safe.
+
+import { scanOpeningTag, setAttrSplice } from "./jsx-tag";
+import { findLiterals, literalSplices, matchableText } from "./literals";
+import { minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
+
+/** Brand colours text can take, with the words the bar shows. */
+export const TONES = [
+  { value: "text", label: "Text" },
+  { value: "muted", label: "Muted" },
+  { value: "primary", label: "Primary" },
+  { value: "accent", label: "Accent" },
+  { value: "accent2", label: "Second accent" },
+] as const;
+export type Tone = (typeof TONES)[number]["value"];
+
+/** The sizes of `Text`'s own scale, with the words the bar shows. */
+export const SIZES = [
+  { value: "sm", label: "Small" },
+  { value: "md", label: "Medium" },
+  { value: "lg", label: "Large" },
+  { value: "xl", label: "Extra large" },
+  { value: "2xl", label: "Huge" },
+] as const;
+export type Size = (typeof SIZES)[number]["value"];
+
+export type Format = "bold" | "italic" | "strike";
+const MARK: Record<Format, string> = { bold: "**", italic: "*", strike: "~~" };
+/** Other spellings of the same mark that count when removing it. */
+const MARK_ALT: Record<Format, string[]> = { bold: ["**", "__"], italic: ["*", "_"], strike: ["~~", "~"] };
+
+/** Where the changed text is: an MDX text node by its edit stamp, or text the
+ *  slide's code states plainly, by value (the `nth` of `of` equal texts on the
+ *  slide, in page order). `original` is the text as the slide showed it. */
+export type EditTarget =
+  | { kind: "stamp"; file: string; from: number; to: number; exact: boolean; original: string }
+  | { kind: "literal"; original: string; nth: number; of: number };
+
+export interface TextChange {
+  target: EditTarget;
+  now: string;
+}
+
+export type Wrap = { kind: "format"; format: Format } | { kind: "link"; href: string } | { kind: "text"; attr: "tone" | "size"; value: string };
+
+/** A mark applied to the first change: around [a, b) of its new text, removed
+ *  from the whole of it, or a colour or size set on the whole of it. */
+export type EditOp = { op: "wrap"; a: number; b: number; with: Wrap } | { op: "unwrap"; mark: Format | "link" } | { op: "restyle"; attr: "tone" | "size"; value: string };
+
+export interface EditCommit {
+  changes: TextChange[];
+  op?: EditOp;
+}
+
+/** The slide on the stage: its own file and the deck files it uses (deck-relative). */
+export interface SlideFiles {
+  file: string | null;
+  uses: readonly string[];
+}
+
+export interface PlanContext {
+  /** A deck file's current text, or null. */
+  read(file: string): string | null;
+  slide: SlideFiles;
+}
+
+export type RefusalCode = "stale" | "not-on-slide" | "from-code" | "ambiguous" | "no-marks" | "invalid" | "too-much";
+
+export interface Refusal {
+  code: RefusalCode;
+  /** What to tell the person. */
+  words: string;
+}
+
+export type Planned = { ok: true; file: string; splices: Splice[] } | { ok: false; refusal: Refusal };
+
+/** What a target allows, checked against the file before anything is typed. */
+export type Allowed = { ok: true; file: string; marks: boolean } | { ok: false; refusal: Refusal };
+
+export const WORDS: Record<RefusalCode, string> = {
+  stale: "This slide changed since it was shown. Your text is kept; it is saved once the slide has caught up.",
+  "not-on-slide": "This text is not part of the slide's own files. Ask the assistant to change it.",
+  "from-code": "This text comes from the slide's layout or data. Ask the assistant to change it.",
+  ambiguous: "This text appears more than once on the slide. Ask the assistant to change this one.",
+  "no-marks": "Bold, italic, links, colours and sizes work on text written in MDX. Here, ask the assistant.",
+  invalid: "This change cannot be made by hand. Ask the assistant.",
+  "too-much": "This change is too large to make by hand. Ask the assistant.",
+};
+
+const refuse = (code: RefusalCode, words = WORDS[code]): { ok: false; refusal: Refusal } => ({ ok: false, refusal: { code, words } });
+
+export const MAX_CHANGES = 16;
+export const MAX_TEXT = 4000;
+
+const SOURCE_FILE = /\.(tsx|jsx|ts|js|mdx)$/;
+
+/** Escape typed text for MDX prose: characters that would start markup. */
+export function escapeMdx(text: string): string {
+  return text.replace(/[\\*_`[\]<>{}~|]/g, "\\$&");
+}
+
+/** At the start of a line these would start a heading, a quote or a list. */
+function escapeLineStart(text: string): string {
+  return text.replace(/^(\s*)([#>+-]|\d+[.)])/, (_m, sp: string, mark: string) => `${sp}\\${mark}`);
+}
+
+/** Typed text as MDX prose: one line, escaped. */
+function proseOf(typed: string, atLineStart: boolean): string {
+  const flat = typed.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
+  const escaped = escapeMdx(flat);
+  return atLineStart ? escapeLineStart(escaped) : escaped;
+}
+
+const ENTITIES: Record<string, string> = { nbsp: "\u00a0", lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
+
+/** What a slice of MDX prose renders as, with each rendered character's offset in
+ *  the slice (and the slice's length at the end): MDX's backslash escapes and the
+ *  common entities are one character each. */
+function renderMap(slice: string): { text: string; map: number[] } {
+  let text = "";
+  const map: number[] = [];
+  for (let i = 0; i < slice.length; ) {
+    const c = slice[i]!;
+    if (c === "\\" && /[\\`*_{}[\]()#+\-.!<>~|]/.test(slice[i + 1] ?? "")) {
+      map.push(i);
+      text += slice[i + 1];
+      i += 2;
+      continue;
+    }
+    if (c === "&") {
+      const m = /^&(nbsp|lt|gt|quot|amp|#39);/.exec(slice.slice(i, i + 8));
+      if (m) {
+        map.push(i);
+        text += ENTITIES[m[1]!];
+        i += m[0].length;
+        continue;
+      }
+    }
+    map.push(i);
+    text += c;
+    i++;
+  }
+  map.push(slice.length);
+  return { text, map };
+}
+
+/** A range of MDX prose: no JSX, expressions, code or ESM in it. */
+function plainProse(slice: string): boolean {
+  return !/[<{}`]/.test(slice.replace(/\\[<{}`]/g, "")) && !/(^|\n)\s*(import|export)\b/.test(slice);
+}
+
+function stampFileOk(ctx: PlanContext, file: string): boolean {
+  if (!file.endsWith(".mdx")) return false;
+  return file === ctx.slide.file || ctx.slide.uses.includes(file);
+}
+
+const lineStartAt = (source: string, at: number) => {
+  let i = at - 1;
+  while (i >= 0 && (source[i] === " " || source[i] === "\t")) i--;
+  return i < 0 || source[i] === "\n";
+};
+
+/** Locate a stamped text node in its file: its source range now, and whether the
+ *  source is the rendered text verbatim. */
+function locateStamp(source: string, t: Extract<EditTarget, { kind: "stamp" }>): { from: number; to: number } | null {
+  if (!Number.isInteger(t.from) || !Number.isInteger(t.to) || t.from < 0 || t.to < t.from || t.to - t.from > MAX_TEXT) return null;
+  if (t.exact) {
+    // The node's end moves with edits to it; its start and its text decide.
+    const to = t.from + t.original.length;
+    if (to > source.length || source.slice(t.from, to) !== t.original || !plainProse(t.original)) return null;
+    return { from: t.from, to };
+  }
+  if (t.to > source.length) return null;
+  const slice = source.slice(t.from, t.to);
+  if (renderMap(slice).text !== t.original || !plainProse(slice)) return null;
+  return { from: t.from, to: t.to };
+}
+
+function literalsOf(ctx: PlanContext, original: string) {
+  const file = ctx.slide.file;
+  if (!file || !SOURCE_FILE.test(file)) return null;
+  const source = ctx.read(file);
+  if (source === null) return null;
+  return { file, source, found: findLiterals(source, original) };
+}
+
+/** Pick the literal a target means: the only one, or the nth when the slide shows
+ *  as many equal texts as the file has. */
+function pickLiteral<T>(found: T[], t: Extract<EditTarget, { kind: "literal" }>): T | "none" | "ambiguous" {
+  if (found.length === 0) return "none";
+  if (found.length === 1) return found[0]!;
+  if (Number.isInteger(t.nth) && t.of === found.length && t.nth >= 0 && t.nth < found.length) return found[t.nth]!;
+  return "ambiguous";
+}
+
+/** What the person may do with a text before they type: whether it can be changed
+ *  by hand, and whether marks can go on it. */
+export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
+  if (typeof t.original !== "string" || t.original.length > MAX_TEXT) return refuse("too-much");
+  if (t.kind === "stamp") {
+    if (!stampFileOk(ctx, t.file)) return refuse("not-on-slide");
+    const source = ctx.read(t.file);
+    if (source === null) return refuse("not-on-slide");
+    if (!locateStamp(source, t)) return refuse("stale");
+    return { ok: true, file: t.file, marks: true };
+  }
+  if (!matchableText(t.original)) return refuse("from-code");
+  const lits = literalsOf(ctx, t.original);
+  if (!lits) return refuse("from-code");
+  const lit = pickLiteral(lits.found, t);
+  if (lit === "none") return refuse("from-code");
+  if (lit === "ambiguous") return refuse("ambiguous");
+  return { ok: true, file: lits.file, marks: false };
+}
+
+function wrapMarkers(w: Wrap): [string, string] | null {
+  if (w.kind === "format") return MARK[w.format] ? [MARK[w.format], MARK[w.format]] : null;
+  if (w.kind === "link") {
+    if (!/^(https?:\/\/|mailto:)[^\s()<>"'`\\]+$/.test(w.href) || w.href.length > 2000) return null;
+    return ["[", `](${w.href})`];
+  }
+  if (w.attr === "tone" && !TONES.some((t) => t.value === w.value)) return null;
+  if (w.attr === "size" && !SIZES.some((s) => s.value === w.value)) return null;
+  return [`<Text ${w.attr}="${w.value}">`, "</Text>"];
+}
+
+/** The text change of one stamped node, with an optional wrap of now[a, b). The
+ *  rendered text is diffed first, so unchanged text keeps its source as it is
+ *  (escapes and entities included); only the typed part is escaped. */
+function stampSplice(source: string, range: { from: number; to: number }, t: Extract<EditTarget, { kind: "stamp" }>, now: string, wrap?: { a: number; b: number; with: Wrap }): Splice | null | { problem: RefusalCode } {
+  const old = source.slice(range.from, range.to);
+  const { text: before, map } = renderMap(old);
+  if (before !== t.original) return { problem: "stale" };
+  let pre = 0;
+  while (pre < before.length && pre < now.length && before[pre] === now[pre]) pre++;
+  let suf = 0;
+  while (suf < before.length - pre && suf < now.length - pre && before[before.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
+  const srcFrom = map[pre]!;
+  const srcTo = map[before.length - suf]!;
+  const mid = now.slice(pre, now.length - suf);
+  const atStart = lineStartAt(source, range.from + srcFrom);
+  const midSource = proseOf(mid, atStart);
+  let next = old.slice(0, srcFrom) + midSource + old.slice(srcTo);
+  if (wrap) {
+    const markers = wrapMarkers(wrap.with);
+    if (!markers) return { problem: "invalid" };
+    if (!Number.isInteger(wrap.a) || !Number.isInteger(wrap.b) || wrap.a < 0 || wrap.b > now.length || wrap.b <= wrap.a) return { problem: "invalid" };
+    // A mark must hold text, not only spaces at its edges (`** word**` is no bold).
+    const inner = now.slice(wrap.a, wrap.b);
+    if (!inner.trim() || inner.trim() !== inner) return { problem: "invalid" };
+    const delta = midSource.length - (srcTo - srcFrom);
+    const toSource = (pos: number) => {
+      if (pos <= pre) return map[pos]!;
+      if (pos >= now.length - suf) return map[pos - (now.length - before.length)]! + delta;
+      return srcFrom + proseOf(mid.slice(0, pos - pre), atStart).length;
+    };
+    const a = toSource(wrap.a);
+    const b = toSource(wrap.b);
+    next = next.slice(0, a) + markers[0] + next.slice(a, b) + markers[1] + next.slice(b);
+  }
+  return minimalSplice(range.from, old, next);
+}
+
+/** Remove a mark around the whole of a node: its markers sit right outside it. */
+function unwrapSplices(source: string, range: { from: number; to: number }, mark: Format | "link"): Splice[] | null {
+  if (mark === "link") {
+    if (source[range.from - 1] !== "[" || !source.startsWith("](", range.to)) return null;
+    const close = source.indexOf(")", range.to + 2);
+    if (close < 0 || close - range.to > 2002 || /[\s(]/.test(source.slice(range.to + 2, close))) return null;
+    return [
+      { from: range.from - 1, to: range.from, expect: "[", insert: "" },
+      { from: range.to, to: close + 1, expect: source.slice(range.to, close + 1), insert: "" },
+    ];
+  }
+  for (const m of MARK_ALT[mark]) {
+    if (source.slice(range.from - m.length, range.from) === m && source.slice(range.to, range.to + m.length) === m) {
+      // `***x***` is bold and italic: removing italic must not eat a bold marker.
+      const outerBefore = source[range.from - m.length - 1];
+      const outerAfter = source[range.to + m.length];
+      if (mark === "italic" && (outerBefore === m || outerAfter === m) && source.slice(range.from - 3, range.from) !== "***") continue;
+      return [
+        { from: range.from - m.length, to: range.from, expect: m, insert: "" },
+        { from: range.to, to: range.to + m.length, expect: m, insert: "" },
+      ];
+    }
+  }
+  return null;
+}
+
+/** Set a colour or size on the whole of a node: on the `<Text>` that wraps exactly
+ *  it, or by wrapping it in one. */
+function restyleSplices(source: string, range: { from: number; to: number }, attr: "tone" | "size", value: string): Splice[] | null {
+  const markers = wrapMarkers({ kind: "text", attr, value });
+  if (!markers) return null;
+  const close = "</Text>";
+  if (source.startsWith(close, range.to)) {
+    const open = source.lastIndexOf("<Text", range.from);
+    const tag = open >= 0 && range.from - open < 4000 ? scanOpeningTag(source, open) : null;
+    if (tag && tag.name === "Text" && tag.end === range.from) return [setAttrSplice(source, tag, attr, value)];
+  }
+  return [
+    { from: range.from, to: range.from, expect: "", insert: markers[0] },
+    { from: range.to, to: range.to, expect: "", insert: markers[1] },
+  ];
+}
+
+/** Normalise what a browser put into edited text: no-break spaces it added for
+ *  spaces the person typed become spaces again (unless the slide had them). */
+export function typedText(original: string, now: string): string {
+  return original.includes(" ") ? now : now.replace(/ /g, " ");
+}
+
+/** Plan one commit from the frame: all its changes on one file, or a refusal. */
+export function planEdit(ctx: PlanContext, commit: EditCommit): Planned {
+  const changes = commit.changes;
+  if (!Array.isArray(changes) || changes.length === 0) return refuse("invalid");
+  if (changes.length > MAX_CHANGES) return refuse("too-much");
+  let file: string | null = null;
+  let source: string | null = null;
+  const splices: Splice[] = [];
+  for (let i = 0; i < changes.length; i++) {
+    const c = changes[i]!;
+    const t = c.target;
+    if (typeof c.now !== "string" || c.now.length > MAX_TEXT || typeof t?.original !== "string" || t.original.length > MAX_TEXT) return refuse("too-much");
+    const now = typedText(t.original, c.now);
+    const op = i === 0 ? commit.op : undefined;
+    if (t.kind === "stamp") {
+      if (!stampFileOk(ctx, t.file)) return refuse("not-on-slide");
+      if (file !== null && file !== t.file) return refuse("invalid");
+      file = t.file;
+      source ??= ctx.read(file);
+      if (source === null) return refuse("not-on-slide");
+      const range = locateStamp(source, t);
+      if (!range) return refuse("stale");
+      if (op?.op === "unwrap" || op?.op === "restyle") {
+        if (now !== t.original) return refuse("invalid");
+        const s = op.op === "unwrap" ? unwrapSplices(source, range, op.mark) : restyleSplices(source, range, op.attr, op.value);
+        if (!s) return refuse("invalid");
+        splices.push(...s);
+        continue;
+      }
+      const s = stampSplice(source, range, t, now, op?.op === "wrap" ? op : undefined);
+      if (s && "problem" in s) return refuse(s.problem);
+      if (s) splices.push(s);
+      continue;
+    }
+    if (t.kind !== "literal") return refuse("invalid");
+    if (op) return refuse("no-marks");
+    const lits = literalsOf(ctx, t.original);
+    if (!lits) return refuse("from-code");
+    if (file !== null && file !== lits.file) return refuse("invalid");
+    file = lits.file;
+    source ??= lits.source;
+    const lit = pickLiteral(lits.found, t);
+    if (lit === "none") return refuse("from-code");
+    if (lit === "ambiguous") return refuse("ambiguous");
+    const s = literalSplices(source, lit, t.original, now);
+    if ("problem" in s) return s.problem === "stale" ? refuse("stale") : refuse("invalid", s.problem);
+    splices.push(...s);
+  }
+  if (file === null || source === null) return refuse("invalid");
+  if (splices.length === 0) return { ok: true, file, splices };
+  const sorted = orderedSplices(splices);
+  if (!sorted) return refuse("invalid");
+  if (!splicesFit(source, sorted)) return refuse("stale");
+  return { ok: true, file, splices: sorted };
+}

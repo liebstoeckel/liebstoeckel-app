@@ -103,6 +103,27 @@ writes the slide file in your deck's style, registers it in the entry at that
 position, and the sidebar jumps to it when it lands. Not right? **Revert**
 removes the file and the registration again.
 
+## Editing text by hand
+
+For the last words, you do not need the agent. **Edit** under *Edit text* in the sidebar (or
+the E key) turns the slide into an editor: click a text and type. Each pause, Enter, Esc or a
+click elsewhere saves it, and the change lands in the slide's file as a one- or two-line edit
+that hot reload shows at once. Select words for the bar over the text: **B**, *I*, ~~S~~, a
+link, a colour from your brand and a size (written as `**bold**`, `*italic*`, `~~strike~~`,
+`[text](url)` and [`<Text tone size>`](/reference/components/#mdx-element-map)). **Undo** in the
+sidebar walks your own edits back, and refuses once the text changed since.
+
+- Text written in MDX gets every mark. Text a TSX slide states plainly (a quoted prop such as
+  `title="..."`, a line of JSX text) can be changed word for word, without marks. Text the
+  slide builds in code (from data, a loop, a calculation) cannot: the sidebar says so, and a
+  comment for your agent is the way.
+- While your agent holds a batch, edits are refused (your text stays on the slide; save it
+  again once the agent replied). If the same file changes on disk while you type, what you
+  typed stays and is saved after; if your text cannot stay on the slide, the sidebar shows it so
+  you can copy it.
+- Edits are files written by the dev server, so `dev --live` carries them into the cloud like
+  any other save.
+
 ## What the agent receives
 
 Each annotation carries the slide index and its resolved source file, your
