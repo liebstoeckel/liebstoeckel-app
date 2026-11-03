@@ -426,7 +426,9 @@ export function editFrame(cfg: EditFrameNames): void {
 
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
-    if (on && wantBlock && (!block || !block.el.isConnected)) trySelectBlock();
+    // React may reuse an element for the moved block's new place (list items): look
+    // for the wanted range on every change, not only once the old one is gone.
+    if (on && wantBlock) trySelectBlock();
     else if (block && !block.el.isConnected && !wantBlock) selectBlock(null);
     const s = session;
     if (!s && staleClick && on) {
@@ -640,6 +642,8 @@ export function editFrame(cfg: EditFrameNames): void {
       const w = d as { file?: unknown; from?: unknown; to?: unknown; kind?: unknown };
       if (typeof w.file !== "string" || typeof w.from !== "number" || typeof w.to !== "number" || (w.kind !== "block" && w.kind !== "item")) return;
       wantBlock = { file: w.file, from: w.from, to: w.to, kind: w.kind, until: Date.now() + 6000 };
+      // The old selection goes; the moved block is selected (and reported) where it lands.
+      selectBlock(null, false);
       trySelectBlock();
     } else if (d.type === "edit-unselect-block") {
       wantBlock = null;
