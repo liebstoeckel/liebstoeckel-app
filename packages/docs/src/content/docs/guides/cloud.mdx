@@ -441,6 +441,19 @@ not edit it), or `/decks/<id>/edit`.
   with the slide on the stage outlined. Click a slide to show it.
 - **The stage** in the middle is the live preview: the deck as it is right now, on the slide
   and step you are on, with previous and next under it.
+- **Following the assistant.** While the assistant works, the stage moves to the slide it is
+  writing, and the line under the deck's name says *The assistant is writing slide 3*. Go to
+  another slide yourself (the slide list, previous and next, the arrow keys) and the stage stays
+  where you put it; **The assistant is on slide N. Follow it** under the stage brings it back.
+  Each new request starts following again.
+- **Marks in the slide list.** The slide the assistant is writing shows *Writing*; a dot beside
+  the number marks a slide it changed that you have not looked at since (hover for the words).
+  The marks are remembered in this browser.
+- **What changed.** The assistant's progress list names slides, not files: *Updated slide 3*,
+  *Changed a part used on slides 3 and 7* (a component several slides share; hover for the
+  file), *Added slide 8*, *Removed slide 5*. Its reply ends with small pictures of the slides
+  it changed (up to four, then *and N more*); click one to show that slide. The pictures appear
+  once the new version is captured, the slide's title until then.
 - **The side panel** on the right has three tabs. **Assistant** is the chat. **Code** is the
   live source editor, with the other editors' cursors; once the panel is wide enough the
   file list sits beside the editor, narrower it is a menu above it. **Versions** lists every
