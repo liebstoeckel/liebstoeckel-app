@@ -18,6 +18,24 @@ import { Aside, CardGrid, Card, LinkCard } from "@astrojs/starlight/components";
 
 Both compile to the same thing; pick per slide and mix them in one deck.
 
+## Skipping a slide
+
+To keep a slide in the deck but leave it out of a talk, wrap it in the slide list:
+
+```tsx title="main.tsx"
+<Present slides={[Intro, { slide: Backup, skip: true }, Closing]} />
+```
+
+Presenting steps over a skipped slide: next and previous pass it, Home and End go to the first
+and last slide that shows, the deck opens on its first shown slide, and the end card comes
+after the last shown slide. The audience follows the presenter, so it does not see the slide.
+The overview still shows it, dimmed and marked *Skipped*, and the presenter view says when the
+next slide skips one. A jump to its number (or a click on it in the overview) still opens it,
+for the moment someone asks. Slide numbers stay the numbers in the list. Thumbnails, the PDF
+export and the deck's file keep every slide: skipping changes what is shown, not what is in
+the deck, so a slide with something to keep from a reader belongs out of the list. A deck
+whose every slide is skipped shows them all.
+
 ## The fixed canvas
 
 Every slide is authored on a logical **1280×720** canvas (`STAGE_W × STAGE_H`). The engine's `ScaledStage` scales that canvas to fit any screen, centered and letterboxed, so a slide looks identical on a laptop, a projector, and a phone (just at a different scale). You never write responsive breakpoints for slide content. You design once at 1280×720.

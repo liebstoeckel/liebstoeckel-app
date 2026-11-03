@@ -6,7 +6,7 @@ export { Backdrop, BackdropProvider, type BackdropComponent } from "./backdrop";
 export { HelpOverlay } from "./HelpOverlay";
 export { useDeckSync } from "./useDeckSync";
 export { useDeckNav } from "./nav";
-export { normalizeSlides, type SlideInput } from "./slides";
+export { normalizeSlides, type SlideInput, type SlideModule } from "./slides";
 export {
   resolveTransition,
   TRANSITIONS,

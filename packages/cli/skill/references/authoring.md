@@ -66,6 +66,13 @@ root.render(
 import.meta.hot.accept();
 ```
 
+A slide written in the list as `{ slide: backup, skip: true }` is **skipped
+when presenting**: it stays in the deck (overview, thumbnails, PDF) but next
+and previous step over it. People set and clear it from the dashboard's slide
+list; keep the wrapper as it is unless asked to show the slide again, and keep
+slides in `slides={[...]}` as plain identifiers (or that wrapper) so the
+dashboard can reorder, duplicate, skip and delete them by hand.
+
 ## Steps (progressive reveal)
 
 Wrap content in `<Step>` (from `@liebstoeckel/engine`) to reveal it across key

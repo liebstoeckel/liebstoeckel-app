@@ -8,6 +8,7 @@ import {
   STEP_ALL,
   type StepPos,
 } from "./delivery";
+import { firstShown, shownNeighbor } from "./slides";
 
 // Cross-window sync over BroadcastChannel. The audience window and the presenter
 // window share { index, step, total, totalFor, startedAt }; either can drive. On
@@ -31,9 +32,13 @@ type Msg = ({ type: "state" } & DeckState) | { type: "request" } | { type: "goto
 
 const CHANNEL = "liebstoeckel";
 
-export function useDeckSync(count: number) {
+/** `skipped` marks the slides presenting steps over (by index): next and previous
+ *  pass them, and a deck opens on its first shown slide. A jump still lands on one. */
+export function useDeckSync(count: number, skipped: readonly boolean[] = []) {
+  const skipRef = useRef(skipped);
+  skipRef.current = skipped;
   const [state, setState] = useState<DeckState>(() => ({
-    index: 0,
+    index: firstShown(skipped),
     step: 0,
     total: 0,
     totalFor: 0,
@@ -124,18 +129,25 @@ export function useDeckSync(count: number) {
   const next = useCallback(() => {
     const s = ref.current;
     const r = stepForward(resolveStep(s.step, s.total), s.total);
-    commit(
-      r.advanceSlide ? { index: clamp(s.index + 1), step: stepOnEnter("forward"), ended: false } : { step: r.step },
-    );
+    if (!r.advanceSlide) {
+      commit({ step: r.step });
+      return;
+    }
+    // Past the last shown slide there is nowhere to go (the deck shows its end card).
+    const to = shownNeighbor(skipRef.current, s.index, 1) ?? (skipRef.current.length ? null : s.index + 1);
+    if (to !== null) commit({ index: clamp(to), step: stepOnEnter("forward"), ended: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commit, count]);
   const prev = useCallback(() => {
     const s = ref.current;
     if (stale(s)) return;
     const r = stepBack(resolveStep(s.step, s.total));
-    commit(
-      r.retreatSlide ? { index: clamp(s.index - 1), step: stepOnEnter("backward"), ended: false } : { step: r.step },
-    );
+    if (!r.retreatSlide) {
+      commit({ step: r.step });
+      return;
+    }
+    const to = shownNeighbor(skipRef.current, s.index, -1) ?? (skipRef.current.length ? null : s.index - 1);
+    if (to !== null) commit({ index: clamp(to), step: stepOnEnter("backward"), ended: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commit, count]);
 

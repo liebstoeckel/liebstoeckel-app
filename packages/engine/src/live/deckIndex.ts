@@ -10,6 +10,7 @@ import {
   type StepPos,
   type SlideEntry,
 } from "../delivery";
+import { firstShown, shownNeighbor } from "../slides";
 
 const clampN = (n: number, count: number) => Math.min(Math.max(n, 0), Math.max(count - 1, 0));
 
@@ -39,12 +40,13 @@ export interface DeckController {
 
 /** Deck nav state backed by the shared doc: viewers follow, only `canDrive` (the
  *  presenter role) writes. Carries index + step + total so reveals follow too. */
-export function useLiveDeck(doc: Y.Doc, count: number, canDrive: boolean): DeckController {
+export function useLiveDeck(doc: Y.Doc, count: number, canDrive: boolean, skipped: readonly boolean[] = []): DeckController {
   // `step` carries the STEP_ALL sentinel as a string and `ended` is a flag, so the
   // map is not number-only.
   const map = doc.getMap<number | string | boolean>("deck");
   const read = () => ({
-    index: (map.get("index") as number) ?? 0,
+    // A session nobody has moved yet opens on the first slide presenting shows.
+    index: (map.get("index") as number) ?? firstShown(skipped),
     step: (map.get("step") as StepPos) ?? 0,
     total: (map.get("total") as number) ?? 0,
     totalFor: (map.get("totalFor") as number) ?? 0,
@@ -104,16 +106,25 @@ export function useLiveDeck(doc: Y.Doc, count: number, canDrive: boolean): DeckC
       if (!canDrive) return;
       const cur = read();
       const r = stepForward(resolveStep(cur.step, cur.total), cur.total);
-      if (r.advanceSlide) setIndexTo(cur.index + 1, "forward");
-      else map.set("step", r.step);
+      if (!r.advanceSlide) {
+        map.set("step", r.step);
+        return;
+      }
+      // Past the last shown slide there is nowhere to go (the deck shows its end card).
+      const to = shownNeighbor(skipped, cur.index, 1) ?? (skipped.length ? null : cur.index + 1);
+      if (to !== null) setIndexTo(to, "forward");
     },
     prev() {
       if (!canDrive) return;
       const cur = read();
       if (stale(cur)) return;
       const r = stepBack(resolveStep(cur.step, cur.total));
-      if (r.retreatSlide) setIndexTo(cur.index - 1, "backward");
-      else map.set("step", r.step);
+      if (!r.retreatSlide) {
+        map.set("step", r.step);
+        return;
+      }
+      const to = shownNeighbor(skipped, cur.index, -1) ?? (skipped.length ? null : cur.index - 1);
+      if (to !== null) setIndexTo(to, "backward");
     },
   };
 }

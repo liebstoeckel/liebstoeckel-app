@@ -22,6 +22,8 @@ export interface SlideMapEntry {
   file: string | null;
   /** Other deck files the slide's module imports, directly or further down, deck-relative and sorted. */
   uses: string[];
+  /** Written as `{ slide: X, skip: true }`: left out when presenting. */
+  skip: boolean;
 }
 
 export interface SlideMap {
@@ -123,22 +125,18 @@ export function importSpecifiers(source: string): string[] {
   return [...new Set(scanImports(source).map((s) => s.spec))];
 }
 
-/** Blank out `//` and `/* *\/` comments (keeping newlines) so a comma or bracket
- *  inside one cannot shift the slide count. String contents are left as they are;
- *  the splitter below skips them. */
-function stripComments(source: string): string {
+/** Blank out `//` and `/* *\/` comments with spaces (keeping newlines and every
+ *  offset) so a comma or bracket inside one cannot shift the slide count. String
+ *  contents are left as they are; the splitter below skips them. */
+function blankComments(source: string): string {
   let out = "";
   let i = 0;
   while (i < source.length) {
     const ch = source[i]!;
     const next = source[i + 1];
-    if (ch === "/" && next === "/") {
-      while (i < source.length && source[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      const close = source.indexOf("*/", i + 2);
-      const end = close === -1 ? source.length : close + 2;
+    if (ch === "/" && (next === "/" || next === "*")) {
+      const close = next === "/" ? source.indexOf("\n", i) : source.indexOf("*/", i + 2);
+      const end = close === -1 ? source.length : next === "/" ? close : close + 2;
       out += source.slice(i, end).replace(/[^\n]/g, " ");
       i = end;
       continue;
@@ -172,19 +170,17 @@ function skipString(source: string, start: number): number {
   return source.length;
 }
 
-/** Split the inside of the slides array on top-level commas only: commas in
+/** The [from, to) ranges of the top-level items in body[start, end): commas in
  *  strings, nested brackets, parens, braces, or JSX tags belong to one item. */
-function splitTopLevel(body: string): string[] {
-  const items: string[] = [];
-  let current = "";
+function splitTopLevel(body: string, start: number, end: number): Array<[number, number]> {
+  const items: Array<[number, number]> = [];
+  let from = start;
   let depth = 0;
-  let i = 0;
-  while (i < body.length) {
+  let i = start;
+  while (i < end) {
     const ch = body[i]!;
     if (ch === '"' || ch === "'" || ch === "`") {
-      const end = skipString(body, i);
-      current += body.slice(i, end);
-      i = end;
+      i = Math.min(skipString(body, i), end);
       continue;
     }
     if (ch === "[" || ch === "{" || ch === "(") depth++;
@@ -198,34 +194,66 @@ function splitTopLevel(body: string): string[] {
       // A tag close (`>` or `/>`); `=>` is an arrow, not a tag.
       depth--;
     } else if (ch === "," && depth === 0) {
-      items.push(current);
-      current = "";
-      i++;
-      continue;
+      items.push([from, i]);
+      from = i + 1;
     }
-    current += ch;
     i++;
   }
-  items.push(current);
+  items.push([from, end]);
   return items;
 }
 
-/** The ordered identifier list inside `slides={[ ... ]}` (JSX) or `slides: [ ... ]`
- *  (object form). Non-identifier items (inline elements, calls, spreads) become
- *  empty strings; null when there is no such array. */
-export function parseSlideIdentifiers(rawSource: string): string[] | null {
-  const source = stripComments(rawSource);
-  const anchor = source.match(/\bslides\s*(?:=\s*\{|:)\s*\[/);
+/** One item of a deck's slides array, as written. */
+export interface SlideArrayItem {
+  /** The item's text in the entry, trimmed: [from, to). */
+  from: number;
+  to: number;
+  /** The slide's identifier: the item itself, or the `slide` of `{ slide: X, skip: true }`. Null for anything else (an inline element, a call). */
+  ident: string | null;
+  /** Written as `{ slide: X, skip: true }`: left out when presenting. */
+  skip: boolean;
+}
+
+export interface SlideArray {
+  /** The inside of the brackets: [from, to). */
+  from: number;
+  to: number;
+  items: SlideArrayItem[];
+}
+
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+const SKIP_WRAP = /^\{\s*(?:slide\s*:\s*([A-Za-z_$][\w$]*)\s*,\s*skip\s*:\s*(true|false)|skip\s*:\s*(true|false)\s*,\s*slide\s*:\s*([A-Za-z_$][\w$]*))\s*,?\s*\}$/;
+
+/** What an item of the slides array names: a bare identifier, or a slide wrapped
+ *  as `{ slide: X, skip: true }` (either key order, `skip: false` counts as shown). */
+export function readSlideItem(text: string): { ident: string; skip: boolean } | null {
+  const t = text.trim();
+  if (IDENT.test(t)) return { ident: t, skip: false };
+  if (t.length > 300) return null;
+  const m = SKIP_WRAP.exec(t);
+  if (!m) return null;
+  return m[1] ? { ident: m[1], skip: m[2] === "true" } : { ident: m[4]!, skip: m[3] === "true" };
+}
+
+/**
+ * The slides array of a deck entry, `slides={[ ... ]}` (JSX) or `slides: [ ... ]`
+ * (object form), with every item's place in the source, so a tool can change the
+ * list in place without touching its formatting or comments. Null when there is
+ * no such array.
+ */
+export function slideArray(source: string): SlideArray | null {
+  const blank = blankComments(source);
+  const anchor = blank.match(/\bslides\s*(?:=\s*\{|:)\s*\[/);
   if (!anchor || anchor.index === undefined) return null;
   const start = anchor.index + anchor[0].length;
   // Scan to the matching close bracket, tolerating nested brackets and skipping
   // string contents.
   let depth = 1;
   let end = -1;
-  for (let i = start; i < source.length; i++) {
-    const ch = source[i];
+  for (let i = start; i < blank.length; i++) {
+    const ch = blank[i];
     if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(source, i) - 1;
+      i = skipString(blank, i) - 1;
       continue;
     }
     if (ch === "[") depth++;
@@ -238,10 +266,25 @@ export function parseSlideIdentifiers(rawSource: string): string[] | null {
     }
   }
   if (end === -1) return null;
-  return splitTopLevel(source.slice(start, end))
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0)
-    .map((item) => (/^[A-Za-z_$][\w$]*$/.test(item) ? item : ""));
+  const items: SlideArrayItem[] = [];
+  for (const [a, b] of splitTopLevel(blank, start, end)) {
+    let from = a;
+    let to = b;
+    while (from < to && /\s/.test(blank[from]!)) from++;
+    while (to > from && /\s/.test(blank[to - 1]!)) to--;
+    if (from === to) continue;
+    const read = readSlideItem(blank.slice(from, to));
+    items.push({ from, to, ident: read?.ident ?? null, skip: read?.skip ?? false });
+  }
+  return { from: start, to: end, items };
+}
+
+/** The ordered identifier list inside `slides={[ ... ]}` (JSX) or `slides: [ ... ]`
+ *  (object form), a skipped slide's `{ slide: X, skip: true }` counting as X.
+ *  Non-identifier items (inline elements, calls, spreads) become empty strings;
+ *  null when there is no such array. */
+export function parseSlideIdentifiers(rawSource: string): string[] | null {
+  return slideArray(rawSource)?.items.map((i) => i.ident ?? "") ?? null;
 }
 
 /** The deck entry an index.html names: its module script's local `src`, relative
@@ -299,8 +342,8 @@ export function slideMap(files: Files, deckDir: string): SlideMap | null {
   const entryBytes = files.read(entry);
   if (!entryBytes || entryBytes.byteLength > MAX_SCAN_BYTES) return null;
   const source = new TextDecoder().decode(entryBytes);
-  const identifiers = parseSlideIdentifiers(source);
-  if (!identifiers) return null;
+  const array = slideArray(source);
+  if (!array) return null;
   const imports = parseImports(source);
 
   // Each file's own deck imports, read once for the whole map.
@@ -336,11 +379,11 @@ export function slideMap(files: Files, deckDir: string): SlideMap | null {
     return [...seen].map((p) => relativeTo(dir, p)).sort();
   };
 
-  const slides = identifiers.map((ident, index): SlideMapEntry => {
+  const slides = array.items.map(({ ident, skip }, index): SlideMapEntry => {
     const spec = ident ? imports.get(ident) : undefined;
     const file = spec ? resolveRelative(files, dir, dirname(entry), spec) : null;
-    if (!file) return { index, file: null, uses: [] };
-    return { index, file: relativeTo(dir, file), uses: usesOf(file) };
+    if (!file) return { index, file: null, uses: [], skip };
+    return { index, file: relativeTo(dir, file), uses: usesOf(file), skip };
   });
   return { entry: relativeTo(dir, entry), slides };
 }

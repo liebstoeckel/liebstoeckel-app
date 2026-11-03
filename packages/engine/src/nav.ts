@@ -89,6 +89,9 @@ export function isActivatableTarget(target: EventTarget | null): boolean {
 // `onNext`/`onPrev` let the deck intercept for step reveals; they fall back to slide nav.
 export function useDeckNav(opts: {
   count: number;
+  /** Where Home and End go: the first and last slide presenting shows (default 0 and count - 1). */
+  first?: number;
+  last?: number;
   setIndex: (updater: (n: number) => number | number) => void;
   /** Active interaction layer. Defaults to "slide". */
   mode?: NavMode;
@@ -113,6 +116,8 @@ export function useDeckNav(opts: {
 }) {
   const {
     count,
+    first = 0,
+    last = count - 1,
     setIndex,
     mode = "slide",
     onNext,
@@ -150,8 +155,8 @@ export function useDeckNav(opts: {
       switch (action) {
         case "next": next(); break;
         case "prev": prev(); break;
-        case "first": setIndex(() => 0); break;
-        case "last": setIndex(() => count - 1); break;
+        case "first": setIndex(() => first); break;
+        case "last": setIndex(() => last); break;
         case "select": onSelect?.(); break;
         case "exitModal": onExitModal?.(); break;
         case "restart": onRestart?.(); break;
@@ -167,5 +172,5 @@ export function useDeckNav(opts: {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count, setIndex, mode, onNext, onPrev, onToggleBrand, onOpenPresenter, onToggleHelp, onFullscreen, onBlur, onOverview, onQr, onDigit, onGridMove, onSelect, onExitModal, onRestart]);
+  }, [count, first, last, setIndex, mode, onNext, onPrev, onToggleBrand, onOpenPresenter, onToggleHelp, onFullscreen, onBlur, onOverview, onQr, onDigit, onGridMove, onSelect, onExitModal, onRestart]);
 }

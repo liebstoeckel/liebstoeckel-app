@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MemoryFiles } from "./files.ts";
-import { entryFromHtml, importSpecifiers, parseImports, parseSlideIdentifiers, slideMap } from "./slides.ts";
+import { entryFromHtml, importSpecifiers, parseImports, parseSlideIdentifiers, readSlideItem, slideArray, slideMap } from "./slides.ts";
 
 const ENTRY = `
 import { StrictMode } from "react";
@@ -118,6 +118,33 @@ describe("parseSlideIdentifiers", () => {
 
   test("brandSlides or other props ending in slides are not the array", () => {
     expect(parseSlideIdentifiers("<Present extraslides={[X]} slides={[A]} />")).toEqual(["A"]);
+  });
+});
+
+describe("slideArray", () => {
+  test("every item with its place in the source, comments and formatting untouched", () => {
+    const src = "slides={[\n  Intro, // first\n  /* old */ Body,\n  { slide: Extra, skip: true },\n  <X a={[1, 2]} />,\n]}";
+    const a = slideArray(src)!;
+    expect(a.items.map((i) => src.slice(i.from, i.to))).toEqual(["Intro", "Body", "{ slide: Extra, skip: true }", "<X a={[1, 2]} />"]);
+    expect(a.items.map((i) => [i.ident, i.skip])).toEqual([["Intro", false], ["Body", false], ["Extra", true], [null, false]]);
+    expect(src.slice(a.from, a.to).startsWith("\n  Intro")).toBe(true);
+    expect(src[a.to]).toBe("]");
+  });
+
+  test("the skip wrapper in either key order; skip: false is shown", () => {
+    expect(readSlideItem("{ skip: true, slide: A }")).toEqual({ ident: "A", skip: true });
+    expect(readSlideItem("{slide:A,skip:false,}")).toEqual({ ident: "A", skip: false });
+    expect(readSlideItem("{ slide: A, skip: true, notes: 1 }")).toBeNull();
+    expect(readSlideItem("wrap(A)")).toBeNull();
+  });
+
+  test("a skipped slide counts as its identifier", () => {
+    expect(parseSlideIdentifiers("slides={[A, { slide: B, skip: true }, C]}")).toEqual(["A", "B", "C"]);
+  });
+
+  test("an empty array has no items", () => {
+    expect(slideArray("slides={[]}")!.items).toEqual([]);
+    expect(slideArray("slides={[ , ]}")!.items).toEqual([]);
   });
 });
 

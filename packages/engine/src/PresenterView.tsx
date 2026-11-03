@@ -18,7 +18,7 @@ import { PresenterShare } from "./QrOverlay";
 import { AudienceCountPill } from "./JoinCard";
 import { PersistentProvider } from "./PersistentLayer";
 import { useCoarsePointer } from "./useCoarsePointer";
-import { normalizeSlides } from "./slides";
+import { firstShown, lastShown, normalizeSlides, shownNeighbor, skippedSlides } from "./slides";
 import type { DeckProps } from "./Deck";
 import { AudienceRefusingNotice, LiveStatusBadge } from "./live/status";
 import { useLegalLinks } from "./live/legal";
@@ -267,8 +267,10 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
   const liveCtx = useLive();
   const live = !!liveCtx?.live;
   const fallbackDoc = useMemo(() => new Y.Doc(), []);
-  const sync = useDeckSync(norm.length);
-  const liveDeck = useLiveDeck(liveCtx?.doc ?? fallbackDoc, norm.length, liveCtx?.role !== "viewer");
+  // Slides presenting steps over: Next passes them, and "next up" is the one after.
+  const skipped = useMemo(() => skippedSlides(norm), [norm]);
+  const sync = useDeckSync(norm.length, skipped);
+  const liveDeck = useLiveDeck(liveCtx?.doc ?? fallbackDoc, norm.length, liveCtx?.role !== "viewer", skipped);
   const ctrl = live ? liveDeck : sync;
   const { index, step: rawStep, total, ended, setIndex, setEnded, next, prev } = ctrl;
   // The presenter's own counters resolve the reveal position themselves. STEP_ALL
@@ -300,8 +302,9 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
   }, []);
   // Nothing left to advance to: last slide AND all reveals shown (a remaining reveal
   // still makes Next a "Reveal →"). Symmetric for Prev at the very start.
-  const atEnd = index >= norm.length - 1 && step >= total;
-  const atStart = index <= 0 && step <= 0;
+  const nextIndex = shownNeighbor(skipped, index, 1);
+  const atEnd = nextIndex === null && step >= total;
+  const atStart = shownNeighbor(skipped, index, -1) === null && step <= 0;
   // The forward control finishes the deck before it goes inert, so the presenter can
   // put the audience on the end card from here instead of the run just stopping.
   const advanceLabel = ended ? "Ended" : atEnd ? "End →" : step < total ? "Reveal →" : "Next →";
@@ -324,6 +327,8 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
   }, [ended, prev, setEnded]);
   useDeckNav({
     count: norm.length,
+    first: firstShown(skipped),
+    last: lastShown(skipped),
     setIndex,
     onNext: advance,
     onPrev: retreat,
@@ -374,7 +379,11 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
   }, [brands]);
 
   const Current = norm[index]?.Component;
-  const Next = norm[index + 1]?.Component;
+  const Next = nextIndex === null ? undefined : norm[nextIndex]?.Component;
+  // Slides between this one and the next that presenting steps over, named so the
+  // jump in the numbers is no surprise.
+  const passing = nextIndex === null ? [] : skipped.map((sk, i) => (sk && i > index && i < nextIndex ? i + 1 : 0)).filter(Boolean);
+  const skipNote = passing.length === 0 ? "" : passing.length === 1 ? `, skips slide ${passing[0]}` : `, skips slides ${passing.join(", ")}`;
   const notes = norm[index]?.notes;
   const wall = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const elapsed = fmtElapsed(now - startedAt);
@@ -435,11 +444,11 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
         {!focused && (
         <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2">
           <div className="h-12 w-[5.5rem] shrink-0 opacity-80">
-            {Next ? <div aria-hidden className="h-full w-full"><Thumb Component={Next} slide={index + 1} interactive={false} testId="presenter-preview-next" /></div> : <div className="h-full w-full rounded-md border border-dashed border-border" />}
+            {Next ? <div aria-hidden className="h-full w-full"><Thumb Component={Next} slide={nextIndex ?? index + 1} interactive={false} testId="presenter-preview-next" /></div> : <div className="h-full w-full rounded-md border border-dashed border-border" />}
           </div>
           <div className="min-w-0 flex-1 font-mono text-[11px]">
             <div className="uppercase tracking-[0.2em] text-muted">
-              {ended ? "deck ended" : Next ? "next up" : "end of deck"}
+              {ended ? "deck ended" : Next ? `next up${skipNote}` : "end of deck"}
             </div>
             {ended ? (
               <div className="text-accent">the audience sees the end card, ← goes back in</div>
@@ -570,7 +579,7 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
             <Label dot>
               {ended
                 ? "On screen · end card"
-                : `On screen · ${String(index + 1).padStart(2, "0")} / ${String(norm.length).padStart(2, "0")}`}
+                : `On screen · ${String(index + 1).padStart(2, "0")} / ${String(norm.length).padStart(2, "0")}${skipped[index] ? " · skipped when presenting" : ""}`}
             </Label>
             <div className="h-[30vh] min-h-0 min-w-0 lg:h-auto lg:flex-1">
               <Thumb Component={Current} reveal={{ step: rawStep, slideIndex: index }} testId="presenter-preview-current" />
@@ -589,9 +598,9 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
               the box to its min-height and made the preview render tiny.) */}
           {!focused && (
             <div className="hidden min-h-[120px] shrink basis-[34%] flex-col gap-3 lg:flex">
-              <Label>{ended ? "Deck ended" : Next ? "Next up" : "End of deck"}</Label>
+              <Label>{ended ? "Deck ended" : Next ? `Next up${skipNote}` : "End of deck"}</Label>
               <div className="min-h-0 min-w-0 flex-1 opacity-80">
-                {Next ? <div aria-hidden className="h-full w-full"><Thumb Component={Next} slide={index + 1} interactive={false} testId="presenter-preview-next" /></div> : <div className="h-full w-full rounded-2xl border border-dashed border-border" />}
+                {Next ? <div aria-hidden className="h-full w-full"><Thumb Component={Next} slide={nextIndex ?? index + 1} interactive={false} testId="presenter-preview-next" /></div> : <div className="h-full w-full rounded-2xl border border-dashed border-border" />}
               </div>
             </div>
           )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { MDXProvider } from "@mdx-js/react";
 import { mdxComponents } from "@liebstoeckel/components";
@@ -26,7 +26,7 @@ import { PhoneViewContext, usePhoneFirst, type PhoneView } from "./live/phoneVie
 import { DeckChrome } from "./DeckChrome";
 import { StepsProvider } from "./steps";
 import { accumulateDigits, toggleFullscreen, resolveStep } from "./delivery";
-import { normalizeSlides, type SlideInput } from "./slides";
+import { normalizeSlides, shownNeighbor, firstShown, lastShown, skippedSlides, type NormalizedSlide, type SlideInput } from "./slides";
 import { resolveTransition, mobileTransitionsDisabled, type SlideDirection, type SlideTransition } from "./transitions";
 import type { Theme } from "@liebstoeckel/theme";
 import { useCoarsePointer } from "./useCoarsePointer";
@@ -97,6 +97,9 @@ const TEXT_ENTRY = "input, textarea, [contenteditable=true]";
 export function Deck({ slides, persistent = [], brands = DEFAULT_BRANDS, brandThemes, transition: deckTransition, mobileTransitions, backdrop }: DeckProps) {
   const norm = useMemo(() => normalizeSlides(slides), [slides]);
   const count = norm.length;
+  // Slides presenting steps over (`{ slide, skip: true }` in the list).
+  const skipped = useMemo(() => skippedSlides(norm), [norm]);
+  const shownCount = skipped.filter((s) => !s).length;
   // Pre-rendered overview thumbnails (build-time), if the deck embedded them.
   const thumbs = useMemo(() => readThumbnails(), []);
 
@@ -104,8 +107,8 @@ export function Deck({ slides, persistent = [], brands = DEFAULT_BRANDS, brandTh
   // BroadcastChannel across local windows. Both hooks run; we select one.
   const liveCtx = useLive();
   const fallbackDoc = useMemo(() => new Y.Doc(), []);
-  const sync = useDeckSync(count);
-  const liveDeck = useLiveDeck(liveCtx?.doc ?? fallbackDoc, count, liveCtx?.role !== "viewer");
+  const sync = useDeckSync(count, skipped);
+  const liveDeck = useLiveDeck(liveCtx?.doc ?? fallbackDoc, count, liveCtx?.role !== "viewer", skipped);
   const isLive = !!liveCtx?.live;
   const role = isLive ? liveCtx?.role : undefined;
   // A live viewer follows the presenter, overview + the presenter pop-out are
@@ -295,16 +298,18 @@ export function Deck({ slides, persistent = [], brands = DEFAULT_BRANDS, brandTh
     // The join overlay is up: the first forward press only puts it away.
     if (qrRef.current) return setQr(false);
     const shown = resolveStep(stepRef.current, totalRef.current);
-    if (canDrive && indexRef.current >= count - 1 && shown >= totalRef.current) {
+    if (canDrive && shownNeighbor(skipped, indexRef.current, 1) === null && shown >= totalRef.current) {
       setEnded(true);
       return;
     }
     ctrl.next();
-  }, [canDrive, count, ctrl, setQr]);
+  }, [canDrive, skipped, ctrl, setQr]);
   const handlePrev = useCallback(() => (qrRef.current ? setQr(false) : ctrl.prev()), [ctrl, setQr]);
 
   useDeckNav({
     count,
+    first: firstShown(skipped),
+    last: lastShown(skipped),
     setIndex: ctrl.setIndex,
     mode,
     onNext: handleNext,
@@ -621,26 +626,20 @@ export function Deck({ slides, persistent = [], brands = DEFAULT_BRANDS, brandTh
               </div>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 lg:gap-5">
                 {norm.map((s, i) => (
-                  <button
+                  <OverviewSlide
                     key={i}
                     ref={i === sel ? selectedThumbRef : undefined}
-                    onClick={() => {
+                    slide={s}
+                    index={i}
+                    skipped={!!skipped[i]}
+                    selected={i === sel}
+                    current={i === index}
+                    src={thumbs?.get(i)}
+                    onOpen={() => {
                       ctrl.setIndex(i);
                       closeOverview();
                     }}
-                    aria-label={`Slide ${i + 1}`}
-                    aria-current={i === index ? "true" : undefined}
-                    className={`relative aspect-video overflow-hidden rounded-xl border text-left transition ${
-                      i === sel
-                        ? "border-primary ring-2 ring-primary"
-                        : i === index
-                          ? "border-primary"
-                          : "border-border hover:border-text"
-                    }`}
-                  >
-                    <DeckThumb Component={s.Component} index={i} src={thumbs?.get(i)} alt={`Slide ${i + 1}`} />
-                    <span aria-hidden className="absolute bottom-1 right-2 font-mono text-xs text-muted">{i + 1}</span>
-                  </button>
+                  />
                 ))}
               </div>
             </motion.div>
@@ -675,7 +674,7 @@ export function Deck({ slides, persistent = [], brands = DEFAULT_BRANDS, brandTh
             >
               <div className="space-y-2">
                 <div className="font-mono text-sm uppercase tracking-[0.3em] text-muted">End of deck</div>
-                <div className="font-mono text-xs text-muted">{count} {count === 1 ? "slide" : "slides"}</div>
+                <div className="font-mono text-xs text-muted">{shownCount} {shownCount === 1 ? "slide" : "slides"}</div>
               </div>
               {canDrive && (
                 <>
@@ -728,5 +727,45 @@ export function Deck({ slides, persistent = [], brands = DEFAULT_BRANDS, brandTh
      </PhoneViewContext.Provider>
      </JoinCardPresence.Provider>
     </MDXProvider>
+  );
+}
+
+/** One slide in the overview grid: its picture and number, dimmed with "Skipped"
+ *  when presenting steps over it (a click still opens it). */
+export function OverviewSlide({
+  ref,
+  slide,
+  index,
+  skipped,
+  selected,
+  current,
+  src,
+  onOpen,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  slide: NormalizedSlide;
+  index: number;
+  skipped: boolean;
+  selected: boolean;
+  current: boolean;
+  src?: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      ref={ref}
+      onClick={onOpen}
+      aria-label={`Slide ${index + 1}${skipped ? ", skipped when presenting" : ""}`}
+      aria-current={current ? "true" : undefined}
+      className={`relative aspect-video overflow-hidden rounded-xl border text-left transition ${
+        selected ? "border-primary ring-2 ring-primary" : current ? "border-primary" : "border-border hover:border-text"
+      }`}
+    >
+      <span className={skipped ? "block size-full opacity-40" : "block size-full"}>
+        <DeckThumb Component={slide.Component} index={index} src={src} alt={`Slide ${index + 1}`} />
+      </span>
+      {skipped && <span aria-hidden className="absolute left-2 top-1 font-mono text-[0.65rem] uppercase tracking-[0.2em] text-muted">Skipped</span>}
+      <span aria-hidden className="absolute bottom-1 right-2 font-mono text-xs text-muted">{index + 1}</span>
+    </button>
   );
 }
