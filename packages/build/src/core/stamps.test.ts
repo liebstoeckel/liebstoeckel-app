@@ -27,6 +27,9 @@ describe("edit stamps", () => {
     const blocks = stamps(js, "data-lst-b");
     expect(blocks[0]).toBe("slides/a.mdx#0-14");
     expect(SOURCE.slice(0, 14)).toBe("# Hello *deck*");
+    // Every list item from its marker to the end of its content.
+    const items = stamps(js, "data-lst-i");
+    expect(items.map((i) => { const [, r] = i.split("#"); const [a, b] = r!.split("-").map(Number); return SOURCE.slice(a, b); })).toEqual(["- One", "- Two &amp; three"]);
     // Code is never stamped.
     expect(js).not.toContain(`${SOURCE.indexOf("const")},`);
   });
@@ -57,6 +60,8 @@ describe("edit stamps", () => {
     const err = await buildDeck({ files, esbuild, html: "/deck/index.html" }).catch((e) => e);
     expect(err).toBeInstanceOf(DeckBuildError);
     expect(String(err.message)).toContain("edit stamps");
+    files.write("/deck/main.ts", 'document.body.setAttribute("data-lst-i", "slides/a.mdx#0-5");\n');
+    expect(String((await buildDeck({ files, esbuild, html: "/deck/index.html" }).catch((e) => e)).message)).toContain("edit stamps");
     files.write("/deck/main.ts", 'document.body.textContent = "fine";\n');
     expect((await buildDeck({ files, esbuild, html: "/deck/index.html" })).html).toContain("fine");
   });

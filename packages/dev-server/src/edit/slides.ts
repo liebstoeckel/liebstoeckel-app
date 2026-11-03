@@ -2,7 +2,7 @@
 // file and the deck files it uses. A hand edit may only change those. Works over
 // any map of deck-relative paths to text (a live document, a folder on disk).
 
-import { slideMap, type Files } from "@liebstoeckel/build/slides";
+import { slideMap, type Files, type SlideMap } from "@liebstoeckel/build/slides";
 import type { SlideFiles } from "./plan";
 
 const encoder = new TextEncoder();
@@ -34,4 +34,9 @@ export function slideFilesAt(files: Files, index: number): SlideFiles | null {
   const s = map?.slides[index];
   if (!s || !s.file) return null;
   return { file: s.file, uses: s.uses };
+}
+
+/** The deck's slide map, from files where "/" is the deck. */
+export function deckSlideMap(files: Files): SlideMap | null {
+  return slideMap(files, "/");
 }

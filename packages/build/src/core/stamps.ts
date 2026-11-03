@@ -5,6 +5,8 @@
 //
 // - `data-lst-b="<file>#<from>-<to>"` on every top-level block of the file (a
 //   paragraph, a heading, a list, a JSX element at the root).
+// - `data-lst-i="<file>#<from>-<to>"` on every list item (`li`), from its marker
+//   to the end of its content, so an editor can move or remove one bullet.
 // - `data-lst-t="<file>|<from>,<to>,<exact>;...;-"` on every element with text
 //   children: one entry per direct text child, in order, `-` for a text node the
 //   compiler made up. `exact` is 1 when the source slice is the rendered text
@@ -17,6 +19,7 @@
 
 export const STAMP_BLOCK = "data-lst-b";
 export const STAMP_TEXT = "data-lst-t";
+export const STAMP_ITEM = "data-lst-i";
 
 interface Pos {
   start?: { offset?: number };
@@ -61,6 +64,10 @@ export function rehypeEditStamps(opts: { source: string; file: string }) {
     const walk = (node: HNode) => {
       if (isCode(node)) return;
       const kids = node.children ?? [];
+      if (node.type === "element" && node.tagName === "li") {
+        const r = range(node);
+        if (r) setAttr(node, STAMP_ITEM, `${file}#${r[0]}-${r[1]}`);
+      }
       if (STAMPABLE.has(node.type) && kids.some((k) => k.type === "text" && k.value?.trim())) {
         const entries = kids
           .filter((k) => k.type === "text")
@@ -79,9 +86,9 @@ export function rehypeEditStamps(opts: { source: string; file: string }) {
 }
 
 /** The message for output that still carries stamps. */
-export const STAMPED_OUTPUT = "The built deck contains edit stamps (data-lst-t, data-lst-b), which only a dev server or an editor's preview adds. Build the deck without them.";
+export const STAMPED_OUTPUT = "The built deck contains edit stamps (data-lst-t, data-lst-b, data-lst-i), which only a dev server or an editor's preview adds. Build the deck without them.";
 
 /** Whether built code carries edit stamps. */
 export function hasStamps(code: string): boolean {
-  return code.includes(STAMP_TEXT) || code.includes(STAMP_BLOCK);
+  return code.includes(STAMP_TEXT) || code.includes(STAMP_BLOCK) || code.includes(STAMP_ITEM);
 }

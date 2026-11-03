@@ -7,3 +7,5 @@ export * from "./messages";
 export * from "./literals";
 export * from "./slides";
 export { editFrame, editFrameSource, type EditFrameNames } from "./frame";
+export * from "./blocks";
+export * from "./entry";

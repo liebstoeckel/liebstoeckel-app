@@ -81,6 +81,8 @@ export function editFrame(cfg: EditFrameNames): void {
   const rectOf = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 
   let on = false;
+  /** The editor offers block actions (it said so with Edit mode): select blocks then. */
+  let blocksOn = false;
   let seq = 0;
   let session: Session | null = null;
   let pendingBegin: { seq: number; owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal"; caret: { node: Text; offset: number } } | null = null;
@@ -89,6 +91,10 @@ export function editFrame(cfg: EditFrameNames): void {
   let staleClick: { caret: { node: Text; offset: number }; until: number } | null = null;
   let lastSel: { node: Text; start: number; end: number } | null = null;
   let hovered: Element | null = null;
+  /** The block the person selected (the one around the text they edit, or a part
+   *  without text they clicked), and a block to select once the slide shows it. */
+  let block: { el: Element; target: { kind: "block" | "item"; file: string; from: number; to: number } } | null = null;
+  let wantBlock: { file: string; from: number; to: number; kind: "block" | "item"; until: number } | null = null;
 
   // ---- stamps ----
 
@@ -126,7 +132,8 @@ export function editFrame(cfg: EditFrameNames): void {
   style.textContent =
     "[data-lst-edit-hover]{outline:2px dashed rgba(200,169,106,.85)!important;outline-offset:3px!important;cursor:text!important}" +
     "[data-lst-editing]{outline:2px solid #c8a96a!important;outline-offset:3px!important;box-shadow:0 0 0 5px rgba(0,0,0,.35)!important;cursor:text!important;caret-color:currentColor}" +
-    "[data-lst-edit-on] [data-deck-root]{cursor:default}";
+    "[data-lst-edit-on] [data-deck-root]{cursor:default}" +
+    "[data-lst-block]{outline:1px solid rgba(200,169,106,.55)!important;outline-offset:7px!important}";
   const mountStyle = () => {
     if (!style.isConnected) (document.head || document.documentElement).appendChild(style);
   };
@@ -219,6 +226,55 @@ export function editFrame(cfg: EditFrameNames): void {
     const text = node.data.replace(/\u00a0/g, " ");
     const t: Tracked = { node, owner: parentEl, index: 0, entry: null, original: text, latest: node.data, nth, of: leaves.length, nbsp: false };
     return { owner: parentEl, tracked: [t], kind: "literal", target: { kind: "literal", original: text, nth, of: leaves.length } };
+  };
+
+  // ---- blocks: a heading, a paragraph, a list, a bullet, an image ----
+
+  const blockOf = (el: Element): NonNullable<typeof block> | null => {
+    const kind = el.hasAttribute("data-lst-i") ? "item" : "block";
+    const m = /^(.+)#(\d+)-(\d+)$/.exec(el.getAttribute(kind === "item" ? "data-lst-i" : "data-lst-b") ?? "");
+    return m ? { el, target: { kind, file: m[1]!, from: Number(m[2]), to: Number(m[3]) } } : null;
+  };
+  /** The innermost stamped block around an element: a bullet before its list. */
+  const blockAround = (el: Element | null): NonNullable<typeof block> | null => {
+    const root = deckRoot();
+    const found = el?.closest("[data-lst-i],[data-lst-b]");
+    return found && root && root.contains(found) ? blockOf(found) : null;
+  };
+  const tagOf = (b: NonNullable<typeof block>) => {
+    if (b.target.kind === "item") return "li";
+    const el = b.el;
+    // A paragraph holding only an image is the image.
+    if (el.tagName === "P" && el.children.length === 1 && el.firstElementChild?.tagName === "IMG" && !el.textContent?.trim()) return "img";
+    return el.tagName.toLowerCase();
+  };
+  const selectBlock = (b: NonNullable<typeof block> | null, tell = true) => {
+    if (!blocksOn && b) return;
+    if (block?.el !== b?.el) block?.el.removeAttribute("data-lst-block");
+    block = b;
+    b?.el.setAttribute("data-lst-block", "");
+    if (!tell) return;
+    if (!b) return post({ type: "edit-block", slide: slideIndex(), block: null });
+    post({ type: "edit-block", slide: slideIndex(), block: b.target, tag: tagOf(b), rect: rectOf(b.el.getBoundingClientRect()), vw: vw(), vh: vh() });
+  };
+  /** Select the block the editor asked for once the slide shows it (after a move). */
+  const trySelectBlock = () => {
+    const w = wantBlock;
+    const root = deckRoot();
+    if (!w || !root) return;
+    if (Date.now() > w.until) {
+      wantBlock = null;
+      return;
+    }
+    const attr = w.kind === "item" ? "data-lst-i" : "data-lst-b";
+    for (const el of Array.from(root.querySelectorAll(`[${attr}]`))) {
+      // Kept until it runs out: an element of the old slide can have the same range
+      // for a moment, and the new one is selected once it replaces it.
+      if (el.getAttribute(attr) === `${w.file}#${w.from}-${w.to}` && el !== block?.el) {
+        selectBlock(blockOf(el));
+        return;
+      }
+    }
   };
 
   // ---- a session: one element being edited ----
@@ -370,6 +426,8 @@ export function editFrame(cfg: EditFrameNames): void {
 
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
+    if (on && wantBlock && (!block || !block.el.isConnected)) trySelectBlock();
+    else if (block && !block.el.isConnected && !wantBlock) selectBlock(null);
     const s = session;
     if (!s && staleClick && on) {
       const c = staleClick;
@@ -446,7 +504,7 @@ export function editFrame(cfg: EditFrameNames): void {
     }
   };
   const observer = new MutationObserver(onMutations);
-  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t"] });
+  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i"] });
 
   // ---- the selection, for the editor's bar ----
 
@@ -517,6 +575,7 @@ export function editFrame(cfg: EditFrameNames): void {
     if (!d || d.source !== cfg.editor || typeof d.type !== "string") return;
     if (d.type === "edit-mode") {
       on = d.on === true;
+      blocksOn = on && (d as { blocks?: unknown }).blocks === true;
       if (on) {
         mountStyle();
         document.documentElement.setAttribute("data-lst-edit-on", "");
@@ -524,6 +583,8 @@ export function editFrame(cfg: EditFrameNames): void {
         document.documentElement.removeAttribute("data-lst-edit-on");
         setHover(null);
         pendingBegin = null;
+        wantBlock = null;
+        selectBlock(null, false);
         if (session) finish(session);
       }
     } else if (d.type === "edit-allow") {
@@ -575,6 +636,14 @@ export function editFrame(cfg: EditFrameNames): void {
     } else if (d.type === "edit-stop") {
       pendingBegin = null;
       if (session) finish(session);
+    } else if (d.type === "edit-select-block") {
+      const w = d as { file?: unknown; from?: unknown; to?: unknown; kind?: unknown };
+      if (typeof w.file !== "string" || typeof w.from !== "number" || typeof w.to !== "number" || (w.kind !== "block" && w.kind !== "item")) return;
+      wantBlock = { file: w.file, from: w.from, to: w.to, kind: w.kind, until: Date.now() + 6000 };
+      trySelectBlock();
+    } else if (d.type === "edit-unselect-block") {
+      wantBlock = null;
+      selectBlock(null, false);
     }
   });
 
@@ -670,7 +739,8 @@ export function editFrame(cfg: EditFrameNames): void {
       const s = session;
       const mod = e.ctrlKey || e.metaKey;
       if (!s) {
-        if (e.key === "Escape") post({ type: "edit-end", session: 0 });
+        if (e.key === "Escape" && block) selectBlock(null);
+        else if (e.key === "Escape") post({ type: "edit-end", session: 0 });
         else if (mod && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
           e.preventDefault();
           post({ type: "edit-undo", redo: e.key === "y" || e.shiftKey });
@@ -760,8 +830,11 @@ export function editFrame(cfg: EditFrameNames): void {
         } else end(s);
       }
       staleClick = null;
+      wantBlock = null;
       const hit = textNear(e.clientX, e.clientY);
       if (hit) begin(hit);
+      // The block around what was clicked: its text's, or the part itself (an image).
+      selectBlock(blockAround(hit ? hit.node.parentElement : document.elementFromPoint(e.clientX, e.clientY)));
     },
     true,
   );

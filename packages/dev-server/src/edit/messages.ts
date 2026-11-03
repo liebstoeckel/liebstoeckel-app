@@ -4,6 +4,7 @@
 // known types and shapes only, numbers checked, text capped. Pure and browser-safe.
 
 import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
+import type { BlockTarget } from "./blocks";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -31,6 +32,10 @@ export type FrameEditMessage =
   | { type: "edit-commit"; seq: number; session: number; slide: number; commit: EditCommit }
   | { type: "edit-end"; session: number }
   | { type: "edit-undo"; redo: boolean }
+  /** The block the person selected (around the text they clicked, or a part without
+   *  text), with its tag in lower case (`li` for a list item); null: none any more. */
+  | { type: "edit-block"; slide: number; block: BlockTarget; tag: string; box: EditBox }
+  | { type: "edit-block"; slide: number; block: null }
   /** Why a text cannot be changed or saved: built by code, typing that crossed
    *  formatting, someone else's change to it, or the text gone from the slide (with
    *  what the person had typed, so it is not lost). */
@@ -44,12 +49,16 @@ export type BarAction = { wrap: Wrap } | { unwrap: Format | "link" } | { restyle
 
 /** Editor to page. */
 export type EditorEditMessage =
-  | { type: "edit-mode"; on: boolean }
+  /** `blocks`: the editor moves and deletes blocks too, so the page selects them. */
+  | { type: "edit-mode"; on: boolean; blocks?: boolean }
   /** `code` "stale": the slide is behind its file; the page asks again once it caught up. */
   | { type: "edit-allow"; seq: number; ok: boolean; marks: boolean; code?: RefusalCode }
   | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]> }
   | { type: "edit-format"; action: BarAction }
-  | { type: "edit-stop" };
+  | { type: "edit-stop" }
+  /** Select the block at [from, to) once the slide shows it (after a move). */
+  | { type: "edit-select-block"; file: string; from: number; to: number; kind: "block" | "item" }
+  | { type: "edit-unselect-block" };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const int = (v: unknown, max = 1e9): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
@@ -96,6 +105,15 @@ export function readTarget(v: unknown): EditTarget | null {
     return { kind: "literal", original, nth, of };
   }
   return null;
+}
+
+export function readBlockTarget(v: unknown): BlockTarget | null {
+  const t = obj(v);
+  if (!t || (t.kind !== "block" && t.kind !== "item")) return null;
+  const from = int(t.from);
+  const to = int(t.to);
+  if (!isFile(t.file) || from === null || to === null || to <= from) return null;
+  return { kind: t.kind, file: t.file, from, to };
 }
 
 export function readWrap(v: unknown): Wrap | null {
@@ -198,6 +216,15 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
     }
     case "edit-undo":
       return { type: "edit-undo", redo: d.redo === true };
+    case "edit-block": {
+      const slide = int(d.slide, 10_000);
+      if (slide === null) return null;
+      if (d.block === null) return { type: "edit-block", slide, block: null };
+      const block = readBlockTarget(d.block);
+      const box = readBox(d.rect, d.vw, d.vh);
+      const tag = typeof d.tag === "string" && /^[a-z][a-z0-9-]{0,40}$/.test(d.tag) ? d.tag : null;
+      return block && box && tag ? { type: "edit-block", slide, block, tag, box } : null;
+    }
     case "edit-miss": {
       const slide = int(d.slide, 10_000);
       const box = readBox(d.rect, d.vw, d.vh);

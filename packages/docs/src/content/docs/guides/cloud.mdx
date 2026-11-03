@@ -481,6 +481,23 @@ not edit it), or `/decks/<id>/edit`.
   a slide, that slide waits; your text stays where you typed it, saved once you press Enter
   again. Editing by hand needs the preview in your browser, so it is off for decks our servers
   build, and on phones.
+- **Move and delete parts by hand.** In Edit mode a click selects the part it lands on as well:
+  the paragraph or heading around the text, one bullet, an image. The bar then has **Move up**,
+  **Move down** and **Delete** for that whole part (for a bullet, that bullet only), each a
+  change of a few lines in the slide's source; the part stays selected after a move, so it can
+  move again. This works on slides written in MDX. Slides the assistant writes draw their parts
+  from a layout, so moving or removing those parts is a request to the assistant. To replace
+  an image, ask the assistant too.
+- **Slide actions in the list.** Hover a slide in the list for its **⋯** menu: **Duplicate**,
+  **Skip when presenting** (or **Show when presenting**), **Move up**, **Move down** and
+  **Delete slide**, or drag the slide to a new place (a line shows where it goes). Each is a
+  change to the deck's main file and its list of slides, which the Code tab shows; Duplicate
+  also copies the slide's file next to it. A skipped slide stays in the deck, dimmed in the
+  list with a crossed-out eye: presenting steps over it, so the audience does not see it.
+  Delete takes the slide out of the list and leaves its file in the deck, and every action can
+  be undone from the message that confirms it or with Undo in the edit bar. Slides the main
+  file builds in code (written inline, or in a loop) have the menu switched off, with the way
+  to the assistant. While the assistant works on the deck, slide actions wait for it.
 - **The side panel** on the right has three tabs. **Assistant** is the chat. **Code** is the
   live source editor, with the other editors' cursors; once the panel is wide enough the
   file list sits beside the editor, narrower it is a menu above it. **Versions** lists every
