@@ -1,4 +1,4 @@
-/** Legend — scaffolded via `liebstoeckel add legend`. Owned source: edit freely. */
+/** Legend, scaffolded via `liebstoeckel add legend`. Owned source: edit freely. */
 import { LegendOrdinal, LegendItem, LegendLabel } from "@visx/legend";
 import { scaleOrdinal } from "@visx/scale";
 import { motion } from "motion/react";
@@ -10,12 +10,12 @@ export interface LegendEntry {
 }
 
 /**
- * Legend — an HTML/React (not SVG) row or column of swatch + label items,
+ * Legend: an HTML/React (not SVG) row or column of swatch + label items,
  * meant to sit beside a chart in a slide layout. Built on `@visx/legend`'s
  * `LegendOrdinal` driven by a `scaleOrdinal` mapping labels → colors. Each
  * item fades/slides in, staggered by index. Default items pull from the brand
  * viz palette. Owned source: edit the items, layout, swatch shape, or motion
- * freely — nothing imports this from a package.
+ * freely. Nothing imports this from a package.
  */
 export function Legend({
   items,

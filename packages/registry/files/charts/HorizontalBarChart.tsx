@@ -21,11 +21,11 @@ const DEFAULT_DATA: HorizontalBarChartDatum[] = [
 ];
 
 /**
- * HorizontalBarChart — a ranking chart, longest bar at the top.
+ * HorizontalBarChart: a ranking chart, longest bar at the top.
  *
  * Scaffolded into your deck via `liebstoeckel add horizontal-bar-chart`. From
- * here it is YOUR source: change the data, palette, geometry, or motion freely
- * — nothing imports this from a package.
+ * here it is YOUR source: change the data, palette, geometry, or motion freely.
+ * Nothing imports this from a package.
  *
  * Data is sorted descending so the ranking reads top-to-bottom; category labels
  * sit at the left, value labels at the end of each bar, and each bar grows in

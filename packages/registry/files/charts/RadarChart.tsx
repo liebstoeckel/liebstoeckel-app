@@ -1,4 +1,4 @@
-/** RadarChart — scaffolded via `liebstoeckel add radar-chart`. Owned source: edit data, palette, motion freely. */
+/** RadarChart, scaffolded via `liebstoeckel add radar-chart`. Owned source: edit data, palette, motion freely. */
 import { useMemo } from "react";
 import { motion } from "motion/react";
 import { scaleLinear } from "@visx/scale";
@@ -44,10 +44,10 @@ const LEVELS = 4;
 const MAX = 100;
 
 /**
- * RadarChart — a radar/spider chart. Each axis is spaced evenly around the
+ * RadarChart: a radar/spider chart. Each axis is spaced evenly around the
  * circle; concentric polygon gridlines + radial spokes form the grid, and each
  * series is a polygon that scales in from the center. Supports 1–2 series.
- * Colors come from the brand palette. Owned source — edit freely.
+ * Colors come from the brand palette. Owned source: edit freely.
  */
 export function RadarChart({
   data = DEFAULT_DATA,

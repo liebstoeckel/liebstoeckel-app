@@ -18,14 +18,14 @@ const DEFAULT_DATA: HelloChartDatum[] = [
 ];
 
 /**
- * HelloChart — the "hello world" of the liebstoeckel registry.
+ * HelloChart: the "hello world" of the liebstoeckel registry.
  *
  * Scaffolded into your deck via `liebstoeckel add hello-chart`. From here it is
- * YOUR source: change the data, palette, geometry, or motion freely — nothing
+ * YOUR source: change the data, palette, geometry, or motion freely. Nothing
  * imports this from a package.
  *
  * Uses only single-file-bundler-safe visx packages (scale / group / shape) and
- * draws its own baseline. `@visx/axis` is intentionally avoided — the bundler
+ * draws its own baseline. `@visx/axis` is intentionally avoided. The bundler
  * mangles it, which is why the registry ships axes as source.
  */
 export function HelloChart({

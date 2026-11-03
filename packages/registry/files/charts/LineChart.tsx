@@ -54,7 +54,7 @@ const DEFAULT_DATA: LineSeries[] = [
 ];
 
 /**
- * LineChart — scaffolded via `liebstoeckel add line-chart`.
+ * LineChart, scaffolded via `liebstoeckel add line-chart`.
  *
  * Multi-series trend chart: smooth monotone curves, x + y axes, faint
  * horizontal gridlines, an animated left-to-right reveal (a clip-path that

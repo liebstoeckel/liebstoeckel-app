@@ -8,7 +8,7 @@ import { GridRows } from "@visx/grid";
 import { useBrandColors } from "./useBrandColors";
 
 /**
- * GroupedBarChart — scaffolded via `liebstoeckel add grouped-bar-chart`.
+ * GroupedBarChart, scaffolded via `liebstoeckel add grouped-bar-chart`.
  *
  * Multiple series rendered side-by-side within each category: an outer band
  * scale positions the groups, an inner band scale lays out the bars inside

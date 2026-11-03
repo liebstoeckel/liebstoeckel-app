@@ -20,7 +20,7 @@ const DEFAULT_DATA: DonutDatum[] = [
 ];
 
 /**
- * DonutChart — scaffolded via `liebstoeckel add donut-chart`.
+ * DonutChart, scaffolded via `liebstoeckel add donut-chart`.
  *
  * A donut (a `Pie` with an inner radius) where each arc scales + rotates in,
  * staggered by index, fading from transparent. The running total is centered in
@@ -28,7 +28,7 @@ const DEFAULT_DATA: DonutDatum[] = [
  * room** (wide enough). Center text and the hole scale with the donut radius, so
  * it stays clean from a small gallery tile up to a full slide. Arc colors come
  * from the brand viz palette. Owned source: edit the data, palette, hole size,
- * legend breakpoint, or motion freely — nothing imports this from a package.
+ * legend breakpoint, or motion freely. Nothing imports this from a package.
  */
 export function DonutChart({
   data = DEFAULT_DATA,

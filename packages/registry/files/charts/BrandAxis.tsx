@@ -4,7 +4,7 @@ import { AxisBottom, AxisLeft } from "@visx/axis";
 import { useBrandColors } from "./useBrandColors";
 
 /**
- * BrandAxis — styled-axis primitives scaffolded via `liebstoeckel add brand-axis`.
+ * BrandAxis: styled-axis primitives scaffolded via `liebstoeckel add brand-axis`.
  *
  * Thin wrappers around `AxisBottom` / `AxisLeft` from `@visx/axis` that bake in
  * the active brand's styling: axis line = `border`, ticks = `muted`, and tick
@@ -13,7 +13,7 @@ import { useBrandColors } from "./useBrandColors";
  * so other charts can adopt these instead of repeating axis style props.
  *
  * Owned source: tweak the shared styling here and every chart that uses these
- * follows. Per-call overrides still win — anything you pass in props is spread
+ * follows. Per-call overrides still win: anything you pass in props is spread
  * after the defaults.
  */
 

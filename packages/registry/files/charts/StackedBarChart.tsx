@@ -8,7 +8,7 @@ import { GridRows } from "@visx/grid";
 import { useBrandColors } from "./useBrandColors";
 
 /**
- * StackedBarChart — scaffolded via `liebstoeckel add stacked-bar-chart`.
+ * StackedBarChart, scaffolded via `liebstoeckel add stacked-bar-chart`.
  *
  * Multiple series stacked into a single vertical bar per category: x + y axes,
  * faint horizontal gridlines, an SVG legend (swatch + series name), and an

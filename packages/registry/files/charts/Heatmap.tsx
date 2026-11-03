@@ -1,4 +1,4 @@
-/** Heatmap — scaffolded via `liebstoeckel add heatmap`. Owned source: edit data, palette, motion freely. */
+/** Heatmap, scaffolded via `liebstoeckel add heatmap`. Owned source: edit data, palette, motion freely. */
 import { useMemo } from "react";
 import { motion } from "motion/react";
 import { HeatmapRect } from "@visx/heatmap";
@@ -32,7 +32,7 @@ type Bin = { bin: number; count: number };
 type Bins = { bin: number; bins: Bin[] };
 
 /**
- * Heatmap — a rectangular activity heatmap (weekday × hour-block).
+ * Heatmap: a rectangular activity heatmap (weekday × hour-block).
  *
  * Cells are colored from the brand `accent` at an opacity scaled to their value
  * (faint = quiet, full = busy), and fade/scale in on a diagonal stagger. Axis

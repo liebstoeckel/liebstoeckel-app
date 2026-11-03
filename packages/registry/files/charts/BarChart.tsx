@@ -23,10 +23,10 @@ const DEFAULT_DATA: BarChartDatum[] = [
 ];
 
 /**
- * BarChart — vertical categorical bars with axes, gridlines and value labels.
+ * BarChart: vertical categorical bars with axes, gridlines and value labels.
  *
  * Scaffolded into your deck via `liebstoeckel add bar-chart`. From here it is
- * YOUR source: change the data, palette, geometry, or motion freely — nothing
+ * YOUR source: change the data, palette, geometry, or motion freely. Nothing
  * imports this from a package.
  *
  * Bars spring up from the baseline staggered by index; each is filled from the

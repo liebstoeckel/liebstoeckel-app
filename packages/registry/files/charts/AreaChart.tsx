@@ -29,7 +29,7 @@ const DEFAULT_DATA: AreaPoint[] = [
 ];
 
 /**
- * AreaChart — scaffolded via `liebstoeckel add area-chart`.
+ * AreaChart, scaffolded via `liebstoeckel add area-chart`.
  *
  * Single-series gradient area with a crisp top line, x + y axes, faint
  * gridlines, and an animated left-to-right clip-path reveal. The fill is a

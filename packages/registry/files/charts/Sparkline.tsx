@@ -10,7 +10,7 @@ import { useBrandColors } from "./useBrandColors";
 const DEFAULT_DATA: number[] = [12, 14, 11, 18, 16, 22, 19, 27, 24, 31, 29, 38];
 
 /**
- * Sparkline — scaffolded via `liebstoeckel add sparkline`.
+ * Sparkline, scaffolded via `liebstoeckel add sparkline`.
  *
  * A tiny inline area + line with no axes or labels and an animated
  * left-to-right draw-in. Pass a unique `id` per instance so the gradient and

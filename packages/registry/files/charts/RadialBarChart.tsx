@@ -1,4 +1,4 @@
-/** RadialBarChart — scaffolded via `liebstoeckel add radial-bar-chart`. Owned source: edit data, palette, motion freely. */
+/** RadialBarChart, scaffolded via `liebstoeckel add radial-bar-chart`. Owned source: edit data, palette, motion freely. */
 import { useMemo } from "react";
 import { motion } from "motion/react";
 import { scaleBand, scaleRadial } from "@visx/scale";
@@ -22,7 +22,7 @@ const DEFAULT_DATA: RadialBarDatum[] = [
 ];
 
 /**
- * RadialBarChart — bars arranged radially around a circle. `scaleBand` lays the
+ * RadialBarChart: bars arranged radially around a circle. `scaleBand` lays the
  * categories out angularly, `scaleRadial` maps value → outer radius, and each
  * `Arc` grows out from the inner radius, staggered by index. Labels are rotated
  * to follow the ring. Colors come from the brand viz palette. Owned source.
@@ -67,7 +67,7 @@ export function RadialBarChart({
     [maxValue, inner, outer],
   );
 
-  // Days are an ordered measure, not distinct categories — color sequentially by
+  // Days are an ordered measure, not distinct categories, so color sequentially by
   // value (one brand hue, opacity scaled) rather than the 6-color categorical
   // palette, which would repeat once across 7+ items.
   const barOpacity = (v: number) => 0.45 + 0.55 * (v / maxValue);

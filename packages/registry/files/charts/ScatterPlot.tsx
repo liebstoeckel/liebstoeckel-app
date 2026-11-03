@@ -10,7 +10,7 @@ import { useBrandColors } from "./useBrandColors";
 export interface ScatterDatum {
   x: number;
   y: number;
-  /** Optional third dimension — encoded as point radius. */
+  /** Optional third dimension, encoded as point radius. */
   z?: number;
 }
 
@@ -30,7 +30,7 @@ const DEFAULT_DATA: ScatterDatum[] = [
 ];
 
 /**
- * ScatterPlot — scaffolded via `liebstoeckel add scatter-plot`.
+ * ScatterPlot, scaffolded via `liebstoeckel add scatter-plot`.
  *
  * Points on linear x/y scales with brand-styled axes (via `BrandAxis`) and faint
  * gridlines. Each point is a plain `motion.circle` that fades + scales in,

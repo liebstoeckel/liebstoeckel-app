@@ -1,4 +1,4 @@
-/** Treemap — scaffolded via `liebstoeckel add treemap`. Owned source: edit data, palette, motion freely. */
+/** Treemap, scaffolded via `liebstoeckel add treemap`. Owned source: edit data, palette, motion freely. */
 import { useMemo } from "react";
 import { motion } from "motion/react";
 import { Treemap, hierarchy, treemapSquarify } from "@visx/hierarchy";
@@ -32,7 +32,7 @@ const DEFAULT_DATA: TreemapNode = {
 };
 
 /**
- * TreemapChart — a squarified treemap of a small hierarchy.
+ * TreemapChart: a squarified treemap of a small hierarchy.
  *
  * Leaf rectangles are sized by value and colored from the brand viz palette by
  * index; each scales/fades in on a stagger. Labels are placed inside rects and

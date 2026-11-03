@@ -27,7 +27,7 @@ function read(): BrandColors {
 }
 
 /** Reads the active brand's chart colors from CSS variables (synchronously, so
- *  no flash). Charts pull their palette from the theme — re-brand and they follow. */
+ *  no flash). Charts pull their palette from the theme: re-brand and they follow. */
 export function useBrandColors(): BrandColors {
   const [c] = useState(read);
   return c;
