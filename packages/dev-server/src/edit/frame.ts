@@ -342,6 +342,8 @@ export function editFrame(cfg: EditFrameNames): void {
     dy: number;
     w: number | undefined;
     h: number | undefined;
+    movedX: boolean;
+    movedY: boolean;
     saved: Saved[];
   }
   let press: { x: number; y: number; pointer: number; el: Element } | null = null;
@@ -458,9 +460,18 @@ export function editFrame(cfg: EditFrameNames): void {
         return;
       }
       mountLayer();
-      const r = (p.scaleSize ? p.sizeEl : p.moveEl).getBoundingClientRect();
+      const part = (p.scaleSize ? p.sizeEl : p.moveEl).getBoundingClientRect();
       const fine = matchMedia("(any-pointer: fine)").matches;
       const size = fine ? 10 : 20;
+      // Kept on the slide: a part that sticks out (a wide heading moved right)
+      // keeps handles that can be reached; pulling them still counts from its edges.
+      const view = deckRoot()?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+      const pad = size / 2 + 2;
+      const left = Math.max(part.left, view.left + pad);
+      const top = Math.max(part.top, view.top + pad);
+      const right = Math.min(part.right, view.right - pad);
+      const bottom = Math.min(part.bottom, view.bottom - pad);
+      const r = { left, top, width: Math.max(right - left, size * 3), height: Math.max(bottom - top, size * 2) };
       frameBox.style.display = "block";
       frameBox.style.left = `${r.left - 2}px`;
       frameBox.style.top = `${r.top - 2}px`;
@@ -477,8 +488,9 @@ export function editFrame(cfg: EditFrameNames): void {
         const half = -size / 2 - 1;
         h.style.left = c === "grip" ? `calc(50% - ${size * 1.2}px)` : c.endsWith("w") ? `${half}px` : "";
         h.style.right = c !== "grip" && c.endsWith("e") ? `${half}px` : "";
-        h.style.top = c === "grip" ? `${-size * 1.6}px` : c.startsWith("n") ? `${half}px` : "";
-        h.style.bottom = c !== "grip" && c.startsWith("s") ? `${half}px` : "";
+        // The grip sits on the bottom edge: the editor's bar goes above the part.
+        h.style.top = c !== "grip" && c.startsWith("n") ? `${half}px` : "";
+        h.style.bottom = c === "grip" || c.startsWith("s") ? `${half}px` : "";
       }
       // Kept up to date while the part animates or the page resizes.
       if (gesture || inflightLayout || nudge) draw();
@@ -525,11 +537,14 @@ export function editFrame(cfg: EditFrameNames): void {
     const [offX, offY] = offsetOf(p.moveEl);
     const saved = [save(p.moveEl)];
     if (p.sizeEl !== p.moveEl) saved.push(save(p.sizeEl));
-    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, saved };
+    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved };
   };
 
   /** Snap a moving edge set to the canvas's lines and the part's own place. */
-  const snapAxis = (start: number, size: number, d: number, home: number, max: number, free: boolean, off: number): { d: number; line: number | null } => {
+  const snapAxis = (start: number, size: number, d: number, home: number, max: number, free: boolean, off: number, moved: boolean): { d: number; line: number | null } => {
+    // An axis the pointer has not gone along stays where it is (a drag to the
+    // right does not pull the part up or down onto a line).
+    if (!moved) return { d: 0, line: null };
     if (free) return { d: Math.round(d), line: null };
     const t = SNAP / scaleNow();
     const edges = [start + d, start + d + size / 2, start + d + size];
@@ -586,8 +601,11 @@ export function editFrame(cfg: EditFrameNames): void {
     const ry = (ev.clientY - g.y0) / s;
     const free = ev.altKey;
     if (g.kind === "move") {
-      const sx = snapAxis(g.left, g.width, rx, g.left - g.offX, CANVAS_W, free, g.offX);
-      const sy = snapAxis(g.top, g.height, ry, g.top - g.offY, CANVAS_H, free, g.offY);
+      // Once the pointer went along an axis, that axis follows it.
+      if (Math.abs(ev.clientX - g.x0) >= 3) g.movedX = true;
+      if (Math.abs(ev.clientY - g.y0) >= 3) g.movedY = true;
+      const sx = snapAxis(g.left, g.width, rx, g.left - g.offX, CANVAS_W, free, g.offX, g.movedX);
+      const sy = snapAxis(g.top, g.height, ry, g.top - g.offY, CANVAS_H, free, g.offY, g.movedY);
       g.dx = sx.d;
       g.dy = sy.d;
       showGuides(sx.line, sy.line);
