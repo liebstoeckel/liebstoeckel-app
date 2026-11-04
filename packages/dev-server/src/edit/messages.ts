@@ -50,7 +50,10 @@ export type FrameEditMessage =
   /** A part of the slide's layout the person selected (`title`, `bullets.2`), or
    *  none any more. The editor answers edit-part-allow. */
   | { type: "edit-part"; seq: number; slide: number; part: string; box: EditBox }
-  | { type: "edit-part"; seq: number; slide: number; part: null };
+  | { type: "edit-part"; seq: number; slide: number; part: null }
+  /** A drag or resize started or ended on the page: the editor's bars over the
+   *  slide let the pointer through meanwhile. */
+  | { type: "edit-drag"; on: boolean };
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
@@ -322,6 +325,8 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const box = readBox(d.rect, d.vw, d.vh);
       return part && box ? { type: "edit-part", seq, slide, part, box } : null;
     }
+    case "edit-drag":
+      return { type: "edit-drag", on: d.on === true };
     case "edit-miss": {
       const slide = int(d.slide, 10_000);
       const box = readBox(d.rect, d.vw, d.vh);

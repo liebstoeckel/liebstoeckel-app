@@ -95,6 +95,9 @@ describe("hostile pages", () => {
     const msg = readFrameEdit({ source: "s", type: "edit-part", seq: 1, slide: 0, part: "bullets.1", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 }, "s");
     expect(msg).toMatchObject({ type: "edit-part", part: "bullets.1" });
     expect(readFrameEdit({ source: "s", type: "edit-part", seq: 1, slide: 0, part: "constructor()", rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 1, vh: 1 }, "s")).toBeNull();
+    // A drag on the page: the editor's bars step aside meanwhile.
+    expect(readFrameEdit({ source: "s", type: "edit-drag", on: true }, "s")).toEqual({ type: "edit-drag", on: true });
+    expect(readFrameEdit({ source: "s", type: "edit-drag", on: "yes" }, "s")).toEqual({ type: "edit-drag", on: false });
   });
   test("readParts reads only plain data", () => {
     const el = (src: string) => flatten(scanCode(src)!).find((e) => e.name === "BulletsSlide")!;

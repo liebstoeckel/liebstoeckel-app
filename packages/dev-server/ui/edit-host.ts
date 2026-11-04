@@ -26,6 +26,8 @@ export interface EditView {
   /** A part of the slide's layout selected (a heading, a bullet), in words, with
    *  what it takes and its hand styles now. */
   layoutPart: { name: string; noun: string; text: boolean; box: EditBox; current: { tone?: string; size?: string; align?: string; moved: boolean } } | null;
+  /** A drag is going on the page: the bar lets the pointer through. */
+  dragging: boolean;
 }
 
 export interface EditHost {
@@ -52,7 +54,7 @@ const MISS: Record<string, string> = {
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null };
+  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, dragging: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
   let selectedPart: string | null = null;
   /** What the page selected or picked: the only parts a drag from it may change. */
@@ -203,6 +205,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ notice: null });
       saved();
       if (t.kind === "part") void refreshPart(t.part, slide);
+    } else if (m.type === "edit-drag") {
+      set({ dragging: m.on });
     } else if (m.type === "edit-undo") {
       void runUndo(m.redo);
     } else if (m.type === "edit-miss") {

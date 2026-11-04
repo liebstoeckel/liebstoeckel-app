@@ -847,6 +847,7 @@ export function editFrame(cfg: EditFrameNames): void {
     const g = gesture;
     gesture = null;
     if (!g) return;
+    post({ type: "edit-drag", on: false });
     swallowUntil = Date.now() + 400;
     if (cancel) {
       restore(g.saved);
@@ -871,6 +872,8 @@ export function editFrame(cfg: EditFrameNames): void {
         const g = beginGesture(c === "grip" ? "move" : "resize", c, e);
         if (!g) return;
         gesture = g;
+        // The editor's bars over the slide let the pointer through while it drags.
+        post({ type: "edit-drag", on: true });
         try {
           h.setPointerCapture(e.pointerId);
         } catch {
@@ -914,6 +917,7 @@ export function editFrame(cfg: EditFrameNames): void {
       const ng = beginGesture("move", "", { clientX: p.x, clientY: p.y, pointerId: e.pointerId });
       if (!ng) return;
       gesture = ng;
+      post({ type: "edit-drag", on: true });
       try {
         document.documentElement.setPointerCapture(e.pointerId);
       } catch {

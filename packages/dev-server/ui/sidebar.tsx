@@ -802,6 +802,13 @@ const barAt = (box: { x: number; y: number; h: number }) => ({ left: `${Math.min
 
 export function DevEditBar({ host }: { host: EditHost }) {
   const v = useEditView(host);
+  // While a part is dragged on the slide, the bar steps aside so the pointer stays on the page.
+  if (v?.dragging) return null;
+  return <DevEditBarNow host={host} />;
+}
+
+function DevEditBarNow({ host }: { host: EditHost }) {
+  const v = useEditView(host);
   const [link, setLink] = useState<string | null>(null);
   if (!v?.on) return null;
   if (!v.session && v.layoutPart) {
