@@ -98,6 +98,8 @@ describe("hostile pages", () => {
     // A drag on the page: the editor's bars step aside meanwhile.
     expect(readFrameEdit({ source: "s", type: "edit-drag", on: true }, "s")).toEqual({ type: "edit-drag", on: true });
     expect(readFrameEdit({ source: "s", type: "edit-drag", on: "yes" }, "s")).toEqual({ type: "edit-drag", on: false });
+    // At its end, where the part shows now (clamped fractions of the page).
+    expect(readFrameEdit({ source: "s", type: "edit-drag", on: false, rect: { x: 10, y: 20, w: 50, h: 10 }, vw: 100, vh: 100 }, "s")).toMatchObject({ type: "edit-drag", on: false, box: { x: 0.1, y: 0.2, w: 0.5 } });
   });
   test("readParts reads only plain data", () => {
     const el = (src: string) => flatten(scanCode(src)!).find((e) => e.name === "BulletsSlide")!;

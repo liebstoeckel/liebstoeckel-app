@@ -206,7 +206,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       saved();
       if (t.kind === "part") void refreshPart(t.part, slide);
     } else if (m.type === "edit-drag") {
-      set({ dragging: m.on });
+      const box = m.box;
+      set({ dragging: m.on, ...(box && v.layoutPart ? { layoutPart: { ...v.layoutPart, box } } : {}) });
     } else if (m.type === "edit-undo") {
       void runUndo(m.redo);
     } else if (m.type === "edit-miss") {

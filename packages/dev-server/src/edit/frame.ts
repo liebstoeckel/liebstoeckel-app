@@ -847,7 +847,8 @@ export function editFrame(cfg: EditFrameNames): void {
     const g = gesture;
     gesture = null;
     if (!g) return;
-    post({ type: "edit-drag", on: false });
+    // Where the part shows now, so the editor's bar comes back beside it.
+    post({ type: "edit-drag", on: false, rect: rectOf(g.moveEl.getBoundingClientRect()), vw: vw(), vh: vh() });
     swallowUntil = Date.now() + 400;
     if (cancel) {
       restore(g.saved);
