@@ -114,16 +114,35 @@ export function escapeMdx(text: string): string {
   return text.replace(/[\\*_`[\]<>{}~|]/g, "\\$&");
 }
 
-/** At the start of a line these would start a heading, a quote or a list. */
-function escapeLineStart(text: string): string {
-  return text.replace(/^(\s*)([#>+-]|\d+[.)])/, (_m, sp: string, mark: string) => `${sp}\\${mark}`);
+/** The offset in `text` of the character that would start a heading, a quote or a
+ *  list once `text` follows `lead` on its line (`lead` is the line's source before
+ *  it), or -1. A backslash in front of that character keeps the line a paragraph:
+ *  `\# Title`, `\- item`, and for an ordered-list marker after its number,
+ *  `1\. Hello` (a backslash before a digit is no escape and would show). */
+function blockMarkAt(lead: string, text: string): number {
+  if (!/^[ \t]*\d*$/.test(lead)) return -1;
+  const m = /^[ \t]*(?:\d+[.)]|[#>+-])/.exec(lead + text);
+  return m ? m[0].length - 1 - lead.length : -1;
 }
 
-/** Typed text as MDX prose: one line, escaped. */
-function proseOf(typed: string, atLineStart: boolean): string {
+/** The source of a line before `at`, or null when `at` is past more than a
+ *  list marker's worth of it (no mark can start there). */
+function lineLead(source: string, at: number): string | null {
+  let i = at;
+  while (i > 0 && source[i - 1] !== "\n") {
+    i--;
+    if (at - i > 64) return null;
+  }
+  return source.slice(i, at);
+}
+
+/** Typed text as MDX prose: one line, escaped. `lead` is the line's source before
+ *  it (null when it does not start a line's text). */
+function proseOf(typed: string, lead: string | null): string {
   const flat = typed.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
   const escaped = escapeMdx(flat);
-  return atLineStart ? escapeLineStart(escaped) : escaped;
+  const k = lead === null ? -1 : blockMarkAt(lead, escaped);
+  return k < 0 ? escaped : `${escaped.slice(0, k)}\\${escaped.slice(k)}`;
 }
 
 const ENTITIES: Record<string, string> = { nbsp: "\u00a0", lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
@@ -168,12 +187,6 @@ function stampFileOk(ctx: PlanContext, file: string): boolean {
   if (!file.endsWith(".mdx")) return false;
   return file === ctx.slide.file || ctx.slide.uses.includes(file);
 }
-
-const lineStartAt = (source: string, at: number) => {
-  let i = at - 1;
-  while (i >= 0 && (source[i] === " " || source[i] === "\t")) i--;
-  return i < 0 || source[i] === "\n";
-};
 
 /** Locate a stamped text node in its file: its source range now, and whether the
  *  source is the rendered text verbatim. */
@@ -290,10 +303,16 @@ function stampSplice(source: string, range: { from: number; to: number }, t: Ext
   let suf = 0;
   while (suf < before.length - pre && suf < now.length - pre && before[before.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
   const srcFrom = map[pre]!;
+  const lead = lineLead(source, range.from + srcFrom);
+  // The typed text can complete a mark with the unchanged text after it (`1`
+  // typed before `. Hello`): then that text up to the mark is written again,
+  // escaped with the rest. Text up to a mark is digits and spaces, one source
+  // character per rendered one.
+  const tailMark = lead === null ? -1 : blockMarkAt(lead + proseOf(now.slice(pre, now.length - suf), lead), old.slice(map[before.length - suf]!));
+  if (tailMark >= 0) suf -= tailMark + 1;
   const srcTo = map[before.length - suf]!;
   const mid = now.slice(pre, now.length - suf);
-  const atStart = lineStartAt(source, range.from + srcFrom);
-  const midSource = proseOf(mid, atStart);
+  const midSource = proseOf(mid, lead);
   let next = old.slice(0, srcFrom) + midSource + old.slice(srcTo);
   if (wrap) {
     const markers = wrapMarkers(wrap.with);
@@ -306,7 +325,7 @@ function stampSplice(source: string, range: { from: number; to: number }, t: Ext
     const toSource = (pos: number) => {
       if (pos <= pre) return map[pos]!;
       if (pos >= now.length - suf) return map[pos - (now.length - before.length)]! + delta;
-      return srcFrom + proseOf(mid.slice(0, pos - pre), atStart).length;
+      return srcFrom + proseOf(mid.slice(0, pos - pre), lead).length;
     };
     const a = toSource(wrap.a);
     const b = toSource(wrap.b);

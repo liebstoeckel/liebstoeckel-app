@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { compile } from "@mdx-js/mdx";
 import { checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
 import { findLiterals } from "./literals";
 import { applySplices, minimalSplice } from "./splice";
@@ -146,6 +147,95 @@ describe("MDX text by stamp", () => {
     expect(applySplices(c.files["slides/a.mdx"]!, r.inverse)).toMatchObject({ ok: true, text: MDX });
     const changed = c.files["slides/a.mdx"]!.replace("Hello slide", "Hello sliding");
     expect(applySplices(changed, r.inverse)).toEqual({ ok: false, reason: "stale" });
+  });
+});
+
+/** What the MDX compiler makes of a file's first block: its element and its text
+ *  children, each as the stamp the build writes for it (range, verbatim or not). */
+async function firstBlock(source: string): Promise<{ tag: string; text: string; stamps: Extract<EditTarget, { kind: "stamp" }>[] }> {
+  type N = { type: string; tagName?: string; value?: string; position?: { start: { offset?: number }; end: { offset?: number } }; children?: N[] };
+  let out: { tag: string; text: string; stamps: Extract<EditTarget, { kind: "stamp" }>[] } | null = null;
+  const plugin = () => (tree: N) => {
+    const el = tree.children!.find((c) => c.type === "element")!;
+    const texts = (el.children ?? []).filter((c) => c.type === "text");
+    out = {
+      tag: el.tagName!,
+      text: texts.map((t) => t.value).join(""),
+      stamps: texts.map((t) => {
+        const from = t.position!.start.offset!;
+        const to = t.position!.end.offset!;
+        return { kind: "stamp" as const, file: "slides/a.mdx", from, to, exact: source.slice(from, to) === t.value, original: t.value! };
+      }),
+    };
+  };
+  await compile(source, { rehypePlugins: [plugin] });
+  return out!;
+}
+
+describe("text typed at the start of an MDX paragraph", () => {
+  /** Type `now` over the paragraph's one text node, as the page would. */
+  async function typeOver(c: ReturnType<typeof ctx>, now: string, op?: Parameters<typeof planEdit>[1]["op"]) {
+    const before = await firstBlock(c.files["slides/a.mdx"]!);
+    expect(before.tag).toBe("p");
+    expect(before.stamps).toHaveLength(1);
+    const r = run(c, { changes: [{ target: before.stamps[0]!, now }], op });
+    expect(r.ok).toBe(true);
+    return firstBlock(c.files["slides/a.mdx"]!);
+  }
+
+  for (const [typed, source] of [
+    ["1. Hello", "1\\. Hello\n"],
+    ["12) Hello", "12\\) Hello\n"],
+    ["# Hello", "\\# Hello\n"],
+    ["- Hello", "\\- Hello\n"],
+    ["+ Hello", "\\+ Hello\n"],
+    ["> Hello", "\\> Hello\n"],
+    ["  3. Hello", "  3\\. Hello\n"],
+  ] as const) {
+    test(`"${typed}" shows as typed, and the next edit finds it`, async () => {
+      const c = ctx({ "slides/a.mdx": "Hello\n" });
+      const shown = await typeOver(c, typed);
+      expect(c.files["slides/a.mdx"]).toBe(source);
+      expect(shown).toMatchObject({ tag: "p", text: typed.trimStart() });
+      // The escape is one character of the text: a second edit of the paragraph
+      // finds the node by its stamp and keeps the rest as it is.
+      const again = await typeOver(c, `${typed.trimStart()} world`);
+      expect(c.files["slides/a.mdx"]).toBe(`${source.slice(0, -1)} world\n`);
+      expect(again).toMatchObject({ tag: "p", text: `${typed.trimStart()} world` });
+    });
+  }
+
+  test("typed a key at a time, the number and its dot stay text", async () => {
+    const c = ctx({ "slides/a.mdx": "Hello\n" });
+    for (const now of ["1Hello", "1.Hello", "1. Hello", "10. Hello"]) {
+      const shown = await typeOver(c, now);
+      expect(shown).toMatchObject({ tag: "p", text: now });
+    }
+    expect(c.files["slides/a.mdx"]).toBe("10\\. Hello\n");
+  });
+
+  test("a number typed before a dot already there is escaped there", async () => {
+    const c = ctx({ "slides/a.mdx": ". Hello\n" });
+    expect(await typeOver(c, "1. Hello")).toMatchObject({ tag: "p", text: "1. Hello" });
+    expect(c.files["slides/a.mdx"]).toBe("1\\. Hello\n");
+    const d = ctx({ "slides/a.mdx": "x- Hello\n" });
+    expect(await typeOver(d, "- Hello")).toMatchObject({ tag: "p", text: "- Hello" });
+    expect(d.files["slides/a.mdx"]).toBe("\\- Hello\n");
+  });
+
+  test("a mark over typed text lands beside the escape", async () => {
+    const c = ctx({ "slides/a.mdx": "Hello\n" });
+    await typeOver(c, "1. Hello", { op: "wrap", a: 3, b: 8, with: { kind: "format", format: "bold" } });
+    expect(c.files["slides/a.mdx"]).toBe("1\\. **Hello**\n");
+    const d = ctx({ "slides/a.mdx": "Hello\n" });
+    await typeOver(d, "1. Hello", { op: "wrap", a: 0, b: 2, with: { kind: "format", format: "italic" } });
+    expect(d.files["slides/a.mdx"]).toBe("*1\\.* Hello\n");
+  });
+
+  test("away from a line's start nothing is escaped", async () => {
+    const c = ctx({ "slides/a.mdx": "Step one\n" });
+    expect(await typeOver(c, "Step 1. - # Go")).toMatchObject({ tag: "p", text: "Step 1. - # Go" });
+    expect(c.files["slides/a.mdx"]).toBe("Step 1. - # Go\n");
   });
 });
 
