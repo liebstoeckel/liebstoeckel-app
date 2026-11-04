@@ -388,7 +388,7 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
   const wall = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const elapsed = fmtElapsed(now - startedAt);
   const count = norm.length;
-  const noNotes = <span className="text-muted">, no notes for this slide, </span>;
+  const noNotes = <span className="text-muted">No notes for this slide.</span>;
   const shareOverlay = (
     <PresenterShare open={share} viewerUrl={liveCtx?.viewerUrl} presenterUrl={presenterUrl} legal={legal} onClose={() => setShare(false)} />
   );
