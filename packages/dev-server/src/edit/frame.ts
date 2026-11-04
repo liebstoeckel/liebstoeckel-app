@@ -90,6 +90,12 @@ export function editFrame(cfg: EditFrameNames): void {
    *  asked again once the slide caught up, for a moment. */
   let staleClick: { caret: { node: Text; offset: number }; until: number } | null = null;
   let lastSel: { node: Text; start: number; end: number } | null = null;
+  /** Where the caret (or a selection) is in the text being edited, as of the last
+   *  input or selection change. A re-render that writes a text node (the saved text
+   *  coming back) moves the browser's caret to the node's start, and one that
+   *  replaces the node drops it: this is where it goes back to. `focused`: the text
+   *  had the focus, so the person is typing there. */
+  let caretMemo: { anchor: { t: Tracked; offset: number }; focus: { t: Tracked; offset: number }; focused: boolean } | null = null;
   let hovered: Element | null = null;
   /** The block the person selected (the one around the text they edit, or a part
    *  without text they clicked), and a block to select once the slide shows it. */
@@ -899,6 +905,7 @@ export function editFrame(cfg: EditFrameNames): void {
     s.root.removeAttribute("data-lst-editing");
     if (session === s) session = null;
     lastSel = null;
+    caretMemo = null;
     post({ type: "edit-end", session: s.id });
   };
 
@@ -927,6 +934,54 @@ export function editFrame(cfg: EditFrameNames): void {
     }
   };
 
+  /** Note where the selection is in the session's text (nothing when it is not in
+   *  a text of the source, e.g. in inline code: the last place stays). */
+  const remember = (s: Session) => {
+    const sel = getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const anchor = s.tracked.find((t) => t.node === sel.anchorNode);
+    const focus = s.tracked.find((t) => t.node === sel.focusNode);
+    if (!anchor || !focus) return;
+    const active = document.activeElement;
+    caretMemo = { anchor: { t: anchor, offset: sel.anchorOffset }, focus: { t: focus, offset: sel.focusOffset }, focused: !!active && s.root.contains(active) };
+  };
+  /** Put the selection back where it was noted, when the slide moved it. */
+  const restoreCaret = (s: Session) => {
+    const m = caretMemo;
+    if (!m || !m.focused || !s.tracked.includes(m.anchor.t) || !s.tracked.includes(m.focus.t)) return;
+    const a = m.anchor.t.node;
+    const f = m.focus.t.node;
+    if (!a.isConnected || !f.isConnected || !s.root.contains(a) || !s.root.contains(f)) return;
+    const sel = getSelection();
+    if (!sel) return;
+    const ao = Math.min(m.anchor.offset, a.data.length);
+    const fo = Math.min(m.focus.offset, f.data.length);
+    // A root the slide replaced took the focus with it (the page's body has it now):
+    // the new one takes it. Focus the person moved elsewhere stays there.
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) s.root.focus({ preventScroll: true });
+    else if (!s.root.contains(active)) return;
+    if (sel.rangeCount > 0 && sel.anchorNode === a && sel.anchorOffset === ao && sel.focusNode === f && sel.focusOffset === fo) return;
+    try {
+      sel.setBaseAndExtent(a, ao, f, fo);
+    } catch {
+      // a node that went away
+    }
+  };
+  /** The caret's place in a root's text, when the caret is in it. */
+  const caretInRoot = (root: Element): number | null => {
+    const sel = getSelection();
+    if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !root.contains(sel.anchorNode)) return null;
+    try {
+      const r = document.createRange();
+      r.setStart(root, 0);
+      r.setEnd(sel.anchorNode, sel.anchorOffset);
+      return r.toString().length;
+    } catch {
+      return null;
+    }
+  };
+
   const start = (b: NonNullable<typeof pendingBegin>, marks: boolean) => {
     const root = b.owner;
     if (!root.isConnected) return;
@@ -941,6 +996,7 @@ export function editFrame(cfg: EditFrameNames): void {
     session = { id: b.seq, kind: b.kind, root, tracked: b.tracked, marks, timer: null, inflight: null, blocked: null, queued: null, endAfter: false, single, others };
     root.focus({ preventScroll: true });
     placeCaret(b.caret.node, b.caret.offset);
+    remember(session);
     report();
   };
 
@@ -991,11 +1047,6 @@ export function editFrame(cfg: EditFrameNames): void {
     return true;
   };
 
-  const caretIn = (node: Text): number | null => {
-    const sel = getSelection();
-    return sel && sel.anchorNode === node ? sel.anchorOffset : null;
-  };
-
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
     // React may reuse an element for the moved block's new place (list items): look
@@ -1030,6 +1081,9 @@ export function editFrame(cfg: EditFrameNames): void {
     let stampsMoved = false;
     for (const r of records) if (r.type === "attributes" && r.attributeName === "data-lst-t") stampsMoved = true;
     let rootMoved = false;
+    // Did the slide write into the text being edited (React sets a text node's value
+    // to the saved text, the same text the page already shows)?
+    const touched = records.some((r) => r.type !== "attributes" && (s.root.contains(r.target) || s.tracked.some((t) => t.node === r.target)));
     for (const t of s.tracked) {
       if (!t.node.isConnected) {
         if (!relocate(s, t)) {
@@ -1042,7 +1096,13 @@ export function editFrame(cfg: EditFrameNames): void {
         rootMoved = true;
       }
       const shown = t.node.data;
-      if (sameText(t, shown, t.latest)) continue;
+      if (sameText(t, shown, t.latest)) {
+        // The saved text came back with plain spaces where the browser keeps no-break
+        // ones to show what was typed (two spaces in a row while a word is typed in):
+        // the page keeps showing the person's, or the next key can swallow a space.
+        if (shown !== t.latest) t.node.data = t.latest;
+        continue;
+      }
       // Nothing of the person's is waiting to be saved here: the slide's new text
       // (an undo, someone else's edit) is simply the text now.
       if (!unsaved(s, t) && !s.inflight) {
@@ -1052,7 +1112,6 @@ export function editFrame(cfg: EditFrameNames): void {
       }
       // The slide wrote this text. Our own saved text arriving late, or older: put
       // the person's text back. Someone else's: it is the source's text now.
-      const caret = caretIn(t.node);
       const sentNow = s.inflight?.sent.get(t);
       const ours = sameText(t, shown, t.original) || (sentNow !== undefined && sameText(t, shown, sentNow));
       if (!ours) {
@@ -1061,7 +1120,6 @@ export function editFrame(cfg: EditFrameNames): void {
         post({ type: "edit-miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "changed" });
       }
       t.node.data = t.latest;
-      if (caret !== null) placeCaret(t.node, caret);
     }
     if (rootMoved) {
       const owner = s.tracked[0]?.owner.closest("[data-lst-t]") ?? s.tracked[0]?.owner;
@@ -1073,6 +1131,8 @@ export function editFrame(cfg: EditFrameNames): void {
         owner.setAttribute("data-lst-editing", "");
       }
     }
+    // The caret goes back where the person was typing, also when the text is the same.
+    if (touched || rootMoved) restoreCaret(s);
     // Fresh stamps once nothing is in flight: the build's offsets are the truth.
     if (stampsMoved && !s.inflight) {
       for (const t of s.tracked) {
@@ -1295,7 +1355,7 @@ export function editFrame(cfg: EditFrameNames): void {
       const kids = Array.from(s.root.childNodes);
       if (kids.length !== 1 || kids[0] !== t.node) {
         // One text node again, the caret kept where it was.
-        const caret = getSelection()?.anchorOffset ?? now.length;
+        const caret = caretInRoot(s.root) ?? now.length;
         for (const k of kids) if (k !== t.node) k.remove();
         if (!t.node.isConnected || t.node.parentNode !== s.root) s.root.appendChild(t.node);
         t.node.data = now;
@@ -1327,6 +1387,7 @@ export function editFrame(cfg: EditFrameNames): void {
         return;
       }
       if (s.blocked) s.blocked = null;
+      remember(s);
       if (!composing) schedule(s);
       report();
     },
@@ -1334,7 +1395,10 @@ export function editFrame(cfg: EditFrameNames): void {
   );
 
   document.addEventListener("selectionchange", () => {
-    if (session) report();
+    if (!session) return;
+    // Not while the slide is being written (the observer puts the caret back first).
+    if (!typing) remember(session);
+    report();
   });
 
   window.addEventListener(
@@ -1391,6 +1455,11 @@ export function editFrame(cfg: EditFrameNames): void {
     (e) => {
       const s = session;
       if (!s || !inSession(e.target)) return;
+      // The person moved to another part of the page: the caret is no longer theirs to
+      // keep. (The page itself losing focus, to the editor's bar or another window,
+      // or a root the slide removed, keeps it: they come back to where they were.)
+      const next = (e as FocusEvent).relatedTarget;
+      if (caretMemo && next instanceof Node && !s.root.contains(next)) caretMemo.focused = false;
       // Focus went to the editor's bar or elsewhere: save, keep the session.
       if (!s.blocked) commit(s);
     },
