@@ -96,6 +96,9 @@ export function editFrame(cfg: EditFrameNames): void {
    *  replaces the node drops it: this is where it goes back to. `focused`: the text
    *  had the focus, so the person is typing there. */
   let caretMemo: { anchor: { t: Tracked; offset: number }; focus: { t: Tracked; offset: number }; focused: boolean } | null = null;
+  /** The slide moved the caret while the page did not have the focus (the person was
+   *  in the editor around it or another window): put back once the page has it again. */
+  let restoreLater = false;
   let hovered: Element | null = null;
   /** The block the person selected (the one around the text they edit, or a part
    *  without text they clicked), and a block to select once the slide shows it. */
@@ -906,6 +909,7 @@ export function editFrame(cfg: EditFrameNames): void {
     if (session === s) session = null;
     lastSel = null;
     caretMemo = null;
+    restoreLater = false;
     post({ type: "edit-end", session: s.id });
   };
 
@@ -954,6 +958,13 @@ export function editFrame(cfg: EditFrameNames): void {
     if (!a.isConnected || !f.isConnected || !s.root.contains(a) || !s.root.contains(f)) return;
     const sel = getSelection();
     if (!sel) return;
+    // Setting the selection in an editable text focuses the page: not while the
+    // person is somewhere else (the editor's prompt, another window).
+    if (!document.hasFocus()) {
+      restoreLater = true;
+      return;
+    }
+    restoreLater = false;
     const ao = Math.min(m.anchor.offset, a.data.length);
     const fo = Math.min(m.focus.offset, f.data.length);
     // A root the slide replaced took the focus with it (the page's body has it now):
@@ -1465,6 +1476,14 @@ export function editFrame(cfg: EditFrameNames): void {
     },
     true,
   );
+  // Back in the page: the caret the slide moved meanwhile goes back where it was
+  // (a click into the text places it after this, where the person clicked).
+  window.addEventListener("focus", () => {
+    const s = session;
+    if (!s || !restoreLater) return;
+    restoreLater = false;
+    restoreCaret(s);
+  });
   window.addEventListener("blur", () => {
     const s = session;
     if (s && !s.blocked) commit(s);
