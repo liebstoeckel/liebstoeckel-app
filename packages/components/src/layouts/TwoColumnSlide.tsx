@@ -1,5 +1,7 @@
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
+import { plainText, type Parts, type TwoColumnSlidePart } from "../markup";
+import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
 import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 import type { Bullet } from "./BulletsSlide";
 
@@ -11,12 +13,16 @@ export interface Column {
   children?: ReactNode;
 }
 
-function ColumnBody({ column, delay }: { column: Column; delay: number }) {
+function ColumnBody({ column, delay, marks }: { column: Column; delay: number; marks: boolean }) {
   if (column.children) return <>{column.children}</>;
   const items = (column.bullets ?? []).map((b) => (typeof b === "string" ? { text: b } : b));
   return (
     <>
-      {column.text && <p className="break-words font-body text-xl leading-relaxed text-muted">{column.text}</p>}
+      {column.text && (
+        <p className="break-words font-body text-xl leading-relaxed text-muted" {...richMark(marks)}>
+          <RichText text={column.text} />
+        </p>
+      )}
       {items.length > 0 && (
         <ul className={`${column.text ? "mt-6" : ""} space-y-3.5`}>
           {items.map((b, i) => (
@@ -29,8 +35,14 @@ function ColumnBody({ column, delay }: { column: Column; delay: number }) {
             >
               <span className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
               <div className="min-w-0">
-                <p className="break-words font-body text-lg leading-snug text-text">{b.text}</p>
-                {b.detail && <p className="mt-0.5 break-words font-body text-base leading-snug text-muted">{b.detail}</p>}
+                <p className="break-words font-body text-lg leading-snug text-text" {...richMark(marks)}>
+                  <RichText text={b.text} />
+                </p>
+                {b.detail && (
+                  <p className="mt-0.5 break-words font-body text-base leading-snug text-muted" {...richMark(marks)}>
+                    <RichText text={b.detail} />
+                  </p>
+                )}
               </div>
             </motion.li>
           ))}
@@ -43,23 +55,33 @@ function ColumnBody({ column, delay }: { column: Column; delay: number }) {
 /**
  * TwoColumnSlide: a heading over two balanced columns, each a small heading
  * plus text and/or bullets. Made for comparisons ("today / tomorrow") and
- * pairings ("problem / approach").
+ * pairings ("problem / approach"). Text props take the inline markup; `parts`
+ * moves, sizes and styles a part by hand (a column moves as a whole).
  */
 export function TwoColumnSlide({
   kicker,
   title,
   left,
   right,
+  parts,
 }: {
   kicker?: string;
   title: string;
   left: Column;
   right: Column;
+  parts?: Parts<TwoColumnSlidePart>;
 }) {
+  const m = editMarks();
   return (
     <div className="flex h-full w-full flex-col justify-center">
-      {kicker && <Kicker>{kicker}</Kicker>}
-      <SlideHeading sizeClass={headingSize(title, "medium")}>{title}</SlideHeading>
+      {kicker && (
+        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+          <RichText text={kicker} />
+        </Kicker>
+      )}
+      <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m)} {...richMark(m)}>
+        <RichText text={title} />
+      </SlideHeading>
       <div className="mt-12 grid grid-cols-2 gap-12">
         {[left, right].map((col, i) => (
           <motion.div
@@ -68,11 +90,14 @@ export function TwoColumnSlide({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, ease: layoutEase, delay: 0.25 + i * 0.12 }}
             className="border-t border-border pt-6"
+            {...partPlace(parts, i === 0 ? "left" : "right", m)}
           >
             {col.heading && (
-              <h3 className="mb-4 font-mono text-sm uppercase tracking-[0.25em] text-accent">{col.heading}</h3>
+              <h3 className="mb-4 font-mono text-sm uppercase tracking-[0.25em] text-accent" {...richMark(m)}>
+                <RichText text={col.heading} />
+              </h3>
             )}
-            <ColumnBody column={col} delay={0.4 + i * 0.12} />
+            <ColumnBody column={col} delay={0.4 + i * 0.12} marks={m} />
           </motion.div>
         ))}
       </div>

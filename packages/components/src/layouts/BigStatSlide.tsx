@@ -1,5 +1,7 @@
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
+import { plainText, type BigStatSlidePart, type Parts } from "../markup";
+import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
 import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 export interface Stat {
@@ -24,25 +26,30 @@ function gridClass(count: number): string {
 /**
  * BigStatSlide: up to four key figures with count-up entrances, an optional
  * heading above and an optional visual (like a vendored Sparkline) beside the
- * solo-stat variant.
+ * solo-stat variant. Labels, notes and the heading take the inline markup;
+ * `parts` moves, sizes and styles a part by hand (`stat.0` is the first figure,
+ * its text styles on its number).
  */
 export function BigStatSlide({
   kicker,
   title,
   stats,
   aside,
+  parts,
 }: {
   kicker?: string;
   title?: string;
   stats: Stat[];
   /** Rendered right of a single stat or under the grid, for a sparkline or note. */
   aside?: ReactNode;
+  parts?: Parts<BigStatSlidePart>;
 }) {
+  const m = editMarks();
   const shown = stats.slice(0, 4);
   const solo = shown.length === 1;
   // Text volume compresses the scale: four stats with long labels/notes must
   // fit a 2x2 grid on the 720px stage, so values and copy step down together.
-  const heavy = shown.length >= 3 && shown.some((s) => s.label.length + (s.note?.length ?? 0) > 60);
+  const heavy = shown.length >= 3 && shown.some((s) => plainText(s.label).length + plainText(s.note).length > 60);
   const valueClass = solo
     ? "text-[160px]"
     : shown.length === 2
@@ -54,24 +61,43 @@ export function BigStatSlide({
   const noteClass = heavy ? "mt-1 text-sm" : "mt-1 text-base";
   return (
     <div className="flex h-full w-full flex-col justify-center">
-      {kicker && <Kicker>{kicker}</Kicker>}
-      {title && <SlideHeading sizeClass={headingSize(title, "medium")}>{title}</SlideHeading>}
+      {kicker && (
+        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+          <RichText text={kicker} />
+        </Kicker>
+      )}
+      {title && (
+        <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m)} {...richMark(m)}>
+          <RichText text={title} />
+        </SlideHeading>
+      )}
       <div className={`${title || kicker ? "mt-12" : ""} ${solo && aside ? "flex items-center gap-16" : ""}`}>
-        <div className={`grid ${gridClass(shown.length)} gap-x-12 ${heavy ? "gap-y-8" : "gap-y-14"} ${solo && aside ? "shrink-0" : ""}`}>
-          {shown.map((s, i) => (
-            <motion.div
-              key={i}
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, ease: layoutEase, delay: 0.2 + i * 0.12 }}
-            >
-              <div className={`font-heading ${valueClass} font-semibold leading-none tracking-[-0.03em] text-primary`}>
-                <AnimatedNumber value={s.value} prefix={s.prefix} suffix={s.suffix} decimals={s.decimals} />
-              </div>
-              <div className={`${labelClass} break-words font-body text-text`}>{s.label}</div>
-              {s.note && <div className={`${noteClass} break-words font-body text-muted`}>{s.note}</div>}
-            </motion.div>
-          ))}
+        <div className={`grid ${gridClass(shown.length)} gap-x-12 ${heavy ? "gap-y-8" : "gap-y-14"} ${solo && aside ? "shrink-0" : ""}`} {...partPlace(parts, "stats", m)}>
+          {shown.map((s, i) => {
+            // A figure's place on the figure, its text styles on its number.
+            const look = partLook(parts, `stat.${i}`, m);
+            return (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, ease: layoutEase, delay: 0.2 + i * 0.12 }}
+                {...look.place}
+              >
+                <div className={`font-heading ${valueClass} font-semibold leading-none tracking-[-0.03em] text-primary`} style={look.text}>
+                  <AnimatedNumber value={s.value} prefix={s.prefix} suffix={s.suffix} decimals={s.decimals} />
+                </div>
+                <div className={`${labelClass} break-words font-body text-text`} {...partAll(parts, `stat.${i}.label`, m)} {...richMark(m)}>
+                  <RichText text={s.label} />
+                </div>
+                {s.note && (
+                  <div className={`${noteClass} break-words font-body text-muted`} {...partAll(parts, `stat.${i}.note`, m)} {...richMark(m)}>
+                    <RichText text={s.note} />
+                  </div>
+                )}
+              </motion.div>
+            );
+          })}
         </div>
         {aside && (
           <motion.div
@@ -79,6 +105,7 @@ export function BigStatSlide({
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.7, ease: layoutEase, delay: 0.45 }}
             className={solo ? "flex-1" : "mt-12"}
+            {...partPlace(parts, "aside", m)}
           >
             {aside}
           </motion.div>

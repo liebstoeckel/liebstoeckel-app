@@ -1,4 +1,6 @@
 import { motion } from "motion/react";
+import { plainText, type Parts, type QuoteSlidePart } from "../markup";
+import { editMarks, partAll, partLook, RichText, richMark } from "./edit";
 import { layoutEase } from "./primitives";
 
 /** Size ramp for the quote body so short punches go big and long quotes stay set. */
@@ -12,17 +14,24 @@ function quoteSize(text: string): string {
 
 /**
  * QuoteSlide: an oversized accent quotation mark, the quote in the display
- * face, and an attribution row. Type scale adapts to the quote length.
+ * face, and an attribution row. Type scale adapts to the quote length. Text
+ * props take the inline markup; `parts` moves, sizes and styles a part by hand.
  */
 export function QuoteSlide({
   quote,
   attribution,
   role,
+  parts,
 }: {
   quote: string;
   attribution?: string;
   role?: string;
+  parts?: Parts<QuoteSlidePart>;
 }) {
+  const m = editMarks();
+  // The attribution row's place on the row, its text styles on both names.
+  const by = partLook(parts, "attribution", m);
+  const row = by.text?.justifyContent ? { ...by.place, style: { ...by.place.style, justifyContent: by.text.justifyContent } } : by.place;
   return (
     <div className="flex h-full w-full flex-col justify-center">
       <motion.span
@@ -38,9 +47,11 @@ export function QuoteSlide({
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, ease: layoutEase, delay: 0.12 }}
-        className={`mt-10 max-w-4xl font-heading ${quoteSize(quote)} break-words font-medium leading-[1.15] tracking-[-0.01em] text-text`}
+        className={`mt-10 max-w-4xl font-heading ${quoteSize(plainText(quote))} break-words font-medium leading-[1.15] tracking-[-0.01em] text-text`}
+        {...partAll(parts, "quote", m)}
+        {...richMark(m)}
       >
-        {quote}
+        <RichText text={quote} />
       </motion.blockquote>
       {(attribution || role) && (
         <motion.footer
@@ -48,10 +59,17 @@ export function QuoteSlide({
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.5 }}
           className="mt-10 flex items-center gap-4"
+          {...row}
         >
           <span className="h-px w-8 bg-accent" />
-          <span className="font-body text-xl text-text">{attribution}</span>
-          {role && <span className="font-body text-lg text-muted">{role}</span>}
+          <span className="font-body text-xl text-text" style={by.text} {...richMark(m)}>
+            <RichText text={attribution} />
+          </span>
+          {role && (
+            <span className="font-body text-lg text-muted" style={by.text} {...richMark(m)}>
+              <RichText text={role} />
+            </span>
+          )}
         </motion.footer>
       )}
     </div>

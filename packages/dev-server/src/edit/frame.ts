@@ -50,7 +50,12 @@ export function editFrame(cfg: EditFrameNames): void {
   }
   interface Session {
     id: number;
-    kind: "stamp" | "literal";
+    /** An MDX text by its stamps, text the code states by value, or a layout's text
+     *  prop (its whole text, across its marks). */
+    kind: "stamp" | "literal" | "rich";
+    /** For a layout's text: which of the equal texts on the slide. */
+    nth?: number;
+    of?: number;
     root: HTMLElement;
     tracked: Tracked[];
     marks: boolean;
@@ -85,11 +90,14 @@ export function editFrame(cfg: EditFrameNames): void {
   let blocksOn = false;
   let seq = 0;
   let session: Session | null = null;
-  let pendingBegin: { seq: number; owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal"; caret: { node: Text; offset: number } } | null = null;
+  let pendingBegin: { seq: number; owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal" | "rich"; nth?: number; of?: number; caret: { node: Text; offset: number } } | null = null;
   /** A click the editor found ahead of the slide (its stamps were behind the file):
    *  asked again once the slide caught up, for a moment. */
   let staleClick: { caret: { node: Text; offset: number }; until: number } | null = null;
   let lastSel: { node: Text; start: number; end: number } | null = null;
+  /** In a layout's text: the selection as offsets into the whole of it (it may span
+   *  marks), and the text node the caret is in. */
+  let lastRich: { a: number; b: number; node: Text } | null = null;
   /** Where the caret (or a selection) is in the text being edited, as of the last
    *  input or selection change. A re-render that writes a text node (the saved text
    *  coming back) moves the browser's caret to the node's start, and one that
@@ -211,7 +219,25 @@ export function editFrame(cfg: EditFrameNames): void {
   };
   /** What a click on this text would edit: its stamped owner, or the leaf element
    *  for text matched by value; null when it is not text the source states. */
-  const editable = (node: Text): { owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal"; target: Record<string, unknown> } | { miss: "code" | "mixed" } => {
+  /** The element holding a layout's text prop around a node (the layout marks it). */
+  const richRootOf = (node: Node): HTMLElement | null => {
+    const root = deckRoot();
+    const el = (node.nodeType === 3 ? node.parentElement : (node as Element))?.closest("[data-lst-rich]");
+    return el instanceof HTMLElement && root && root.contains(el) && !inCode(el) ? el : null;
+  };
+  const textsIn = (el: Element): Text[] => {
+    const out: Text[] = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode() as Text | null; n && out.length < 200; n = walker.nextNode() as Text | null) out.push(n);
+    return out;
+  };
+  /** Layout texts on the slide that show exactly `text`, in page order. */
+  const equalRich = (text: string): HTMLElement[] => {
+    const root = deckRoot();
+    if (!root) return [];
+    return (Array.from(root.querySelectorAll("[data-lst-rich]")) as HTMLElement[]).filter((e) => (e.textContent ?? "") === text).slice(0, 200);
+  };
+  const editable = (node: Text): { owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal" | "rich"; nth?: number; of?: number; target: Record<string, unknown> } | { miss: "code" | "mixed" } => {
     const root = deckRoot();
     const parentEl = node.parentElement;
     if (!root || !parentEl || !root.contains(parentEl) || inCode(parentEl) || !(parentEl instanceof HTMLElement)) return { miss: "code" };
@@ -230,6 +256,17 @@ export function editFrame(cfg: EditFrameNames): void {
       }
       const e = st.entry;
       return { owner, tracked, kind: "stamp", target: { kind: "stamp", file: e.file, from: e.from, to: e.to, exact: e.exact, original: e.exact ? node.data.replace(/\u00a0/g, " ") : node.data } };
+    }
+    const rich = richRootOf(node);
+    if (rich) {
+      // A layout's text: the whole of it, across its marks, is one text to the editor.
+      const texts = textsIn(rich);
+      const whole = texts.map((t) => t.data).join("");
+      if (!whole.trim() || /[\n\r]/.test(whole.trim())) return { miss: "code" };
+      const all = equalRich(whole);
+      const nth = Math.max(0, all.indexOf(rich));
+      const tracked: Tracked[] = texts.map((t, index) => ({ node: t, owner: t.parentElement!, index, entry: null, original: t.data.replace(/\u00a0/g, " "), latest: t.data, nbsp: false }));
+      return { owner: rich, tracked, kind: "rich", nth, of: all.length, target: { kind: "rich", original: whole.replace(/\u00a0/g, " "), nth, of: all.length } };
     }
     if (parentEl.childNodes.length !== 1 || /[\n\r]/.test(node.data.trim())) return { miss: parentEl.closest("[data-lst-t]") ? "mixed" : "code" };
     const leaves = equalLeaves(node.data);
@@ -265,6 +302,7 @@ export function editFrame(cfg: EditFrameNames): void {
     block = b;
     b?.el.setAttribute("data-lst-block", "");
     if (b && sized) unpickSized(false);
+    if (b && part) selectPart(null);
     draw();
     if (b) keepDrawing();
     if (!tell) return;
@@ -311,6 +349,45 @@ export function editFrame(cfg: EditFrameNames): void {
   const SNAP = 6;
   type SizedTarget = { kind: "sized"; width: number; height: number; nth: number; of: number };
   type BlockTarget = { kind: "block"; file: string; from: number; to: number };
+  /** A part of the slide's layout, by the name the layout marks it with. */
+  type PartTarget = { kind: "part"; part: string };
+  /** The layout part the person selected, and what the editor allows with it (null:
+   *  not answered yet; a drag may start, the editor decides when it ends). */
+  let part: { el: HTMLElement; name: string; seq: number; allow: { move: boolean; resize: boolean } | null } | null = null;
+  const PART_NAME = /^[a-z]{1,20}(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
+  /** The innermost layout part around an element. */
+  const partAround = (el: Element | null): HTMLElement | null => {
+    const root = deckRoot();
+    const p = el?.closest("[data-lst-part]");
+    return p instanceof HTMLElement && root && root.contains(p) && PART_NAME.test(p.getAttribute("data-lst-part") ?? "") ? p : null;
+  };
+  const partNamed = (name: string): HTMLElement | null => {
+    const root = deckRoot();
+    if (!root) return null;
+    for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) if (el.getAttribute("data-lst-part") === name && el instanceof HTMLElement) return el;
+    return null;
+  };
+  /** Select a layout part (null: none); the editor answers edit-part-allow. */
+  function selectPart(el: HTMLElement | null, tell = true): void {
+    if (el && part?.el === el) return;
+    if (el && !layoutOn) return;
+    part?.el.removeAttribute("data-lst-block");
+    const had = part;
+    part = null;
+    if (!el) {
+      draw();
+      if (had && tell) post({ type: "edit-part", seq: ++seq, slide: slideIndex(), part: null });
+      return;
+    }
+    if (block) selectBlock(null, false);
+    if (sized) unpickSized(false);
+    const id = ++seq;
+    part = { el, name: el.getAttribute("data-lst-part")!, seq: id, allow: null };
+    el.setAttribute("data-lst-block", "");
+    post({ type: "edit-part", seq: id, slide: slideIndex(), part: part.name, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh() });
+    draw();
+    keepDrawing();
+  }
   /** The editor offers drag and resize (it said so with Edit mode). */
   let layoutOn = false;
   /** A part sized by its props the person picked, and what the editor allows with it. */
@@ -332,7 +409,7 @@ export function editFrame(cfg: EditFrameNames): void {
     pointer: number;
     x0: number;
     y0: number;
-    target: BlockTarget | SizedTarget;
+    target: BlockTarget | SizedTarget | PartTarget;
     /** What moves (the block, or the Box around a chart) and what resizes. */
     moveEl: HTMLElement | SVGElement;
     sizeEl: HTMLElement | SVGElement;
@@ -417,12 +494,20 @@ export function editFrame(cfg: EditFrameNames): void {
     return (c.tagName.toLowerCase() === "svg" || c.tagName === "IMG") && numAttr(c, "width") !== null && numAttr(c, "height") !== null ? c : null;
   };
   /** What the frame is drawn around, and what it allows. */
-  const layoutPart = (): { moveEl: HTMLElement | SVGElement; sizeEl: HTMLElement | SVGElement; scaleSize: boolean; target: BlockTarget | SizedTarget; move: boolean; resize: boolean } | null => {
+  const layoutPart = (): { moveEl: HTMLElement | SVGElement; sizeEl: HTMLElement | SVGElement; scaleSize: boolean; target: BlockTarget | SizedTarget | PartTarget; move: boolean; resize: boolean } | null => {
     if (!on || !layoutOn || smallTouch()) return null;
     if (sized) {
       if (!sized.allow || !sized.el.isConnected) return null;
       const box = sized.el.parentElement?.hasAttribute("data-box") && sized.el.parentElement.children.length === 1 ? sized.el.parentElement : null;
-      return { moveEl: (box ?? sized.el) as HTMLElement, sizeEl: sized.el as SVGElement, scaleSize: true, target: sized.target, move: sized.allow.move, resize: sized.allow.resize };
+      // A chart a layout's part holds alone moves with that part.
+      const wrap = box ? null : partAround(sized.el.parentElement);
+      const holds = !!wrap && Array.from(wrap.querySelectorAll("svg[width][height], img[width][height]")).filter((e) => !e.parentElement?.closest("svg")).length === 1;
+      return { moveEl: (box ?? (holds ? wrap! : sized.el)) as HTMLElement, sizeEl: sized.el as SVGElement, scaleSize: true, target: sized.target, move: sized.allow.move, resize: sized.allow.resize };
+    }
+    if (part) {
+      if (!part.el.isConnected) return null;
+      const allow = part.allow ?? { move: true, resize: true };
+      return { moveEl: part.el, sizeEl: part.el, scaleSize: false, target: { kind: "part", part: part.name }, move: allow.move, resize: allow.resize };
     }
     const b = layoutBlock();
     if (!b || !b.el.isConnected) return null;
@@ -710,6 +795,7 @@ export function editFrame(cfg: EditFrameNames): void {
     const target = sizedTarget(el);
     if (!target) return;
     selectBlock(null);
+    selectPart(null);
     unpickSized(false);
     const id = ++seq;
     sized = { el, target, seq: id, allow: null };
@@ -818,10 +904,12 @@ export function editFrame(cfg: EditFrameNames): void {
         if (sized?.el !== sz || !sized.allow?.move) return;
       } else {
         const b = blockAround(p.el);
-        if (!b) return;
+        const pe = b ? null : partAround(p.el);
+        if (!b && !pe) return;
         if (session) finish(session);
         if (session) return;
-        if (block?.el !== b.el) selectBlock(b);
+        if (b && block?.el !== b.el) selectBlock(b);
+        if (pe && part?.el !== pe) selectPart(pe);
       }
       const ng = beginGesture("move", "", { clientX: p.x, clientY: p.y, pointerId: e.pointerId });
       if (!ng) return;
@@ -874,10 +962,25 @@ export function editFrame(cfg: EditFrameNames): void {
       s.timer = null;
     }
     const sent = new Map<Tracked, string>();
-    for (const t of list) sent.set(t, typed(t));
+    // A layout's text goes as one change: all of it, as it was and as it is now.
+    const each = s.kind === "rich" ? s.tracked : list;
+    for (const t of each) sent.set(t, typed(t));
     const id = ++seq;
     s.inflight = { seq: id, sent, endAfter };
-    post({ type: "edit-commit", seq: id, session: s.id, slide: slideIndex(), commit: { changes: list.map((t) => ({ target: targetOf(t), now: typed(t) })), ...(op ? { op } : {}) } });
+    const changes =
+      s.kind === "rich"
+        ? [{ target: { kind: "rich", original: s.tracked.map((t) => t.original).join(""), nth: s.nth ?? 0, of: s.of ?? 1 }, now: s.tracked.map(typed).join("") }]
+        : list.map((t) => ({ target: targetOf(t), now: typed(t) }));
+    post({ type: "edit-commit", seq: id, session: s.id, slide: slideIndex(), commit: { changes, ...(op ? { op } : {}) } });
+  };
+  /** Where a tracked text starts in its layout text, as typed now. */
+  const offsetIn = (s: Session, t: Tracked): number => {
+    let n = 0;
+    for (const x of s.tracked) {
+      if (x === t) return n;
+      n += typed(x).length;
+    }
+    return n;
   };
 
   const commit = (s: Session, endAfter = false) => {
@@ -1004,7 +1107,7 @@ export function editFrame(cfg: EditFrameNames): void {
     const known = new Set<Node>(b.tracked.map((t) => t.node));
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) if (!known.has(n)) others.set(n, n.data);
-    session = { id: b.seq, kind: b.kind, root, tracked: b.tracked, marks, timer: null, inflight: null, blocked: null, queued: null, endAfter: false, single, others };
+    session = { id: b.seq, kind: b.kind, nth: b.nth, of: b.of, root, tracked: b.tracked, marks, timer: null, inflight: null, blocked: null, queued: null, endAfter: false, single, others };
     root.focus({ preventScroll: true });
     placeCaret(b.caret.node, b.caret.offset);
     remember(session);
@@ -1020,7 +1123,7 @@ export function editFrame(cfg: EditFrameNames): void {
       return;
     }
     const id = ++seq;
-    pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, caret: hit };
+    pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, nth: what.nth, of: what.of, caret: hit };
     post({ type: "edit-begin", seq: id, slide: slideIndex(), target: what.target, rect: rectOf(what.owner.getBoundingClientRect()), vw: vw(), vh: vh() });
   };
 
@@ -1050,6 +1153,21 @@ export function editFrame(cfg: EditFrameNames): void {
       }
       return false;
     }
+    if (s.kind === "rich") {
+      // The layout's text drawn anew: found again by what it shows, its text nodes in order.
+      const now = s.tracked.map((x) => x.latest).join("");
+      const was = s.tracked.map((x) => x.original).join("");
+      let roots = equalRich(now);
+      if (roots.length === 0 && was !== now) roots = equalRich(was);
+      const r = roots.length === (s.of ?? 1) ? roots[s.nth ?? 0] : roots.length === 1 ? roots[0] : undefined;
+      const texts = r ? textsIn(r) : [];
+      if (!r || texts.length !== s.tracked.length) return false;
+      s.tracked.forEach((x, i) => {
+        x.node = texts[i]!;
+        x.owner = texts[i]!.parentElement!;
+      });
+      return true;
+    }
     const leaves = equalLeaves(t.original);
     const again = leaves.length === (t.of ?? 1) ? leaves[t.nth ?? 0] : leaves.length === 1 ? leaves[0] : undefined;
     if (!again) return false;
@@ -1064,6 +1182,14 @@ export function editFrame(cfg: EditFrameNames): void {
     // for the wanted range on every change, not only once the old one is gone.
     if (on && wantBlock) trySelectBlock();
     else if (block && !block.el.isConnected && !wantBlock) selectBlock(null);
+    if (part && !part.el.isConnected && !gesture) {
+      // Drawn again by a re-render: the same part, by its name.
+      const again = partNamed(part.name);
+      if (again) {
+        part.el = again;
+        again.setAttribute("data-lst-block", "");
+      } else selectPart(null);
+    }
     if (on && wantSized) trySized();
     else if (sized && !sized.el.isConnected && !gesture) {
       // Drawn again by a re-render: the same part, found by its size and place.
@@ -1133,7 +1259,7 @@ export function editFrame(cfg: EditFrameNames): void {
       t.node.data = t.latest;
     }
     if (rootMoved) {
-      const owner = s.tracked[0]?.owner.closest("[data-lst-t]") ?? s.tracked[0]?.owner;
+      const owner = s.kind === "rich" ? (s.tracked[0] ? richRootOf(s.tracked[0].node) : null) : (s.tracked[0]?.owner.closest("[data-lst-t]") ?? s.tracked[0]?.owner);
       if (owner instanceof HTMLElement && owner !== s.root) {
         s.root.removeAttribute("contenteditable");
         s.root.removeAttribute("data-lst-editing");
@@ -1177,6 +1303,16 @@ export function editFrame(cfg: EditFrameNames): void {
       const a = Math.min(sel.anchorOffset, sel.focusOffset);
       const b = Math.max(sel.anchorOffset, sel.focusOffset);
       lastSel = t && sameNode ? { node: t.node, start: a, end: b } : null;
+      lastRich = null;
+      if (s.kind === "rich") {
+        const ta = s.tracked.find((x) => x.node === sel.anchorNode);
+        const tf = s.tracked.find((x) => x.node === sel.focusNode);
+        if (ta && tf) {
+          const p = offsetIn(s, ta) + sel.anchorOffset;
+          const q = offsetIn(s, tf) + sel.focusOffset;
+          lastRich = { a: Math.min(p, q), b: Math.max(p, q), node: ta.node };
+        }
+      }
       const marks = { bold: false, italic: false, strike: false, link: false, tone: null as string | null, size: null as string | null };
       for (let el: Element | null = (sel.anchorNode as Node).parentElement; el && el !== deckRoot(); el = el.parentElement) {
         const tag = el.tagName;
@@ -1189,7 +1325,9 @@ export function editFrame(cfg: EditFrameNames): void {
       }
       const box = range.collapsed ? s.root.getBoundingClientRect() : range.getBoundingClientRect();
       const whole = !!lastSel && lastSel.start === 0 && lastSel.end === lastSel.node.data.length && lastSel.end > 0;
-      post({ type: "edit-select", session: s.id, rect: rectOf(box), vw: vw(), vh: vh(), marks, range: !!lastSel && b > a, whole: whole || (!!lastSel && a === b && !!t && t.node.parentElement !== s.root) });
+      const ranged = s.kind === "rich" ? !!lastRich && lastRich.b > lastRich.a : !!lastSel && b > a;
+      const inMark = s.kind === "rich" ? !!lastRich && lastRich.a === lastRich.b && !!t && t.node.parentElement !== s.root : !!lastSel && a === b && !!t && t.node.parentElement !== s.root;
+      post({ type: "edit-select", session: s.id, rect: rectOf(box), vw: vw(), vh: vh(), marks, range: ranged, whole: whole || inMark });
     });
   };
 
@@ -1197,6 +1335,34 @@ export function editFrame(cfg: EditFrameNames): void {
   const format = (action: { wrap?: Record<string, unknown>; unwrap?: string; restyle?: string; value?: string }) => {
     const s = session;
     if (!s || !s.marks || s.inflight || s.blocked === "broken") return;
+    if (s.kind === "rich") {
+      // Offsets into the whole of the layout's text; the editor marks that range.
+      const r = lastRich;
+      const t = r ? s.tracked.find((x) => x.node === r.node) : undefined;
+      if (!r || !t) return;
+      const at = offsetIn(s, t);
+      const { a, b } = r;
+      if (action.wrap) {
+        if (b <= a) return;
+        sendCommit(s, s.tracked, { op: "wrap", a, b, with: action.wrap }, true);
+        return;
+      }
+      if (s.tracked.some((x) => typed(x) !== x.original)) {
+        s.queued = () => format(action);
+        commit(s);
+        return;
+      }
+      const whole = s.tracked.map(typed).join("").length;
+      if (action.unwrap) {
+        // A caret without a selection: the run it is in (one text node is one run).
+        const range = b > a ? { a, b } : { a: at, b: at + typed(t).length };
+        sendCommit(s, s.tracked, { op: "unwrap", mark: action.unwrap, ...range }, true);
+        return;
+      }
+      const range = b > a ? { a, b } : { a: 0, b: whole };
+      sendCommit(s, s.tracked, { op: "restyle", attr: action.restyle, value: action.value, ...range }, true);
+      return;
+    }
     const sel = lastSel;
     const t = sel ? s.tracked.find((x) => x.node === sel.node) : undefined;
     if (!sel || !t) return;
@@ -1239,6 +1405,7 @@ export function editFrame(cfg: EditFrameNames): void {
           nudge = null;
         }
         unpickSized();
+        selectPart(null, false);
       }
       if (on) {
         mountStyle();
@@ -1249,6 +1416,7 @@ export function editFrame(cfg: EditFrameNames): void {
         pendingBegin = null;
         wantBlock = null;
         selectBlock(null, false);
+        selectPart(null, false);
         if (session) finish(session);
       }
     } else if (d.type === "edit-allow") {
@@ -1307,6 +1475,13 @@ export function editFrame(cfg: EditFrameNames): void {
       sized.allow = { move: a.move === true, resize: a.resize === true };
       draw();
       keepDrawing();
+    } else if (d.type === "edit-part-allow") {
+      const a = d as { seq?: unknown; ok?: unknown; move?: unknown; resize?: unknown };
+      if (!part || part.seq !== a.seq) return;
+      if (a.ok !== true) return selectPart(null, false);
+      part.allow = { move: a.move === true, resize: a.resize === true };
+      draw();
+      keepDrawing();
     } else if (d.type === "edit-layout-result") {
       layoutResult(d as Parameters<typeof layoutResult>[0]);
     } else if (d.type === "edit-nudge") {
@@ -1322,6 +1497,7 @@ export function editFrame(cfg: EditFrameNames): void {
     } else if (d.type === "edit-unselect-block") {
       wantBlock = null;
       selectBlock(null, false);
+      selectPart(null, false);
     }
   });
 
@@ -1430,6 +1606,7 @@ export function editFrame(cfg: EditFrameNames): void {
         }
         if (e.key === "Escape" && sized) unpickSized();
         else if (e.key === "Escape" && block) selectBlock(null);
+        else if (e.key === "Escape" && part) selectPart(null);
         else if (e.key === "Escape") post({ type: "edit-end", session: 0 });
         else if (mod && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
           e.preventDefault();
@@ -1551,8 +1728,12 @@ export function editFrame(cfg: EditFrameNames): void {
       if (sized) unpickSized();
       const hit = textNear(e.clientX, e.clientY);
       if (hit) begin(hit);
-      // The block around what was clicked: its text's, or the part itself (an image).
-      selectBlock(blockAround(hit ? hit.node.parentElement : document.elementFromPoint(e.clientX, e.clientY)));
+      // The block around what was clicked: its text's, or the part itself (an image);
+      // on a layout slide, the layout's part around it.
+      const at = hit ? hit.node.parentElement : document.elementFromPoint(e.clientX, e.clientY);
+      const b = blockAround(at);
+      selectBlock(b);
+      if (!b) selectPart(layoutOn ? partAround(at) : null);
     },
     true,
   );

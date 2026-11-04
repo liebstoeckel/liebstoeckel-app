@@ -1,4 +1,4 @@
-import { barState, readFrameEdit, type BarAction, type BarState, type BlockTarget, type EditBox, type EditorEditMessage, type LayoutTarget, type Splice } from "../src/edit";
+import { barState, readFrameEdit, type BarAction, type BarState, type BlockTarget, type EditBox, type EditorEditMessage, type LayoutTarget, type PartChange, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
@@ -23,6 +23,9 @@ export interface EditView {
   /** A part selected on the slide to drag and resize: a block, or a chart (and
    *  whether it moves or only resizes). */
   part: "block" | "moves" | "resizes" | null;
+  /** A part of the slide's layout selected (a heading, a bullet), in words, with
+   *  what it takes and its hand styles now. */
+  layoutPart: { name: string; noun: string; text: boolean; box: EditBox; current: { tone?: string; size?: string; align?: string; moved: boolean } } | null;
 }
 
 export interface EditHost {
@@ -30,6 +33,8 @@ export interface EditHost {
   subscribe(listener: (v: EditView) => void): () => void;
   setOn(on: boolean): void;
   format(action: BarAction): void;
+  /** Restyle or reset the selected layout part. */
+  partChange(change: PartChange): void;
   undo(): void;
   redo(): void;
   dismiss(): void;
@@ -47,7 +52,9 @@ const MISS: Record<string, string> = {
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null };
+  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null };
+  /** The layout part the page selected: the only one a drag or the bar may change. */
+  let selectedPart: string | null = null;
   /** What the page selected or picked: the only parts a drag from it may change. */
   let selected: BlockTarget | null = null;
   let picked: Extract<LayoutTarget, { kind: "sized" }> | null = null;
@@ -129,13 +136,32 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     } else if (m.type === "edit-end") {
       if (m.session === 0) setOn(false);
       else if (v.session?.id === m.session) set({ session: null });
+    } else if (m.type === "edit-part") {
+      selected = null;
+      picked = null;
+      if (m.part === null || m.slide !== slide) {
+        selectedPart = null;
+        return set({ layoutPart: null, part: null });
+      }
+      // Known at once, so a drag that ends before the answer is still this part's.
+      selectedPart = m.part;
+      const name = m.part;
+      const a = await refreshPart(name, slide, m.box);
+      if (!a) {
+        if (selectedPart === name) selectedPart = null;
+        post({ type: "edit-part-allow", seq: m.seq, ok: false, move: false, resize: false });
+        return;
+      }
+      post({ type: "edit-part-allow", seq: m.seq, ok: true, move: true, resize: true });
     } else if (m.type === "edit-block") {
+      selectedPart = null;
       picked = null;
       selected = m.block && m.slide === slide ? m.block : null;
-      set({ part: selected ? "block" : null });
+      set({ part: selected ? "block" : null, ...(selected ? { layoutPart: null } : {}) });
     } else if (m.type === "edit-sized") {
       selected = null;
       picked = null;
+      selectedPart = null;
       const deny = (words: string | null) => {
         post({ type: "edit-sized-allow", seq: m.seq, ok: false, move: false, resize: false });
         set({ part: null, ...(words ? { notice: { text: words } } : {}) });
@@ -147,10 +173,15 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       const resize = a.resize === true;
       post({ type: "edit-sized-allow", seq: m.seq, ok: move || resize, move, resize });
       picked = m.target;
-      set({ part: move ? "moves" : resize ? "resizes" : null, notice: null });
+      set({ part: move ? "moves" : resize ? "resizes" : null, layoutPart: null, notice: null });
     } else if (m.type === "edit-layout") {
       const t = m.target;
-      const known = t.kind === "block" ? !!selected && selected.file === t.file && t.from <= selected.from && selected.to <= t.to : !!picked && picked.width === t.width && picked.height === t.height && picked.nth === t.nth && picked.of === t.of;
+      const known =
+        t.kind === "block"
+          ? !!selected && selected.file === t.file && t.from <= selected.from && selected.to <= t.to
+          : t.kind === "part"
+            ? selectedPart === t.part
+            : !!picked && picked.width === t.width && picked.height === t.height && picked.nth === t.nth && picked.of === t.of;
       if (!known || m.slide !== slide) return post({ type: "edit-layout-result", seq: m.seq, ok: false });
       set({ saving: "saving" });
       const a = await ask({ action: "layout", slideIndex: slide, target: t, change: m.change });
@@ -171,12 +202,47 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       }
       set({ notice: null });
       saved();
+      if (t.kind === "part") void refreshPart(t.part, slide);
     } else if (m.type === "edit-undo") {
       void runUndo(m.redo);
     } else if (m.type === "edit-miss") {
       set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
     }
   };
+  /** The selected part as its file states it now; null (and a notice) when it cannot be changed. */
+  async function refreshPart(name: string, slide: number, box?: EditBox): Promise<boolean> {
+    const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; current?: { tone?: string; size?: string; align?: string; moved?: boolean } };
+    if (selectedPart !== name) return false;
+    if (a.ok !== true) {
+      set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: { text: words(a) } } : {}) });
+      return false;
+    }
+    const c = a.current ?? {};
+    const at = box ?? v.layoutPart?.box ?? { x: 0.02, y: 0.02, w: 0, h: 0 };
+    set({ part: "moves", layoutPart: { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, current: { tone: c.tone, size: c.size, align: c.align, moved: c.moved === true } } });
+    return true;
+  }
+
+  async function partChange(change: PartChange) {
+    const name = selectedPart;
+    const slide = currentSlide();
+    if (!name) return;
+    set({ saving: "saving" });
+    const a = await ask({ action: "part-change", slideIndex: slide, part: name, change });
+    if (a.ok !== true) {
+      set({ saving: null, notice: { text: words(a) } });
+      return;
+    }
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
+      undo.push({ file: a.file, splices: a.inverse as Splice[] });
+      if (undo.length > 50) undo.shift();
+      redo.length = 0;
+    }
+    set({ notice: null });
+    saved();
+    await refreshPart(name, slide);
+  }
+
   window.addEventListener("message", onMessage);
 
   function setOn(on: boolean) {
@@ -185,8 +251,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (!on) {
       selected = null;
       picked = null;
+      selectedPart = null;
     }
-    set({ on, session: on ? v.session : null, notice: null, part: on ? v.part : null });
+    set({ on, session: on ? v.session : null, notice: null, part: on ? v.part : null, layoutPart: on ? v.layoutPart : null });
   }
 
   return {
@@ -197,6 +264,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     },
     setOn,
     format: (action) => post({ type: "edit-format", action }),
+    partChange: (change) => void partChange(change),
     undo: () => void runUndo(false),
     redo: () => void runUndo(true),
     dismiss: () => set({ notice: null }),

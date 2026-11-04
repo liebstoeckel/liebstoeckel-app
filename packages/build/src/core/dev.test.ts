@@ -228,3 +228,26 @@ describe("a removed module", () => {
   });
 });
 
+
+describe("edit markers", () => {
+  const served = async (editStamps: boolean) => {
+    const dir = deck();
+    const tree = deckTree(dir);
+    const html = tree.disk.virtual(join(dir, "index.html"))!;
+    const core = new DevCore({ esbuild: native as Esbuild, files: tree.files, html, base: "", resolver: tree.resolver, deps: { imports: {}, css: [], candidates: [] }, editStamps });
+    await core.ready();
+    const main = tree.disk.virtual(join(dir, "main.tsx"))!;
+    const slide = tree.disk.virtual(join(dir, "slide.tsx"))!;
+    core.url(main);
+    core.url(slide);
+    const text = async (p: string) => String((await core.serve(`/@fs${encodeURI(p)}`, new URLSearchParams("v=0"))).body);
+    return { main: await text(main), slide: await text(slide) };
+  };
+  test("a preview that edits asks the layouts for them where the deck's entry starts, and only there", async () => {
+    const on = await served(true);
+    expect(on.main.split("\n")[0]).toContain("globalThis.__lstEditMarks = true;");
+    expect(on.slide).not.toContain("__lstEditMarks");
+    const off = await served(false);
+    expect(off.main).not.toContain("__lstEditMarks");
+  });
+});

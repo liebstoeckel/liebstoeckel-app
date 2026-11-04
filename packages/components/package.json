@@ -35,7 +35,8 @@
   },
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./markup": "./src/markup.ts"
   },
   "dependencies": {
     "motion": "^12.40.0"

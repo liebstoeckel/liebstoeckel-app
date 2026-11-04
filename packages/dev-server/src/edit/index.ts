@@ -14,3 +14,5 @@ export * from "./literal-value";
 export { scanCode, scanElementAt, flatten, type JsxElement, type JsxAttr } from "./jsx-scan";
 export * from "./insert";
 export * from "./layout";
+export * from "./rich";
+export * from "./parts";

@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, planEdit, planLayout, readCommit, readLayoutChange, readLayoutTarget, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, partNoun, partOptions, partWords, planEdit, planLayout, planPartChange, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -357,6 +357,28 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
       const a = checkTarget(ctx, target);
       return a.ok ? { ok: true, marks: a.marks } : { ok: false, code: a.refusal.code, words: a.refusal.words };
+    }
+    if (body.action === "part-options" || body.action === "part-change") {
+      // A part of the slide's layout: what it takes, or a whole-part style for it.
+      const part = readPartName((body as { part?: unknown }).part);
+      const file = slide.file;
+      const src = file ? readSource(file) : null;
+      if (!part || !file || src === null) return { ok: false, code: "invalid", words: WORDS.invalid };
+      if (body.action === "part-options") {
+        const o = partOptions(file, src, part);
+        if (!o.ok) return { ok: false, ...partWords(o.why) };
+        const c = o.current;
+        return { ok: true, move: true, resize: true, text: o.text, noun: partNoun(part), current: { tone: c.tone, size: c.size, align: c.align, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined } };
+      }
+      const change = readPartChange(body.change);
+      if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const plan = planPartChange(ctx, part, change);
+      if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
+      if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [] };
+      const r = applySplices(readSource(plan.file) ?? "", plan.splices);
+      if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
+      writeSource(plan.file, r.text);
+      return { ok: true, file: plan.file, inverse: r.inverse };
     }
     if (body.action === "layout-options" || body.action === "layout") {
       // Drag and resize: the part by its stamp or its size, the change as numbers.

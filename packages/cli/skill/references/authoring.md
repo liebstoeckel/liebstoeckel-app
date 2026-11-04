@@ -128,6 +128,25 @@ slide's layout gives the part (a CSS translate, nothing else moves), not positio
 you are asked to move or resize that part; removing the Box puts the part back where the layout
 has it. A resized chart has its own `width` and `height` changed instead of a Box size.
 
+## Layout slides formatted by hand
+
+The layouts' text props take the same marks as a small inline markup: `**bold**`, `*italic*`,
+`~~strike~~`, `[text](https://...)` and `[text]{tone=accent size=lg}` (a backslash keeps a marker
+character as it is: `\*` in a JSX attribute string, `"\\*"` in a JavaScript string). Each layout
+also takes `parts`, per-part overrides keyed by the part names it documents (`title`, `kicker`,
+`bullets.2`, `stat.1.label`, ...): `x`/`y` (an offset, as `Box`), `w`/`h`, `tone`, `size`,
+`align`, `bold`, `italic`, `hidden`:
+
+```tsx
+<BulletsSlide title="**Eighteen** owners shared how they work" bullets={bullets}
+  parts={{ title: { x: 40, y: -16 }, "bullets.1": { tone: "accent" } }} />
+```
+
+Both are what editing a layout slide by hand writes. Keep the marks on the words that remain when
+you rewrite a text, keep `parts`, and renumber `bullets.N` / `stat.N` keys (0-based) when you add,
+remove or reorder items so each entry stays with its item. The part names per layout are in the
+components reference ("Parts").
+
 ## Animated code (code files)
 
 Fenced code blocks in MDX are highlighted at build time. For code that changes

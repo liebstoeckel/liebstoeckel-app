@@ -4,3 +4,19 @@ export { Box } from "./box";
 export { Magic } from "./Magic";
 export { Atmosphere } from "./Atmosphere";
 export * from "./layouts";
+export { RichText } from "./layouts/edit";
+export {
+  plainText,
+  LAYOUT_PARTS,
+  type PartOverride,
+  type Parts,
+  type PartAlign,
+  type TitleSlidePart,
+  type SectionSlidePart,
+  type BulletsSlidePart,
+  type TwoColumnSlidePart,
+  type QuoteSlidePart,
+  type BigStatSlidePart,
+  type ChartSlidePart,
+  type ClosingSlidePart,
+} from "./markup";

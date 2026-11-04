@@ -690,8 +690,12 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
         ? "Saved to the slide's file"
         : v.on
           ? v.session
-            ? "Enter to finish, Esc to stop."
-            : v.part === "block" || v.part === "moves"
+            ? v.layoutPart
+              ? `Enter to finish. Select words for bold, a link, a colour or a size. Drag the handle under the frame to move ${v.layoutPart.noun}; Esc to style all of it.`
+              : "Enter to finish, Esc to stop."
+            : v.layoutPart
+              ? `Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size and alignment. Esc to let go.`
+              : v.part === "block" || v.part === "moves"
               ? "Drag to move, pull a corner to resize, arrow keys nudge (Shift: 10 px). Esc to let go."
               : v.part === "resizes"
                 ? "Pull the corner to resize. The slide's layout places this part."
@@ -740,10 +744,77 @@ const TONE_LABELS = TONES;
 const SIZE_LABELS = SIZES;
 
 /** The bar over the text being edited, inside the frame area. */
+const ALIGN_LABELS = [
+  { value: "start", label: "Left" },
+  { value: "center", label: "Centre" },
+  { value: "end", label: "Right" },
+];
+
+/** The whole-part controls for a part of a layout slide: colour and size (only
+ *  without a text being edited, where they go on the selected words), alignment,
+ *  and Reset. */
+function DevPartTools({ host, v, withStyle }: { host: EditHost; v: EditView; withStyle: boolean }) {
+  const p = v.layoutPart!;
+  const reason = p.text ? undefined : "Colours, sizes and alignment go on its words: click a text inside it.";
+  const styled = p.current.moved || !!p.current.tone || !!p.current.size || !!p.current.align;
+  const pick = (k: "tone" | "size" | "align") => (e: { target: { value: string } }) => host.partChange({ kind: "style", [k]: e.target.value === "-" ? null : e.target.value });
+  return (
+    <>
+      {withStyle && (
+        <>
+          <select className="lst-btn" aria-label={`Colour of ${p.noun}`} title={reason} disabled={!p.text} value={p.current.tone ?? ""} onChange={pick("tone")}>
+            <option value="">Colour</option>
+            {TONE_LABELS.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+            <option value="-">As the slide sets it</option>
+          </select>
+          <select className="lst-btn" aria-label={`Size of ${p.noun}`} title={reason} disabled={!p.text} value={p.current.size ?? ""} onChange={pick("size")}>
+            <option value="">Size</option>
+            {SIZE_LABELS.map((x) => (
+              <option key={x.value} value={x.value}>
+                {x.label}
+              </option>
+            ))}
+            <option value="-">As the slide sets it</option>
+          </select>
+        </>
+      )}
+      <select className="lst-btn" aria-label={`Align ${p.noun}`} title={reason} disabled={!p.text} value={p.current.align ?? ""} onChange={pick("align")}>
+        <option value="">Align</option>
+        {ALIGN_LABELS.map((x) => (
+          <option key={x.value} value={x.value}>
+            {x.label}
+          </option>
+        ))}
+        <option value="-">As the slide sets it</option>
+      </select>
+      <button type="button" className="lst-btn" disabled={!styled} title={styled ? `Put ${p.noun} back where the slide places it, as it looks there` : `Nothing to reset: ${p.noun} is as the slide places it.`} onClick={() => host.partChange({ kind: "reset" })}>
+        Reset
+      </button>
+    </>
+  );
+}
+
+const barAt = (box: { x: number; y: number; h: number }) => ({ left: `${Math.min(box.x, 0.55) * 100}%`, ...(box.y > 0.12 ? { bottom: `${(1 - box.y) * 100 + 1.5}%` } : { top: `${(box.y + box.h) * 100 + 1.5}%` }) });
+
 export function DevEditBar({ host }: { host: EditHost }) {
   const v = useEditView(host);
   const [link, setLink] = useState<string | null>(null);
-  if (!v?.on || !v.session) return null;
+  if (!v?.on) return null;
+  if (!v.session && v.layoutPart) {
+    return (
+      <div className="lst-editbar" role="toolbar" aria-label={`Change ${v.layoutPart.noun}`} style={barAt(v.layoutPart.box)} onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && e.preventDefault()}>
+        <DevPartTools host={host} v={v} withStyle />
+        <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
+          <Icon d={ICONS.undo} />
+        </button>
+      </div>
+    );
+  }
+  if (!v.session) return null;
   const { bar, box } = v.session;
   const above = box.y > 0.12;
   const off = (on: boolean) => !bar.marks || (!bar.range && !on);
@@ -802,6 +873,7 @@ export function DevEditBar({ host }: { host: EditHost }) {
           </option>
         ))}
       </select>
+      {v.layoutPart && <DevPartTools host={host} v={v} withStyle={false} />}
       <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
         <Icon d={ICONS.undo} />
       </button>

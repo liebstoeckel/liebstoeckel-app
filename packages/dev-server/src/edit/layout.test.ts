@@ -161,15 +161,19 @@ describe("parts sized by their props", () => {
     expect(c.files[FILE]).toContain("<BarChart width={600} height={400} />");
   });
 
-  test("a chart on a TSX slide the assistant wrote: resized through its props, moved by the assistant", () => {
+  test("a chart on a TSX slide the assistant wrote: resized through its props, moved with the layout's chart part", () => {
     const file = "slides/03-chart.tsx";
     const c = ctxOf({ [file]: TSX }, file);
-    expect(layoutOptions(c, chart(1, 0, 620, 440))).toMatchObject({ move: false, resize: true, why: LAYOUT_WORDS.layout, component: { file, tag: "BarChart" } });
+    expect(layoutOptions(c, chart(1, 0, 620, 440))).toMatchObject({ move: true, resize: true, why: null, component: { file, tag: "BarChart" } });
     const p = run(c, chart(1, 0, 620, 440), { dx: 0, dy: 0, w: 700, h: 480 });
     expect(p.ok).toBe(true);
     expect(c.files[file]).toContain("<BarChart data={data} width={700} height={480} />");
     expect(c.files[file]!.split("\n").length).toBe(TSX.split("\n").length);
-    expect(planLayout(c, chart(1, 0, 700, 480), { dx: 16, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.layout } });
+    expect(run(c, chart(1, 0, 700, 480), { dx: 16, dy: 0 }).ok).toBe(true);
+    expect(c.files[file]).toContain(`<ChartSlide title="Where they come from." parts={{ chart: { x: 16 } }}>`);
+    // A chart the layout does not hold alone (beside other children) is placed by the slide.
+    const two = ctxOf({ [file]: TSX.replace("<BarChart data", "<p>Note</p>\n      <BarChart data") }, file);
+    expect(layoutOptions(two, chart(1, 0, 620, 440))).toMatchObject({ move: false, resize: true, why: LAYOUT_WORDS.layout });
   });
 
   test("two charts of one size: by their order on the page; a count that differs is refused", () => {

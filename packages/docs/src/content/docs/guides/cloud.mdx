@@ -473,10 +473,12 @@ not edit it), or `/decks/<id>/edit`.
   tab shows it, and the assistant reads it next time). Select words for the bar over the text:
   bold, italic, strikethrough, a link, a colour from the deck's brand and a size. **Undo** in
   the bar (or Ctrl+Z) takes back your own last edit, and says so when someone changed that
-  text since. What can be edited depends on how the slide is written: slides the assistant
-  writes take their text from the layout, so their titles, bullets and quotes change word for
-  word but take no bold or colours; text written in MDX takes every mark; text a slide builds
-  from data (a chart's labels, numbers it calculates) cannot be changed by hand. Where editing
+  text since. Slides the assistant writes and slides written in MDX take every mark on every
+  visible text, except a figure's number, which changes in Properties; on the assistant's
+  slides the marks land in the slide's own text, so `title="**Eighteen** owners"` is what a bold
+  word writes. Text a slide builds from data (a chart's labels, numbers it calculates) cannot
+  be changed by hand, and text a hand-written TSX slide states in its own code changes word for
+  word, without marks. Where editing
   stops, **Ask the assistant** adds that part to your next message. While the assistant writes
   a slide, that slide waits; your text stays where you typed it, saved once you press Enter
   again. Editing by hand needs the preview in your browser, so it is off for decks our servers
@@ -485,9 +487,11 @@ not edit it), or `/decks/<id>/edit`.
   the paragraph or heading around the text, one bullet, an image. The bar then has **Move up**,
   **Move down** and **Delete** for that whole part (for a bullet, that bullet only), each a
   change of a few lines in the slide's source; the part stays selected after a move, so it can
-  move again. This works on slides written in MDX. Slides the assistant writes draw their parts
-  from a layout, so moving or removing those parts is a request to the assistant. To replace
-  an image, ask the assistant too.
+  move again. This works on slides written in MDX. On slides the assistant writes, the click
+  selects the layout's part instead (the heading, one bullet, the quote, a figure): it moves and
+  resizes as below, and with its text let go (Esc) the bar sets its colour, size and alignment
+  as a whole, or **Reset** puts it back where the slide places it. Removing such a part is a
+  request to the assistant. To replace an image, ask the assistant too.
 - **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle on
   the bottom edge of its frame) to move it, pull a corner to resize it, or nudge it with the arrow keys (Shift
   moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
@@ -496,10 +500,18 @@ not edit it), or `/decks/<id>/edit`.
   `x` and `y` shift it from its place in the layout, so nothing else on the slide moves, and
   the next drag only changes those numbers. A click on a chart selects the whole chart and opens
   it in Properties; pulling its corner changes the chart's own width and height, so it is drawn
-  again at the new size rather than stretched. On slides the assistant writes from a layout, the
-  layout places the parts: charts resize by hand there, and moving a part is a request to the
-  assistant. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
+  again at the new size rather than stretched. On slides the assistant writes, a move, a resize or a
+  style of a part is one entry in the slide's `parts` prop (`parts={{ title: { x: 40, y: -16 } }}`,
+  see [Parts](/reference/components/#parts)), and a chart there moves with its frame and resizes
+  through its own width and height. The parts of a column of a two-column slide move with their
+  column. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
   Edit mode.
+- **What the assistant does with your formatting.** The assistant keeps your marks on the words
+  that stay when it rewrites a text, keeps each part's move and style, and moves a bullet's
+  style with its bullet when it adds or removes others. Before it finishes, its build check lists
+  any of your formatting its turn removed, and it puts that back unless your request was about it;
+  its reply says in a sentence what it kept or dropped. Ask it to remove formatting the same way
+  you ask for any other change.
 - **Change a chart by hand.** In Edit mode, **Properties** beside the modes opens the slide's
   charts (and other parts from the registry) in the side panel; with several on the slide,
   pick one from the list. The chart's data is a table: type into a cell (a value takes `2,1`

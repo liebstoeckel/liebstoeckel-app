@@ -1,21 +1,27 @@
 import { motion } from "motion/react";
+import { plainText, type ClosingSlidePart, type Parts } from "../markup";
+import { editMarks, partAll, RichText, richMark } from "./edit";
 import { SlideHeading, headingSize, layoutEase } from "./primitives";
 
 /**
  * ClosingSlide: the sign-off. A large thanks or call to action with optional
- * contact and link lines on an accent rule.
+ * contact and link lines on an accent rule. Text props take the inline markup;
+ * `parts` moves, sizes and styles a part by hand.
  */
 export function ClosingSlide({
   title,
   subtitle,
   contact,
   url,
+  parts,
 }: {
   title: string;
   subtitle?: string;
   contact?: string;
   url?: string;
+  parts?: Parts<ClosingSlidePart>;
 }) {
+  const m = editMarks();
   return (
     <div className="flex h-full w-full flex-col justify-center">
       <motion.div
@@ -24,15 +30,19 @@ export function ClosingSlide({
         transition={{ duration: 0.7, ease: layoutEase }}
         className="mb-8 h-px w-24 origin-left bg-accent"
       />
-      <SlideHeading sizeClass={headingSize(title, "hero")}>{title}</SlideHeading>
+      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} {...partAll(parts, "title", m)} {...richMark(m)}>
+        <RichText text={title} />
+      </SlideHeading>
       {subtitle && (
         <motion.p
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.3 }}
           className="mt-8 max-w-2xl break-words font-body text-2xl leading-relaxed text-muted"
+          {...partAll(parts, "subtitle", m)}
+          {...richMark(m)}
         >
-          {subtitle}
+          <RichText text={subtitle} />
         </motion.p>
       )}
       {(contact || url) && (
@@ -41,10 +51,19 @@ export function ClosingSlide({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, ease: layoutEase, delay: 0.5 }}
           className="mt-14 flex items-center gap-4 font-mono text-sm uppercase tracking-[0.2em] text-accent"
+          {...partAll(parts, "contact", m)}
         >
-          {contact && <span>{contact}</span>}
+          {contact && (
+            <span {...richMark(m)}>
+              <RichText text={contact} />
+            </span>
+          )}
           {contact && url && <span className="h-1 w-1 rounded-full bg-accent" />}
-          {url && <span>{url}</span>}
+          {url && (
+            <span {...richMark(m)}>
+              <RichText text={url} />
+            </span>
+          )}
         </motion.div>
       )}
     </div>

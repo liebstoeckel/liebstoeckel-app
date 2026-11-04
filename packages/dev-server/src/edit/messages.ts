@@ -6,6 +6,7 @@
 import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
 import type { BlockTarget } from "./blocks";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
+import type { PartChange } from "./parts";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -45,7 +46,11 @@ export type FrameEditMessage =
    *  among the slide's parts of that size. The editor answers edit-sized-allow. */
   | { type: "edit-sized"; seq: number; slide: number; target: Extract<LayoutTarget, { kind: "sized" }>; box: EditBox }
   /** The person moved or resized a part: the selected block, or a picked part. */
-  | { type: "edit-layout"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange };
+  | { type: "edit-layout"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
+  /** A part of the slide's layout the person selected (`title`, `bullets.2`), or
+   *  none any more. The editor answers edit-part-allow. */
+  | { type: "edit-part"; seq: number; slide: number; part: string; box: EditBox }
+  | { type: "edit-part"; seq: number; slide: number; part: null };
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
@@ -72,7 +77,9 @@ export type EditorEditMessage =
    *  new range, a sized part by its new size). */
   | { type: "edit-layout-result"; seq: number; ok: boolean; select?: { file: string; from: number; to: number }; size?: { width: number; height: number } }
   /** Arrow keys pressed outside the page: nudge the selected part. */
-  | { type: "edit-nudge"; dx: number; dy: number };
+  | { type: "edit-nudge"; dx: number; dy: number }
+  /** What the selected layout part allows (nothing: let it go). */
+  | { type: "edit-part-allow"; seq: number; ok: boolean; move: boolean; resize: boolean };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const int = (v: unknown, max = 1e9): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
@@ -112,14 +119,19 @@ export function readTarget(v: unknown): EditTarget | null {
     if (!isFile(t.file) || from === null || to === null || to < from || typeof t.exact !== "boolean") return null;
     return { kind: "stamp", file: t.file, from, to, exact: t.exact, original };
   }
-  if (t.kind === "literal") {
+  if (t.kind === "literal" || t.kind === "rich") {
     const nth = int(t.nth, 1000);
     const of = int(t.of, 1000);
     if (nth === null || of === null) return null;
-    return { kind: "literal", original, nth, of };
+    return { kind: t.kind, original, nth, of };
   }
   return null;
 }
+
+/** A part name as a page may send it: a word, an index, a word (`bullets.2.detail`).
+ *  Whether the slide's layout has it is the editor's to check. */
+const PART = /^[a-z]{1,20}(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
+export const readPartName = (v: unknown): string | null => (typeof v === "string" && v.length <= 40 && PART.test(v) ? v : null);
 
 export function readBlockTarget(v: unknown): BlockTarget | null {
   const t = obj(v);
@@ -144,6 +156,10 @@ export function readLayoutTarget(v: unknown): LayoutTarget | null {
   if (t.kind === "block") {
     const b = readBlockTarget(t);
     return b && b.kind === "block" ? { kind: "block", file: b.file, from: b.from, to: b.to } : null;
+  }
+  if (t.kind === "part") {
+    const part = readPartName(t.part);
+    return part ? { kind: "part", part } : null;
   }
   if (t.kind === "sized") {
     const width = sizeOf(t.width);
@@ -189,8 +205,13 @@ function readOp(v: unknown): EditOp | null | undefined {
     const w = readWrap(o.with);
     return a !== null && b !== null && w ? { op: "wrap", a, b, with: w } : null;
   }
-  if (o.op === "unwrap" && typeof o.mark === "string" && (FORMATS.has(o.mark) || o.mark === "link")) return { op: "unwrap", mark: o.mark as Format | "link" };
-  if (o.op === "restyle" && (o.attr === "tone" || o.attr === "size") && typeof o.value === "string" && (o.attr === "tone" ? TONE_SET : SIZE_SET).has(o.value)) return { op: "restyle", attr: o.attr, value: o.value };
+  // A range on removing or restyling: both ends or neither.
+  const a = o.a === undefined ? undefined : int(o.a);
+  const b = o.b === undefined ? undefined : int(o.b);
+  if (a === null || b === null || (a === undefined) !== (b === undefined)) return null;
+  const range = a !== undefined && b !== undefined ? { a, b } : {};
+  if (o.op === "unwrap" && typeof o.mark === "string" && (FORMATS.has(o.mark) || o.mark === "link")) return { op: "unwrap", mark: o.mark as Format | "link", ...range };
+  if (o.op === "restyle" && (o.attr === "tone" || o.attr === "size") && typeof o.value === "string" && (o.attr === "tone" ? TONE_SET : SIZE_SET).has(o.value)) return { op: "restyle", attr: o.attr, value: o.value, ...range };
   return null;
 }
 
@@ -292,6 +313,15 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const change = readLayoutChange(d.change);
       return seq !== null && slide !== null && target && change ? { type: "edit-layout", seq, slide, target, change } : null;
     }
+    case "edit-part": {
+      const seq = int(d.seq);
+      const slide = int(d.slide, 10_000);
+      if (seq === null || slide === null) return null;
+      if (d.part === null) return { type: "edit-part", seq, slide, part: null };
+      const part = readPartName(d.part);
+      const box = readBox(d.rect, d.vw, d.vh);
+      return part && box ? { type: "edit-part", seq, slide, part, box } : null;
+    }
     case "edit-miss": {
       const slide = int(d.slide, 10_000);
       const box = readBox(d.rect, d.vw, d.vh);
@@ -317,7 +347,31 @@ export interface BarState {
 
 export function barState(allowedMarks: boolean, select: { marks: ActiveMarks; range: boolean; whole: boolean } | null): BarState {
   const active = select?.marks ?? { bold: false, italic: false, strike: false, link: false, tone: null, size: null };
-  if (!allowedMarks) return { marks: false, range: false, active, hint: "This text belongs to the slide's layout: you can change its words here. For bold, links, colours or sizes, ask the assistant." };
+  if (!allowedMarks) return { marks: false, range: false, active, hint: "Only the words of this text change here. For bold, links, colours or sizes, ask the assistant." };
   const range = !!select && (select.range || select.whole);
   return { marks: true, range, active, hint: range ? null : "Select some words first." };
+}
+
+/** A whole-part change as an editor's bar sends it (restyle, hide, reset); the
+ *  values are checked against their closed sets when it is planned. */
+export function readPartChange(v: unknown): PartChange | null {
+  const c = obj(v);
+  if (!c) return null;
+  if (c.kind === "reset") return { kind: "reset" };
+  if (c.kind === "hide") return typeof c.hidden === "boolean" ? { kind: "hide", hidden: c.hidden } : null;
+  if (c.kind !== "style") return null;
+  const out: Extract<PartChange, { kind: "style" }> = { kind: "style" };
+  for (const k of ["tone", "size", "align"] as const) {
+    const x = c[k];
+    if (x === undefined) continue;
+    if (x !== null && (typeof x !== "string" || x.length > 20)) return null;
+    out[k] = x as string | null;
+  }
+  for (const k of ["bold", "italic"] as const) {
+    const x = c[k];
+    if (x === undefined) continue;
+    if (typeof x !== "boolean") return null;
+    out[k] = x;
+  }
+  return out;
 }

@@ -9,6 +9,7 @@
 
 import { scanOpeningTag, setAttrSplice } from "./jsx-tag";
 import { findLiterals, literalSplices, matchableText } from "./literals";
+import { findRich, pickRich, planRich, type RichChange } from "./rich";
 import { minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
 
 /** Brand colours text can take, with the words the bar shows. */
@@ -36,12 +37,15 @@ const MARK: Record<Format, string> = { bold: "**", italic: "*", strike: "~~" };
 /** Other spellings of the same mark that count when removing it. */
 const MARK_ALT: Record<Format, string[]> = { bold: ["**", "__"], italic: ["*", "_"], strike: ["~~", "~"] };
 
-/** Where the changed text is: an MDX text node by its edit stamp, or text the
- *  slide's code states plainly, by value (the `nth` of `of` equal texts on the
- *  slide, in page order). `original` is the text as the slide showed it. */
+/** Where the changed text is: an MDX text node by its edit stamp, text the slide's
+ *  code states plainly, by value (the `nth` of `of` equal texts on the slide, in
+ *  page order), or the whole text of a layout's text prop as it shows (the page saw
+ *  the layout's marker on it; the file decides). `original` is the text as the
+ *  slide showed it. */
 export type EditTarget =
   | { kind: "stamp"; file: string; from: number; to: number; exact: boolean; original: string }
-  | { kind: "literal"; original: string; nth: number; of: number };
+  | { kind: "literal"; original: string; nth: number; of: number }
+  | { kind: "rich"; original: string; nth: number; of: number };
 
 export interface TextChange {
   target: EditTarget;
@@ -51,8 +55,12 @@ export interface TextChange {
 export type Wrap = { kind: "format"; format: Format } | { kind: "link"; href: string } | { kind: "text"; attr: "tone" | "size"; value: string };
 
 /** A mark applied to the first change: around [a, b) of its new text, removed
- *  from the whole of it, or a colour or size set on the whole of it. */
-export type EditOp = { op: "wrap"; a: number; b: number; with: Wrap } | { op: "unwrap"; mark: Format | "link" } | { op: "restyle"; attr: "tone" | "size"; value: string };
+ *  from the whole of it, or a colour or size set on the whole of it. On a layout's
+ *  text (a rich target) removing and restyling take a range [a, b) too. */
+export type EditOp =
+  | { op: "wrap"; a: number; b: number; with: Wrap }
+  | { op: "unwrap"; mark: Format | "link"; a?: number; b?: number }
+  | { op: "restyle"; attr: "tone" | "size"; value: string; a?: number; b?: number };
 
 export interface EditCommit {
   changes: TextChange[];
@@ -89,7 +97,7 @@ export const WORDS: Record<RefusalCode, string> = {
   "not-on-slide": "This text is not part of the slide's own files. Ask the assistant to change it.",
   "from-code": "This text comes from the slide's layout or data. Ask the assistant to change it.",
   ambiguous: "This text appears more than once on the slide. Ask the assistant to change this one.",
-  "no-marks": "Bold, italic, links, colours and sizes work on text written in MDX. Here, ask the assistant.",
+  "no-marks": "Bold, italic, links, colours and sizes work on the text of the slide's layout and on text written in MDX. This text is set in code: ask the assistant.",
   invalid: "This change cannot be made by hand. Ask the assistant.",
   "too-much": "This change is too large to make by hand. Ask the assistant.",
 };
@@ -191,9 +199,42 @@ function literalsOf(ctx: PlanContext, original: string) {
   return { file, source, found: findLiterals(source, original) };
 }
 
+/** The layout text a rich target means, in the slide's own file: null when the
+ *  file has none that shows it. */
+function richOf(ctx: PlanContext, t: Extract<EditTarget, { kind: "rich" }>): { file: string; source: string } | "ambiguous" | null {
+  const file = ctx.slide.file;
+  if (!file || !/\.(tsx|jsx|mdx)$/.test(file)) return null;
+  const source = ctx.read(file);
+  if (source === null) return null;
+  const picked = pickRich(findRich(file, source, t.original), t.nth, t.of);
+  if (picked === "ambiguous") return "ambiguous";
+  return picked === "not-found" ? null : { file, source };
+}
+
+/** The changes a commit makes to a layout text: the typed text, then its mark. */
+function richChanges(original: string, now: string, op: EditOp | undefined): RichChange[] | null {
+  const out: RichChange[] = [];
+  if (now !== original) out.push({ op: "text", now });
+  if (!op) return out;
+  const len = now.length;
+  const range = (a: number | undefined, b: number | undefined) => (a === undefined && b === undefined ? { a: 0, b: len } : { a: a ?? -1, b: b ?? -1 });
+  if (op.op === "wrap") {
+    const w = op.with;
+    if (w.kind === "format") out.push({ op: "mark", a: op.a, b: op.b, mark: w.format, on: true });
+    else if (w.kind === "link") out.push({ op: "link", a: op.a, b: op.b, href: w.href });
+    else out.push({ op: "style", a: op.a, b: op.b, ...(w.attr === "tone" ? { tone: w.value } : { size: w.value }) });
+    return out;
+  }
+  if (now !== original) return null;
+  const r = range(op.a, op.b);
+  if (op.op === "unwrap") out.push(op.mark === "link" ? { op: "link", ...r, href: null } : { op: "mark", ...r, mark: op.mark, on: false });
+  else out.push({ op: "style", ...r, ...(op.attr === "tone" ? { tone: op.value } : { size: op.value }) });
+  return out;
+}
+
 /** Pick the literal a target means: the only one, or the nth when the slide shows
  *  as many equal texts as the file has. */
-function pickLiteral<T>(found: T[], t: Extract<EditTarget, { kind: "literal" }>): T | "none" | "ambiguous" {
+function pickLiteral<T>(found: T[], t: { nth: number; of: number }): T | "none" | "ambiguous" {
   if (found.length === 0) return "none";
   if (found.length === 1) return found[0]!;
   if (Number.isInteger(t.nth) && t.of === found.length && t.nth >= 0 && t.nth < found.length) return found[t.nth]!;
@@ -210,6 +251,12 @@ export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
     if (source === null) return refuse("not-on-slide");
     if (!locateStamp(source, t)) return refuse("stale");
     return { ok: true, file: t.file, marks: true };
+  }
+  if (t.kind === "rich") {
+    const rich = richOf(ctx, t);
+    if (rich === "ambiguous") return refuse("ambiguous");
+    if (rich) return { ok: true, file: rich.file, marks: true };
+    // Not a layout's text prop after all: as text the code states plainly, words only.
   }
   if (!matchableText(t.original)) return refuse("from-code");
   const lits = literalsOf(ctx, t.original);
@@ -314,7 +361,7 @@ function restyleSplices(source: string, range: { from: number; to: number }, att
 /** Normalise what a browser put into edited text: no-break spaces it added for
  *  spaces the person typed become spaces again (unless the slide had them). */
 export function typedText(original: string, now: string): string {
-  return original.includes(" ") ? now : now.replace(/ /g, " ");
+  return original.includes("\u00a0") ? now : now.replace(/\u00a0/g, " ");
 }
 
 /** Plan one commit from the frame: all its changes on one file, or a refusal. */
@@ -351,7 +398,20 @@ export function planEdit(ctx: PlanContext, commit: EditCommit): Planned {
       if (s) splices.push(s);
       continue;
     }
-    if (t.kind !== "literal") return refuse("invalid");
+    if (t.kind === "rich") {
+      const rich = richOf(ctx, t);
+      if (rich === "ambiguous") return refuse("ambiguous");
+      if (rich) {
+        // A layout text is one change of its own: the whole text as it shows.
+        if (changes.length !== 1) return refuse("invalid");
+        const list = richChanges(t.original, now, op);
+        if (!list) return refuse("invalid");
+        const plan = planRich(rich.file, rich.source, { shown: t.original, nth: t.nth, of: t.of }, list);
+        if (!plan.ok) return plan.why === "not-found" ? refuse("stale") : plan.why === "ambiguous" ? refuse("ambiguous") : refuse("invalid");
+        return { ok: true, file: rich.file, splices: plan.splices };
+      }
+    }
+    if (t.kind !== "literal" && t.kind !== "rich") return refuse("invalid");
     if (op) return refuse("no-marks");
     const lits = literalsOf(ctx, t.original);
     if (!lits) return refuse("from-code");

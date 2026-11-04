@@ -24,6 +24,8 @@ import { attrOf, scanElementAt, type JsxAttr, type JsxElement } from "./jsx-scan
 import { elementsOf, findComponents, namedImports, planComponentEdit, type CatalogEntry, type ComponentRef } from "./components";
 import { orderedSplices, splicesFit, type Splice } from "./splice";
 import type { PlanContext, Refusal, RefusalCode } from "./plan";
+import { partName, partOptions, planPart, type PartChange, type PartRefusal } from "./parts";
+import { layoutElement } from "./rich";
 
 /** The slide canvas, in pixels. */
 export const CANVAS_W = 1280;
@@ -33,7 +35,11 @@ export const MIN_SIZE = 8;
 
 /** A part as the page names it: a stamped MDX block, or a part sized by its props
  *  (the `nth` of `of` elements of this size the slide shows, in page order). */
-export type LayoutTarget = { kind: "block"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number };
+export type LayoutTarget =
+  | { kind: "block"; file: string; from: number; to: number }
+  | { kind: "sized"; width: number; height: number; nth: number; of: number }
+  /** A part of the slide's layout by its name (`title`, `bullets.2`). */
+  | { kind: "part"; part: string };
 
 /** What the person did: the top-left corner moved by (dx, dy); for a resize, the
  *  new width and/or height. Canvas pixels, whole numbers. */
@@ -81,7 +87,37 @@ export const LAYOUT_WORDS = {
   placeInCode: "This position is set in code. Ask the assistant to change it.",
   ambiguous: "Another part on this slide has the same size, so this one cannot be told apart. Ask the assistant to change it.",
   invalid: "This part cannot be moved by hand. Ask the assistant.",
+  partInCode: "This slide's parts are set in a way that cannot be changed by hand. Ask the assistant to move it.",
+  noPart: "This part changed since the slide was shown. Click it again in a moment.",
 } as const;
+
+/** Why a layout part cannot be changed, in words. */
+export function partWords(why: PartRefusal): { code: RefusalCode; words: string } {
+  if (why === "not-literal") return { code: "from-code", words: LAYOUT_WORDS.partInCode };
+  if (why === "unknown-part" || why === "no-layout") return { code: "stale", words: LAYOUT_WORDS.noPart };
+  if (why === "not-text") return { code: "invalid", words: "Colours and sizes go on its words: click a text inside it." };
+  return { code: "invalid", words: LAYOUT_WORDS.invalid };
+}
+
+/** The part of the slide's layout a sized element (a chart) sits in: the layout's
+ *  children, or its `aside`, when that part holds it alone. */
+function layoutPartOf(file: string, src: string, el: JsxElement): string | null {
+  const found = layoutElement(file, src);
+  if (!found) return null;
+  const { el: lay, layout } = found;
+  let name: string | null = null;
+  if (!lay.selfClosing && el.from >= lay.childrenFrom && el.to <= lay.childrenTo) {
+    const rest = src.slice(lay.childrenFrom, el.from) + src.slice(el.to, lay.childrenTo);
+    if (rest.trim() === "") name = "chart";
+  } else {
+    const aside = attrOf(lay, "aside");
+    if (aside?.value && el.from >= aside.value.from && el.to <= aside.value.to) {
+      const inner = src.slice(aside.value.from + 1, aside.value.to - 1);
+      if (inner.trim() === src.slice(el.from, el.to).trim()) name = "aside";
+    }
+  }
+  return name && partName(layout, name) ? name : null;
+}
 
 const refuse = (code: RefusalCode, words: string): { ok: false; refusal: Refusal } => ({ ok: false, refusal: { code, words } });
 
@@ -385,6 +421,17 @@ function blockOfSized(src: string, part: Sized): Block | null {
 /** What can be done with a part before the person drags it; null when the file
  *  does not know it (the slide is behind, or the part is not the slide's). */
 export function layoutOptions(ctx: LayoutContext, target: LayoutTarget): LayoutOptions | { ok: false; refusal: Refusal } {
+  if (target.kind === "part") {
+    const file = ctx.slide.file;
+    const src = file ? ctx.read(file) : null;
+    if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
+    const o = partOptions(file, src, target.part);
+    if (!o.ok) {
+      const w = partWords(o.why);
+      return refuse(w.code, w.words);
+    }
+    return { move: true, resize: true, why: null, component: null };
+  }
   if (target.kind === "block") {
     const part = findBlock(ctx, target);
     if ("ok" in part) return part;
@@ -399,6 +446,9 @@ export function layoutOptions(ctx: LayoutContext, target: LayoutTarget): LayoutO
   const { file, src, part } = found;
   const resize = part.width !== null && part.height !== null;
   const mdx = file.endsWith(".mdx");
+  // On a layout slide the chart moves with the layout's part that holds it.
+  const inPart = !mdx ? layoutPartOf(file, src, part.el) : null;
+  if (inPart) return { move: true, resize, why: resize ? null : LAYOUT_WORDS.sizeInCode, component: part.ref };
   const block = mdx ? blockOfSized(src, part) : null;
   const move = !!block && boxIsOurs(src);
   const why = move ? (resize ? null : LAYOUT_WORDS.sizeInCode) : !mdx ? LAYOUT_WORDS.layout : !boxIsOurs(src) ? LAYOUT_WORDS.ownBox : LAYOUT_WORDS.markup;
@@ -408,6 +458,17 @@ export function layoutOptions(ctx: LayoutContext, target: LayoutTarget): LayoutO
 /** Plan moving and/or resizing a part, from the file alone. */
 export function planLayout(ctx: LayoutContext, target: LayoutTarget, change: LayoutChange): LayoutPlanned {
   const moved = change.dx !== 0 || change.dy !== 0;
+  if (target.kind === "part") {
+    const file = ctx.slide.file;
+    const src = file ? ctx.read(file) : null;
+    if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
+    const plan = planPart(file, src, target.part, { kind: "move", dx: change.dx, dy: change.dy, ...(change.w !== undefined ? { w: change.w } : {}), ...(change.h !== undefined ? { h: change.h } : {}) });
+    if (!plan.ok) {
+      const w = partWords(plan.why);
+      return refuse(w.code, w.words);
+    }
+    return finish(file, src, plan.splices, null);
+  }
   if (target.kind === "block") {
     const part = findBlock(ctx, target);
     if ("ok" in part) return part;
@@ -427,10 +488,38 @@ export function planLayout(ctx: LayoutContext, target: LayoutTarget, change: Lay
     const size = { width: change.w !== undefined ? clampW(change.w) : part.width!, height: change.h !== undefined ? clampH(change.h) : part.height! };
     return finish(file, src, r, null, size);
   }
-  if (!file.endsWith(".mdx")) return refuse("invalid", LAYOUT_WORDS.layout);
+  if (!file.endsWith(".mdx")) {
+    // A chart in a layout's part: the part moves, the chart's own size changes.
+    const name = layoutPartOf(file, src, part.el);
+    if (!name) return refuse("invalid", LAYOUT_WORDS.layout);
+    const sizeSplices = resizeSized(ctx, file, src, part, change.w, change.h);
+    if (!Array.isArray(sizeSplices)) return sizeSplices;
+    const plan = planPart(file, src, name, { kind: "move", dx: change.dx, dy: change.dy });
+    if (!plan.ok) {
+      const w = partWords(plan.why);
+      return refuse(w.code, w.words);
+    }
+    const size = { width: change.w !== undefined ? clampW(change.w) : part.width!, height: change.h !== undefined ? clampH(change.h) : part.height! };
+    return finish(file, src, [...plan.splices, ...sizeSplices], null, size);
+  }
   const block = blockOfSized(src, part);
   if (!block) return refuse("invalid", LAYOUT_WORDS.markup);
   const el = scanElementAt(src, block.from);
   if (!el) return refuse("invalid", LAYOUT_WORDS.invalid);
   return planBlockLayout(ctx, { file, src, block, el }, change, part);
+}
+
+/** Restyle, hide, show or reset a whole part of the slide's layout (the editor's
+ *  bar asks; the page only said which part is selected). */
+export function planPartChange(ctx: PlanContext, name: string, change: PartChange): LayoutPlanned {
+  const file = ctx.slide.file;
+  const src = file ? ctx.read(file) : null;
+  if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
+  if (change.kind === "move") return refuse("invalid", LAYOUT_WORDS.invalid);
+  const plan = planPart(file, src, name, change);
+  if (!plan.ok) {
+    const w = partWords(plan.why);
+    return refuse(w.code, w.words);
+  }
+  return finish(file, src, plan.splices, null);
 }

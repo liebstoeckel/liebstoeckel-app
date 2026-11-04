@@ -1,0 +1,179 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createElement, type ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { BigStatSlide, BulletsSlide, ChartSlide, ClosingSlide, QuoteSlide, SectionSlide, TitleSlide, TwoColumnSlide } from "./index";
+import { RichText } from "./edit";
+import { LAYOUT_PARTS, parseRich, plainText, serialiseRich } from "../markup";
+
+const LONG = "The readout focuses on flour ordering, operating concerns, adoption barriers and the cost of switching suppliers mid season";
+
+/** Layouts as the assistant writes them, without markup or parts. */
+const CASES: Array<[string, ComponentType<never>, Record<string, unknown>]> = [
+  ["title, full", TitleSlide as ComponentType<never>, { kicker: "Q3 review", title: "Revenue grew where we already win", subtitle: "Same-day delivery carried the quarter", byline: "Finance team", date: "October 2026" }],
+  ["title, short", TitleSlide as ComponentType<never>, { title: "Hello" }],
+  ["title, long", TitleSlide as ComponentType<never>, { title: "A very long generated title that keeps going well past sixty characters to test the ramp" }],
+  ["section, index", SectionSlide as ComponentType<never>, { index: 2, title: "What we heard", subtitle: "Eighteen interviews" }],
+  ["section, plain", SectionSlide as ComponentType<never>, { title: "Next" }],
+  ["bullets, plain", BulletsSlide as ComponentType<never>, { kicker: "Research", title: "Eighteen owners shared their current practices", bullets: ["We interviewed 18 small bakery owners", "The readout focuses on flour ordering", "Findings are directional"] }],
+  ["bullets, details", BulletsSlide as ComponentType<never>, { title: "The plan", bullets: [{ text: "Two more depots", detail: "Leipzig and Graz" }, "Same-day delivery in Vienna"] }],
+  ["bullets, many", BulletsSlide as ComponentType<never>, { title: "Agenda", bullets: ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"] }],
+  ["bullets, heavy", BulletsSlide as ComponentType<never>, { title: "Barriers we heard about in the interviews", bullets: [LONG, LONG, LONG, LONG, LONG] }],
+  ["two columns", TwoColumnSlide as ComponentType<never>, { kicker: "Compare", title: "Today against tomorrow", left: { heading: "Today", text: "Phone orders", bullets: ["Slow", { text: "Error prone", detail: "One in ten wrong" }] }, right: { heading: "Tomorrow", bullets: ["An app"] } }],
+  ["quote, short", QuoteSlide as ComponentType<never>, { quote: "Flour is our biggest worry." }],
+  ["quote, long", QuoteSlide as ComponentType<never>, { quote: LONG + ". " + LONG, attribution: "Anna Berger", role: "Owner, Backstube" }],
+  ["quote, role only", QuoteSlide as ComponentType<never>, { quote: "Yes.", role: "Every owner" }],
+  ["stat, solo", BigStatSlide as ComponentType<never>, { kicker: "Reach", title: "One number", stats: [{ value: 14, label: "of 18 order by phone", note: "2026 interviews" }], aside: createElement("svg", { width: 200, height: 60 }) }],
+  ["stat, two", BigStatSlide as ComponentType<never>, { stats: [{ value: "24/7", label: "Support" }, { value: 3.5, decimals: 1, suffix: "%", label: "Churn" }] }],
+  ["stat, heavy", BigStatSlide as ComponentType<never>, { title: "Three figures", stats: [{ value: 1, label: LONG }, { value: 2, label: "Two" }, { value: 3, label: "Three", note: "A note" }] }],
+  ["stat, four", BigStatSlide as ComponentType<never>, { title: "Four figures", stats: [1, 2, 3, 4].map((v) => ({ value: v, label: `Label ${v}` })) }],
+  ["chart", ChartSlide as ComponentType<never>, { kicker: "Behaviour", title: "Phone remains the default", insight: "14 of 18 owners order by phone.", aside: createElement("p", null, "Legend"), children: createElement("svg", { width: 620, height: 420 }) }],
+  ["closing, full", ClosingSlide as ComponentType<never>, { title: "Thank you", subtitle: "Questions welcome", contact: "anna@example.com", url: "example.com" }],
+  ["closing, plain", ClosingSlide as ComponentType<never>, { title: "Thanks" }],
+];
+
+const render = (C: ComponentType<never>, props: Record<string, unknown>) => renderToStaticMarkup(createElement(C, props as never));
+const marks = (on: boolean) => {
+  (globalThis as { __lstEditMarks?: unknown }).__lstEditMarks = on ? true : undefined;
+};
+afterEach(() => marks(false));
+
+describe("layouts without markup and parts", () => {
+  // The snapshot was taken from the layouts before they took markup and parts.
+  for (const [name, C, props] of CASES) {
+    test(`${name} renders as before`, () => {
+      expect(render(C, props)).toMatchSnapshot();
+    });
+  }
+});
+
+describe("edit markers", () => {
+  test("only while an editor's preview asks for them, and nothing else changes", () => {
+    for (const [, C, props] of CASES) {
+      const off = render(C, props);
+      expect(off).not.toContain("data-lst-");
+      marks(true);
+      const on = render(C, props);
+      marks(false);
+      expect(on.replace(/ data-lst-(part|rich)="[^"]*"/g, "")).toBe(off);
+    }
+  });
+  test("parts and texts are named", () => {
+    marks(true);
+    const html = render(BulletsSlide as ComponentType<never>, { kicker: "K", title: "T", bullets: [{ text: "A", detail: "a" }, "B"] });
+    for (const p of ["kicker", "title", "list", "bullets.0", "bullets.0.detail", "bullets.1"]) expect(html).toContain(`data-lst-part="${p}"`);
+    // The kicker's text sits in a span of its own, apart from its rule.
+    expect(html).toContain('<span class="h-px w-8 bg-accent"></span><span data-lst-rich="">K</span>');
+    expect(html.match(/data-lst-rich=""/g)?.length).toBe(5);
+  });
+});
+
+describe("markup in text props", () => {
+  test("renders as elements; bold looks as in MDX", () => {
+    const html = render(TitleSlide as ComponentType<never>, { title: "Grow **fast** with [Vienna]{tone=accent size=lg} and [docs](https://example.com)" });
+    expect(html).toContain('<strong class="font-semibold text-accent">fast</strong>');
+    expect(html).toContain('<span data-text-tone="accent" data-text-size="lg" style="color:var(--brand-accent);font-size:32px;line-height:1.2">Vienna</span>');
+    expect(html).toContain('<a href="https://example.com" class="underline decoration-accent underline-offset-4">docs</a>');
+  });
+  test("every text prop of every layout takes it", () => {
+    const b = "**x**";
+    const htmls = [
+      render(TitleSlide as ComponentType<never>, { kicker: b, title: b, subtitle: b, byline: b, date: b }),
+      render(SectionSlide as ComponentType<never>, { title: b, subtitle: b }),
+      render(BulletsSlide as ComponentType<never>, { kicker: b, title: b, bullets: [b, { text: b, detail: b }] }),
+      render(TwoColumnSlide as ComponentType<never>, { kicker: b, title: b, left: { heading: b, text: b, bullets: [b, { text: b, detail: b }] }, right: {} }),
+      render(QuoteSlide as ComponentType<never>, { quote: b, attribution: b, role: b }),
+      render(BigStatSlide as ComponentType<never>, { kicker: b, title: b, stats: [{ value: 1, label: b, note: b }] }),
+      render(ChartSlide as ComponentType<never>, { kicker: b, title: b, insight: b, children: null }),
+      render(ClosingSlide as ComponentType<never>, { title: b, subtitle: b, contact: b, url: b }),
+    ];
+    expect(htmls.map((h) => h.split("<strong").length - 1)).toEqual([5, 2, 5, 7, 3, 4, 3, 4]);
+    for (const h of htmls) expect(h).not.toContain("**");
+  });
+  test("unsafe links and unknown tones show as text", () => {
+    const html = render(TitleSlide as ComponentType<never>, { title: "[x](javascript:alert(1)) [y]{tone=red} [z](data:text/html,hi)" });
+    expect(html).not.toContain("<a");
+    expect(html).toContain("[x](javascript:alert(1))");
+    expect(html).toContain("[y]{tone=red}");
+  });
+  test("auto-sizing measures the text as it shows", () => {
+    // Nine characters show; the markup around them would push the title down the ramp.
+    const marked = render(TitleSlide as ComponentType<never>, { title: "[Grow fast](https://example.com/a/very/long/path/that/is/not/shown)" });
+    expect(marked).toContain("text-[112px]");
+    const quote = render(QuoteSlide as ComponentType<never>, { quote: `**${"a".repeat(55)}**` });
+    expect(quote).toContain("text-[64px]");
+    const many = Array.from({ length: 4 }, () => `[${"a".repeat(100)}](https://example.com/${"b".repeat(200)})`);
+    expect(render(BulletsSlide as ComponentType<never>, { title: "T", bullets: many })).not.toContain("grid-cols-2");
+  });
+});
+
+describe("parts", () => {
+  test("an override goes on the part: its place on the part, its text styles on its text", () => {
+    const html = render(BulletsSlide as ComponentType<never>, {
+      title: "T",
+      bullets: ["A", "B"],
+      parts: { title: { x: 40, y: -16, w: 600, tone: "accent", size: "xl", align: "center", bold: true, italic: true }, "bullets.1": { x: 8, tone: "primary" } },
+    });
+    expect(html).toContain("translate:40px -16px;width:600px;color:var(--brand-accent);font-size:44px;line-height:1.15;text-align:center;justify-content:center;font-weight:700;font-style:italic");
+    // The bullet moves as an item and its text takes the colour.
+    expect(html).toMatch(/<li class="flex min-w-0 gap-4" style="translate:8px 0px[^"]*">/);
+    expect(html).toContain('<p class="font-body text-2xl break-words leading-snug text-text" style="color:var(--brand-primary)">B</p>');
+  });
+  test("a figure's text styles go on its number; hidden takes a part off the slide", () => {
+    const html = render(BigStatSlide as ComponentType<never>, { title: "T", stats: [{ value: 1, label: "L" }], parts: { "stat.0": { tone: "accent" }, title: { hidden: true } } });
+    expect(html).toMatch(/text-primary" style="color:var\(--brand-accent\)"/);
+    expect(html).toMatch(/<h2[^>]* hidden=""/);
+  });
+  test("values outside the closed sets and inherited keys do nothing", () => {
+    const plain = render(TitleSlide as ComponentType<never>, { title: "T" });
+    const parts = JSON.parse('{"__proto__": {"x": 5}, "constructor": {"x": 5}}');
+    expect(render(TitleSlide as ComponentType<never>, { title: "T", parts })).toBe(plain);
+    const odd = render(TitleSlide as ComponentType<never>, { title: "T", parts: { title: { tone: "red; background:url(x)", size: "huge", align: "left", x: Number.NaN, w: "100", bold: "yes" } } });
+    expect(odd).toBe(plain);
+    const far = render(TitleSlide as ComponentType<never>, { title: "T", parts: { title: { x: 1e9, w: -5 } } });
+    expect(far).toContain("translate:2560px 0px;width:8px");
+  });
+  test("every layout's named parts are documented in LAYOUT_PARTS", () => {
+    marks(true);
+    const names = (h: string) => [...h.matchAll(/data-lst-part="([^"]+)"/g)].map((m) => m[1]!.replace(/\.\d+/, ""));
+    const seen: Record<string, Set<string>> = {};
+    const all: Array<[string, string]> = [];
+    for (const [, C, props] of CASES) for (const n of names(render(C, props))) all.push([(C as { name: string }).name, n]);
+    for (const [layout, n] of all) (seen[layout] ??= new Set()).add(n);
+    for (const [layout, set] of Object.entries(seen)) {
+      const spec = LAYOUT_PARTS[layout]!;
+      for (const n of set) expect([...spec.fixed, ...spec.indexed]).toContain(n);
+    }
+    expect(Object.keys(seen).sort()).toEqual(Object.keys(LAYOUT_PARTS).sort());
+  });
+});
+
+describe("the markup", () => {
+  test("plain strings are left as they are", () => {
+    for (const s of ["Revenue grew 12%", "5 * 3 * 2", "a* b", "C++ and C#", "~/path", "[draft]", "x * y*", "**", "50% [estimate]", "a ~ b", "f(x)", "{braces}"]) expect(plainText(s)).toBe(s);
+  });
+  test("marks parse and write back", () => {
+    for (const s of ["Grow **fast**", "*really* new", "~~old~~ new", "[docs](https://example.com)", "[Vienna]{tone=accent}", "[big]{tone=primary size=xl}", "**bold *and italic***", "[**x**](mailto:a@b.c)", "a \\*literal\\* star"]) {
+      expect(serialiseRich(parseRich(s))).toBe(s);
+    }
+    expect(plainText("Grow **fast**")).toBe("Grow fast");
+    expect(plainText("a \\*literal\\* \\[x\\]")).toBe("a *literal* [x]");
+  });
+  test("written text keeps markup characters as text", () => {
+    const s = serialiseRich([{ text: "5 * [x] ~~ \\", marks: {} }]);
+    expect(plainText(s)).toBe("5 * [x] ~~ \\");
+  });
+  test("deep nesting stops being read as markup instead of recursing without end", () => {
+    const deep = "**".repeat(2000) + "x" + "**".repeat(2000);
+    expect(() => parseRich(deep)).not.toThrow();
+  });
+  test("RichText of a plain string is the string itself", () => {
+    expect(renderToStaticMarkup(createElement(RichText, { text: "plain" }))).toBe("plain");
+  });
+  test("the markup module stays free of React, so an editor can use it alone", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "markup.ts"), "utf8");
+    const imports = [...src.matchAll(/^import\s.*$/gm)].map((m) => m[0]);
+    expect(imports).toEqual(['import type { TextSize, TextTone } from "./text";']);
+  });
+});

@@ -70,6 +70,80 @@ overflow the 1280x720 stage.
 | `ChartSlide` | `title`, `children`, `kicker?`, `insight?`, `aside?` | frame for a chart (e.g. a [registry](/reference/cli/#registry) chart) with an insight line |
 | `ClosingSlide` | `title`, `subtitle?`, `contact?`, `url?` | final slide |
 
+Every layout also takes `parts?` (see [Parts](#parts)), and their text props take
+[marks](#marks-in-layout-text).
+
+### Marks in layout text
+
+Every text prop of the layouts (titles, kickers, subtitles, bullets and their details, column
+headings and text, quotes and attributions, figure labels and notes, insights, bylines, contact
+lines) takes a small inline markup, the same marks the editor's formatting bar writes into MDX:
+
+| Write | Shows |
+| --- | --- |
+| `**bold**` | bold, as `**bold**` looks in an MDX slide |
+| `*italic*` | italic |
+| `~~strike~~` | struck through |
+| `[text](https://example.com)` | a link (`http`, `https` and `mailto` only; anything else shows as written) |
+| `[text]{tone=accent}`, `[text]{size=lg}`, `[text]{tone=accent size=lg}` | a brand colour (`text`, `muted`, `primary`, `accent`, `accent2`) and/or a size from `Text`'s scale (`sm`, `md`, `lg`, `xl`, `2xl`) |
+
+```tsx
+<BulletsSlide
+  title="**Eighteen** owners shared their current practices"
+  bullets={["We interviewed 18 owners", "The readout focuses on [flour ordering]{tone=accent}"]}
+/>
+```
+
+A string without markup shows exactly as written. Markers follow CommonMark's rule for emphasis,
+so `5 * 3 * 2` stays as it is; to show a marker character in front of words, put a backslash
+before it: in a JSX attribute string `title="A \*literal\* star"`, in a JavaScript string
+`"A \\*literal\\* star"` (the same goes for `[`, `]` and `~`). The layouts size their type
+(the heading ramp, a list's density) from the text as it shows, without its markup.
+`RichText` renders a string the same way in a component of your own, and `plainText(s)` returns
+what it shows.
+
+### Parts
+
+Every layout takes `parts`: overrides for one part each, keyed by the names below. This is what
+moving, resizing and styling a part of a layout slide by hand writes, so it is safe to change or
+remove yourself.
+
+```tsx
+<BulletsSlide
+  title="Where we already win"
+  bullets={["Same-day delivery in Vienna", "Two more depots"]}
+  parts={{ title: { x: 40, y: -16 }, "bullets.1": { tone: "accent" } }}
+/>
+```
+
+| Key | Meaning |
+| --- | --- |
+| `x`, `y` | shift the part from the place the layout gives it, in canvas pixels (as `Box` does) |
+| `w`, `h` | its width and height in canvas pixels |
+| `tone`, `size` | a brand colour and a size from `Text`'s scale for its text |
+| `align` | `start`, `center` or `end` for its text |
+| `bold`, `italic` | its whole text bold or italic |
+| `hidden` | take the part off the slide |
+
+| Layout | Parts |
+| --- | --- |
+| `TitleSlide` | `kicker`, `title`, `subtitle`, `byline` (with the date) |
+| `SectionSlide` | `index`, `title`, `subtitle` |
+| `BulletsSlide` | `kicker`, `title`, `list`, `bullets.N`, `bullets.N.detail` |
+| `TwoColumnSlide` | `kicker`, `title`, `left`, `right` |
+| `QuoteSlide` | `quote`, `attribution` (with the role) |
+| `BigStatSlide` | `kicker`, `title`, `stats`, `stat.N` (its text styles go on the number), `stat.N.label`, `stat.N.note`, `aside` |
+| `ChartSlide` | `kicker`, `title`, `insight`, `aside`, `chart` |
+| `ClosingSlide` | `title`, `subtitle`, `contact` (with the URL) |
+
+`N` counts from 0 in the layout's own array: `bullets.1` is the second bullet, `stat.0` the first
+figure. When you add, remove or reorder items, renumber their keys so each override stays with its
+item. `list`, `stats`, `left`, `right`, `chart`, `aside` and `index` hold other content: they move,
+resize and hide, and their text is styled through its own parts. A `size` override replaces the
+layout's own sizing for that part. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
+`PartOverride`), and `LAYOUT_PARTS` lists them for tools; with the inline markup's parser, it is
+also exported on its own as `@liebstoeckel/components/markup`, which has no React in it.
+
 The building blocks are exported too, for custom slides that should match:
 `Kicker` (uppercase eyebrow label), `SlideHeading` (animated heading; size it with
 `headingSize(text, "hero" | "large" | "medium")`, which steps the type down as the text

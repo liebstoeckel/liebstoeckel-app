@@ -154,6 +154,12 @@ export class DevCore {
     };
   }
 
+  /** Whether a path is one of the deck's module entries (its index.html's scripts). */
+  private isEntry(path: string): boolean {
+    const text = readText(this.files, this.html);
+    return text !== null && htmlEntries(text).scripts.some((src) => join(this.deckDir, src) === path);
+  }
+
   get runtimeUrl(): string {
     return `${this.base}/@lst/runtime.js`;
   }
@@ -339,6 +345,10 @@ export class DevCore {
     if (code.includes("import.meta.hot")) {
       prologue.push(`import { createHot as __lstCreateHot } from "${this.runtimeUrl}";`, `import.meta.hot = __lstCreateHot(${JSON.stringify(path)});`);
     }
+    // A preview that edits by hand asks the layouts for their edit markers (which part
+    // and which text a click was on). Set where the deck's entry starts: before any
+    // slide renders, and only in a host that asked for stamps, never in a built deck.
+    if (this.ctx.editStamps && this.isEntry(path)) prologue.push("globalThis.__lstEditMarks = true;");
     if (REFRESH.test(path) && !path.includes("/node_modules/")) {
       const footer = refreshFooter(code, path, "__lstRefresh");
       if (footer) {

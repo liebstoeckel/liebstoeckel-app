@@ -1,20 +1,26 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { animate, motion, useMotionValue } from "motion/react";
 
 /** Shared entrance easing for the layout components (a soft settle). */
 export const layoutEase = [0.22, 1, 0.36, 1] as const;
 
-/** Small mono overline with the brand accent, announces the slide topic. */
-export function Kicker({ children }: { children: ReactNode }) {
+/** What a layout passes to an element of one of its parts: a hand edit's place
+ *  and look (`style`, `hidden`) and an editor's markers (`data-*`). */
+export type PartElementProps = { style?: CSSProperties; hidden?: boolean; [data: `data-${string}`]: string | undefined };
+
+/** Small mono overline with the brand accent, announces the slide topic. Its text
+ *  sits in a span of its own, apart from the rule before it. */
+export function Kicker({ children, text, ...rest }: { children: ReactNode; text?: PartElementProps } & PartElementProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: layoutEase }}
       className="mb-5 flex items-center gap-3 font-mono text-[13px] uppercase tracking-[0.35em] text-accent"
+      {...rest}
     >
       <span className="h-px w-8 bg-accent" />
-      {children}
+      <span {...text}>{children}</span>
     </motion.div>
   );
 }
@@ -45,18 +51,20 @@ export function SlideHeading({
   sizeClass = "text-[56px]",
   className = "",
   delay = 0.06,
+  ...rest
 }: {
   children: ReactNode;
   sizeClass?: string;
   className?: string;
   delay?: number;
-}) {
+} & PartElementProps) {
   return (
     <motion.h2
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, ease: layoutEase, delay }}
       className={`font-heading ${sizeClass} break-words font-semibold leading-[0.98] tracking-[-0.02em] text-text ${className}`}
+      {...rest}
     >
       {children}
     </motion.h2>
@@ -64,13 +72,14 @@ export function SlideHeading({
 }
 
 /** Muted supporting paragraph under a heading. */
-export function Caption({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function Caption({ children, className = "", ...rest }: { children: ReactNode; className?: string } & PartElementProps) {
   return (
     <motion.p
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.6, delay: 0.2 }}
       className={`mt-6 max-w-xl break-words font-body text-xl leading-relaxed text-muted ${className}`}
+      {...rest}
     >
       {children}
     </motion.p>
