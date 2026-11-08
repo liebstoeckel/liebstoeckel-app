@@ -48,6 +48,9 @@ export interface EditHost {
   /** Restyle, hide, reset or type the figure of the selected layout part: null once
    *  saved, else why not (a figure's field shows it, others go to the notice). */
   partChange(change: PartChange): Promise<string | null>;
+  /** Read the selected layout part from its file again (it may have changed on disk):
+   *  false when it is let go (the file builds it in code now, with a notice). */
+  refreshPart(): Promise<boolean>;
   undo(): void;
   redo(): void;
   dismiss(): void;
@@ -292,6 +295,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     setOn,
     format: (action) => post({ type: "edit-format", action }),
     partChange: (change) => partChange(change),
+    refreshPart: async () => (selectedPart ? refreshPart(selectedPart, currentSlide()) : false),
     undo: () => void runUndo(false),
     redo: () => void runUndo(true),
     dismiss: () => set({ notice: null }),

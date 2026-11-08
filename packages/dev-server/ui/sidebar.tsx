@@ -883,7 +883,21 @@ function DevFigureTool({ host, v }: { host: EditHost; v: EditView }) {
     );
   if (value === null)
     return (
-      <button type="button" className="lst-btn" title="Change the figure" aria-label={`Figure: ${f.text}. Change it`} onClick={() => (setValue(f.text), setError(null))}>
+      <button
+        type="button"
+        className="lst-btn"
+        title="Change the figure"
+        aria-label={`Figure: ${f.text}. Change it`}
+        onClick={async () => {
+          // The file may have changed on disk since the figure was selected: read it again.
+          if (!(await host.refreshPart())) return;
+          const now = host.view().layoutPart?.figure;
+          if (now && "text" in now) {
+            setValue(now.text);
+            setError(null);
+          }
+        }}
+      >
         # {f.text}
       </button>
     );
