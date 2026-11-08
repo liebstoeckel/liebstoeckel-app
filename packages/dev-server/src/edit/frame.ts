@@ -152,9 +152,22 @@ export function editFrame(cfg: EditFrameNames): void {
     "[data-lst-editing]{outline:2px solid #c8a96a!important;outline-offset:3px!important;box-shadow:0 0 0 5px rgba(0,0,0,.35)!important;cursor:text!important;caret-color:currentColor}" +
     "[data-lst-edit-on] [data-deck-root]{cursor:default}" +
     "[data-lst-block]{outline:1px solid rgba(200,169,106,.55)!important;outline-offset:7px!important}" +
-    "svg[data-lst-edit-hover],img[data-lst-edit-hover]{cursor:pointer!important}";
+    "svg[data-lst-edit-hover],img[data-lst-edit-hover]{cursor:pointer!important}" +
+    // A part hidden by hand shows in Edit mode only, dimmed, so it can be selected and shown again.
+    "[data-lst-edit-on] [data-lst-hidden]{opacity:.35!important;outline:1.5px dashed rgba(200,169,106,.9)!important;outline-offset:4px!important}";
   const mountStyle = () => {
     if (!style.isConnected) (document.head || document.documentElement).appendChild(style);
+  };
+  /** Parts hidden by hand: shown in Edit mode (the layout marks them for an editor),
+   *  hidden again outside it. React leaves an attribute it set alone until its prop
+   *  changes, and unhiding drops the marker, so the look follows the file. */
+  const revealHidden = (show: boolean) => {
+    const root = deckRoot();
+    if (!root) return;
+    for (const el of Array.from(root.querySelectorAll(show ? "[data-lst-hidden][hidden]" : "[data-lst-hidden]:not([hidden])"))) {
+      if (show) el.removeAttribute("hidden");
+      else el.setAttribute("hidden", "");
+    }
   };
   const setHover = (el: Element | null) => {
     if (hovered === el) return;
@@ -542,6 +555,23 @@ export function editFrame(cfg: EditFrameNames): void {
     if (!layer.isConnected) document.documentElement.appendChild(layer);
   };
 
+  /** What the editor was last told of the selection's place, so it hears of a change once. */
+  let lastBox = "";
+  /** Tell the editor where the selected part shows now (its frame) and where the
+   *  slide's heading is, so its bar sits beside the part and off the heading. Only
+   *  between gestures: during a drag the bar is out of the way, and after one the
+   *  place counts once the slide shows the change. */
+  const tellBox = (r: { left: number; top: number; width: number; height: number }, moveEl: Element) => {
+    if (gesture || nudge || inflightLayout) return;
+    const head = partNamed("title");
+    const h = head && head !== moveEl && !head.contains(moveEl) && !moveEl.contains(head) ? head.getBoundingClientRect() : null;
+    const sel = part ? `p${part.seq}` : sized ? `s${sized.seq}` : block ? `b${block.target.file}#${block.target.from}` : "";
+    const key = [sel, vw(), vh(), r.left, r.top, r.width, r.height, ...(h ? [h.left, h.top, h.width, h.height] : [])].map((v) => (typeof v === "number" ? Math.round(v) : v)).join(",");
+    if (key === lastBox) return;
+    lastBox = key;
+    post({ type: "edit-box", slide: slideIndex(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, vw: vw(), vh: vh(), ...(h ? { heading: rectOf(h) } : {}) });
+  };
+
   let drawQueued = false;
   const draw = () => {
     if (drawQueued) return;
@@ -571,6 +601,7 @@ export function editFrame(cfg: EditFrameNames): void {
       frameBox.style.top = `${r.top - 2}px`;
       frameBox.style.width = `${r.width + 4}px`;
       frameBox.style.height = `${r.height + 4}px`;
+      tellBox(r, p.moveEl);
       for (const [c, h] of handles) {
         // Without a move, only the bottom-right corner resizes (the top-left stays).
         const shown = c === "grip" ? p.move : p.resize && (p.move || c === "se");
@@ -805,6 +836,8 @@ export function editFrame(cfg: EditFrameNames): void {
   const unpickSized = (redraw = true) => {
     sized?.el.removeAttribute("data-lst-sized");
     sized = null;
+    // Let go (Esc, another part): not picked again when it shows at its new size.
+    wantSized = null;
     if (redraw) draw();
   };
   const trySized = () => {
@@ -848,7 +881,7 @@ export function editFrame(cfg: EditFrameNames): void {
     gesture = null;
     if (!g) return;
     // Where the part shows now, so the editor's bar comes back beside it.
-    post({ type: "edit-drag", on: false, rect: rectOf(g.moveEl.getBoundingClientRect()), vw: vw(), vh: vh() });
+    post({ type: "edit-drag", on: false, rect: rectOf((g.scaleSize ? g.sizeEl : g.moveEl).getBoundingClientRect()), vw: vw(), vh: vh() });
     swallowUntil = Date.now() + 400;
     if (cancel) {
       restore(g.saved);
@@ -1183,6 +1216,7 @@ export function editFrame(cfg: EditFrameNames): void {
 
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
+    if (on) revealHidden(true);
     // React may reuse an element for the moved block's new place (list items): look
     // for the wanted range on every change, not only once the old one is gone.
     if (on && wantBlock) trySelectBlock();
@@ -1289,7 +1323,7 @@ export function editFrame(cfg: EditFrameNames): void {
     }
   };
   const observer = new MutationObserver(onMutations);
-  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i"] });
+  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "hidden"] });
 
   // ---- the selection, for the editor's bar ----
 
@@ -1415,8 +1449,10 @@ export function editFrame(cfg: EditFrameNames): void {
       if (on) {
         mountStyle();
         document.documentElement.setAttribute("data-lst-edit-on", "");
+        revealHidden(true);
       } else {
         document.documentElement.removeAttribute("data-lst-edit-on");
+        revealHidden(false);
         setHover(null);
         pendingBegin = null;
         wantBlock = null;
@@ -1731,6 +1767,14 @@ export function editFrame(cfg: EditFrameNames): void {
         return;
       }
       if (sized) unpickSized();
+      // A part hidden by hand is selected whole (to show it again), not typed in.
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const hiddenPart = layoutOn ? under?.closest("[data-lst-hidden][data-lst-part]") : null;
+      if (hiddenPart instanceof HTMLElement && deckRoot()?.contains(hiddenPart)) {
+        selectBlock(null, false);
+        selectPart(hiddenPart);
+        return;
+      }
       const hit = textNear(e.clientX, e.clientY);
       if (hit) begin(hit);
       // The block around what was clicked: its text's, or the part itself (an image);

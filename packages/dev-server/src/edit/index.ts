@@ -16,3 +16,4 @@ export * from "./insert";
 export * from "./layout";
 export * from "./rich";
 export * from "./parts";
+export * from "./place";

@@ -25,7 +25,9 @@ export interface EditView {
   part: "block" | "moves" | "resizes" | null;
   /** A part of the slide's layout selected (a heading, a bullet), in words, with
    *  what it takes and its hand styles now. */
-  layoutPart: { name: string; noun: string; text: boolean; box: EditBox; current: { tone?: string; size?: string; align?: string; moved: boolean } } | null;
+  layoutPart: { name: string; noun: string; text: boolean; box: EditBox; current: { tone?: string; size?: string; align?: string; bold: boolean; italic: boolean; hidden: boolean; moved: boolean } } | null;
+  /** The slide's heading where the page shows it, when it is not the selected part. */
+  heading: EditBox | null;
   /** A drag is going on the page: the bar lets the pointer through. */
   dragging: boolean;
 }
@@ -54,7 +56,7 @@ const MISS: Record<string, string> = {
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, dragging: false };
+  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, heading: null, dragging: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
   let selectedPart: string | null = null;
   /** What the page selected or picked: the only parts a drag from it may change. */
@@ -208,6 +210,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     } else if (m.type === "edit-drag") {
       const box = m.box;
       set({ dragging: m.on, ...(box && v.layoutPart ? { layoutPart: { ...v.layoutPart, box } } : {}) });
+    } else if (m.type === "edit-box") {
+      // Only where the bar goes: what is selected stays as the page last asked.
+      if (m.slide === slide && v.layoutPart) set({ layoutPart: { ...v.layoutPart, box: m.box }, heading: m.heading });
     } else if (m.type === "edit-undo") {
       void runUndo(m.redo);
     } else if (m.type === "edit-miss") {
@@ -216,7 +221,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   };
   /** The selected part as its file states it now; null (and a notice) when it cannot be changed. */
   async function refreshPart(name: string, slide: number, box?: EditBox): Promise<boolean> {
-    const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; current?: { tone?: string; size?: string; align?: string; moved?: boolean } };
+    const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } };
     if (selectedPart !== name) return false;
     if (a.ok !== true) {
       set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: { text: words(a) } } : {}) });
@@ -224,7 +229,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     const c = a.current ?? {};
     const at = box ?? v.layoutPart?.box ?? { x: 0.02, y: 0.02, w: 0, h: 0 };
-    set({ part: "moves", layoutPart: { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, current: { tone: c.tone, size: c.size, align: c.align, moved: c.moved === true } } });
+    set({ part: "moves", layoutPart: { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } } });
     return true;
   }
 

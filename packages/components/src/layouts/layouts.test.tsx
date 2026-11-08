@@ -124,6 +124,15 @@ describe("parts", () => {
     const html = render(BigStatSlide as ComponentType<never>, { title: "T", stats: [{ value: 1, label: "L" }], parts: { "stat.0": { tone: "accent" }, title: { hidden: true } } });
     expect(html).toMatch(/text-primary" style="color:var\(--brand-accent\)"/);
     expect(html).toMatch(/<h2[^>]* hidden=""/);
+    // Built decks carry no editor marker on it.
+    expect(html).not.toContain("data-lst-hidden");
+  });
+  test("for an editor a hidden part is marked, so the editor can show it while editing", () => {
+    marks(true);
+    const html = render(BigStatSlide as ComponentType<never>, { title: "T", stats: [{ value: 1, label: "L" }], parts: { title: { hidden: true } } });
+    expect(html).toMatch(/<h2[^>]*data-lst-part="title"[^>]*data-lst-hidden=""[^>]* hidden=""|<h2[^>]* hidden=""[^>]*data-lst-hidden=""/);
+    const shown = render(BigStatSlide as ComponentType<never>, { title: "T", stats: [{ value: 1, label: "L" }] });
+    expect(shown).not.toContain("data-lst-hidden");
   });
   test("values outside the closed sets and inherited keys do nothing", () => {
     const plain = render(TitleSlide as ComponentType<never>, { title: "T" });

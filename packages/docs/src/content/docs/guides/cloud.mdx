@@ -508,9 +508,14 @@ not edit it), or `/decks/<id>/edit`.
   change of a few lines in the slide's source; the part stays selected after a move, so it can
   move again. This works on slides written in MDX. On slides the assistant writes, the click
   selects the layout's part instead (the heading, one bullet, the quote, a figure): it moves and
-  resizes as below, and with its text let go (Esc) the bar sets its colour, size and alignment
-  as a whole, or **Reset** puts it back where the slide places it. Removing such a part is a
-  request to the assistant. To replace an image, ask the assistant too.
+  resizes as below, and with its text let go (Esc) the bar sets its colour, size, **Bold**,
+  **Italic** and alignment as a whole, or **Reset** puts it back where the slide places it.
+  **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
+  dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
+  presentation, the pictures of the slides) the slide closes up around it. Deleting such a part
+  for good is a request to the assistant. To replace an image, ask the assistant too. The bar sits
+  beside the part it changes, above or below it (or to its side when there is no room), and stays
+  off the slide's heading, also after a drag.
 - **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle on
   the bottom edge of its frame) to move it, pull a corner to resize it, or nudge it with the arrow keys (Shift
   moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
@@ -526,7 +531,8 @@ not edit it), or `/decks/<id>/edit`.
   column. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
   Edit mode.
 - **What the assistant does with your formatting.** The assistant keeps your marks on the words
-  that stay when it rewrites a text, keeps each part's move and style, and moves a bullet's
+  that stay when it rewrites a text, keeps each part's move and style (a hidden part stays
+  hidden), and moves a bullet's
   style with its bullet when it adds or removes others. Before it finishes, its build check lists
   any of your formatting its turn removed, and it puts that back unless your request was about it;
   its reply says in a sentence what it kept or dropped. Ask it to remove formatting the same way

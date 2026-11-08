@@ -53,7 +53,11 @@ export type FrameEditMessage =
   | { type: "edit-part"; seq: number; slide: number; part: null }
   /** A drag or resize started or ended on the page: the editor's bars over the
    *  slide let the pointer through meanwhile. */
-  | { type: "edit-drag"; on: boolean; box?: EditBox };
+  | { type: "edit-drag"; on: boolean; box?: EditBox }
+  /** Where the selected part (or picked chart, or block) shows now, and the slide's
+   *  heading when it is another part: only for placing the editor's bar beside it.
+   *  It never selects anything. */
+  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null };
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
@@ -328,6 +332,13 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
     case "edit-drag": {
       const box = d.on === true ? null : readBox(d.rect, d.vw, d.vh);
       return { type: "edit-drag", on: d.on === true, ...(box ? { box } : {}) };
+    }
+    case "edit-box": {
+      const slide = int(d.slide, 10_000);
+      const box = readBox(d.rect, d.vw, d.vh);
+      if (slide === null || !box) return null;
+      const heading = d.heading === undefined ? null : readBox(d.heading, d.vw, d.vh);
+      return { type: "edit-box", slide, box, heading };
     }
     case "edit-miss": {
       const slide = int(d.slide, 10_000);

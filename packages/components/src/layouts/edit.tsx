@@ -64,7 +64,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 /** A part's override, split into its place (offset, size) and its text styles. */
 export interface PartLook {
   /** On the part's own element: its marker, its place, hidden. */
-  place: { "data-lst-part"?: string; style?: CSSProperties; hidden?: boolean };
+  place: { "data-lst-part"?: string; "data-lst-hidden"?: string; style?: CSSProperties; hidden?: boolean };
   /** On the element that holds its text. */
   text: CSSProperties | undefined;
 }
@@ -90,7 +90,11 @@ export function partLook(parts: Parts | undefined, name: string, marks: boolean)
   if (w !== null) style.width = Math.max(8, w);
   if (h !== null) style.height = Math.max(8, h);
   if (Object.keys(style).length) place.style = style;
-  if (o.hidden === true) place.hidden = true;
+  if (o.hidden === true) {
+    place.hidden = true;
+    // An editor shows a hidden part (dimmed) while editing, so it can be shown again.
+    if (marks) place["data-lst-hidden"] = "";
+  }
   const text: CSSProperties = {};
   if (typeof o.tone === "string" && Object.hasOwn(TONE_VAR, o.tone)) text.color = TONE_VAR[o.tone];
   if (typeof o.size === "string" && Object.hasOwn(SIZE_PX, o.size)) {

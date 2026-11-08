@@ -1,8 +1,10 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@fontsource-variable/schibsted-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
 import { SIZES, TONES } from "../src/edit/plan";
+import { placeBar, type BarPlacement } from "../src/edit/place";
+import type { EditBox } from "../src/edit/messages";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
 import "./sidebar.css";
@@ -694,7 +696,9 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
               ? `Enter to finish. Select words for bold, a link, a colour or a size. Drag the handle under the frame to move ${v.layoutPart.noun}; Esc to style all of it.`
               : "Enter to finish, Esc to stop."
             : v.layoutPart
-              ? `Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size and alignment. Esc to let go.`
+              ? v.layoutPart.current.hidden
+                ? `${v.layoutPart.noun.charAt(0).toUpperCase()}${v.layoutPart.noun.slice(1)} is hidden: it shows here, dimmed, only in Edit mode, and the slide closes up around it everywhere else. Show puts it back.`
+                : `Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
               : v.part === "block" || v.part === "moves"
               ? "Drag to move, pull a corner to resize, arrow keys nudge (Shift: 10 px). Esc to let go."
               : v.part === "resizes"
@@ -756,10 +760,21 @@ const ALIGN_LABELS = [
 function DevPartTools({ host, v, withStyle }: { host: EditHost; v: EditView; withStyle: boolean }) {
   const p = v.layoutPart!;
   const reason = p.text ? undefined : "Colours, sizes and alignment go on its words: click a text inside it.";
-  const styled = p.current.moved || !!p.current.tone || !!p.current.size || !!p.current.align;
+  const c = p.current;
+  const styled = c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
   const pick = (k: "tone" | "size" | "align") => (e: { target: { value: string } }) => host.partChange({ kind: "style", [k]: e.target.value === "-" ? null : e.target.value });
   return (
     <>
+      {withStyle && p.text && (
+        <>
+          <button type="button" className="lst-btn" aria-pressed={c.bold} data-active={String(c.bold)} title={c.bold ? `Bold off for all of ${p.noun}` : `Bold, all of ${p.noun}`} onClick={() => host.partChange({ kind: "style", bold: !c.bold })}>
+            <b>B</b>
+          </button>
+          <button type="button" className="lst-btn" aria-pressed={c.italic} data-active={String(c.italic)} title={c.italic ? `Italic off for all of ${p.noun}` : `Italic, all of ${p.noun}`} onClick={() => host.partChange({ kind: "style", italic: !c.italic })}>
+            <i>I</i>
+          </button>
+        </>
+      )}
       {withStyle && (
         <>
           <select className="lst-btn" aria-label={`Colour of ${p.noun}`} title={reason} disabled={!p.text} value={p.current.tone ?? ""} onChange={pick("tone")}>
@@ -791,6 +806,16 @@ function DevPartTools({ host, v, withStyle }: { host: EditHost; v: EditView; wit
         ))}
         <option value="-">As the slide sets it</option>
       </select>
+      <button
+        type="button"
+        className="lst-btn"
+        aria-pressed={c.hidden}
+        data-active={String(c.hidden)}
+        title={c.hidden ? `Show ${p.noun} on the slide again` : `Hide ${p.noun}: it stays in the slide and shows again with Show, here in Edit mode`}
+        onClick={() => host.partChange({ kind: "hide", hidden: !c.hidden })}
+      >
+        {c.hidden ? "Show" : "Hide"}
+      </button>
       <button type="button" className="lst-btn" disabled={!styled} title={styled ? `Put ${p.noun} back where the slide places it, as it looks there` : `Nothing to reset: ${p.noun} is as the slide places it.`} onClick={() => host.partChange({ kind: "reset" })}>
         Reset
       </button>
@@ -798,7 +823,33 @@ function DevPartTools({ host, v, withStyle }: { host: EditHost; v: EditView; wit
   );
 }
 
-const barAt = (box: { x: number; y: number; h: number }) => ({ left: `${Math.min(box.x, 0.55) * 100}%`, ...(box.y > 0.12 ? { bottom: `${(1 - box.y) * 100 + 1.5}%` } : { top: `${(box.y + box.h) * 100 + 1.5}%` }) });
+/** The bar's place in the frame area, beside `box` and off the slide's heading:
+ *  measured before it paints, again when the area or the bar changes size, and on
+ *  the side it is on while that side still fits. */
+function usePlacedBar(box: EditBox, heading: EditBox | null): { ref: RefObject<HTMLDivElement | null>; style: CSSProperties } {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const side = useRef<BarPlacement["side"] | null>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const [, setTick] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const stage = el?.offsetParent;
+    if (!el || !(stage instanceof HTMLElement)) return;
+    const p = placeBar(box, { w: el.offsetWidth, h: el.offsetHeight }, { w: stage.clientWidth, h: stage.clientHeight }, heading, side.current);
+    side.current = p.side;
+    setAt((prev) => (prev && prev.left === p.left && prev.top === p.top ? prev : { left: p.left, top: p.top }));
+  });
+  useEffect(() => {
+    const el = ref.current;
+    const stage = el?.offsetParent;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setTick((t) => t + 1));
+    ro.observe(el);
+    if (stage instanceof HTMLElement) ro.observe(stage);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, style: at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" } };
+}
 
 export function DevEditBar({ host }: { host: EditHost }) {
   const v = useEditView(host);
@@ -809,29 +860,37 @@ export function DevEditBar({ host }: { host: EditHost }) {
 
 function DevEditBarNow({ host }: { host: EditHost }) {
   const v = useEditView(host);
-  const [link, setLink] = useState<string | null>(null);
   if (!v?.on) return null;
-  if (!v.session && v.layoutPart) {
-    return (
-      <div className="lst-editbar" role="toolbar" aria-label={`Change ${v.layoutPart.noun}`} style={barAt(v.layoutPart.box)} onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && e.preventDefault()}>
-        <DevPartTools host={host} v={v} withStyle />
-        <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
-          <Icon d={ICONS.undo} />
-        </button>
-      </div>
-    );
-  }
+  if (!v.session && v.layoutPart) return <DevPartBar host={host} v={v} />;
   if (!v.session) return null;
-  const { bar, box } = v.session;
-  const above = box.y > 0.12;
+  return <DevTextBar host={host} v={v} />;
+}
+
+function DevPartBar({ host, v }: { host: EditHost; v: EditView }) {
+  const placed = usePlacedBar(v.layoutPart!.box, v.heading);
+  return (
+    <div ref={placed.ref} className="lst-editbar" role="toolbar" aria-label={`Change ${v.layoutPart!.noun}`} style={placed.style} onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && e.preventDefault()}>
+      <DevPartTools host={host} v={v} withStyle />
+      <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
+        <Icon d={ICONS.undo} />
+      </button>
+    </div>
+  );
+}
+
+function DevTextBar({ host, v }: { host: EditHost; v: EditView }) {
+  const [link, setLink] = useState<string | null>(null);
+  const { bar, box } = v.session!;
+  const placed = usePlacedBar(box, v.layoutPart ? v.heading : null);
   const off = (on: boolean) => !bar.marks || (!bar.range && !on);
   const mark = (m: "bold" | "italic" | "strike") => host.format(bar.active[m] ? { unwrap: m } : { wrap: { kind: "format", format: m } });
   return (
     <div
+      ref={placed.ref}
       className="lst-editbar"
       role="toolbar"
       aria-label="Format the text"
-      style={{ left: `${Math.min(box.x, 0.55) * 100}%`, ...(above ? { bottom: `${(1 - box.y) * 100 + 1.5}%` } : { top: `${(box.y + box.h) * 100 + 1.5}%` }) }}
+      style={placed.style}
       onMouseDown={(e) => {
         if (!(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLSelectElement)) e.preventDefault();
       }}

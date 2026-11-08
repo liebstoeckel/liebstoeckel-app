@@ -161,8 +161,11 @@ entry of the layout's [`parts`](/reference/components/#parts) prop:
 +  return <BulletsSlide title="Where we already win" bullets={bullets} parts={{ title: { x: 40, y: -16 } }} />;
 ```
 
-With the part's text let go (Esc), the bar sets its colour, size and alignment as a whole, and
-**Reset** removes its entry. Other parts of a hand-written TSX slide move through your agent.
+With the part's text let go (Esc), the bar sets its colour, size, **B** (bold), **I** (italic)
+and alignment as a whole, **Hide** writes `hidden: true` for it (in Edit mode the part stays on
+the stage, dimmed, so a click selects it and **Show** brings it back; everywhere else the slide
+closes up around it), and **Reset** removes its entry. Each is one step for Undo. Other parts of a
+hand-written TSX slide move through your agent.
 
 ## What the agent receives
 
