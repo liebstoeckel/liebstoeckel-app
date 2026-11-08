@@ -97,6 +97,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     (fromRedo ? undo : redo).push({ file: item.file, splices: a.inverse as Splice[] });
     saved();
+    // The selected layout part's bar shows its styles as the file has them now.
+    if (selectedPart) void refreshPart(selectedPart, currentSlide());
   };
 
   const onMessage = async (e: MessageEvent) => {
