@@ -493,7 +493,7 @@ not edit it), or `/decks/<id>/edit`.
   bold, italic, strikethrough, a link, a colour from the deck's brand and a size. **Undo** in
   the bar (or Ctrl+Z) takes back your own last edit, and says so when someone changed that
   text since. Slides the assistant writes and slides written in MDX take every mark on every
-  visible text, except a figure's number on a big-number slide (ask the assistant for that); on the assistant's
+  visible text; on the assistant's
   slides the marks land in the slide's own text, so `title="**Eighteen** owners"` is what a bold
   word writes. Text a slide builds from data (a chart's labels, numbers it calculates) cannot
   be changed by hand, and text a hand-written TSX slide states in its own code changes word for
@@ -510,6 +510,13 @@ not edit it), or `/decks/<id>/edit`.
   selects the layout's part instead (the heading, one bullet, the quote, a figure): it moves and
   resizes as below, and with its text let go (Esc) the bar sets its colour, size, **Bold**,
   **Italic** and alignment as a whole, or **Reset** puts it back where the slide places it.
+  On a big-number slide a click on a figure's number selects that figure, and the bar shows the
+  number as the slide states it (`40%`): click it and type the figure as it should show, then
+  press Enter or **Save**. One number, with text around it that holds no digits (`45%`, `€1.2M`,
+  `+12`), counts up to it when the slide opens; anything else (`24/7`, `1,200`) shows exactly as
+  typed, without counting up. The line under the field says which it will be before you save.
+  **Undo** takes it back like any other edit; a figure the slide works out in code is for the
+  assistant.
   **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
   dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
   presentation, the pictures of the slides) the slide closes up around it. Deleting such a part

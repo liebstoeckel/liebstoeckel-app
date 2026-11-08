@@ -7,6 +7,7 @@ import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type
 import type { BlockTarget } from "./blocks";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
 import type { PartChange } from "./parts";
+import { figureTextOk } from "./figure";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -370,13 +371,16 @@ export function barState(allowedMarks: boolean, select: { marks: ActiveMarks; ra
   return { marks: true, range, active, hint: range ? null : "Select some words first." };
 }
 
-/** A whole-part change as an editor's bar sends it (restyle, hide, reset); the
+/** A whole-part change as an editor's bar sends it (restyle, hide, reset, a typed figure); the
  *  values are checked against their closed sets when it is planned. */
 export function readPartChange(v: unknown): PartChange | null {
   const c = obj(v);
   if (!c) return null;
   if (c.kind === "reset") return { kind: "reset" };
   if (c.kind === "hide") return typeof c.hidden === "boolean" ? { kind: "hide", hidden: c.hidden } : null;
+  // Free text, so checked here as well as when it is planned: short, one line, no
+  // control characters or direction overrides.
+  if (c.kind === "figure") return typeof c.text === "string" && figureTextOk(c.text) ? { kind: "figure", text: c.text } : null;
   if (c.kind !== "style") return null;
   const out: Extract<PartChange, { kind: "style" }> = { kind: "style" };
   for (const k of ["tone", "size", "align"] as const) {

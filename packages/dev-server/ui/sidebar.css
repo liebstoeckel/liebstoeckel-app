@@ -711,3 +711,27 @@
   font: inherit;
   font-size: var(--lst-text-sm);
 }
+
+/* A big-number figure typed in the part bar, with what it will do under it. */
+.lst-editbar .lst-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.lst-editbar .lst-figure .lst-input {
+  width: 9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.lst-figure-hint {
+  max-width: 18rem;
+  font-size: var(--lst-text-xs);
+  line-height: 1.35;
+  color: var(--lst-fg-muted);
+  white-space: normal;
+}
+
+.lst-figure-hint[data-state="error"] {
+  color: var(--lst-danger);
+}

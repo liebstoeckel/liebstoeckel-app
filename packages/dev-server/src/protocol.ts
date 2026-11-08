@@ -368,7 +368,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
         const o = partOptions(file, src, part);
         if (!o.ok) return { ok: false, ...partWords(o.why) };
         const c = o.current;
-        return { ok: true, move: true, resize: true, text: o.text, noun: partNoun(part), current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined } };
+        return { ok: true, move: true, resize: true, text: o.text, noun: partNoun(part), figure: o.figure, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined } };
       }
       const change = readPartChange(body.change);
       if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };

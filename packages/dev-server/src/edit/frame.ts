@@ -1776,7 +1776,10 @@ export function editFrame(cfg: EditFrameNames): void {
         return;
       }
       const hit = textNear(e.clientX, e.clientY);
-      if (hit) begin(hit);
+      // A big-number figure's count is drawn by the layout: the click selects its
+      // part, whose bar takes the figure typed.
+      const figure = !!hit && layoutOn && !!hit.node.parentElement?.closest("[data-lst-figure]");
+      if (hit && !figure) begin(hit);
       // The block around what was clicked: its text's, or the part itself (an image);
       // on a layout slide, the layout's part around it.
       const at = hit ? hit.node.parentElement : document.elementFromPoint(e.clientX, e.clientY);

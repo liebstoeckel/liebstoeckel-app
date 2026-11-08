@@ -759,6 +759,24 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("a big-number figure: part-options shows it as the file states it, part-change types it, undone through the file", async () => {
+    const TSX = `import { BigStatSlide } from "@liebstoeckel/components";\n\nexport default () => <BigStatSlide stats={[{ value: 40, label: "more orders" }]} />;\n`;
+    const files: Record<string, string> = { "slides/02.tsx": TSX };
+    const p = createDevProtocol(
+      { ...memoryBackend(), readSource: (rel) => files[rel] ?? null, writeSource: (rel, text) => void (files[rel] = text), slideFiles: (i) => (i === 0 ? { file: "slides/02.tsx", uses: [] } : null) },
+      { leaseMs: 60_000 },
+    );
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "part-options", slideIndex: 0, part: "stat.0" })))).toMatchObject({ ok: true, noun: "figure 1", figure: { text: "40" } });
+    const done = await body<{ ok: boolean; file: string; inverse: unknown[] }>(await p.handleDevRequest(post("/__dev/edit", { action: "part-change", slideIndex: 0, part: "stat.0", change: { kind: "figure", text: "45%" } })));
+    expect(done).toMatchObject({ ok: true, file: "slides/02.tsx" });
+    expect(files["slides/02.tsx"]).toContain(`{ value: 45, suffix: "%", label: "more orders" }`);
+    // Text a bar would never send is refused before it is planned.
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "part-change", slideIndex: 0, part: "stat.0", change: { kind: "figure", text: "4\n5" } })))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: done.file, splices: done.inverse })))).toMatchObject({ ok: true });
+    expect(files["slides/02.tsx"]).toBe(TSX);
+    p.stop();
+  });
+
   test("refused while an agent holds a batch", async () => {
     const { files, p } = editable();
     await p.handleDevRequest(post("/__dev/annotations", { slideIndex: 0, comments: [{ x: 0, y: 0, text: "t" }] }));

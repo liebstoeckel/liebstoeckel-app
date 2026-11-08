@@ -4,6 +4,7 @@ import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
 import { SIZES, TONES } from "../src/edit/plan";
 import { placeBar, type BarPlacement } from "../src/edit/place";
+import { MAX_FIGURE, figureHint } from "../src/edit/figure";
 import type { EditBox } from "../src/edit/messages";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
@@ -698,7 +699,9 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
             : v.layoutPart
               ? v.layoutPart.current.hidden
                 ? `${v.layoutPart.noun.charAt(0).toUpperCase()}${v.layoutPart.noun.slice(1)} is hidden: it shows here, dimmed, only in Edit mode, and the slide closes up around it everywhere else. Show puts it back.`
-                : `Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
+                : v.layoutPart.figure && "text" in v.layoutPart.figure
+                  ? `# ${v.layoutPart.figure.text} in the bar changes the number of ${v.layoutPart.noun}. Drag it to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px); the bar also sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
+                  : `Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
               : v.part === "block" || v.part === "moves"
               ? "Drag to move, pull a corner to resize, arrow keys nudge (Shift: 10 px). Esc to let go."
               : v.part === "resizes"
@@ -866,10 +869,71 @@ function DevEditBarNow({ host }: { host: EditHost }) {
   return <DevTextBar host={host} v={v} />;
 }
 
+/** A big-number slide's figure: shown in the bar as the file states it; a click
+ *  opens a field to type it as it should show, with what it will do under it. */
+function DevFigureTool({ host, v }: { host: EditHost; v: EditView }) {
+  const f = v.layoutPart!.figure!;
+  const [value, setValue] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if ("why" in f)
+    return (
+      <button type="button" className="lst-btn" disabled title={f.why}>
+        Figure
+      </button>
+    );
+  if (value === null)
+    return (
+      <button type="button" className="lst-btn" title="Change the figure" aria-label={`Figure: ${f.text}. Change it`} onClick={() => (setValue(f.text), setError(null))}>
+        # {f.text}
+      </button>
+    );
+  const hint = figureHint(value);
+  return (
+    <form
+      className="lst-figure"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!hint.ok) return;
+        if (value.trim() === f.text) return setValue(null);
+        const why = await host.partChange({ kind: "figure", text: value });
+        if (why) setError(why);
+        else setValue(null);
+      }}
+    >
+      <span className="lst-row">
+        <input
+          className="lst-input"
+          autoFocus
+          aria-label={`${v.layoutPart!.noun}, as it should show on the slide`}
+          maxLength={MAX_FIGURE}
+          value={value}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => (setValue(e.target.value), setError(null))}
+          onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setValue(null))}
+        />
+        <button type="submit" className="lst-btn" disabled={!hint.ok}>
+          Save
+        </button>
+      </span>
+      <span className="lst-figure-hint" data-state={error || !hint.ok ? "error" : undefined} aria-live="polite">
+        {error ? `${error}` : hint.words}
+      </span>
+    </form>
+  );
+}
+
 function DevPartBar({ host, v }: { host: EditHost; v: EditView }) {
   const placed = usePlacedBar(v.layoutPart!.box, v.heading);
   return (
-    <div ref={placed.ref} className="lst-editbar" role="toolbar" aria-label={`Change ${v.layoutPart!.noun}`} style={placed.style} onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && e.preventDefault()}>
+    <div
+      ref={placed.ref}
+      className="lst-editbar"
+      role="toolbar"
+      aria-label={`Change ${v.layoutPart!.noun}`}
+      style={placed.style}
+      onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && !(e.target instanceof HTMLInputElement) && e.preventDefault()}
+    >
+      {v.layoutPart!.figure && <DevFigureTool key={v.layoutPart!.name} host={host} v={v} />}
       <DevPartTools host={host} v={v} withStyle />
       <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
         <Icon d={ICONS.undo} />

@@ -5,13 +5,19 @@ import { Text, type TextSize, type TextTone } from "../text";
 // What the layouts share for hand edits: their text props render the bar's inline
 // markup, and their `parts` prop moves, sizes and styles a part. While an editor's
 // preview asks for it (the build core sets the flag for a preview that edits),
-// every part carries `data-lst-part="<name>"` and every element holding a text
-// prop carries `data-lst-rich`, so the editor can tell which part and which text a
-// click was on. A built deck never sets the flag, so it carries neither.
+// every part carries `data-lst-part="<name>"`, every element holding a text prop
+// carries `data-lst-rich` and a big-number figure's count `data-lst-figure`, so the
+// editor can tell which part and which text a click was on. A built deck never sets the flag, so it carries neither.
 
 /** An editor's preview asked for edit markers. Read at render time. */
 export function editMarks(): boolean {
   return (globalThis as { __lstEditMarks?: unknown }).__lstEditMarks === true;
+}
+
+/** The marker on a big-number figure's count: drawn by the layout, so a click on
+ *  it selects its part rather than typing into it. */
+export function figureMark(on: boolean): { "data-lst-figure"?: string } {
+  return on ? { "data-lst-figure": "" } : {};
 }
 
 /** The marker on an element that holds exactly one text prop. */

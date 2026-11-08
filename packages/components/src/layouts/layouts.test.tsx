@@ -56,7 +56,7 @@ describe("edit markers", () => {
       marks(true);
       const on = render(C, props);
       marks(false);
-      expect(on.replace(/ data-lst-(part|rich)="[^"]*"/g, "")).toBe(off);
+      expect(on.replace(/ data-lst-(part|rich|figure)="[^"]*"/g, "")).toBe(off);
     }
   });
   test("parts and texts are named", () => {
@@ -66,6 +66,11 @@ describe("edit markers", () => {
     // The kicker's text sits in a span of its own, apart from its rule.
     expect(html).toContain('<span class="h-px w-8 bg-accent"></span><span data-lst-rich="">K</span>');
     expect(html.match(/data-lst-rich=""/g)?.length).toBe(5);
+  });
+  test("a big-number figure's count is marked, so a click on it selects the figure", () => {
+    marks(true);
+    const html = render(BigStatSlide as ComponentType<never>, { stats: [{ value: 40, suffix: "%", label: "more" }] });
+    expect(html).toMatch(/data-lst-part="stat\.0"[^>]*><div class="[^"]*text-primary" data-lst-figure=""><span class="tabular-nums">/);
   });
 });
 

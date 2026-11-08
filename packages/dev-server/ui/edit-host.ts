@@ -1,4 +1,4 @@
-import { barState, readFrameEdit, type BarAction, type BarState, type BlockTarget, type EditBox, type EditorEditMessage, type LayoutTarget, type PartChange, type Splice } from "../src/edit";
+import { barState, readFrameEdit, type BarAction, type BarState, type BlockTarget, type EditBox, type EditorEditMessage, type LayoutTarget, type PartChange, type PartFigure, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
@@ -25,7 +25,15 @@ export interface EditView {
   part: "block" | "moves" | "resizes" | null;
   /** A part of the slide's layout selected (a heading, a bullet), in words, with
    *  what it takes and its hand styles now. */
-  layoutPart: { name: string; noun: string; text: boolean; box: EditBox; current: { tone?: string; size?: string; align?: string; bold: boolean; italic: boolean; hidden: boolean; moved: boolean } } | null;
+  layoutPart: {
+    name: string;
+    noun: string;
+    text: boolean;
+    box: EditBox;
+    current: { tone?: string; size?: string; align?: string; bold: boolean; italic: boolean; hidden: boolean; moved: boolean };
+    /** A big-number slide's figure as the file states it (or why it cannot be typed). */
+    figure: PartFigure | null;
+  } | null;
   /** The slide's heading where the page shows it, when it is not the selected part. */
   heading: EditBox | null;
   /** A drag is going on the page: the bar lets the pointer through. */
@@ -37,8 +45,9 @@ export interface EditHost {
   subscribe(listener: (v: EditView) => void): () => void;
   setOn(on: boolean): void;
   format(action: BarAction): void;
-  /** Restyle or reset the selected layout part. */
-  partChange(change: PartChange): void;
+  /** Restyle, hide, reset or type the figure of the selected layout part: null once
+   *  saved, else why not (a figure's field shows it, others go to the notice). */
+  partChange(change: PartChange): Promise<string | null>;
   undo(): void;
   redo(): void;
   dismiss(): void;
@@ -214,7 +223,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ dragging: m.on, ...(box && v.layoutPart ? { layoutPart: { ...v.layoutPart, box } } : {}) });
     } else if (m.type === "edit-box") {
       // Only where the bar goes: what is selected stays as the page last asked.
-      if (m.slide === slide && v.layoutPart) set({ layoutPart: { ...v.layoutPart, box: m.box }, heading: m.heading });
+      // The heading counts even before the selected part's answer is back, which can
+      // come after the page's one report of where things are.
+      if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
     } else if (m.type === "edit-undo") {
       void runUndo(m.redo);
     } else if (m.type === "edit-miss") {
@@ -223,7 +234,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   };
   /** The selected part as its file states it now; null (and a notice) when it cannot be changed. */
   async function refreshPart(name: string, slide: number, box?: EditBox): Promise<boolean> {
-    const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } };
+    const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; figure?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } };
     if (selectedPart !== name) return false;
     if (a.ok !== true) {
       set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: { text: words(a) } } : {}) });
@@ -231,19 +242,22 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     const c = a.current ?? {};
     const at = box ?? v.layoutPart?.box ?? { x: 0.02, y: 0.02, w: 0, h: 0 };
-    set({ part: "moves", layoutPart: { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } } });
+    const fig = a.figure as { text?: unknown; why?: unknown } | null | undefined;
+    const figure: PartFigure | null = fig && typeof fig.text === "string" ? { text: fig.text } : fig && typeof fig.why === "string" ? { why: fig.why } : null;
+    set({ part: "moves", layoutPart: { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } } });
     return true;
   }
 
-  async function partChange(change: PartChange) {
+  async function partChange(change: PartChange): Promise<string | null> {
     const name = selectedPart;
     const slide = currentSlide();
-    if (!name) return;
+    if (!name) return "Select the part again.";
     set({ saving: "saving" });
     const a = await ask({ action: "part-change", slideIndex: slide, part: name, change });
     if (a.ok !== true) {
-      set({ saving: null, notice: { text: words(a) } });
-      return;
+      // A figure's field shows why, with the typed text kept in it.
+      set({ saving: null, ...(change.kind === "figure" ? {} : { notice: { text: words(a) } }) });
+      return words(a);
     }
     if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
       undo.push({ file: a.file, splices: a.inverse as Splice[] });
@@ -253,6 +267,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     set({ notice: null });
     saved();
     await refreshPart(name, slide);
+    return null;
   }
 
   window.addEventListener("message", onMessage);
@@ -276,7 +291,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     },
     setOn,
     format: (action) => post({ type: "edit-format", action }),
-    partChange: (change) => void partChange(change),
+    partChange: (change) => partChange(change),
     undo: () => void runUndo(false),
     redo: () => void runUndo(true),
     dismiss: () => set({ notice: null }),

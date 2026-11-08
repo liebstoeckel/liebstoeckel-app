@@ -13,6 +13,7 @@ import { attrOf, type JsxElement } from "./jsx-scan";
 import { readLiteral, valueOf } from "./literal-value";
 import { layoutElement, type LayoutElement } from "./rich";
 import type { Splice } from "./splice";
+import { statFigure, FIGURE_WORDS } from "./figure";
 
 /** What a part name is: its name without the index, the index, the array the index
  *  counts in, and whether the part is text of its own (it takes text styles). */
@@ -71,7 +72,9 @@ export type PartChange =
   | { kind: "move"; dx: number; dy: number; w?: number; h?: number }
   | { kind: "style"; tone?: string | null; size?: string | null; align?: string | null; bold?: boolean; italic?: boolean }
   | { kind: "hide"; hidden: boolean }
-  | { kind: "reset" };
+  | { kind: "reset" }
+  /** A big-number slide's figure, typed as it should show (`45%`, `24/7`). */
+  | { kind: "figure"; text: string };
 
 export type PartRefusal = "no-layout" | "unknown-part" | "not-literal" | "not-text" | "invalid";
 
@@ -118,6 +121,8 @@ export function findPart(file: string, src: string, name: unknown): { found: Lay
   if (!info) return { ok: false, why: "unknown-part" };
   if (info.index !== null) {
     const n = info.array ? arrayLength(src, found.el, info.array) : null;
+    // An array the file builds in code: its parts are not the editor's to count.
+    if (n === null && info.array && attrOf(found.el, info.array)) return { ok: false, why: "not-literal" };
     if (n === null || info.index >= n) return { ok: false, why: "unknown-part" };
   }
   const current = readParts(src, found.el);
@@ -230,10 +235,20 @@ function partsSplices(src: string, el: JsxElement, parts: Record<string, PartOve
   return [{ from: at, to: at, expect: "", insert: ` parts={${text}}` }];
 }
 
-/** What a part of this slide takes by hand: it moves and resizes, and a text part
- *  takes text styles. Null when the slide does not know it. */
-export function partOptions(file: string, src: string, name: unknown): { ok: true; text: boolean; layout: string; current: PartOverride } | { ok: false; why: PartRefusal } {
+/** A big-number figure as the bar shows it: its text as the file states it, or why
+ *  it cannot be typed by hand. */
+export type PartFigure = { text: string } | { why: string };
+
+/** What a part of this slide takes by hand: it moves and resizes, a text part takes
+ *  text styles, and a figure of a big-number slide takes its figure typed. Null
+ *  when the slide does not know it. */
+export function partOptions(file: string, src: string, name: unknown): { ok: true; text: boolean; layout: string; current: PartOverride; figure: PartFigure | null } | { ok: false; why: PartRefusal } {
   const f = findPart(file, src, name);
   if ("ok" in f) return f;
-  return { ok: true, text: f.info.text, layout: f.found.layout, current: Object.hasOwn(f.current, name as string) ? f.current[name as string]! : {} };
+  let figure: PartFigure | null = null;
+  if (f.found.layout === "BigStatSlide" && f.info.base === "stat") {
+    const s = statFigure(file, src, name);
+    figure = s.ok ? { text: s.text } : { why: FIGURE_WORDS[s.why] };
+  }
+  return { ok: true, text: f.info.text, layout: f.found.layout, current: Object.hasOwn(f.current, name as string) ? f.current[name as string]! : {}, figure };
 }

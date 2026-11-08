@@ -26,6 +26,7 @@ import { orderedSplices, splicesFit, type Splice } from "./splice";
 import type { PlanContext, Refusal, RefusalCode } from "./plan";
 import { partName, partOptions, planPart, type PartChange, type PartRefusal } from "./parts";
 import { layoutElement } from "./rich";
+import { FIGURE_WORDS, planFigure } from "./figure";
 
 /** The slide canvas, in pixels. */
 export const CANVAS_W = 1280;
@@ -87,7 +88,7 @@ export const LAYOUT_WORDS = {
   placeInCode: "This position is set in code. Ask the assistant to change it.",
   ambiguous: "Another part on this slide has the same size, so this one cannot be told apart. Ask the assistant to change it.",
   invalid: "This part cannot be moved by hand. Ask the assistant.",
-  partInCode: "This slide's parts are set in a way that cannot be changed by hand. Ask the assistant to move it.",
+  partInCode: "This part is set in code, so it cannot be changed by hand. Ask the assistant to change it.",
   noPart: "This part changed since the slide was shown. Click it again in a moment.",
 } as const;
 
@@ -516,6 +517,12 @@ export function planPartChange(ctx: PlanContext, name: string, change: PartChang
   const src = file ? ctx.read(file) : null;
   if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
   if (change.kind === "move") return refuse("invalid", LAYOUT_WORDS.invalid);
+  if (change.kind === "figure") {
+    // The figure lives in the stat itself, not in `parts`.
+    const fig = planFigure(file, src, name, change.text);
+    if (!fig.ok) return refuse(fig.why === "invalid" ? "invalid" : fig.why === "no-layout" || fig.why === "unknown-part" ? "stale" : "from-code", FIGURE_WORDS[fig.why]);
+    return finish(file, src, fig.splices, null);
+  }
   const plan = planPart(file, src, name, change);
   if (!plan.ok) {
     const w = partWords(plan.why);

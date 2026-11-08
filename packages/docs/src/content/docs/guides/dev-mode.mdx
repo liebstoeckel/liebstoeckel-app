@@ -167,6 +167,20 @@ the stage, dimmed, so a click selects it and **Show** brings it back; everywhere
 closes up around it), and **Reset** removes its entry. Each is one step for Undo. Other parts of a
 hand-written TSX slide move through your agent.
 
+A figure of a `BigStatSlide` counts up when the slide opens, so its number cannot be typed into
+on the slide. A click on the number selects the figure, and the bar shows it as the file states
+it: click it, type the figure as it should show, and press Enter. One number between text without
+digits counts up (`value`, with `prefix`, `suffix` and `decimals` from what you typed); anything
+else (`24/7`, `1,200`) becomes a string `value` that shows as typed. The change is one line in that
+stat:
+
+```diff
+-        { value: 40, label: "more orders" },
++        { value: 45, suffix: "%", label: "more orders" },
+```
+
+A `stats` array your code builds (a variable, a computed value) is left to your agent.
+
 ## What the agent receives
 
 Each annotation carries the slide index and its resolved source file, your

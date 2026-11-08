@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { plainText, type BigStatSlidePart, type Parts } from "../markup";
-import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
+import { editMarks, figureMark, partAll, partLook, partPlace, RichText, richMark } from "./edit";
 import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 export interface Stat {
@@ -84,7 +84,7 @@ export function BigStatSlide({
                 transition={{ duration: 0.6, ease: layoutEase, delay: 0.2 + i * 0.12 }}
                 {...look.place}
               >
-                <div className={`font-heading ${valueClass} font-semibold leading-none tracking-[-0.03em] text-primary`} style={look.text}>
+                <div className={`font-heading ${valueClass} font-semibold leading-none tracking-[-0.03em] text-primary`} style={look.text} {...figureMark(m)}>
                   <AnimatedNumber value={s.value} prefix={s.prefix} suffix={s.suffix} decimals={s.decimals} />
                 </div>
                 <div className={`${labelClass} break-words font-body text-text`} {...partAll(parts, `stat.${i}.label`, m)} {...richMark(m)}>
