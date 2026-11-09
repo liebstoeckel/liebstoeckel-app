@@ -121,9 +121,27 @@ export function escapeMdx(text: string): string {
  *  `1\. Hello` (a backslash before a digit is no escape and would show). */
 function blockMarkAt(lead: string, text: string): number {
   if (!/^[ \t]*\d*$/.test(lead)) return -1;
-  const m = /^[ \t]*(?:\d+[.)]|[#>+-])/.exec(lead + text);
+  const m = /^[ \t]*(?:\d+[.)]|[#>+=-])/.exec(lead + text);
   return m ? m[0].length - 1 - lead.length : -1;
 }
+
+/** The offset in a line's source of the character that makes the line a heading
+ *  (`# Title`, or a line of `=` or `-` under a paragraph's line), a list item, a
+ *  quote or a rule, or -1. Unlike blockMarkAt it is exact about what follows the
+ *  mark, so it can tell a line that becomes markup from one that already was. */
+function blockStartAt(line: string): number {
+  const indent = /^[ \t]*/.exec(line)![0].length;
+  const rest = line.slice(indent);
+  const ordered = /^(\d{1,9})[.)](?=[ \t]|$)/.exec(rest);
+  if (ordered) return indent + ordered[1]!.length;
+  if (/^(?:#{1,6}(?=[ \t]|$)|[-+*](?=[ \t]|$)|>|=+[ \t]*$|-+[ \t]*$|([*_])(?:[ \t]*\1){2,}[ \t]*$)/.test(rest)) return indent;
+  return -1;
+}
+
+const lineOf = (s: string) => {
+  const k = s.indexOf("\n");
+  return k < 0 ? s : s.slice(0, k);
+};
 
 /** The source of a line before `at`, or null when `at` is past more than a
  *  list marker's worth of it (no mark can start there). */
@@ -134,6 +152,18 @@ function lineLead(source: string, at: number): string | null {
     if (at - i > 64) return null;
   }
   return source.slice(i, at);
+}
+
+/** A line's source before some text without the list and quote markers it
+ *  starts with (`- `, `1. `, `> `): what follows them can start a heading or a
+ *  list of its own, so the checks above look at the rest. */
+function innerLead(lead: string | null): string | null {
+  if (lead === null) return null;
+  for (;;) {
+    const m = /^[ \t]*(?:>[ \t]?|[-+*][ \t]+|\d{1,9}[.)][ \t]+)/.exec(lead);
+    if (!m) return lead;
+    lead = lead.slice(m[0].length);
+  }
 }
 
 /** Typed text as MDX prose: one line, escaped. `lead` is the line's source before
@@ -155,7 +185,7 @@ function renderMap(slice: string): { text: string; map: number[] } {
   const map: number[] = [];
   for (let i = 0; i < slice.length; ) {
     const c = slice[i]!;
-    if (c === "\\" && /[\\`*_{}[\]()#+\-.!<>~|]/.test(slice[i + 1] ?? "")) {
+    if (c === "\\" && /[\\`*_{}[\]()#+\-.!<>~|=]/.test(slice[i + 1] ?? "")) {
       map.push(i);
       text += slice[i + 1];
       i += 2;
@@ -303,7 +333,7 @@ function stampSplice(source: string, range: { from: number; to: number }, t: Ext
   let suf = 0;
   while (suf < before.length - pre && suf < now.length - pre && before[before.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
   const srcFrom = map[pre]!;
-  const lead = lineLead(source, range.from + srcFrom);
+  const lead = innerLead(lineLead(source, range.from + srcFrom));
   // The typed text can complete a mark with the unchanged text after it (`1`
   // typed before `. Hello`): then that text up to the mark is written again,
   // escaped with the rest. Text up to a mark is digits and spaces, one source
@@ -314,6 +344,20 @@ function stampSplice(source: string, range: { from: number; to: number }, t: Ext
   const mid = now.slice(pre, now.length - suf);
   const midSource = proseOf(mid, lead);
   let next = old.slice(0, srcFrom) + midSource + old.slice(srcTo);
+  // The edit can also make markup of a mark character already on the line, before
+  // the typed text or after it: `#tag topic` with `tag` deleted, or a line `=x`
+  // under a paragraph's line with the `x` deleted. Escape that character, unless
+  // the line was that markup already (the text of a list item or a heading).
+  let guard = -1;
+  if (lead !== null) {
+    const at = blockStartAt(lead + lineOf(next.slice(srcFrom)));
+    if (at >= 0 && at !== blockStartAt(lead + lineOf(old.slice(srcFrom)))) {
+      guard = srcFrom - lead.length + at;
+      if (guard < 0) return { problem: "invalid" };
+      next = `${next.slice(0, guard)}\\${next.slice(guard)}`;
+    }
+  }
+  const shift = (pos: number) => (guard >= 0 && pos > guard ? pos + 1 : pos);
   if (wrap) {
     const markers = wrapMarkers(wrap.with);
     if (!markers) return { problem: "invalid" };
@@ -327,8 +371,8 @@ function stampSplice(source: string, range: { from: number; to: number }, t: Ext
       if (pos >= now.length - suf) return map[pos - (now.length - before.length)]! + delta;
       return srcFrom + proseOf(mid.slice(0, pos - pre), lead).length;
     };
-    const a = toSource(wrap.a);
-    const b = toSource(wrap.b);
+    const a = shift(toSource(wrap.a));
+    const b = shift(toSource(wrap.b));
     next = next.slice(0, a) + markers[0] + next.slice(a, b) + markers[1] + next.slice(b);
   }
   return minimalSplice(range.from, old, next);

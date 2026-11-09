@@ -239,6 +239,83 @@ describe("text typed at the start of an MDX paragraph", () => {
   });
 });
 
+describe("text typed on a paragraph's second line", () => {
+  /** Type `now` over the first block's one text node and compile the result. */
+  async function typeOver(c: ReturnType<typeof ctx>, now: string, op?: Parameters<typeof planEdit>[1]["op"]) {
+    const before = await firstBlock(c.files["slides/a.mdx"]!);
+    expect(before.stamps).toHaveLength(1);
+    const r = run(c, { changes: [{ target: before.stamps[0]!, now }], op });
+    expect(r.ok).toBe(true);
+    return firstBlock(c.files["slides/a.mdx"]!);
+  }
+
+  for (const [typed, line] of [
+    ["===", "\\==="],
+    ["=", "\\="],
+    ["---", "\\---"],
+    ["-", "\\-"],
+  ] as const) {
+    test(`a line "${typed}" stays text, and the next edit finds it`, async () => {
+      const c = ctx({ "slides/a.mdx": "Hello\nworld\n" });
+      const shown = await typeOver(c, `Hello\n${typed}`);
+      expect(c.files["slides/a.mdx"]).toBe(`Hello\n${line}\n`);
+      expect(shown).toMatchObject({ tag: "p", text: `Hello\n${typed.trimStart()}` });
+      const again = await typeOver(c, `Hello\n${typed.trimStart()} more`);
+      expect(c.files["slides/a.mdx"]).toBe(`Hello\n${line} more\n`);
+      expect(again).toMatchObject({ tag: "p", text: `Hello\n${typed.trimStart()} more` });
+    });
+  }
+
+  test("an indented line of = stays text", async () => {
+    const c = ctx({ "slides/a.mdx": "Hello\nworld\n" });
+    expect(await typeOver(c, "Hello\n  ===")).toMatchObject({ tag: "p", text: "Hello\n===" });
+    expect(c.files["slides/a.mdx"]).toBe("Hello\n  \\===\n");
+  });
+
+  test("typed a key at a time, a line of = stays text", async () => {
+    const c = ctx({ "slides/a.mdx": "Hello\nworld\n" });
+    for (const now of ["Hello\n=world", "Hello\n=", "Hello\n==", "Hello\n==="]) {
+      expect(await typeOver(c, now)).toMatchObject({ tag: "p", text: now });
+    }
+    expect(c.files["slides/a.mdx"]).toBe("Hello\n\\===\n");
+  });
+
+  test("a mark character already on the line is escaped when the edit makes it markup", async () => {
+    for (const [source, now, after] of [
+      ["Hello\n=x=\n", "Hello\n==", "Hello\n\\==\n"],
+      ["Hello\n-x-\n", "Hello\n--", "Hello\n\\--\n"],
+      ["#tag topic\n", "# topic", "\\# topic\n"],
+      ["+x item\n", "+ item", "\\+ item\n"],
+      ["x\\* item\n", "* item", "\\* item\n"],
+    ] as const) {
+      const c = ctx({ "slides/a.mdx": source });
+      expect(await typeOver(c, now)).toMatchObject({ tag: "p", text: now });
+      expect(c.files["slides/a.mdx"]).toBe(after);
+    }
+  });
+
+  test("a mark over the line lands beside the escape", async () => {
+    const c = ctx({ "slides/a.mdx": "#tag topic\n" });
+    await typeOver(c, "# topic", { op: "wrap", a: 2, b: 7, with: { kind: "format", format: "bold" } });
+    expect(c.files["slides/a.mdx"]).toBe("\\# **topic**\n");
+  });
+
+  test("the text of a list item or a heading keeps its markup", async () => {
+    const list = ctx({ "slides/a.mdx": "- item\n" });
+    run(list, { changes: [{ target: stamp("- item\n", "item"), now: "item two" }] });
+    expect(list.files["slides/a.mdx"]).toBe("- item two\n");
+    run(list, { changes: [{ target: stamp(list.files["slides/a.mdx"]!, "item two"), now: "# not a heading" }] });
+    expect(list.files["slides/a.mdx"]).toBe("- \\# not a heading\n");
+    const heading = ctx({ "slides/a.mdx": "## Title\n" });
+    run(heading, { changes: [{ target: stamp("## Title\n", "Title"), now: "Title two" }] });
+    expect(heading.files["slides/a.mdx"]).toBe("## Title two\n");
+    const quote = ctx({ "slides/a.mdx": "> Hello\n" });
+    run(quote, { changes: [{ target: stamp("> Hello\n", "Hello"), now: "# Hello" }] });
+    expect(quote.files["slides/a.mdx"]).toBe("> \\# Hello\n");
+    expect(String(await compile(quote.files["slides/a.mdx"]!))).not.toContain("_components.h1");
+  });
+});
+
 describe("text matched by value (TSX)", () => {
   const tsx = () => ctx({ "slides/a.tsx": TSX }, { file: "slides/a.tsx", uses: [] });
 
