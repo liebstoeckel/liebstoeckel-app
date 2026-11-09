@@ -615,9 +615,12 @@ assistant works on them, and a developer mirrors them into their own folder with
 `liebstoeckel dev --live` (or merges with `pull`). See the [CLI reference](/reference/cli/#pull-and-sync).
 
 **Editing while the assistant works.** You and your team can keep editing while the
-assistant changes the deck. It is told who changed which file, and it never replaces a whole
-file someone changed since it last read it: it reads your version first and builds on it.
-Its progress list shows it, for example *Noticed Anna's edit to slide 3*.
+assistant changes the deck. It is told who changed which file, and it never replaces or
+deletes a file someone changed since it last read it: it reads your version first and builds
+on it. Its progress list shows it, for example *Noticed Anna's edit to slide 3* or *Kept
+Anna's edit to slide 3*. Renaming the deck while it works counts the same way: the assistant
+is told the new name and keeps it (*Noticed your new name for the deck*), unless your request
+asked it for another one.
 
 **How the assistant checks its work.** While it works, the assistant builds the deck to find
 mistakes. With the deck workspace open, your browser answers: the
