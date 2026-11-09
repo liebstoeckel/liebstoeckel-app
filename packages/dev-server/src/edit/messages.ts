@@ -58,7 +58,14 @@ export type FrameEditMessage =
   /** Where the selected part (or picked chart, or block) shows now, and the slide's
    *  heading when it is another part: only for placing the editor's bar beside it.
    *  It never selects anything. */
-  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null };
+  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null }
+  /** Files are being dragged over the page (Edit mode): the editor raises its own
+   *  drop zone over the stage, so the drop lands outside deck code's window. */
+  | { type: "edit-file-drag"; on: boolean }
+  /** A picture was pasted on the page while no text was being edited. The page is
+   *  deck code's window, so this is only an offer: the editor asks the person before
+   *  it adds anything. */
+  | { type: "edit-paste-file"; name: string; mime: string; data: ArrayBuffer };
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
@@ -347,10 +354,22 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const t = typeof d.text === "string" ? d.text.slice(0, MAX_TEXT) : undefined;
       return { type: "edit-miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}) };
     }
+    case "edit-file-drag":
+      return { type: "edit-file-drag", on: d.on === true };
+    case "edit-paste-file": {
+      const data = d.data;
+      if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > MAX_PASTE_BYTES) return null;
+      const name = typeof d.name === "string" ? d.name.replace(/[\u0000-\u001f/\\]/g, "").slice(0, 120) : "";
+      const mime = typeof d.mime === "string" && /^image\/[a-z0-9.+-]{1,40}$/.test(d.mime) ? d.mime : "";
+      return { type: "edit-paste-file", name: name || "pasted picture", mime, data };
+    }
     default:
       return null;
   }
 }
+
+/** The largest picture a page may offer from a paste (what an upload takes). */
+export const MAX_PASTE_BYTES = 25 * 1024 * 1024;
 
 /** What the bar offers for the current selection, and why something is off. */
 export interface BarState {

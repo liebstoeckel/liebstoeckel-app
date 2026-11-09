@@ -512,7 +512,8 @@ not edit it), or `/decks/<id>/edit`.
   save it as JPEG or PNG first. A deck holds up to 60 pictures and 10 MB of them. To take a
   picture out, ask the assistant, or restore a version from before it in **Versions**; its
   stored copy is deleted once neither the deck nor a kept version names it, at the latest with
-  the deck. Pictures cannot be inserted or replaced by hand yet.
+  the deck. You can also add and change pictures yourself, free of credits: see *Pictures by
+  hand* below.
 - **Edit text by hand.** **Edit** under the stage (or the E key) lets you fix words yourself,
   free of credits: click a text on the slide and type. What you type is saved after a short
   pause, on Enter, Esc or a click elsewhere, as a small change to the slide's source (the Code
@@ -547,8 +548,8 @@ not edit it), or `/decks/<id>/edit`.
   **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
   dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
   presentation, the pictures of the slides) the slide closes up around it. Deleting such a part
-  for good is a request to the assistant. An image cannot be replaced by hand yet: ask the
-  assistant (see *Pictures from your files* above). The bar sits
+  for good is a request to the assistant. A picture has a bar of its own (see *Pictures by
+  hand* below). The bar sits
   beside the part it changes, above or below it (or to its side when there is no room), and stays
   off the slide's heading, also after a drag.
 - **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle on
@@ -591,9 +592,35 @@ not edit it), or `/decks/<id>/edit`.
   comes on a new slide right after it, and the menu says so before you choose. A chart starts
   with sample data to change in Properties; the deck gets the chart's files and packages the
   first time, and a poll switches the poll on for the whole deck. Undo takes all of it back.
-  Insert has no picture yet: to add one, attach it and ask the assistant (see *Pictures from
-  your files* above). A deck built on your own machine can show pictures too: see
-  [Images](/guides/building/#images).
+  **Picture** adds a photo from your computer (see *Pictures by hand* below).
+- **Pictures by hand.** **Insert**, then **Picture...**, opens a file chooser (JPEG, PNG, WebP or
+  GIF, up to 25 MB; several at once are added one after another). You can also paste a picture
+  (Ctrl+V or Cmd+V) or drop a file on the stage while Edit mode is on; a picture pasted while the
+  slide has the focus asks *Add the pasted picture?* first. A card on the stage says *Adding
+  counter.jpg...* while the picture is made ready, which takes a few seconds: it is stored as a
+  smaller copy (at most 2560 pixels on its longest side) without what the camera wrote into the
+  file, as for the assistant's pictures, and it is a file of the deck from then on
+  (`assets/counter.webp`). When it cannot be added, the card says why and stays until you close
+  it: an iPhone photo in HEIC (save it as JPEG first; a phone's own file chooser usually does that
+  for you), an SVG drawing, a file over 25 MB, or a deck that already holds 60 pictures or 10 MB
+  of them. Insert shows how much the deck holds once it nears either. On a slide written in MDX,
+  or one the assistant did not build from a layout, the picture goes at the end of the slide or
+  after the part you selected, as `<Image src={counter} alt="" width={630} height={420} />` with
+  an import of its file, in its own shape at most 640 by 420 pixels; on a title or picture
+  slide whose picture place is empty it goes into that place; otherwise it comes on a new
+  picture slide right after. Adding one is a single change: **Undo** (or Ctrl+Z) takes the
+  picture and its place on the slide back together, and Redo brings both back. Click a picture
+  on the stage for its bar: **Replace...** puts a new file in the same place (the slide keeps
+  its import; a picture of another type gets a file of its own), **Fill** fills the frame and
+  crops the edges, **Fit** shows the whole picture, and **Focus** puts a cross over the picture
+  that you drag (or move with the arrow keys) to the point that should stay in view when it is
+  cropped; Enter keeps it, Esc leaves it. **Description** takes what the picture shows, which
+  screen readers read aloud; a picture without one (*No description*), or marked *Only
+  decoration*, is skipped by them. Move and resize it on the stage like any other part. Each of
+  these is one change in the slide's source (`fit="contain"`, `focus="50% 30%"`, `alt="..."`, or
+  the same keys in a layout's `image={{ ... }}`), taken back by Undo. A plain `<img>` takes
+  **Replace** and **Description** only. A deck built on your own machine can show pictures too:
+  see [Images](/guides/building/#images).
 - **Slide actions in the list.** Hover a slide in the list for its **⋯** menu: **Duplicate**,
   **Skip when presenting** (or **Show when presenting**), **Move up**, **Move down** and
   **Delete slide**, or drag the slide to a new place (a line shows where it goes). Each is a

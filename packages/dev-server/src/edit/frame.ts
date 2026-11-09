@@ -1678,6 +1678,35 @@ export function editFrame(cfg: EditFrameNames): void {
     },
     true,
   );
+  // A picture pasted while no text is being edited is offered to the editor, which
+  // asks the person first; a file dragged over the page makes the editor raise its
+  // own drop zone over the stage (the drop never lands in deck code's window).
+  window.addEventListener(
+    "paste",
+    (e) => {
+      if (!on || session) return;
+      const files = Array.from(e.clipboardData?.files ?? []);
+      const file = files.find((f) => f.type.startsWith("image/"));
+      if (!file) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (file.size === 0 || file.size > 25 * 1024 * 1024) return;
+      void file.arrayBuffer().then((data) => post({ type: "edit-paste-file", name: file.name, mime: file.type, data }));
+    },
+    true,
+  );
+  let fileDragAt = 0;
+  const fileDrag = (e: DragEvent) => {
+    if (!on || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type === "drop") return;
+    const t = Date.now();
+    if (t - fileDragAt < 250) return;
+    fileDragAt = t;
+    post({ type: "edit-file-drag", on: true });
+  };
+  for (const type of ["dragenter", "dragover", "drop"]) window.addEventListener(type, fileDrag as EventListener, true);
   for (const type of ["keyup", "keypress", "paste", "cut", "copy", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick", "contextmenu"]) window.addEventListener(type, stop, true);
 
   window.addEventListener(

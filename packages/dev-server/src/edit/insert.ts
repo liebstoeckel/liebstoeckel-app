@@ -1,12 +1,16 @@
-// Inserting a part by hand: text, a quote, a registry chart or a live poll, placed
+// Inserting a part by hand: text, a quote, a registry chart, a live poll or a
+// picture already stored with the deck (the caller names its path), placed
 // where the slide's file has room for it. An MDX slide takes it after the selected
 // block or at its end; a TSX slide whose default export returns a plain element
 // (`<div>`) takes it before that element's closing tag; a slide built from a
 // layout component has fixed places, so the part goes on a new slide after it.
 // A chart starts with its schema's defaults written out as literals; a poll gets
 // its own `instance` when the deck has one already, and the entry's `plugins`
-// list gets the poll plugin. The caller adds the files and packages `needs` names
-// (the registry's files, `package.json`), from the server. Pure and browser-safe.
+// list gets the poll plugin. A picture is imported by its path and shown with
+// `<Image>` in its own shape; on a layout slide with an empty image place it goes
+// there, and otherwise on a new `ImageSlide`. The caller adds the files and packages
+// `needs` names (the registry's files, `package.json`), from the server, and the
+// picture's record. Pure and browser-safe.
 
 import { canAddSlideAfter, planAddSlide, type EntryContext, type FileChange } from "./entry";
 import { mdxBlocks } from "./blocks";
@@ -15,12 +19,17 @@ import { literalText, quoteString } from "./literal-value";
 import { namedImports, specFor, type CatalogEntry } from "./components";
 import { orderedSplices, splicesFit, type Splice } from "./splice";
 import type { Refusal } from "./plan";
+import { attrString, fittedSize, freeBinding, imageImports, imageSlug } from "./image";
+import { layoutElement } from "./rich";
+import { attrOf } from "./jsx-scan";
 
 export type InsertPart =
   | { kind: "text" }
   | { kind: "quote" }
   | { kind: "chart"; item: CatalogEntry; size?: { width: number; height: number } }
-  | { kind: "poll"; question: string; options: string[] };
+  | { kind: "poll"; question: string; options: string[] }
+  /** A picture stored with the deck: its deck path (`assets/counter.webp`) and pixel size. */
+  | { kind: "image"; path: string; width: number; height: number; alt?: string };
 
 export interface InsertContext extends EntryContext {
   /** The slide on the stage, by index. */
@@ -29,7 +38,8 @@ export interface InsertContext extends EntryContext {
   after?: { file: string; from: number; to: number } | null;
 }
 
-export type InsertWhere = { where: "slide" } | { where: "new-slide" } | { where: null; why: string };
+/** `place`: a layout slide's empty image place takes the picture. */
+export type InsertWhere = { where: "slide" } | { where: "place" } | { where: "new-slide" } | { where: null; why: string };
 
 export type InsertPlanned =
   | {
@@ -49,7 +59,24 @@ export const INSERT_WORDS = {
   poll: "A poll needs a question and at least two options.",
   stale: "The slide changed since this was shown. Try again in a moment.",
   invalid: "This part cannot be inserted by hand. Ask the assistant.",
+  image: "This is not a picture of the deck. Add the file again.",
 } as const;
+
+/** Layouts with an image place a picture can go into while it is empty. */
+const IMAGE_PLACES = new Set(["TitleSlide", "ImageSlide"]);
+
+/** A picture's deck path as Insert takes it: a relative path to an image file. */
+const IMAGE_PATH = /^(?!.*\.\.)(?!\/)[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}\.(webp|png|jpe?g|gif)$/i;
+
+/** The layout element of a TSX slide whose image place is empty, or null. */
+function emptyImagePlace(file: string, src: string): ReturnType<typeof layoutElement> {
+  if (!/\.(tsx|jsx)$/.test(file)) return null;
+  const found = layoutElement(file, src);
+  if (!found || !IMAGE_PLACES.has(found.layout) || attrOf(found.el, "image")) return null;
+  // Only a layout element whose attributes are all named (no spread that could set it).
+  if (found.el.attrs.some((a) => a.name === null)) return null;
+  return found;
+}
 
 const refuse = (code: Refusal["code"], words: string) => ({ ok: false as const, refusal: { code, words } });
 
@@ -69,12 +96,13 @@ function rootElement(src: string): JsxElement | null {
   return [...top].sort((a, b) => a.from - b.from).find((e) => e.from > m.index) ?? null;
 }
 
-/** Where a part would go on slide `ctx.slide`. */
-export function insertWhere(ctx: InsertContext): InsertWhere {
+/** Where a part would go on slide `ctx.slide` (a picture may take a layout's image place). */
+export function insertWhere(ctx: InsertContext, kind?: InsertPart["kind"]): InsertWhere {
   const file = ctx.files[ctx.slide];
   const src = file ? ctx.read(file) : null;
   if (file && src !== null) {
     if (file.endsWith(".mdx")) return { where: "slide" };
+    if (kind === "image" && emptyImagePlace(file, src)) return { where: "place" };
     if (/\.(tsx|jsx)$/.test(file)) {
       const root = rootElement(src);
       if (root && /^[a-z]/.test(root.name) && !root.selfClosing) return { where: "slide" };
@@ -204,8 +232,20 @@ function pollEntrySplices(src: string): Splice[] | null {
 
 const indentOf = (src: string, at: number) => /^[ \t]*/.exec(src.slice(src.lastIndexOf("\n", at - 1) + 1))![0];
 
+/** The name a slide file shows a picture under: the file's own import of it, or a
+ *  free name for a new one. */
+function imageBinding(file: string, src: string, path: string): { name: string; imported: boolean } | null {
+  const has = imageImports(file, src).find((i) => i.path === path);
+  if (has) return { name: has.local, imported: true };
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  const name = freeBinding(src, imageSlug(base));
+  return name ? { name, imported: false } : null;
+}
+
+type PartImport = { name: string; spec: string | ((file: string) => string); isDefault?: boolean };
+
 /** The text for a part placed on a slide, and the imports it needs. */
-function partText(part: InsertPart, mdx: boolean, indent: string, instance: string | null): { text: string; imports: Array<{ name: string; spec: string | ((file: string) => string) }>; needs: { items: string[]; packages: string[] } } | null {
+function partText(part: InsertPart, mdx: boolean, indent: string, instance: string | null, image?: { name: string; imported: boolean }): { text: string; imports: PartImport[]; needs: { items: string[]; packages: string[] } } | null {
   switch (part.kind) {
     case "text":
       return mdx ? { text: "New text", imports: [], needs: { items: [], packages: [] } } : { text: "<Text>New text</Text>", imports: [{ name: "Text", spec: COMPONENTS }], needs: { items: [], packages: [COMPONENTS] } };
@@ -221,6 +261,15 @@ function partText(part: InsertPart, mdx: boolean, indent: string, instance: stri
     }
     case "poll":
       return { text: pollElement(part.question, part.options, instance), imports: [{ name: "Plugin", spec: ENGINE }], needs: { items: [], packages: [ENGINE, POLL] } };
+    case "image": {
+      if (!image) return null;
+      const size = fittedSize(part.width, part.height);
+      const text = `<Image src={${image.name}} alt=${attrString(part.alt ?? "")} width={${size.width}} height={${size.height}} />`;
+      const imports: PartImport[] = image.imported ? [] : [{ name: image.name, spec: (file) => specFor(file, part.path), isDefault: true }];
+      // MDX slides get Image from the deck's MDX components; code imports it.
+      if (!mdx) imports.push({ name: "Image", spec: COMPONENTS });
+      return { text, imports, needs: { items: [], packages: mdx ? [] : [COMPONENTS] } };
+    }
   }
 }
 
@@ -259,10 +308,27 @@ function slideText(part: InsertPart, instance: string | null): { text: string; s
         needs: { items: [], packages: [ENGINE, POLL] },
         text: `import { Plugin } from "${ENGINE}";\n\nexport default function __NAME__() {\n  return (\n    <div className="flex h-full w-full items-center justify-center">\n      ${pollElement(part.question, part.options, instance)}\n    </div>\n  );\n}\n`,
       };
+    case "image": {
+      const name = importNameFor(part.path);
+      return {
+        suffix: "image",
+        hint: "newImage",
+        needs: { items: [], packages: [COMPONENTS] },
+        text: `import { ImageSlide } from "${COMPONENTS}";\nimport ${name} from "__IMAGE__";\n\nexport default function __NAME__() {\n  return <ImageSlide image={{ src: ${name}, alt: ${quoteString(part.alt ?? "")} }} />;\n}\n`,
+      };
+    }
   }
 }
 
+/** The binding a new slide file imports a picture under. */
+function importNameFor(path: string): string {
+  return freeBinding("ImageSlide", imageSlug(path.slice(path.lastIndexOf("/") + 1))) ?? "picture";
+}
+
 function checkPart(part: InsertPart): boolean {
+  if (part.kind === "image") {
+    return IMAGE_PATH.test(part.path) && Number.isSafeInteger(part.width) && Number.isSafeInteger(part.height) && part.width > 0 && part.height > 0 && (part.alt === undefined || (typeof part.alt === "string" && part.alt.length <= 300));
+  }
   if (part.kind !== "poll") return true;
   const q = part.question.trim();
   const opts = part.options.map((o) => o.trim()).filter(Boolean);
@@ -271,10 +337,11 @@ function checkPart(part: InsertPart): boolean {
 
 /** Plan inserting a part on slide `ctx.slide`. */
 export function planInsert(ctx: InsertContext, part: InsertPart): InsertPlanned {
-  if (!checkPart(part)) return refuse("invalid", INSERT_WORDS.poll);
+  if (!checkPart(part)) return refuse("invalid", part.kind === "image" ? INSERT_WORDS.image : INSERT_WORDS.poll);
   if (part.kind === "poll") part = { ...part, question: part.question.trim(), options: part.options.map((o) => o.trim()).filter(Boolean) };
-  const where = insertWhere(ctx);
+  const where = insertWhere(ctx, part.kind);
   if (where.where === null) return refuse("from-code", where.why);
+  if (where.where === "place" && part.kind === "image") return planImagePlace(ctx, part);
   const instance = part.kind === "poll" ? pollInstance(ctx) : null;
   const entryChanges: Splice[] = [];
   const packages = new Set<string>();
@@ -291,8 +358,10 @@ export function planInsert(ctx: InsertContext, part: InsertPart): InsertPlanned 
     const planned = planAddSlide(ctx, ctx.slide, t.suffix, t.hint, t.text);
     if (!planned.ok) return planned;
     const changes = planned.changes.map((c) => {
-      if (!("create" in c) || part.kind !== "chart") return c;
-      return { file: c.file, create: c.create.replace("__CHART__", specFor(c.file, part.item.targets[0]!)) };
+      if (!("create" in c)) return c;
+      if (part.kind === "chart") return { file: c.file, create: c.create.replace("__CHART__", specFor(c.file, part.item.targets[0]!)) };
+      if (part.kind === "image") return { file: c.file, create: c.create.replace("__IMAGE__", specFor(c.file, part.path)) };
+      return c;
     });
     for (const p of t.needs.packages) packages.add(p);
     const all = mergeEntry(changes, ctx.entry, entryChanges, ctx);
@@ -338,11 +407,13 @@ export function planInsert(ctx: InsertContext, part: InsertPart): InsertPlanned 
       at = root.closeFrom;
     }
   }
-  const t = partText(part, mdx, indent, instance);
+  const image = part.kind === "image" ? imageBinding(file, src, part.path) : undefined;
+  if (image === null) return refuse("invalid", INSERT_WORDS.name);
+  const t = partText(part, mdx, indent, instance, image);
   if (!t) return refuse("invalid", INSERT_WORDS.invalid);
   for (const imp of t.imports) {
     const spec = typeof imp.spec === "string" ? imp.spec : imp.spec(file);
-    const s = importSplice(src, imp.name, spec);
+    const s = importSplice(src, imp.name, spec, imp.isDefault);
     if (s === "taken") return refuse("invalid", INSERT_WORDS.name);
     if (s) splices.push(s);
   }
@@ -355,6 +426,32 @@ export function planInsert(ctx: InsertContext, part: InsertPart): InsertPlanned 
   const all = mergeEntry([{ file, splices: sorted }], ctx.entry, entryChanges, ctx);
   if (!all) return refuse("invalid", INSERT_WORDS.invalid);
   return { ok: true, changes: all, focus: ctx.slide, needs: { items: t.needs.items, packages: [...packages] } };
+}
+
+/** A picture into the empty image place of the slide's layout: the import and the
+ *  layout's `image` prop. */
+function planImagePlace(ctx: InsertContext, part: Extract<InsertPart, { kind: "image" }>): InsertPlanned {
+  const file = ctx.files[ctx.slide]!;
+  const src = ctx.read(file);
+  const found = src === null ? null : emptyImagePlace(file, src);
+  if (src === null || !found) return refuse("stale", INSERT_WORDS.stale);
+  const image = imageBinding(file, src, part.path);
+  if (!image) return refuse("invalid", INSERT_WORDS.name);
+  const splices: Splice[] = [];
+  if (!image.imported) {
+    const s = importSplice(src, image.name, specFor(file, part.path), true);
+    if (s === "taken") return refuse("invalid", INSERT_WORDS.name);
+    if (s) splices.push(s);
+  }
+  const el = found.el;
+  const last = el.attrs[el.attrs.length - 1];
+  const at = last ? last.to : el.nameTo;
+  const multiline = last ? src.slice(el.nameTo, last.to).includes("\n") : false;
+  const indent = last ? indentOf(src, last.from) : "";
+  splices.push({ from: at, to: at, expect: "", insert: `${multiline ? `\n${indent}` : " "}image={{ src: ${image.name}, alt: ${quoteString(part.alt ?? "")} }}` });
+  const sorted = orderedSplices(mergeSamePlace(splices));
+  if (!sorted || !splicesFit(src, sorted)) return refuse("invalid", INSERT_WORDS.invalid);
+  return { ok: true, changes: [{ file, splices: sorted }], focus: ctx.slide, needs: { items: [], packages: [] } };
 }
 
 function mergeSamePlace(splices: Splice[]): Splice[] {
