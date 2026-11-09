@@ -6,7 +6,7 @@
 import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
 import type { BlockTarget } from "./blocks";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
-import type { PartChange } from "./parts";
+import { PART_NAME, type PartChange } from "./parts";
 import { figureTextOk } from "./figure";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
@@ -136,10 +136,9 @@ export function readTarget(v: unknown): EditTarget | null {
   return null;
 }
 
-/** A part name as a page may send it: a word, an index, a word (`bullets.2.detail`).
+/** A part name as a page may send it (`bullets.2.detail`, `left.bullets.1`).
  *  Whether the slide's layout has it is the editor's to check. */
-const PART = /^[a-z]{1,20}(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
-export const readPartName = (v: unknown): string | null => (typeof v === "string" && v.length <= 40 && PART.test(v) ? v : null);
+export const readPartName = (v: unknown): string | null => (typeof v === "string" && v.length <= 40 && PART_NAME.test(v) ? v : null);
 
 export function readBlockTarget(v: unknown): BlockTarget | null {
   const t = obj(v);

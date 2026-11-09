@@ -31,20 +31,23 @@ export function partName(layout: string, name: unknown): PartInfo | null {
   if (!Object.hasOwn(LAYOUT_PARTS, layout)) return null;
   const spec = LAYOUT_PARTS[layout]!;
   if (spec.fixed.includes(name)) return { base: name, index: null, array: null, text: !spec.containers.includes(name) };
-  const m = /^([a-z]+)\.(0|[1-9]\d?)(?:\.([a-z]+))?$/.exec(name);
+  // The words before the index name the array (`stat`, `left.bullets`), a word after it a piece of the item.
+  const m = /^([a-z]+(?:\.[a-z]+)?)\.(0|[1-9]\d?)(?:\.([a-z]+))?$/.exec(name);
   if (!m) return null;
   const base = m[3] ? `${m[1]}.${m[3]}` : m[1]!;
   if (!spec.indexed.includes(base) || !Object.hasOwn(spec.arrays, m[1]!)) return null;
   return { base, index: Number(m[2]), array: spec.arrays[m[1]!]!, text: true };
 }
 
-/** A part's name in words, for a person: "the heading", "bullet 3". */
+/** A part's name in words, for a person: "the heading", "bullet 3", "bullet 1 in
+ *  the left column". */
 export function partNoun(name: string): string {
-  const m = /^([a-z]+)\.(\d{1,2})(?:\.([a-z]+))?$/.exec(name);
+  const m = /^(?:(left|right)\.)?([a-z]+)\.(\d{1,2})(?:\.([a-z]+))?$/.exec(name);
   if (m) {
-    const item = `${m[1] === "bullets" ? "bullet" : "figure"} ${Number(m[2]) + 1}`;
-    if (!m[3]) return item;
-    return m[3] === "detail" ? `the second line of ${item}` : m[3] === "label" ? `the label of ${item}` : `the note under ${item}`;
+    const [, column, list, index, piece] = m;
+    const item = `${list === "bullets" ? "bullet" : "figure"} ${Number(index) + 1}${column ? ` in the ${column} column` : ""}`;
+    if (!piece) return item;
+    return piece === "detail" ? `the second line of ${item}` : piece === "label" ? `the label of ${item}` : `the note under ${item}`;
   }
   return Object.hasOwn(NOUNS, name) ? NOUNS[name]! : "this part";
 }
@@ -85,15 +88,35 @@ const CANVAS_H = 720;
 const MIN = 8;
 const ALIGNS = ["start", "center", "end"] as const;
 
-/** The length of an array prop the element states as a literal, or null. */
-function arrayLength(src: string, el: JsxElement, prop: string): number | null {
-  const a = attrOf(el, prop);
-  if (!a?.value || src[a.value.from] !== "{") return null;
-  const lit = readLiteral(src, a.value.from + 1, a.value.to - 1);
-  return lit && lit.kind === "array" ? lit.items.length : null;
+/** The array an index counts in, as the element states it: a prop (`stats`) or a
+ *  key of a prop's literal object (`left.bullets`). `none` when it is not there;
+ *  `code` when the file writes it, or the object holding it, as code (a variable, a
+ *  call, a spread) or names the key twice: its items are not the editor's to count. */
+function arrayAt(src: string, el: JsxElement, path: string): { state: "none" } | { state: "code" } | { state: "array"; length: number } {
+  const [prop, key] = path.split(".");
+  const a = attrOf(el, prop!);
+  if (!a) return { state: "none" };
+  if (!a.value || src[a.value.from] !== "{") return { state: "code" };
+  let lit = readLiteral(src, a.value.from + 1, a.value.to - 1);
+  if (!lit) return { state: "code" };
+  if (key !== undefined) {
+    if (lit.kind !== "object") return { state: "code" };
+    const entries = lit.entries.filter((e) => e.key === key);
+    if (entries.length === 0) return { state: "none" };
+    if (entries.length > 1) return { state: "code" };
+    lit = entries[0]!.value;
+  }
+  return lit.kind === "array" ? { state: "array", length: lit.items.length } : { state: "code" };
 }
 
-const PART_KEY = /^[a-z]{1,20}(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
+
+
+/** What a part name may look like, wherever one is read (a page's message, a
+ *  `parts` key): a word, an optional second word, an index, a word
+ *  (`title`, `bullets.2.detail`, `left.bullets.1`). Whether the slide's layout has
+ *  it is `partName`'s to say. The page's own copy (in the edit frame, which cannot
+ *  import) is tested to be this one. */
+export const PART_NAME = /^[a-z]{1,20}(\.[a-z]{1,20})?(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
 
 /** The overrides a layout element states: none, or a literal object of objects.
  *  Null when `parts` is code. */
@@ -107,7 +130,7 @@ export function readParts(src: string, el: JsxElement): Record<string, PartOverr
   const out: Record<string, PartOverride> = {};
   for (const e of lit.entries) {
     // Only names a part can have, never an inherited key such as __proto__.
-    if (e.value.kind !== "object" || !PART_KEY.test(e.key) || Object.hasOwn(out, e.key)) return null;
+    if (e.value.kind !== "object" || !PART_NAME.test(e.key) || Object.hasOwn(out, e.key)) return null;
     out[e.key] = valueOf(e.value) as PartOverride;
   }
   return out;
@@ -120,10 +143,9 @@ export function findPart(file: string, src: string, name: unknown): { found: Lay
   const info = partName(found.layout, name);
   if (!info) return { ok: false, why: "unknown-part" };
   if (info.index !== null) {
-    const n = info.array ? arrayLength(src, found.el, info.array) : null;
-    // An array the file builds in code: its parts are not the editor's to count.
-    if (n === null && info.array && attrOf(found.el, info.array)) return { ok: false, why: "not-literal" };
-    if (n === null || info.index >= n) return { ok: false, why: "unknown-part" };
+    const arr = info.array ? arrayAt(src, found.el, info.array) : ({ state: "none" } as const);
+    if (arr.state === "code") return { ok: false, why: "not-literal" };
+    if (arr.state === "none" || info.index >= arr.length) return { ok: false, why: "unknown-part" };
   }
   const current = readParts(src, found.el);
   if (!current) return { ok: false, why: "not-literal" };

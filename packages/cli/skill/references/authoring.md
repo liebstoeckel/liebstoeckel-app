@@ -134,7 +134,7 @@ The layouts' text props take the same marks as a small inline markup: `**bold**`
 `~~strike~~`, `[text](https://...)` and `[text]{tone=accent size=lg}` (a backslash keeps a marker
 character as it is: `\*` in a JSX attribute string, `"\\*"` in a JavaScript string). Each layout
 also takes `parts`, per-part overrides keyed by the part names it documents (`title`, `kicker`,
-`bullets.2`, `stat.1.label`, ...): `x`/`y` (an offset, as `Box`), `w`/`h`, `tone`, `size`,
+`bullets.2`, `stat.1.label`, `left.bullets.0`, ...): `x`/`y` (an offset, as `Box`), `w`/`h`, `tone`, `size`,
 `align`, `bold`, `italic`, `hidden`:
 
 ```tsx
@@ -143,8 +143,9 @@ also takes `parts`, per-part overrides keyed by the part names it documents (`ti
 ```
 
 Both are what editing a layout slide by hand writes. Keep the marks on the words that remain when
-you rewrite a text, keep `parts`, and renumber `bullets.N` / `stat.N` keys (0-based) when you add,
-remove or reorder items so each entry stays with its item. The part names per layout are in the
+you rewrite a text, keep `parts`, and renumber `bullets.N` / `left.bullets.N` / `stat.N` keys
+(0-based) when you add, remove, reorder or move items (also between a two-column slide's columns)
+so each entry stays with its item. The part names per layout are in the
 components reference ("Parts").
 
 ## Animated code (code files)

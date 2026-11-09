@@ -534,14 +534,16 @@ not edit it), or `/decks/<id>/edit`.
   again at the new size rather than stretched. On slides the assistant writes, a move, a resize or a
   style of a part is one entry in the slide's `parts` prop (`parts={{ title: { x: 40, y: -16 } }}`,
   see [Parts](/reference/components/#parts)), and a chart there moves with its frame and resizes
-  through its own width and height. The parts of a column of a two-column slide move with their
-  column. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
+  through its own width and height. On a two-column slide a click on a bullet selects that bullet
+  (a click on a column's heading the whole column), so one bullet moves, resizes, takes a style or
+  hides on its own. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
   Edit mode.
 - **What the assistant does with your formatting.** The assistant keeps your marks on the words
   that stay when it rewrites a text, keeps each part's move and style (a hidden part stays
   hidden), and moves a bullet's
-  style with its bullet when it adds or removes others. Before it finishes, its build check lists
-  any of your formatting its turn removed, and it puts that back unless your request was about it;
+  style with its bullet when it adds or removes others or moves it to the other column. On slides
+  written in MDX it keeps the places you gave blocks and the colours and sizes you gave words. Before
+  it finishes, its build check lists any of your formatting its turn removed, and it puts that back unless your request was about it;
   its reply says in a sentence what it kept or dropped. Ask it to remove formatting the same way
   you ask for any other change.
 - **Change a chart by hand.** In Edit mode, **Properties** beside the modes opens the slide's

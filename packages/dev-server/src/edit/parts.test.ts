@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
-import { partName, partNoun, planPart, readParts, type PartChange } from "./parts";
+import { PART_NAME, partName, partNoun, planPart, readParts, type PartChange } from "./parts";
+import { editFrame } from "./frame";
 import { layoutOptions, planLayout, planPartChange, type LayoutContext } from "./layout";
 import { readFrameEdit, readLayoutTarget } from "./messages";
 import { scanCode, flatten } from "./jsx-scan";
@@ -133,4 +134,46 @@ describe("through the layout planner", () => {
 
 test("part names in words", () => {
   expect(["title", "bullets.2", "bullets.0.detail", "stat.1.label", "stat.0.note", "left", "nope"].map(partNoun)).toEqual(["the heading", "bullet 3", "the second line of bullet 1", "the label of figure 2", "the note under figure 1", "the left column", "this part"]);
+  expect(["left.bullets.0", "right.bullets.2.detail", "right"].map(partNoun)).toEqual(["bullet 1 in the left column", "the second line of bullet 3 in the right column", "the right column"]);
+});
+
+describe("bullets inside a two-column slide's columns", () => {
+  const TWO = `import { TwoColumnSlide } from "@liebstoeckel/components";
+
+export default function Compare() {
+  return <TwoColumnSlide title="Today against tomorrow" left={{ heading: "Today", bullets: ["Phone orders", { text: "Paper lists", detail: "One per depot" }] }} right={{ heading: "Tomorrow", text: "One app." }} />;
+}
+`;
+  const two = (src: string, part: string, change: PartChange) => {
+    const r = planPart(FILE, src, part, change);
+    if (!r.ok) throw new Error(r.why);
+    return apply(src, r.splices);
+  };
+  test("a bullet and its second line are parts, counted in their column's own bullets", () => {
+    expect(partName("TwoColumnSlide", "left.bullets.1")).toEqual({ base: "left.bullets", index: 1, array: "left.bullets", text: true });
+    expect(partName("TwoColumnSlide", "right.bullets.0.detail")).toEqual({ base: "right.bullets.detail", index: 0, array: "right.bullets", text: true });
+    const moved = two(TWO, "left.bullets.1", { kind: "move", dx: 24, dy: -8, w: 300 });
+    expect(moved).toContain(`parts={{ "left.bullets.1": { x: 24, y: -8, w: 300 } }} />`);
+    const styled = two(moved, "left.bullets.1.detail", { kind: "style", tone: "accent" });
+    expect(styled).toContain(`parts={{ "left.bullets.1": { x: 24, y: -8, w: 300 }, "left.bullets.1.detail": { tone: "accent" } }}`);
+    expect(two(two(styled, "left.bullets.1", { kind: "reset" }), "left.bullets.1.detail", { kind: "reset" })).toBe(TWO);
+    expect(readParts(styled, flatten(scanCode(styled)!).find((e) => e.name === "TwoColumnSlide")!)).toEqual({ "left.bullets.1": { x: 24, y: -8, w: 300 }, "left.bullets.1.detail": { tone: "accent" } });
+  });
+  test("names past a column's bullets, in a column without bullets, or a column in code", () => {
+    for (const part of ["left.bullets.2", "right.bullets.0", "left.bullets.0.label", "left.heading", "left.text", "middle.bullets.0", "bullets.0", "left.bullets", "left.constructor.0", "constructor.bullets.0", "left.bullets.0.detail.x"]) {
+      expect(planPart(FILE, TWO, part, { kind: "move", dx: 1, dy: 1 })).toMatchObject({ ok: false });
+    }
+    expect(planPart(FILE, TWO, "right.bullets.0", { kind: "move", dx: 1, dy: 1 })).toEqual({ ok: false, why: "unknown-part" });
+    for (const code of ["left={today}", "left={{ ...today }}", "left={{ heading: \"Today\", bullets: items }}", "left={{ bullets: [\"A\"], bullets: [\"A\", \"B\"] }}", "left={{ bullets: [\"A\", label()] }}", "left={{ bullets: [...items] }}"]) {
+      const src = TWO.replace(/left=\{\{.*?\}\] \}\}/, code);
+      expect(src).toContain(code);
+      expect(planPart(FILE, src, "left.bullets.0", { kind: "move", dx: 1, dy: 1 })).toEqual({ ok: false, why: "not-literal" });
+    }
+  });
+  test("the page may name them; the page's own copy of the name pattern is the editor's", () => {
+    expect(readLayoutTarget({ kind: "part", part: "left.bullets.1" })).toEqual({ kind: "part", part: "left.bullets.1" });
+    expect(readLayoutTarget({ kind: "part", part: "right.bullets.0.detail" })).toEqual({ kind: "part", part: "right.bullets.0.detail" });
+    for (const part of ["left.bullets.1.detail.x", "a.b.c", "left..bullets.1", "Left.bullets.1"]) expect(readLayoutTarget({ kind: "part", part })).toBeNull();
+    expect(editFrame.toString()).toContain(PART_NAME.source);
+  });
 });

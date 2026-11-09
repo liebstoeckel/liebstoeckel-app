@@ -130,14 +130,15 @@ remove yourself.
 | `TitleSlide` | `kicker`, `title`, `subtitle`, `byline` (with the date) |
 | `SectionSlide` | `index`, `title`, `subtitle` |
 | `BulletsSlide` | `kicker`, `title`, `list`, `bullets.N`, `bullets.N.detail` |
-| `TwoColumnSlide` | `kicker`, `title`, `left`, `right` |
+| `TwoColumnSlide` | `kicker`, `title`, `left`, `right`, `left.bullets.N`, `left.bullets.N.detail`, `right.bullets.N`, `right.bullets.N.detail` |
 | `QuoteSlide` | `quote`, `attribution` (with the role) |
 | `BigStatSlide` | `kicker`, `title`, `stats`, `stat.N` (its text styles go on the number), `stat.N.label`, `stat.N.note`, `aside` |
 | `ChartSlide` | `kicker`, `title`, `insight`, `aside`, `chart` |
 | `ClosingSlide` | `title`, `subtitle`, `contact` (with the URL) |
 
 `N` counts from 0 in the layout's own array: `bullets.1` is the second bullet, `stat.0` the first
-figure. When you add, remove or reorder items, renumber their keys so each override stays with its
+figure, `right.bullets.0` the first bullet of the right column. When you add, remove, reorder or
+move items (also from one column to the other), renumber their keys so each override stays with its
 item. `list`, `stats`, `left`, `right`, `chart`, `aside` and `index` hold other content: they move,
 resize and hide, and their text is styled through its own parts. A `size` override replaces the
 layout's own sizing for that part. TypeScript knows each layout's names (`BulletsSlidePart`, ...,

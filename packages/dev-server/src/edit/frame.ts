@@ -367,7 +367,8 @@ export function editFrame(cfg: EditFrameNames): void {
   /** The layout part the person selected, and what the editor allows with it (null:
    *  not answered yet; a drag may start, the editor decides when it ends). */
   let part: { el: HTMLElement; name: string; seq: number; allow: { move: boolean; resize: boolean } | null } | null = null;
-  const PART_NAME = /^[a-z]{1,20}(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
+  // The part names the editor reads (a test keeps this the editor's own pattern).
+  const PART_NAME = /^[a-z]{1,20}(\.[a-z]{1,20})?(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
   /** The innermost layout part around an element. */
   const partAround = (el: Element | null): HTMLElement | null => {
     const root = deckRoot();

@@ -67,6 +67,21 @@ describe("edit markers", () => {
     expect(html).toContain('<span class="h-px w-8 bg-accent"></span><span data-lst-rich="">K</span>');
     expect(html.match(/data-lst-rich=""/g)?.length).toBe(5);
   });
+  test("a two-column slide's bullets are parts inside their column, styled and placed by their own override", () => {
+    marks(true);
+    const props = { title: "T", left: { heading: "Today", bullets: ["A", { text: "B", detail: "b" }] }, right: { heading: "Tomorrow", bullets: ["C"] } };
+    const html = render(TwoColumnSlide as ComponentType<never>, props);
+    for (const p of ["left", "right", "left.bullets.0", "left.bullets.1", "left.bullets.1.detail", "right.bullets.0"]) expect(html).toContain(`data-lst-part="${p}"`);
+    // The column's heading belongs to the column, not to a bullet.
+    expect(html).toMatch(/data-lst-part="left"[^>]*><h3[^>]*data-lst-rich="">Today<\/h3>/);
+    const styled = render(TwoColumnSlide as ComponentType<never>, { ...props, parts: { "right.bullets.0": { x: 24, y: -8, w: 300, tone: "accent", bold: true }, "left.bullets.1": { hidden: true } } });
+    expect(styled).toMatch(/<li[^>]*data-lst-part="right\.bullets\.0"[^>]*style="translate:24px -8px;width:300px;/);
+    expect(styled).toMatch(/style="color:var\(--brand-accent\);font-weight:700"[^>]*data-lst-rich="">C</);
+    expect(styled).toMatch(/<li[^>]*data-lst-part="left\.bullets\.1" hidden="" data-lst-hidden=""/);
+    marks(false);
+    // Without an editor, no markers, and a slide without parts renders as it did.
+    expect(render(TwoColumnSlide as ComponentType<never>, { ...props, parts: { "right.bullets.0": { x: 24 } } })).toContain("translate:24px 0px");
+  });
   test("a big-number figure's count is marked, so a click on it selects the figure", () => {
     marks(true);
     const html = render(BigStatSlide as ComponentType<never>, { stats: [{ value: 40, suffix: "%", label: "more" }] });
