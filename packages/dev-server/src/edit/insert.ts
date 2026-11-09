@@ -19,7 +19,7 @@ import { literalText, quoteString } from "./literal-value";
 import { namedImports, specFor, type CatalogEntry } from "./components";
 import { orderedSplices, splicesFit, type Splice } from "./splice";
 import type { Refusal } from "./plan";
-import { attrString, fittedSize, freeBinding, imageImports, imageSlug } from "./image";
+import { attrString, codeText, fittedSize, freeBinding, imageImports, imageSlug } from "./image";
 import { layoutElement } from "./rich";
 import { attrOf } from "./jsx-scan";
 
@@ -168,14 +168,14 @@ function pollInstance(ctx: InsertContext, extra: string[] = []): string | null {
 }
 
 /** An import of `name` from `spec` at the top of a file, unless it is there. */
-function importSplice(src: string, name: string, spec: string, isDefault = false): Splice | null | "taken" {
+function importSplice(src: string, name: string, spec: string, isDefault = false, file = ""): Splice | null | "taken" {
   if (isDefault) {
     if (new RegExp(`^\\s*import\\s+${name}\\s+from\\s*["']${spec.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}["']`, "m").test(src)) return null;
   } else {
     const has = namedImports(src).find((b) => b.local === name);
     if (has) return has.spec === spec && has.imported === name ? null : "taken";
   }
-  if (new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(src.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""'))) return "taken";
+  if (new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(codeText(file, src).replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""'))) return "taken";
   // After the last import at the top of the file (or at its start).
   const re = /^[ \t]*import\s[^;]*?(?:from\s*)?["'][^"'\n]+["'][ \t]*;?[ \t]*(?:\r?\n|$)/gm;
   let at = 0;
@@ -238,7 +238,7 @@ function imageBinding(file: string, src: string, path: string): { name: string; 
   const has = imageImports(file, src).find((i) => i.path === path);
   if (has) return { name: has.local, imported: true };
   const base = path.slice(path.lastIndexOf("/") + 1);
-  const name = freeBinding(src, imageSlug(base));
+  const name = freeBinding(src, imageSlug(base), file);
   return name ? { name, imported: false } : null;
 }
 
@@ -413,7 +413,7 @@ export function planInsert(ctx: InsertContext, part: InsertPart): InsertPlanned 
   if (!t) return refuse("invalid", INSERT_WORDS.invalid);
   for (const imp of t.imports) {
     const spec = typeof imp.spec === "string" ? imp.spec : imp.spec(file);
-    const s = importSplice(src, imp.name, spec, imp.isDefault);
+    const s = importSplice(src, imp.name, spec, imp.isDefault, file);
     if (s === "taken") return refuse("invalid", INSERT_WORDS.name);
     if (s) splices.push(s);
   }
@@ -439,7 +439,7 @@ function planImagePlace(ctx: InsertContext, part: Extract<InsertPart, { kind: "i
   if (!image) return refuse("invalid", INSERT_WORDS.name);
   const splices: Splice[] = [];
   if (!image.imported) {
-    const s = importSplice(src, image.name, specFor(file, part.path), true);
+    const s = importSplice(src, image.name, specFor(file, part.path), true, file);
     if (s === "taken") return refuse("invalid", INSERT_WORDS.name);
     if (s) splices.push(s);
   }

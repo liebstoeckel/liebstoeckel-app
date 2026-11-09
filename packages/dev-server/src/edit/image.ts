@@ -9,6 +9,7 @@
 // replace. Pure and browser-safe.
 
 import { attrOf, type JsxElement } from "./jsx-scan";
+import { mdxBlocks } from "./blocks";
 import { elementsOf, resolveSpec, specFor } from "./components";
 import { readLiteralAt, quoteString, type Lit } from "./literal-value";
 import { layoutElement } from "./rich";
@@ -80,9 +81,23 @@ export function attrString(value: string): string {
   return /^[^"&{}<>\\\n\r\u2028\u2029]*$/.test(value) ? `"${value}"` : `{${quoteString(value)}}`;
 }
 
-/** A free name in `src` for a new binding, from `hint`. */
-export function freeBinding(src: string, hint: string): string | null {
-  const code = src.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
+/** The text of a slide file where names can be bound or used: all of a code file;
+ *  of an MDX file, its imports, exports and JSX, and the expressions and tags in its
+ *  prose (a word in a sentence is not a name). */
+export function codeText(file: string, src: string): string {
+  if (!file.endsWith(".mdx")) return src;
+  const parts: string[] = [];
+  for (const b of mdxBlocks(src)) {
+    const text = src.slice(b.from, b.to);
+    if (b.kind === "esm" || b.kind === "jsx") parts.push(text);
+    else for (const m of text.matchAll(/\{[^}]*\}|<[^>]*>/g)) parts.push(m[0]);
+  }
+  return parts.join("\n");
+}
+
+/** A free name in `src` for a new binding, from `hint` (`file` tells MDX prose apart). */
+export function freeBinding(src: string, hint: string, file = ""): string | null {
+  const code = codeText(file, src).replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
   const used = (n: string) => new RegExp(`(?<![\\w$.])${n}(?![\\w$])`).test(code);
   const base = importName(hint);
   for (let n = 1; n < 100; n++) {

@@ -102,6 +102,15 @@ describe("inserting a picture", () => {
     expect(out.match(/<Image src=\{counter\}/g)!.length).toBe(2);
   });
 
+  test("a word in MDX prose is not a name: the import keeps its plain name", () => {
+    const d = deck({ "slides/03-notes.mdx": "# At the counter\n\nThe counter in the morning. {counted}\n" });
+    d.apply(2, photo);
+    expect(d.files["slides/03-notes.mdx"]).toStartWith('import counter from "../assets/counter.webp";');
+    const used = deck({ "slides/03-notes.mdx": "# Count\n\nWe sold {counter} loaves.\n" });
+    used.apply(2, photo);
+    expect(used.files["slides/03-notes.mdx"]).toStartWith('import counter2 from "../assets/counter.webp";');
+  });
+
   test("a name the slide uses for something else gets a number", () => {
     const d = deck({ "slides/03-notes.mdx": `export const counter = 3;\n\n# Ranking\n` });
     d.apply(2, photo);
