@@ -29,6 +29,8 @@ export default function Title() {
 }
 ```
 
+`new URL("./logo.svg", import.meta.url)`, the way some bundlers point at a file next to a module, is a build error in the deck's own code. A built deck is one file with no folder beside it, so the URL would lead nowhere. `dev`, `build` and `build --check` name the file and, where they can place it exactly, the line; the import above is the way out. Packages the deck installs keep the pattern: the check reads only the deck's own files, and only real code, so a slide that shows the pattern in a code sample builds.
+
 ## Images
 
 A picture is a file in the deck's `assets/` folder that a slide imports, so the built deck shows
@@ -76,8 +78,6 @@ A Markdown image whose file is missing fails the build, naming the slide.
 - **Size.** The built file carries each picture twice for now (once to show it, once in the
   recoverable source), so twenty photos make a file of about 25 MB. Keep to the pictures the
   talk needs.
-
-`new URL("./logo.svg", import.meta.url)`, the way some bundlers point at a file next to a module, is a build error in the deck's own code. A built deck is one file with no folder beside it, so the URL would lead nowhere. `dev`, `build` and `build --check` name the file and, where they can place it exactly, the line; the import above is the way out. Packages the deck installs keep the pattern: the check reads only the deck's own files, and only real code, so a slide that shows the pattern in a code sample builds.
 
 ## Decks from before 0.4
 
