@@ -4,6 +4,7 @@
 import { compile } from "@mdx-js/mdx";
 import rehypeShiki from "@shikijs/rehype";
 import { createCssVariablesTheme } from "shiki";
+import { remarkImageImports } from "./mdx-images.ts";
 import { rehypeEditStamps } from "./stamps.ts";
 
 const codeTheme = createCssVariablesTheme({ name: "brand", variablePrefix: "--shiki-", fontStyle: true });
@@ -15,6 +16,8 @@ export async function compileMdx(source: string, stamps?: { file: string }): Pro
     jsxImportSource: "react",
     providerImportSource: "@mdx-js/react",
     development: false,
+    // A relative markdown image imports its file, so the single file inlines it.
+    remarkPlugins: [remarkImageImports],
     // `lazy` loads only the grammars a deck's code fences use. Without it Shiki
     // loads every bundled language on the first MDX file (about 6 s natively, and
     // megabytes of grammars in a browser). Unknown languages stay unhighlighted,

@@ -1,11 +1,13 @@
 import type { CSSProperties, ReactNode } from "react";
 
 // Images inside a sized box fill it, keeping their proportions, so a resize by
-// hand changes how large an image shows without stretching it. One rule for every
+// hand changes how large an image shows without stretching it. The size wins over
+// an image's own (an `Image` states its frame inline); how it fits stays the
+// image's, so an `Image` with `fit="cover"` crops to the box. One rule for every
 // Box on the page: React hoists the style into the head once and drops repeats.
 const SIZED_CSS =
   "[data-box][data-box-sized]>p:only-child{margin:0;height:100%}" +
-  "[data-box][data-box-sized] img{display:block;width:100%;height:100%;object-fit:contain}";
+  "[data-box][data-box-sized] img{display:block;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:contain}";
 
 /**
  * A part of a slide moved or resized by hand, in canvas pixels (the slide is

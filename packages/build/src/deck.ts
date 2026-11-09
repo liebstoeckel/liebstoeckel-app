@@ -4,7 +4,7 @@
 // the single-copy guard and the author-facing warnings. Bun is the host here (it
 // writes files, packs the source, reads package.json files); the bundling itself
 // is the core's, on native esbuild.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ import { deckLocalPlugins, discoverFromPackageJson, type PkgJson } from "@liebst
 import { embedManifest, encodeServerBundle, type PluginManifest, type PluginManifestEntry } from "@liebstoeckel/plugin-sdk/manifest";
 import { buildDeck, DeckBuildError, ESBUILD_ROOT, formatMessage, toMessages, type BuildMessage, type DeckBuildResult } from "./core/build.ts";
 import { newLoadContext } from "./core/load.ts";
+import { OUTSIDE_URL, outsideUrlMessage, outsideUrls } from "./core/outside-urls.ts";
 import { vfsPlugin } from "./core/plugin.ts";
 import { Resolver } from "./core/resolve.ts";
 import { esbuild } from "./esbuild-native.ts";
@@ -202,8 +203,30 @@ async function runCore(entry: string, minify: boolean, profile: Profile): Promis
     if (err instanceof DeckBuildError) throw new DeckBuildError(err.messages.map(rel));
     throw err;
   }
-  const warnings = [...result.warnings.map(rel), ...result.notices.map((n) => rel({ text: n.message, file: n.file }))];
-  return { tree, deckDir, result, inputs: result.inputs.map((p) => tree.disk.real(p)), warnings };
+  const inputs = result.inputs.map((p) => tree.disk.real(p));
+  const warnings = [...result.warnings.map(rel), ...result.notices.map((n) => rel({ text: n.message, file: n.file })), ...(await outsideUrlWarnings(deckDir, [html, ...inputs]))];
+  return { tree, deckDir, result, inputs, warnings };
+}
+
+/** A warning for every file the deck's own code loads from the network (packages are
+ *  theirs to answer for). Never fails a build. */
+async function outsideUrlWarnings(deckDir: string, files: string[]): Promise<BuildMessage[]> {
+  // Inputs are real paths, so a deck reached through a link is matched by its real folder too.
+  const roots = [...new Set([deckDir, realpathSync(deckDir)])].map((d) => d + sep);
+  const under = (p: string) => roots.find((r) => p.startsWith(r));
+  const own = [...new Set(files)].filter((p) => under(p) && !p.includes(`${sep}node_modules${sep}`) && /\.(html?|css|[cm]?[jt]sx?|mdx?)$/i.test(p));
+  const out: BuildMessage[] = [];
+  for (const path of own) {
+    let text: string;
+    try {
+      text = await Bun.file(path).text();
+    } catch {
+      continue;
+    }
+    const file = path.slice(under(path)!.length).split(sep).join("/");
+    for (const u of outsideUrls(file, text)) out.push({ text: outsideUrlMessage(u.url), file, line: u.line, column: u.column, code: OUTSIDE_URL });
+  }
+  return out;
 }
 
 /** Bundle a deck into one self-contained .html (no thumbnails; `buildDeck` in
@@ -252,9 +275,16 @@ export async function bundleDeck(opts: BundleOptions = {}): Promise<BundleResult
 
   if (inlinePackage) {
     const { collectDeckTarball, embedSource } = await import("@liebstoeckel/engine/build/source-package");
-    const { zstd, files } = await collectDeckTarball(dirname(resolve(pkgJson)), { allowSecret });
+    const deckRoot = dirname(resolve(pkgJson));
+    const out = relative(deckRoot, resolve(outdir)).split(sep).join("/");
+    const { zstd, files } = await collectDeckTarball(deckRoot, { allowSecret, outdir: out.startsWith("..") ? undefined : out });
     html = embedSource(html, zstd);
     log.info(`✓ embedded source package (${files.length} files, ${(zstd.length / 1024).toFixed(1)}KB)`);
+    // A file the deck builds from but its `files` list leaves out would be missing from an ejected copy.
+    const packed = new Set(files);
+    const root = realpathSync(deckRoot) + sep;
+    const left = inputs.filter((p) => p.startsWith(root) && !p.includes(`${sep}node_modules${sep}`)).map((p) => p.slice(root.length).split(sep).join("/")).filter((r) => !packed.has(r));
+    if (left.length) warn(`⚠ ${left.slice(0, 5).join(", ")}${left.length > 5 ? ` and ${left.length - 5} more` : ""} not in the deck's "files" (package.json): an ejected copy of this deck would not build. Add the folder to "files".`);
   }
 
   const fontWarning = brandFontWarning(html);
@@ -283,6 +313,8 @@ export interface DeckDiagnostic {
   file?: string;
   line?: number;
   column?: number;
+  /** A stable name for the kind of diagnostic, where it has one (`outside_url`). */
+  code?: string;
 }
 
 /** Whether a deck builds (resolves, transforms its MDX, code steps and Tailwind,
@@ -298,6 +330,7 @@ export async function checkDeck({ entry = "./index.html", pkgJson = "./package.j
     ...(m.file ? { file: m.file } : {}),
     ...(m.line ? { line: m.line } : {}),
     ...(m.column ? { column: m.column } : {}),
+    ...(m.code ? { code: m.code } : {}),
   });
   try {
     const selfName = (await readJson<{ name?: string }>(pkgJson))?.name;

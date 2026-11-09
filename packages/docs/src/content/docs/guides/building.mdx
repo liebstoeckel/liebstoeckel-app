@@ -29,6 +29,54 @@ export default function Title() {
 }
 ```
 
+## Images
+
+A picture is a file in the deck's `assets/` folder that a slide imports, so the built deck shows
+it offline and [`eject`](/reference/cli/#eject) gives the file back.
+
+**Add a photo with [`liebstoeckel image add`](/reference/cli/#image-add)** rather than copying it in.
+A photo from a phone is often several megabytes (every byte of it ends up in the built file), may
+be stored on its side, and records where, when and with which camera it was taken. `image add`
+turns it upright, caps its long edge at 2560 pixels, writes WebP (PNG when it has transparency) of
+at most 1.5 MB without that metadata, and prints what to put on the slide:
+
+```bash
+liebstoeckel image add ~/Downloads/IMG_2041.jpg --name counter
+# ✓ assets/counter.webp  4.2 MB JPEG 3024x4032 -> 408 KB WEBP 1920x2560, metadata (location, time, camera) not kept
+```
+
+**Show it with [`Image`](/reference/components/#image)**, which fills a frame of the size you give
+it and crops around a point you choose:
+
+```tsx
+import { Image } from "@liebstoeckel/components";
+import counter from "../assets/counter.webp";
+
+export default function Bakery() {
+  return <Image src={counter} alt="Loaves cooling on the bakery counter" width={560} height={420} focus="50% 30%" />;
+}
+```
+
+In MDX, `Image` needs no import, and a Markdown image with a relative path is imported for you,
+so it is inlined like any other import:
+
+```mdx
+![Loaves cooling on the bakery counter](../assets/counter.webp)
+```
+
+A Markdown image whose file is missing fails the build, naming the slide.
+
+- **Alt text** says what the picture shows, for people who cannot see it and for when it does
+  not load. `alt=""` marks a purely decorative picture.
+- **Logos** work best as PNG with transparency (kept as PNG) or as SVG (import it as it is;
+  `image add` does not convert SVG).
+- **No outside URLs.** `<img src="https://…">` makes the deck depend on a connection, and the
+  other server sees who opens it. `build` and `build --check` name every such URL in the deck's
+  own files as a warning; download the file and add it.
+- **Size.** The built file carries each picture twice for now (once to show it, once in the
+  recoverable source), so twenty photos make a file of about 25 MB. Keep to the pictures the
+  talk needs.
+
 `new URL("./logo.svg", import.meta.url)`, the way some bundlers point at a file next to a module, is a build error in the deck's own code. A built deck is one file with no folder beside it, so the URL would lead nowhere. `dev`, `build` and `build --check` name the file and, where they can place it exactly, the line; the import above is the way out. Packages the deck installs keep the pattern: the check reads only the deck's own files, and only real code, so a slide that shows the pattern in a code sample builds.
 
 ## Decks from before 0.4

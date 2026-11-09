@@ -7,6 +7,7 @@ self-contained HTML). To create or edit a deck, drive the `liebstoeckel` CLI:
 - Discover charts: `liebstoeckel registry list --json`, then `liebstoeckel registry view <name> --json` for a component's exact `exports`, `props`, and `dataShape`.
 - New deck: `liebstoeckel new <name> --dir presentations [--brand <brand>]` (creates `./presentations/<name>`; without `--dir`, `new` creates `./<name>` in the cwd).
 - Scaffold a chart into a deck (owned source + deps): `liebstoeckel add <name> --dir <deck>`.
+- A user's picture: `liebstoeckel image add <file> --name <name> --dir <deck> --json` (shrinks it, drops its metadata, writes `assets/`), then the printed `import` and `<Image src={...} alt="what it shows" />`.
 - Validate (run in a loop until `ok:true`): `liebstoeckel build --check --dir <deck>`.
 - Build / export: `liebstoeckel build <deck>` · `liebstoeckel export <deck> --format pdf -o deck.pdf` (printable handout: add `--page-size a4`).
 - Live plugins (not in the registry): `liebstoeckel install @liebstoeckel/plugin-poll` (or `-qa`/`-reactions`), register on `<Present plugins={[poll]}>`, place `<Plugin id="poll" props={{ … }} />`; present with `liebstoeckel live <deck>`.

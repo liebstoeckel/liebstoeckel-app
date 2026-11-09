@@ -200,6 +200,20 @@ describe("parts sized by their props", () => {
     expect(c.files[FILE]).toContain('<img src="logo.png" width={200} height={150} />');
   });
 
+  test("an Image in MDX: a move wraps it in a Box, a resize rewrites its own width and height", async () => {
+    const src = `import photo from "../assets/counter.webp";\n\n## Fresh today\n\n<Image src={photo} alt="Loaves on the counter" width={560} height={420} focus="50% 30%" />\n`;
+    const c = ctxOf({ [FILE]: src }, FILE);
+    expect(layoutOptions(c, chart(1, 0, 560, 420))).toMatchObject({ move: true, resize: true, why: null });
+    const m = run(c, chart(1, 0, 560, 420), { dx: 320, dy: 40, w: 640, h: 360 });
+    if (!m.ok) throw new Error("move refused");
+    expect(c.files[FILE]).toContain('<Box x={320} y={40}>\n\n<Image src={photo} alt="Loaves on the counter" width={640} height={360} focus="50% 30%" />\n\n</Box>');
+    // The Box selected afterwards: a resize of it rewrites the Image, never the Box.
+    const r = run(c, { kind: "block", ...m.select! }, { dx: 0, dy: 0, w: 480, h: 270 });
+    expect(r).toMatchObject({ ok: true, size: { width: 480, height: 270 } });
+    expect(c.files[FILE]).toContain("width={480} height={270}");
+    await compile(c.files[FILE]!);
+  });
+
   test("a chart nested in other markup is resized but not moved", () => {
     const src = `## Chart\n\n<div className="grid">\n  <BarChart width={600} height={320} />\n</div>\n`.replace("## Chart", `import { BarChart } from "../charts/BarChart";\n\n## Chart`);
     const c = ctxOf({ [FILE]: src }, FILE);

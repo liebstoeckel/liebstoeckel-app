@@ -43,6 +43,19 @@ describe("collectDeckTarball", () => {
     expect(sameBytes(Bun.zstdDecompressSync(zstd), normalizeTarModes(Bun.gunzipSync(gzip)))).toBe(true);
   });
 
+  test("the build's own output is never packed, whatever files says", async () => {
+    const dir = track(makeDeck({ "dist/deck.html": "<!doctype html>an earlier build", "out/x.html": "built elsewhere" }));
+    // No allowlist at all (a deck the hosted service started before it wrote one) and one that names dist.
+    for (const files of [undefined, ["index.html", "slides", "dist", "out"]]) {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture-deck", version: "1.0.0", ...(files ? { files } : {}) }));
+      const got = await collectDeckTarball(dir, { outdir: "out" });
+      expect(got.files.filter((f) => f.startsWith("dist/") || f.startsWith("out/"))).toEqual([]);
+      expect(got.files).toContain("slides/01.tsx");
+      // The installable .tgz says the same as the embed.
+      expect(sameBytes(Bun.zstdDecompressSync(got.zstd).subarray(0, 512), Bun.gunzipSync(got.gzip).subarray(0, 512))).toBe(true);
+    }
+  });
+
   test("deterministic across runs (pack's fixed mtime + deterministic zstd)", async () => {
     const dir = track(makeDeck());
     const a = await collectDeckTarball(dir);

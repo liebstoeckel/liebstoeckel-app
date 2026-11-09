@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEV_LOADER_TAG } from "./dev-loader";
+import { DECK_FILES } from "@liebstoeckel/engine/build/source-package";
 
 export const VALID_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -64,18 +65,7 @@ export function deckFiles(
     // embeds as recoverable source and `eject` restores. Deny-by-default:
     // a stray .env / secret is never packed because it isn't listed here.
     // Add new top-level source dirs here as the deck grows (the build warns if you forget).
-    files: [
-      "index.html",
-      "main.tsx",
-      "slides",
-      "elements",
-      "components",
-      "charts",
-      "brands",
-      "plugins",
-      "assets",
-      "public",
-    ],
+    files: [...DECK_FILES],
     // The CLI builds and serves the deck; there is no build or server script of its own.
     scripts: { dev: "liebstoeckel dev", build: "liebstoeckel build" },
     dependencies: {

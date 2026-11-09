@@ -39,7 +39,8 @@
     "./dev": "./src/dev/index.ts",
     "./core": "./src/core/index.ts",
     "./slides": "./src/core/slides.ts",
-    "./check": "./src/check.ts"
+    "./check": "./src/check.ts",
+    "./image": "./src/image.ts"
   },
   "dependencies": {
     "@liebstoeckel/engine": "workspace:^",

@@ -128,6 +128,11 @@ slide's layout gives the part (a CSS translate, nothing else moves), not positio
 you are asked to move or resize that part; removing the Box puts the part back where the layout
 has it. A resized chart has its own `width` and `height` changed instead of a Box size.
 
+`<Image src alt width height fit focus rounded>` (no import needed in MDX; from TSX
+`import { Image } from "@liebstoeckel/components"`) shows a picture imported from `assets/`, and a
+Markdown image with a relative path (`![Loaves](../assets/loaves.webp)`) is imported for you.
+Add the user's pictures with `liebstoeckel image add`: see `images.md`.
+
 ## Layout slides formatted by hand
 
 The layouts' text props take the same marks as a small inline markup: `**bold**`, `*italic*`,

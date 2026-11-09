@@ -17,6 +17,7 @@ export const rootCommand = defineCommand({
     eject: () => import("./build").then((m) => m.ejectCommand),
     pack: () => import("./build").then((m) => m.packCommand),
     licenses: () => import("./build").then((m) => m.licensesCommand),
+    image: () => import("./image").then((m) => m.imageCommand),
     // dev-server is a declared dependency, but keep the import dynamic and
     // soft: the packages depend on each other (dev-server uses the CLI's
     // migration registry), and the catch turns a broken or partial install

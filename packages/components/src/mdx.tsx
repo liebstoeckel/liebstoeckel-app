@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Box } from "./box";
+import { Image } from "./image";
 import { Text } from "./text";
 
 // Maps MDX/Markdown elements → themed components. Authors write plain Markdown;
@@ -33,7 +34,11 @@ export const mdxComponents = {
     ) : (
       <code {...p} />
     ),
+  // A markdown image fits the slide: never wider than its column, never taller than
+  // two thirds of the 720px stage (a photo is often several times the slide's size).
+  img: (p: { src?: string; alt?: string }) => <img className="max-h-[480px] max-w-full" {...p} />,
   // Available in every MDX slide without an import.
   Text,
   Box,
+  Image,
 };

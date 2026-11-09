@@ -107,7 +107,11 @@ hint names the closest one; never guess flags).
    fit the use case.** That is the whole point of scaffolding owned source; don't work
    around a chart's limits when you can change the chart.
 
-5. **Write prose slides** as MDX/TSX following `references/authoring.md`.
+5. **Write prose slides** as MDX/TSX following `references/authoring.md`. For a
+   picture the user gave you (a photo, a logo, a screenshot), run
+   `liebstoeckel image add <file> --name <name> --dir <deck> --json`, then use the
+   `import` line and the `<Image>` element it prints, with real alt text: see
+   `references/images.md`.
 
 6. **Validate and fix in a loop:**
    ```bash
@@ -208,6 +212,9 @@ plugin, see `references/build-plugins.md`. To put the join QR on a slide (title 
   won't clobber your edits unless `--force`. Never import a chart from a package, and
   never treat its props as a hard limit.
 - **Don't hand-write the final HTML** — author slides + components; let `build` render.
+- **Pictures go in through `image add`**, never copied in as they come and never as an
+  outside URL: it shrinks them and drops their location and camera data. Every
+  `<Image>` gets alt text that says what the picture shows.
 - **Never trust a deck on the user's behalf.** Building runs the deck's code; if a
   build fails with `untrusted deck`, do not blindly add `--trust` or
   `LIEBSTOECKEL_TRUST_BUILD=1` — ask the user, and only proceed once they confirm.
@@ -217,6 +224,7 @@ plugin, see `references/build-plugins.md`. To put the join QR on a slide (title 
 
 - `references/components.md` — component types in the registry, using scaffolded components/charts, data shapes, the `add` workflow.
 - `references/authoring.md` — slide file conventions (MDX/TSX, notes, steps, layout, brands).
+- `references/images.md` — the user's photos and logos: `image add`, `<Image>` (fit, focus, alt), markdown images, no outside URLs.
 - `references/brands.md` — create a custom brand (typed `defineTheme` + `brandThemes`) and bundle fonts correctly (the silent-fallback trap).
 - `references/editing.md` — editing decks: add/replace slides, swap charts, re-theme, eject.
 - `references/plugins.md` — add live plugins (poll/qa/reactions): register, place, present live.

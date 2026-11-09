@@ -5,7 +5,7 @@ description: Themed MDX elements, slide components, and the plugin-ui primitives
 
 ## MDX element map
 
-`mdxComponents` (from `@liebstoeckel/components`, wired by the engine's `MDXProvider`) maps Markdown to themed elements: `h1` (display serif), `h2` (`text-primary`), `p` (`font-body text-muted`), `ul`/`li` (accent bullets), `strong` (`text-accent`), inline `code` (themed pill), and fenced code (Shiki, brand-bound). Just write Markdown. No imports needed for these.
+`mdxComponents` (from `@liebstoeckel/components`, wired by the engine's `MDXProvider`) maps Markdown to themed elements: `h1` (display serif), `h2` (`text-primary`), `p` (`font-body text-muted`), `ul`/`li` (accent bullets), `strong` (`text-accent`), inline `code` (themed pill), images (never wider than their column or taller than 480 pixels), and fenced code (Shiki, brand-bound). Just write Markdown. No imports needed for these.
 
 `<Text tone? size?>` is in the map too: inline text in a brand colour and/or a size, with no
 import in MDX (from TSX: `import { Text } from "@liebstoeckel/components"`).
@@ -40,6 +40,33 @@ Keep the blank lines inside the Box: they let the Markdown in it stay Markdown. 
 resizing by hand writes exactly this, so it is safe to change the numbers yourself, or to remove
 the Box to put the part back where the layout has it. A chart from the registry is not put in a
 Box to resize it: its own `width` and `height` change instead, so it stays sharp.
+
+## Image
+
+`<Image src alt width? height? fit? focus? rounded?>` shows a picture in a frame of the size you
+give it. It is in the MDX map (no import in MDX; from TSX:
+`import { Image } from "@liebstoeckel/components"`); the picture itself is always an import.
+
+```mdx
+import counter from "../assets/counter.webp";
+
+<Image src={counter} alt="Loaves cooling on the bakery counter" width={560} height={420} focus="50% 30%" />
+```
+
+| Prop | Meaning |
+| --- | --- |
+| `src` | the URL an import of the file gives (`import counter from "../assets/counter.webp"`) |
+| `alt` | required: what the picture shows, for screen readers and when it cannot load; `""` marks a decorative picture |
+| `width`, `height` | the frame, in canvas pixels on the 1280x720 slide (default: the picture's own size, never wider than its column) |
+| `fit` | `"cover"` (default) fills the frame and cuts off what does not fit; `"contain"` shows the whole picture inside the frame |
+| `focus` | the point `cover` keeps, as CSS `object-position`: `"50% 30%"` (the upper middle), `"left top"`. Default `"50% 50%"` |
+| `rounded` | rounds the corners |
+
+It renders one `<img>` that states its `width` and `height`, so resizing it by hand rewrites
+those two numbers, and inside a sized `<Box>` the Box's size wins while `fit` and `focus` stay.
+A plain `<img src={counter} alt="…" />` works too. In MDX a Markdown image with a relative path,
+`![Loaves](../assets/counter.webp)`, is imported for you and fits the slide (never wider than its column, at most 480 pixels tall).
+To add a photo to the deck, see [Images](/guides/building/#images).
 
 ## Slide components
 

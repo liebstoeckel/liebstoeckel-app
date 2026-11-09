@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: "The umbrella liebstoeckel command: new, add, install, registry, build, eject, pack, licenses, dev, live, relay, thumbs, export, skill, update, doctor, login, push, orgs, decks, folders, brand."
+description: "The umbrella liebstoeckel command: new, add, install, registry, build, eject, pack, licenses, image add, dev, live, relay, thumbs, export, skill, update, doctor, login, push, orgs, decks, folders, brand."
 ---
 
 import { Aside } from "@astrojs/starlight/components";
@@ -58,7 +58,7 @@ for every one of them.
 
 | Command | JSON mode |
 | --- | --- |
-| `add`, `install`, `registry list`/`view`, `build`, `pack`, `licenses`, `doctor` | yes |
+| `add`, `install`, `registry list`/`view`, `build`, `pack`, `licenses`, `image add`, `doctor` | yes |
 | `push`, `pull`, `sync status`/`commit`, `orgs` (`orgs list`), `decks` (`list`/`move`/`delete`), `folders` (`list`/`create`/`rename`/`delete`), `brand list` | yes |
 | `dev` | startup line with `--json` |
 | `dev poll` | always |
@@ -73,7 +73,8 @@ for every one of them.
 | `unknown_command` | the root | a command the CLI does not have (exit 2); the hint names the closest one |
 | `usage` | any command | a missing or invalid argument (exit 2); the hint shows the usage |
 | `not_found` | `registry view`, `push`, `licenses`, cloud commands | the item, file or org does not exist |
-| `not_a_deck` | `pack`, `dev` | the folder has no `index.html`; pass `--dir <deck>` |
+| `not_a_deck` | `pack`, `dev`, `image add` | the folder has no `index.html`; pass `--dir <deck>` |
+| `svg`, `heic`, `not_an_image`, `unsupported`, `unreadable`, `too_many_pixels`, `too_large`, `file_exists`, `outside_deck` | `image add` | the picture cannot go in as it is; see [`image add`](#image-add) |
 | `untrusted_deck` | `build`, `licenses` | the deck has not been trusted on this machine. Building runs its code, so a human decides; an agent should ask, not approve it on its own |
 | `build_failed` | `build` | the build threw; `error` has the message |
 | `no_notices` | `licenses` | the built `.html` carries no license notices; run it on the deck source instead |
@@ -211,7 +212,8 @@ Build a deck to a single self-contained `.html` (+ thumbnails), written to
 embeds a compressed copy of the deck's **own source** (slides, `package.json`, etc., not
 `node_modules`), so the compiled `.html` can later be [`eject`](#eject)ed back to an editable
 project. Source collection uses `bun pm pack`, so your deck's `package.json` `"files"` list
-controls exactly what's embedded.
+controls exactly what's embedded. The build's own output folder (`dist/`) is never embedded,
+whatever `"files"` says, so a deck does not carry its previous build inside the next one.
 
 The deck defaults to the **current directory**; pass it as a positional `[dir]` or
 with `--dir <deck>` (the convention shared by `pack`/`live`/`export`).
@@ -254,7 +256,14 @@ packages; it does not make the deck's code safe to run.)
 `--check` with `--json` reports every problem as `{ level, message, file, line, column }`,
 the file relative to the deck: errors (a syntax error, an import that does not resolve, a
 macro other than `codeStory`, a Bun plugin in `bunfig.toml`) make `ok` false, warnings (such
-as the deprecated `codeStory`) do not.
+as the deprecated `codeStory`) do not. Some diagnostics also carry a stable `code`.
+
+A picture or other file the deck's own code loads from the network (`<img src="https://…">`,
+a Markdown image with an outside URL, CSS `url(https://…)`) is a warning with
+`code: "outside_url"`, in `--check` and in a normal build: the deck then needs a connection
+to show it, and that server sees who opens the deck. Download the file and import it (for a
+picture: [`image add`](#image-add)). A normal build also warns when a file the deck builds
+from is missing from its `"files"` list, since an [`eject`](#eject)ed copy would not build.
 
 Thumbnails need a headless Chromium; the build skips them (never fails) when none is
 found. See [Chromium setup](/guides/chromium/) to install one or point at an existing
@@ -344,6 +353,54 @@ liebstoeckel pack [dir] --json           # { dir, files, out } (default when pip
 
 With `--json` (or piped) the result is `{ "dir": "/abs/deck", "files": ["index.html", …], "out": null }`,
 where `out` is the absolute path of the `-o` tarball when one was written.
+
+## `image add`
+
+Put a picture into the deck the way a built deck should carry it. A photo from a phone is
+often several megabytes, may be stored on its side, and records where, when and with which
+camera it was taken; every image travels inside the one built file. `image add` reads the
+type from the bytes (JPEG, PNG, WebP, or a GIF's first frame), turns the picture upright,
+caps its long edge at 2560 pixels and encodes it again, as WebP (PNG when it has
+transparency) of at most 1.5 MB. Encoding again drops the metadata (EXIF with the location,
+time and camera, XMP, comments); the colour profile stays.
+
+```bash
+liebstoeckel image add ~/Downloads/IMG_2041.jpg                 # → assets/img-2041.webp
+liebstoeckel image add ~/Downloads/IMG_2041.jpg --name counter  # → assets/counter.webp
+liebstoeckel image add logo.png --dir ./presentations/demo --json
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--name <name>` | the file name in `assets/` (default: the picture's own name), made lowercase with dashes |
+| `--dir <deck>` | deck directory (default: current directory) |
+| `--json` | machine-readable result (default when stdout isn't a TTY) |
+
+It prints the import line and an [`Image`](/reference/components/#image) element sized to fit
+the slide, to paste into a slide under `slides/`:
+
+```tsx
+import counter from "../assets/counter.webp";
+<Image src={counter} alt="TODO: what the picture shows" width={360} height={480} />
+```
+
+Write the alt text: what the picture shows, for people who cannot see it (`alt=""` for a purely
+decorative picture). With `--json` the result is
+
+```json
+{ "ok": true, "path": "assets/counter.webp", "import": "import counter from \"../assets/counter.webp\";",
+  "element": "<Image src={counter} alt=\"TODO: what the picture shows\" width={360} height={480} />",
+  "width": 1920, "height": 2560, "bytes": 418204, "type": "image/webp",
+  "from": { "type": "jpeg", "bytes": 4412893, "width": 3024, "height": 4032 }, "unchanged": false }
+```
+
+where `width` and `height` are the stored picture's pixels and `from` describes the file you
+gave it. Adding the same picture again changes nothing (`unchanged: true`); another picture
+under a name that is taken is refused with `file_exists` (pass `--name`). Files over 25 MB are
+refused (`too_large`). SVG is refused with `svg`: it needs no conversion, so copy it into
+`assets/` and import it. HEIC (the iPhone's format) is refused with `heic`: export it as JPEG
+first (on a Mac, `sips -s format jpeg photo.heic --out photo.jpg`). Anything that is not a
+picture is `not_an_image`.
 
 ## `licenses`
 

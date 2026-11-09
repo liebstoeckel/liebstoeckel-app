@@ -65,4 +65,15 @@ describe("edit stamps", () => {
     files.write("/deck/main.ts", 'document.body.textContent = "fine";\n');
     expect((await buildDeck({ files, esbuild, html: "/deck/index.html" })).html).toContain("fine");
   });
+
+  test("only whole stamp names count: an attribute that starts like one builds", async () => {
+    expect(hasStamps('<img data-lst-image="" data-lst-title="x" data-lst-big>')).toBe(false);
+    expect(hasStamps('{"data-lst-i": "slides/a.mdx#0-5"}')).toBe(true);
+    expect(hasStamps("<li data-lst-i=x>")).toBe(true);
+    expect(hasStamps("querySelector('[data-lst-b]')")).toBe(true);
+    const files = new MemoryFiles();
+    files.write("/deck/index.html", '<!doctype html><html><head></head><body><script type="module" src="./main.ts"></script></body></html>');
+    files.write("/deck/main.ts", 'document.body.setAttribute("data-lst-image", "");\n');
+    expect((await buildDeck({ files, esbuild, html: "/deck/index.html" })).html).toContain("data-lst-image");
+  });
 });

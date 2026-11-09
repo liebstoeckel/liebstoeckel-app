@@ -28,9 +28,49 @@ const MAX_ENTRIES = 4000;
 
 const PACKAGE_PREFIX = "package/";
 
+/** The `files` allowlist a new deck's package.json starts with: what `bun pm pack`
+ *  ships, and therefore what a build embeds as recoverable source. The CLI's scaffold
+ *  and the hosted service's starter deck write the same list. */
+export const DECK_FILES: readonly string[] = ["index.html", "main.tsx", "slides", "elements", "components", "charts", "brands", "plugins", "assets", "public"];
+
+/** The folder a build writes to unless told otherwise, deck-relative. */
+export const DEFAULT_OUTDIR = "dist";
+
 export interface CollectOptions {
   /** Force past the secret gate (loud, explicit). */
   allowSecret?: boolean;
+  /** The build's output folder, deck-relative (besides `dist`). Never packed, whatever
+   *  `files` says: a deck whose list names it (or has none) would otherwise carry its
+   *  previous build inside the next one, growing on every build. */
+  outdir?: string;
+}
+
+/** Whether a deck-relative path lies in one of the output folders. */
+function inOutput(rel: string, outdirs: readonly string[]): boolean {
+  return outdirs.some((d) => rel === d || rel.startsWith(`${d}/`));
+}
+
+/** The tar without the entries `drop` names, every other entry byte for byte. */
+export function dropFromTar(tar: Uint8Array, drop: (name: string) => boolean): Uint8Array<ArrayBuffer> {
+  const dec = new TextDecoder();
+  const kept: Uint8Array[] = [];
+  const end = tarEnd(tar);
+  let off = 0;
+  while (off < end) {
+    const header = tar.subarray(off, off + 512);
+    const name = dec.decode(header.subarray(0, 100)).replace(/\0.*$/s, "");
+    const size = parseInt(dec.decode(header.subarray(124, 136)).replace(/\0.*$/s, "").trim(), 8) || 0;
+    const next = off + 512 + Math.ceil(size / 512) * 512;
+    if (!drop(name)) kept.push(tar.subarray(off, next));
+    off = next;
+  }
+  const out = new Uint8Array(kept.reduce((n, k) => n + k.length, 0) + 1024);
+  let at = 0;
+  for (const k of kept) {
+    out.set(k, at);
+    at += k.length;
+  }
+  return out;
 }
 
 export interface DeckTarball {
@@ -178,8 +218,14 @@ export async function collectDeckTarball(dir: string, opts: CollectOptions = {})
       throw new Error(`\`bun pm pack\` failed in ${dir}:\n${res.stderr.toString() || res.stdout.toString()}`);
     }
 
-    const gzip = new Uint8Array(await Bun.file(tgzPath).bytes());
-    const packed = normalizeTarModes(Bun.gunzipSync(gzip));
+    let gzip = new Uint8Array(await Bun.file(tgzPath).bytes());
+    let packed: Uint8Array<ArrayBuffer> = new Uint8Array(normalizeTarModes(Bun.gunzipSync(gzip)));
+    const outdirs = [DEFAULT_OUTDIR, ...(opts.outdir ? [opts.outdir.replace(/\\/g, "/").replace(/^\.\/|\/+$/g, "")] : [])].filter((d) => d && d !== "." && !d.startsWith("../"));
+    const isOutput = (name: string) => name.startsWith(PACKAGE_PREFIX) && inOutput(name.slice(PACKAGE_PREFIX.length), outdirs);
+    if (tarEntryNames(packed).some(isOutput)) {
+      packed = dropFromTar(packed, isOutput);
+      gzip = new Uint8Array(Bun.gzipSync(packed));
+    }
     const packedFiles = tarEntryNames(packed)
       .filter((n) => n.startsWith(PACKAGE_PREFIX))
       .map((n) => n.slice(PACKAGE_PREFIX.length))

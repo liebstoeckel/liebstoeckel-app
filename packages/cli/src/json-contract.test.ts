@@ -20,6 +20,7 @@ const INVENTORY: Record<string, "json" | "always-json" | "explicit-json" | strin
   eject: "writes files; prints the written paths as prose",
   pack: "json",
   licenses: "json",
+  "image add": "json",
   dev: "explicit-json", // a server: only the startup line, and only with --json
   "dev poll": "always-json", // agent loop, no human mode
   live: "long-running server",
@@ -184,6 +185,36 @@ describe("backend-free commands print one JSON document when piped", () => {
     expect(doc.files).toContain("index.html");
     expect(doc.out).toBeNull();
     expectError(await run(["pack", work]), "not_a_deck");
+  }, T);
+
+  test("image add writes a WebP into assets/ and prints the import; refusals carry their codes", async () => {
+    const deck = join(work, "image-deck");
+    mkdirSync(deck, { recursive: true });
+    writeFileSync(join(deck, "index.html"), "<!doctype html><title>t</title>");
+    const photo = join(work, "Bäckerei Theke.jpg");
+    writeFileSync(photo, await new Bun.Image(new Uint8Array(await Bun.file(join(import.meta.dir, "../../release-tests/release-fixture/assets/gradient.png")).bytes())).jpeg({ quality: 90 }).bytes());
+    const doc = oneDoc(await run(["image", "add", photo, "--dir", deck]));
+    expect(Object.keys(doc).sort()).toEqual(["bytes", "element", "from", "height", "import", "ok", "path", "type", "unchanged", "width"]);
+    expect(doc).toMatchObject({ ok: true, path: "assets/backerei-theke.webp", import: 'import backereiTheke from "../assets/backerei-theke.webp";', type: "image/webp", unchanged: false });
+    expect(doc.element).toMatch(/^<Image src=\{backereiTheke\} alt="[^"]+" width=\{\d+\} height=\{\d+\} \/>$/);
+    expect(doc.from).toMatchObject({ type: "jpeg" });
+    expect(doc.bytes).toBe((await Bun.file(join(deck, doc.path)).bytes()).length);
+    // The same picture again is fine; another one under the same name is not.
+    expect(oneDoc(await run(["image", "add", photo, "--dir", deck])).unchanged).toBe(true);
+    const other = join(work, "other.jpg");
+    writeFileSync(other, await new Bun.Image(new Uint8Array(await Bun.file(photo).bytes())).resize(50, 50).jpeg().bytes());
+    expect(expectError(await run(["image", "add", other, "--name", "Bäckerei Theke", "--dir", deck]), "file_exists").hint).toContain("--name backerei-theke-2");
+    // A name never leaves assets/.
+    expect(oneDoc(await run(["image", "add", other, "--name", "../../escape", "--dir", deck])).path).toBe("assets/escape.webp");
+    const svg = join(work, "logo.svg");
+    writeFileSync(svg, "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    expectError(await run(["image", "add", svg, "--dir", deck]), "svg");
+    const pdf = join(work, "scan.jpg");
+    writeFileSync(pdf, "%PDF-1.7 renamed");
+    expectError(await run(["image", "add", pdf, "--dir", deck]), "not_an_image");
+    expectError(await run(["image", "add", join(work, "missing.jpg"), "--dir", deck]), "not_found");
+    expectError(await run(["image", "add", photo, "--dir", work]), "not_a_deck");
+    expectError(await run(["image", "add", "--dir", deck]), "usage", 2);
   }, T);
 
   test("licenses on a built file without notices", async () => {

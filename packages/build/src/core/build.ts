@@ -32,6 +32,8 @@ export interface BuildMessage {
   line?: number;
   /** 1-based */
   column?: number;
+  /** A stable name for the kind of message, where it has one (`outside_url`). */
+  code?: string;
 }
 
 export class DeckBuildError extends Error {

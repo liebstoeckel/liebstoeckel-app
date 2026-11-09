@@ -46,6 +46,7 @@ Bun.serve({ fetch: async (req, server) => (await deck.fetch(req, server)) ?? new
 | `@liebstoeckel/build/dev` | `createDeckDev(options)`: the dev server (`fetch`, `websocket`, `notify`, `ready`, `close`) and `prebuildDeps` |
 | `@liebstoeckel/build/core` | Experimental, for hosts: the dev server's module core with no Bun or Node API, for a host such as a browser worker on `esbuild-wasm`. `DevCore`, `MemoryFiles`, `hostedTree` and their types |
 | `@liebstoeckel/build/check` | static checks on deck source: `macroProblems`, `codeBlocks` |
+| `@liebstoeckel/build/image` | `promoteImage(bytes, options?)`: a picture made ready for a deck (type from the bytes, upright, long edge 2560, WebP or PNG with transparency, at most 1.5 MB, metadata dropped), what `liebstoeckel image add` writes. Bun only |
 
 ## What the build does
 

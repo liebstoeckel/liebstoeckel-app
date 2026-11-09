@@ -749,6 +749,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@liebstoeckel/build": "workspace:*",
+        "@liebstoeckel/components": "workspace:*",
         "@liebstoeckel/engine": "workspace:*",
         "@liebstoeckel/live-server": "workspace:*",
         "@liebstoeckel/plugin-poll": "workspace:*",

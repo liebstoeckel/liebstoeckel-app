@@ -88,7 +88,11 @@ export function rehypeEditStamps(opts: { source: string; file: string }) {
 /** The message for output that still carries stamps. */
 export const STAMPED_OUTPUT = "The built deck contains edit stamps (data-lst-t, data-lst-b, data-lst-i), which only a dev server or an editor's preview adds. Build the deck without them.";
 
+/** A stamp attribute by its whole name: `data-lst-i` but not `data-lst-image`, so a
+ *  component of a deck may use attribute names that merely start like a stamp. */
+const STAMP_NAME = /data-lst-[tbi](?![\w-])/;
+
 /** Whether built code carries edit stamps. */
 export function hasStamps(code: string): boolean {
-  return code.includes(STAMP_TEXT) || code.includes(STAMP_BLOCK) || code.includes(STAMP_ITEM);
+  return STAMP_NAME.test(code);
 }

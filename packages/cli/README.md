@@ -34,6 +34,7 @@ liebstoeckel dev poll            # agent side: wait for an annotation batch, or 
 liebstoeckel doctor [--dir <deck>]   # environment + scaffold-migration check
 liebstoeckel pack [dir]          # inspect or emit the source a build embeds
 liebstoeckel licenses [dir]      # report the third-party licenses bundled into a deck
+liebstoeckel image add <file>    # add a picture to assets/: upright, smaller, without its metadata
 liebstoeckel live <deck|dir>     # present live (LAN, or through a --relay)
 liebstoeckel relay               # run a public relay server for WAN presenting
 liebstoeckel thumbs <deck.html>  # (re)generate thumbnails for a built deck
@@ -58,6 +59,7 @@ The CLI is a [citty](https://github.com/unjs/citty) dispatcher. `src/cli.ts` def
 | `src/targeting.ts` | `looksLikeDeck()` decides whether a leading positional is a deck path, so the shorthand kicks in instead of citty reporting an unknown command. |
 | `src/new.ts` | `new` scaffolds a deck from a template (`package.json` whose scripts call `liebstoeckel dev`/`build`, `index.html`, `main.tsx`, `slides/01-intro.tsx`) and bakes in the org's default brand when you're logged in. |
 | `src/build.ts` | Holds `build`, `eject`, `pack`, and `licenses`. Each one calls into `@liebstoeckel/build`, `@liebstoeckel/engine` or `@liebstoeckel/thumbnails`. |
+| `src/image.ts` | `image add`: promotes a picture with `promoteImage` from `@liebstoeckel/build/image` and writes it to the deck's `assets/`. |
 | `src/add.ts`, `src/registry.ts` | Copy registry items into a deck as owned source, and browse the registry. |
 | `src/skill.ts` | `skill install` and `skill update` write the version-pinned agent skill into a deck for each agent target. |
 | `src/cloud.ts`, `src/creds.ts` | The cloud commands (`login` over the RFC 8628 device flow, plus `push`, `orgs`, `decks`, `brand`) and credential storage. |
