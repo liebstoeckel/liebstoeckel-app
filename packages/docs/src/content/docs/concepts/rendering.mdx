@@ -10,7 +10,7 @@ import { Aside, LinkCard } from "@astrojs/starlight/components";
 `<Present>` is the single entry. It detects context and renders one of:
 
 - **`Deck`**: the audience/standalone view (the main canvas).
-- **`PresenterView`**: opened at `#presenter`; current/next previews, notes, timer, step indicator.
+- **`PresenterView`**: opened at `#presenter`; current/next previews, notes, timer, step indicator. Adding or removing the hash on an open page switches between the two views in place, on the same slide.
 - **`CaptureView`**: used at build time by [thumbnails](/guides/thumbnails/) to render one motionless slide.
 
 ## The fixed canvas

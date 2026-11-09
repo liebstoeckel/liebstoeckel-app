@@ -118,10 +118,17 @@ export function Present(props: DeckProps) {
 
   // The presenter confidence monitor is selected by the #presenter hash, but in a
   // live session a *viewer* must never reach it (it leaks speaker notes + presenter
-  // consoles). Standalone (no live role) keeps the hash-gate.
-  const [isPresenterWindow] = useState(
-    () => typeof location !== "undefined" && presenterViewRequested(location.hash, info?.role),
-  );
+  // consoles). Standalone (no live role) keeps the hash-gate. The hash is followed
+  // while the page is open, so adding or removing it switches views without a reload.
+  const [hash, setHash] = useState(() => (typeof location !== "undefined" ? location.hash : ""));
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHash = () => setHash(location.hash);
+    onHash();
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const isPresenterWindow = presenterViewRequested(hash, info?.role);
 
   // Deck-defined brands → an injected `[data-brand]` stylesheet (so a deck can ship
   // its own brand without editing the theme package). Rendered in every view.

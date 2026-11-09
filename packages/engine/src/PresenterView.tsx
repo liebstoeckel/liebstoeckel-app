@@ -345,11 +345,14 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
 
   // Phone presenter: a notes-first confidence monitor + remote. Keep the
   // screen awake, and offer a way back to the audience deck (drop the #presenter
-  // hash → Present re-selects the Deck at mount).
+  // hash and Present switches back to the Deck).
   const coarse = useCoarsePointer();
   useWakeLock(coarse);
   const backToSlides = () => {
-    if (typeof location !== "undefined") location.assign(location.pathname + location.search);
+    if (typeof location === "undefined") return;
+    location.hash = "";
+    // No bare "#" left in the address.
+    history.replaceState(history.state, "", location.pathname + location.search);
   };
 
   // Focus mode: full-bleed the active pane (notes / a plugin console),

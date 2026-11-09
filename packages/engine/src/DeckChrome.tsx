@@ -221,12 +221,11 @@ export function DeckChrome({
   const { rail: pluginRail, menuActions: pluginMenu, panels: pluginPanels } = usePluginChrome();
 
   // Switch this window to the presenter view, the touch counterpart to
-  // the desktop `P` pop-out. `Present` selects the view by the #presenter hash at
-  // mount, so set the hash and reload.
+  // the desktop `P` pop-out. `Present` follows the #presenter hash, so setting it
+  // is enough.
   const openPresenterView = () => {
     if (typeof location === "undefined") return;
     location.hash = "presenter";
-    location.reload();
   };
 
   // Note: no "Cycle theme" here, brand cycling stays the desktop `t` shortcut

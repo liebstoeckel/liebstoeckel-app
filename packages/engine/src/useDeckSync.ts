@@ -32,21 +32,33 @@ type Msg = ({ type: "state" } & DeckState) | { type: "request" } | { type: "goto
 
 const CHANNEL = "liebstoeckel";
 
+/** The state this page last held. The #presenter hash switches a page between the
+ *  deck and the presenter view without loading it again; the view that mounts
+ *  next starts here, so the slide, its step and the timer stay where they were. */
+let lastState: DeckState | null = null;
+
 /** `skipped` marks the slides presenting steps over (by index): next and previous
  *  pass them, and a deck opens on its first shown slide. A jump still lands on one. */
 export function useDeckSync(count: number, skipped: readonly boolean[] = []) {
   const skipRef = useRef(skipped);
   skipRef.current = skipped;
-  const [state, setState] = useState<DeckState>(() => ({
-    index: firstShown(skipped),
-    step: 0,
-    total: 0,
-    totalFor: 0,
-    ended: false,
-    startedAt: Date.now(),
-  }));
+  const [state, setState] = useState<DeckState>(() =>
+    lastState && lastState.index < count
+      ? { ...lastState }
+      : {
+          index: firstShown(skipped),
+          step: 0,
+          total: 0,
+          totalFor: 0,
+          ended: false,
+          startedAt: Date.now(),
+        },
+  );
   const ref = useRef(state);
   ref.current = state;
+  useEffect(() => {
+    lastState = state;
+  }, [state]);
   const chan = useRef<BroadcastChannel | null>(null);
   const clamp = (n: number) => Math.min(Math.max(n, 0), Math.max(count - 1, 0));
   // The channel handler is installed once; "goto" reaches the current setIndex through a ref.
