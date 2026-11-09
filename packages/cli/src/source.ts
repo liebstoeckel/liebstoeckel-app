@@ -7,12 +7,15 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
 import {
   type CheckpointRecord,
   type FileConflict,
   type FileTree,
+  IMAGE_HASH,
   MAX_SOURCE_BYTES,
   findCheckpoint,
+  isImagePath,
   isSyncPath,
   mergeTrees,
   publicFindings,
@@ -113,11 +116,12 @@ export function safeTree(tree: FileTree): FileTree {
 }
 
 /** The absolute path for a deck-relative path, refusing anything that would
- *  land outside the deck folder. */
-function insideDeck(deckDir: string, path: string): string {
+ *  land outside the deck folder. `image`: the path is one of the deck's images
+ *  (an image extension instead of a source one). */
+function insideDeck(deckDir: string, path: string, image = false): string {
   const root = resolve(deckDir);
   const abs = resolve(root, path);
-  if (!isSyncPath(path) || !abs.startsWith(root + sep)) throw new SyncError(`refusing to write outside the deck: ${path}`);
+  if (!(image ? isImagePath(path) : isSyncPath(path)) || !abs.startsWith(root + sep)) throw new SyncError(`refusing to write outside the deck: ${path}`);
   // A symlinked folder (or file) on the way would lead outside the deck.
   let at = root;
   for (const segment of path.split("/")) {
@@ -316,16 +320,91 @@ async function syncCall<T>(access: SyncAccess, path: string, init: RequestInit =
 export interface LiveFiles {
   commit: string | null;
   files: FileTree;
+  /** The deck's images: path -> content hash (from the document's manifest). */
+  images: Record<string, string>;
 }
+
+/** The images a server named, keeping only safe paths and well-formed hashes. */
+function safeImages(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [path, r] of Object.entries(raw as Record<string, unknown>)) {
+    const hash = r && typeof r === "object" ? (r as { hash?: unknown }).hash : undefined;
+    if (isImagePath(path) && typeof hash === "string" && IMAGE_HASH.test(hash)) out[path] = hash;
+  }
+  return out;
+}
+
+/** The content hash a deck image is known by: sha256, base64url, 22 characters. */
+export const imageHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("base64url").slice(0, 22);
 
 /** Files at `commit`, or the live files. For the live files the server first
  *  checkpoints pending edits, so `commit` names exactly the returned files. */
 export async function fetchFiles(access: SyncAccess, commit?: string): Promise<LiveFiles> {
   const q = commit ? `?commit=${encodeURIComponent(commit)}` : "?checkpoint=1";
-  const { status, body } = await syncCall<LiveFiles & { error?: string; code?: string; head?: string | null }>(access, `/files${q}`);
+  const { status, body } = await syncCall<{ commit: string | null; files?: FileTree; assets?: unknown; error?: string; code?: string; head?: string | null }>(access, `/files${q}`);
   if (status === 410 && body.code === HISTORY_RESET) throw new HistoryReset(body.error ?? "the deck's history was reset", body.head ?? null);
   if (status !== 200) throw new SyncError(body.error ?? `could not read files (${status})`, status);
-  return { commit: body.commit, files: safeTree(body.files ?? {}) };
+  return { commit: body.commit, files: safeTree(body.files ?? {}), images: safeImages(body.assets) };
+}
+
+/** One of the deck's images, checked against its hash. */
+async function fetchImage(access: SyncAccess, hash: string): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(withProtocol(`${access.url}/images/${hash}`), { headers: { authorization: `Bearer ${access.grant}` } });
+    if (res.status === 503 && attempt < 20) {
+      await res.body?.cancel();
+      await Bun.sleep(1000);
+      continue;
+    }
+    if (!res.ok) throw new SyncError(`could not read an image of the deck (${res.status})`, res.status);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (imageHash(bytes) !== hash) throw new SyncError("an image of the deck did not match its hash");
+    return bytes;
+  }
+}
+
+/** The local file's hash, or null when there is none. */
+function localImageHash(deckDir: string, path: string): string | null {
+  try {
+    return imageHash(new Uint8Array(readFileSync(insideDeck(deckDir, path, true))));
+  } catch (err) {
+    if (err instanceof SyncError) throw err;
+    return null;
+  }
+}
+
+/**
+ * Bring the folder's images to the live deck's: an image the folder lacks, or still
+ * has as the base had it, is written; one the live deck dropped is removed when the
+ * folder still has it as the base had it. An image changed in the folder is kept
+ * and listed in `kept` (pictures do not merge; `push --source` does not carry
+ * images yet). Paths stay inside the deck folder, never through a symlink.
+ */
+export async function pullImages(deckDir: string, base: Record<string, string>, live: Record<string, string>, access: SyncAccess): Promise<{ written: string[]; removed: string[]; kept: string[] }> {
+  const written: string[] = [];
+  const removed: string[] = [];
+  const kept: string[] = [];
+  for (const [path, hash] of Object.entries(live)) {
+    const local = localImageHash(deckDir, path);
+    if (local === hash) continue;
+    if (local !== null && local !== base[path]) {
+      kept.push(path);
+      continue;
+    }
+    const bytes = await fetchImage(access, hash);
+    const abs = insideDeck(deckDir, path, true);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, bytes);
+    written.push(path);
+  }
+  for (const [path, hash] of Object.entries(base)) {
+    if (path in live) continue;
+    if (localImageHash(deckDir, path) !== hash) continue;
+    rmSync(insideDeck(deckDir, path, true), { force: true });
+    removed.push(path);
+  }
+  return { written: written.sort(), removed: removed.sort(), kept: kept.sort() };
 }
 
 export async function fetchHistory(access: SyncAccess): Promise<CheckpointRecord[]> {
@@ -380,6 +459,9 @@ export interface PullResult {
   reset?: boolean;
   /** Source files left out (ignored by Git, or credential files). */
   skipped?: SourceListing["skipped"];
+  /** The deck's images written into the folder, removed from it, or kept because
+   *  the folder's copy was changed. */
+  images?: { written: string[]; removed: string[]; kept: string[] };
 }
 
 /** Bring local files and the live deck together. */
@@ -394,10 +476,13 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   const baseCommit = state.pending ?? state.base;
   const live = await fetchFiles(access);
   let base: FileTree = {};
+  let baseImages: Record<string, string> = {};
   let reset = false;
   if (baseCommit) {
     try {
-      base = (await fetchFiles(access, baseCommit)).files;
+      const at = await fetchFiles(access, baseCommit);
+      base = at.files;
+      baseImages = at.images;
     } catch (err) {
       if (!(err instanceof HistoryReset)) throw err;
       // The base is gone: merge against nothing, so files both sides have alike
@@ -416,10 +501,14 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   const mine = (tree: FileTree) => omit(tree, new Set(excluded(tree)));
   const plan = planPull(mine(base), local, mine(live.files));
   if (plan.kind === "merged" && plan.upload) plan.tree = { ...plan.tree, ...keepLive };
+  // The deck's images, beside the sources: written from the live deck, never merged.
+  const images = await pullImages(deckDir, baseImages, live.images, access);
+  const withImages = images.written.length || images.removed.length || images.kept.length ? { images } : {};
 
   if (plan.kind === "in-sync") {
     writeSyncState(deckDir, { ...state, base: live.commit, pending: null });
-    return { kind: "in-sync", written: [], conflicts: [], head: live.commit, ...extra };
+    const moved = images.written.length + images.removed.length > 0;
+    return { kind: moved ? "pulled" : "in-sync", written: [], conflicts: [], head: live.commit, ...extra, ...withImages };
   }
   if (plan.kind === "merged") {
     if (plan.upload) checkSecrets(omit(plan.tree, new Set(Object.keys(keepLive))));
@@ -430,12 +519,12 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
       if (!imported.ok) {
         // The live deck moved while we merged; the next pull picks it up.
         writeSyncState(deckDir, { ...state, base: reset ? live.commit : baseCommit, pending: null });
-        return { kind: "conflict", written, conflicts: imported.conflicts, head: imported.head, ...extra };
+        return { kind: "conflict", written, conflicts: imported.conflicts, head: imported.head, ...extra, ...withImages };
       }
       head = imported.commit;
     }
     writeSyncState(deckDir, { ...state, base: head, pending: null });
-    return { kind: plan.upload ? "merged" : "pulled", written, conflicts: [], head, ...extra };
+    return { kind: plan.upload ? "merged" : "pulled", written, conflicts: [], head, ...extra, ...withImages };
   }
 
   // Conflicts: write everything that merged, plus markers where it did not.
@@ -450,7 +539,7 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   }
   const written = writeTreeChanges(deckDir, local, tree);
   writeSyncState(deckDir, { ...state, pending: live.commit });
-  return { kind: "conflict", written, conflicts: plan.conflicts, head: live.commit, ...extra };
+  return { kind: "conflict", written, conflicts: plan.conflicts, head: live.commit, ...extra, ...withImages };
 }
 
 /** Upload local files as an import based on the last synced checkpoint. */

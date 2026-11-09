@@ -64,6 +64,7 @@ const TEXT_PROPS: Record<string, Record<string, Shape>> = {
   BigStatSlide: { kicker: "string", title: "string", stats: "stats" },
   ChartSlide: { kicker: "string", title: "string", insight: "string" },
   ClosingSlide: { title: "string", subtitle: "string", contact: "string", url: "string" },
+  ImageSlide: { kicker: "string", title: "string", caption: "string" },
 };
 
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };

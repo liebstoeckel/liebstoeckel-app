@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BigStatSlide, BulletsSlide, ChartSlide, ClosingSlide, QuoteSlide, SectionSlide, TitleSlide, TwoColumnSlide } from "./index";
+import { BigStatSlide, ImageSlide, BulletsSlide, ChartSlide, ClosingSlide, QuoteSlide, SectionSlide, TitleSlide, TwoColumnSlide } from "./index";
 import { RichText } from "./edit";
 import { LAYOUT_PARTS, parseRich, plainText, serialiseRich } from "../markup";
 
@@ -31,6 +31,10 @@ const CASES: Array<[string, ComponentType<never>, Record<string, unknown>]> = [
   ["chart", ChartSlide as ComponentType<never>, { kicker: "Behaviour", title: "Phone remains the default", insight: "14 of 18 owners order by phone.", aside: createElement("p", null, "Legend"), children: createElement("svg", { width: 620, height: 420 }) }],
   ["closing, full", ClosingSlide as ComponentType<never>, { title: "Thank you", subtitle: "Questions welcome", contact: "anna@example.com", url: "example.com" }],
   ["closing, plain", ClosingSlide as ComponentType<never>, { title: "Thanks" }],
+  ["title, image beside", TitleSlide as ComponentType<never>, { kicker: "Open day", title: "Fresh from the oven", image: { src: "/assets/counter.webp", alt: "Loaves on the counter" } }],
+  ["title, image behind", TitleSlide as ComponentType<never>, { title: "Fresh from the oven", subtitle: "Saturday", image: { src: "/assets/counter.webp", alt: "", placement: "background", focus: "50% 30%" } }],
+  ["image, full", ImageSlide as ComponentType<never>, { kicker: "The team", title: "Six bakers, one oven", caption: "Saturday morning, 5 am", image: { src: "/assets/team.webp", alt: "The team in front of the oven", fit: "contain" } }],
+  ["image, plain", ImageSlide as ComponentType<never>, { image: { src: "/assets/team.webp", alt: "The team" } }],
 ];
 
 const render = (C: ComponentType<never>, props: Record<string, unknown>) => renderToStaticMarkup(createElement(C, props as never));

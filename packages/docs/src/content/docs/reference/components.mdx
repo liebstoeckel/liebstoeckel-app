@@ -88,7 +88,7 @@ overflow the 1280x720 stage.
 
 | Component | Props | Use |
 | --- | --- | --- |
-| `TitleSlide` | `title`, `kicker?`, `subtitle?`, `byline?`, `date?` | opening slide |
+| `TitleSlide` | `title`, `kicker?`, `subtitle?`, `byline?`, `date?`, `image?` | opening slide; `image` (`{ src, alt, placement?, fit?, focus? }`) puts a picture beside the title (`placement: "beside"`, the default) or behind it (`"background"`, under a shade of the brand's background) |
 | `SectionSlide` | `title`, `index?`, `subtitle?` | numbered section divider |
 | `BulletsSlide` | `title`, `bullets`, `kicker?` | staggered list; bullets are strings or `{ text, detail? }`; heavy lists flow into two columns |
 | `TwoColumnSlide` | `title`, `left`, `right`, `kicker?` | side-by-side `Column`s (`heading?`, `text?`, `bullets?`, `children?`) |
@@ -96,6 +96,19 @@ overflow the 1280x720 stage.
 | `BigStatSlide` | `stats`, `title?`, `kicker?`, `aside?` | headline numbers; each `Stat` (`value`, `label`, `prefix?`, `suffix?`, `decimals?`, `note?`) counts up on entry |
 | `ChartSlide` | `title`, `children`, `kicker?`, `insight?`, `aside?` | frame for a chart (e.g. a [registry](/reference/cli/#registry) chart) with an insight line |
 | `ClosingSlide` | `title`, `subtitle?`, `contact?`, `url?` | final slide |
+| `ImageSlide` | `image`, `title?`, `kicker?`, `caption?` | one picture as the slide (`image` is `{ src, alt, fit?, focus? }`), filling the room the text leaves |
+
+A layout's `image` takes the value an import of the file gives and the picture's `alt` text,
+like [`Image`](#image): `fit` is `"cover"` (fill and crop around `focus`, the default) or
+`"contain"` (show all of it, for a logo); `focus` is the point a crop keeps, as CSS
+`object-position` (`"50% 30%"`).
+
+```tsx
+import { TitleSlide } from "@liebstoeckel/components";
+import counter from "../assets/counter.webp";
+
+<TitleSlide title="Fresh from the oven" image={{ src: counter, alt: "Loaves on the counter", placement: "background" }} />
+```
 
 Every layout also takes `parts?` (see [Parts](#parts)), and their text props take
 [marks](#marks-in-layout-text).
@@ -154,7 +167,7 @@ remove yourself.
 
 | Layout | Parts |
 | --- | --- |
-| `TitleSlide` | `kicker`, `title`, `subtitle`, `byline` (with the date) |
+| `TitleSlide` | `kicker`, `title`, `subtitle`, `byline` (with the date), `image` |
 | `SectionSlide` | `index`, `title`, `subtitle` |
 | `BulletsSlide` | `kicker`, `title`, `list`, `bullets.N`, `bullets.N.detail` |
 | `TwoColumnSlide` | `kicker`, `title`, `left`, `right`, `left.bullets.N`, `left.bullets.N.detail`, `right.bullets.N`, `right.bullets.N.detail` |
@@ -162,11 +175,12 @@ remove yourself.
 | `BigStatSlide` | `kicker`, `title`, `stats`, `stat.N` (its text styles go on the number), `stat.N.label`, `stat.N.note`, `aside` |
 | `ChartSlide` | `kicker`, `title`, `insight`, `aside`, `chart` |
 | `ClosingSlide` | `title`, `subtitle`, `contact` (with the URL) |
+| `ImageSlide` | `kicker`, `title`, `image`, `caption` |
 
 `N` counts from 0 in the layout's own array: `bullets.1` is the second bullet, `stat.0` the first
 figure, `right.bullets.0` the first bullet of the right column. When you add, remove, reorder or
 move items (also from one column to the other), renumber their keys so each override stays with its
-item. `list`, `stats`, `left`, `right`, `chart`, `aside` and `index` hold other content: they move,
+item. `list`, `stats`, `left`, `right`, `chart`, `aside`, `image` and `index` hold other content: they move,
 resize and hide, and their text is styled through its own parts. A `size` override replaces the
 layout's own sizing for that part. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
 `PartOverride`), and `LAYOUT_PARTS` lists them for tools; with the inline markup's parser, it is

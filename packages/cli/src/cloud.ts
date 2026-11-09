@@ -356,6 +356,11 @@ export const pullCommand = defineCommand({
         const { describeSkipped } = await import("@liebstoeckel/dev-server/source-files");
         console.log(describeSkipped(result.skipped));
       }
+      if (!json && result.images) {
+        for (const p of result.images.written) console.log(`  ${p} (picture)`);
+        for (const p of result.images.removed) console.log(`  ${p} (picture removed)`);
+        for (const p of result.images.kept) console.log(`  ${p}: kept your own copy; the cloud deck has another picture there`);
+      }
       if (json) {
         console.log(JSON.stringify({ ok: result.kind !== "conflict", ...result }));
       } else if (result.kind === "in-sync") {

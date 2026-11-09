@@ -1095,6 +1095,14 @@ liebstoeckel sync commit --json          # { committed, message, checkpoint }
 code 1. A folder that is not linked yet fails with code `not_linked`. `skipped` lists files
 left out (see [which files are synced](#push)).
 
+**Pictures.** A cloud deck's pictures (those the assistant put into it) come down beside the
+sources, at the paths the slides import them from (`assets/counter.webp`). `pull` writes one
+your folder lacks or still has as it was, removes one the cloud deck dropped when your copy
+is unchanged, and keeps a picture you changed in your folder (pictures do not merge). The
+text output marks them *(picture)*; `--json` adds `images: { written, removed, kept }` when
+there were any. Every picture is checked against its content hash before it is written, and
+only inside the deck folder. `push --source` and `dev --live` do not upload pictures yet.
+
 **When the deck's history was reset.** An owner can purge a deck's editing history, and
 checkpoints older than 90 days are compacted regularly (see
 [live source editing](/guides/cloud/#live-source-editing)). A folder remembers the checkpoint

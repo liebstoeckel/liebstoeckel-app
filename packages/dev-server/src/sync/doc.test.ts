@@ -71,3 +71,64 @@ describe("docProblem", () => {
     expect(docProblem(extra)).toContain("unexpected shared type");
   });
 });
+
+describe("image manifest", () => {
+  const record = (hash = "abcdefghijABCDEFGHIJ_-", bytes = 1000) => ({ hash, type: "image/webp" as const, bytes, width: 800, height: 600, added: { by: "a@x.test", via: "assistant" as const, at: 1 } });
+
+  test("a document with images under assets is a deck", async () => {
+    const { assetsMap, docProblem, readManifest } = await import("./doc.ts");
+    const doc = new Y.Doc();
+    setFile(doc, "slides/a.mdx", "import p from '../assets/p.webp'\n");
+    assetsMap(doc).set("assets/p.webp", record());
+    expect(docProblem(doc)).toBeNull();
+    expect(readManifest(doc)).toEqual({ "assets/p.webp": record() });
+  });
+
+  test("refuses bad paths, malformed records, a clash with a file and the caps", async () => {
+    const { assetsMap, docProblem, MAX_IMAGES } = await import("./doc.ts");
+    const bad = (fill: (doc: Y.Doc) => void) => {
+      const doc = new Y.Doc();
+      setFile(doc, "slides/a.mdx", "x\n");
+      fill(doc);
+      return docProblem(doc);
+    };
+    expect(bad((d) => assetsMap(d).set("../p.webp", record()))).toContain("not an image path");
+    expect(bad((d) => assetsMap(d).set("assets/p.tsx", record()))).toContain("not an image path");
+    expect(bad((d) => assetsMap(d).set("node_modules/p.webp", record()))).toContain("not an image path");
+    expect(bad((d) => assetsMap(d).set("assets/p.webp", { ...record(), hash: "short" }))).toContain("malformed hash");
+    expect(bad((d) => assetsMap(d).set("assets/p.webp", { ...record(), type: "image/svg+xml" } as never))).toContain("unknown type");
+    expect(bad((d) => assetsMap(d).set("assets/p.webp", { ...record(), extra: 1 } as never))).toContain("unknown fields");
+    expect(bad((d) => assetsMap(d).set("assets/p.webp", { ...record(), added: { by: "x", via: "magic", at: 1 } } as never))).toContain("added");
+    expect(bad((d) => assetsMap(d).set("assets/p.webp", new Y.Map() as never))).toContain("not an image record");
+    expect(bad((d) => { for (let n = 0; n <= MAX_IMAGES; n++) assetsMap(d).set(`assets/p${n}.webp`, record()); })).toContain("too many images");
+    expect(bad((d) => { for (let n = 0; n < 8; n++) assetsMap(d).set(`assets/p${n}.webp`, record(undefined, 1_400_000)); })).toContain("too large");
+    expect(bad((d) => { d.getArray("assets"); })).toBe("assets is not a map");
+  });
+
+  test("an image may not shadow a text file's path, and other shared types stay refused", async () => {
+    const { docProblem } = await import("./doc.ts");
+    const doc = new Y.Doc();
+    setFile(doc, "slides/a.mdx", "x\n");
+    doc.getMap("binary").set("x", 1);
+    expect(docProblem(doc)).toBe("unexpected shared type: binary");
+  });
+
+  test("applyManifest touches only what differs", async () => {
+    const { applyManifest, assetsMap, readManifest } = await import("./doc.ts");
+    const doc = new Y.Doc();
+    applyManifest(doc, { "assets/a.webp": record(), "assets/b.webp": record("bbbbbbbbbbbbbbbbbbbbbb") });
+    let changes = 0;
+    assetsMap(doc).observe((e) => (changes += e.changes.keys.size));
+    applyManifest(doc, { "assets/a.webp": record(), "assets/c.webp": record("cccccccccccccccccccccc") });
+    expect(changes).toBe(2);
+    expect(Object.keys(readManifest(doc)).sort()).toEqual(["assets/a.webp", "assets/c.webp"]);
+  });
+
+  test("image paths", async () => {
+    const { isImagePath } = await import("./sources.ts");
+    expect(isImagePath("assets/a.webp")).toBe(true);
+    expect(isImagePath("assets/A.JPG")).toBe(true);
+    expect(isImagePath("a.png")).toBe(true);
+    for (const p of ["", "/a.png", "a/../b.png", "./a.png", "dist/a.png", "a.svg", "a.webp.ts", "a\\b.png", "assets/"]) expect(isImagePath(p)).toBe(false);
+  });
+});

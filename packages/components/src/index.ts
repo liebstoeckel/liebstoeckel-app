@@ -20,4 +20,5 @@ export {
   type BigStatSlidePart,
   type ChartSlidePart,
   type ClosingSlidePart,
+  type ImageSlidePart,
 } from "./markup";

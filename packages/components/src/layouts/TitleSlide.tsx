@@ -1,13 +1,16 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type TitleSlidePart } from "../markup";
-import { editMarks, partAll, RichText, richMark } from "./edit";
+import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { hasImage, PlacedImage, type SlideImage } from "./image-place";
 import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 /**
  * TitleSlide, the deck opener: kicker, oversized display title, subtitle and an
  * optional byline row. The heading size adapts to the title length so long
- * generated titles never clip. Text props take the inline markup (`**bold**`,
- * `[word]{tone=accent}`); `parts` moves, sizes and styles a part by hand.
+ * generated titles never clip. `image` adds a picture: beside the title (the
+ * default) or behind it, filling the slide under a shade of the brand's
+ * background so the title stays legible. Text props take the inline markup
+ * (`**bold**`, `[word]{tone=accent}`); `parts` moves, sizes and styles a part by hand.
  */
 export function TitleSlide({
   kicker,
@@ -15,6 +18,7 @@ export function TitleSlide({
   subtitle,
   byline,
   date,
+  image,
   parts,
 }: {
   kicker?: string;
@@ -22,11 +26,13 @@ export function TitleSlide({
   subtitle?: string;
   byline?: string;
   date?: string;
+  /** A picture: `{ src: photo, alt: "...", placement: "beside" | "background", focus? }`. */
+  image?: SlideImage & { placement?: "beside" | "background" };
   parts?: Parts<TitleSlidePart>;
 }) {
   const m = editMarks();
-  return (
-    <div className="flex h-full w-full flex-col justify-center">
+  const content = (
+    <>
       {kicker && (
         <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
           <RichText text={kicker} />
@@ -68,6 +74,35 @@ export function TitleSlide({
           )}
         </motion.div>
       )}
+    </>
+  );
+  // Without a picture the slide is exactly as it always was.
+  if (!hasImage(image)) return <div className="flex h-full w-full flex-col justify-center">{content}</div>;
+  const text = <div className="flex h-full min-w-0 flex-1 flex-col justify-center">{content}</div>;
+  if (image.placement === "background") {
+    // Behind everything, to the slide's edges (past the stage's padding), with the
+    // brand's background laid over the side the text is on.
+    return (
+      <div className="relative flex h-full w-full flex-col justify-center">
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.9 }} className="absolute -top-20 -right-24 -bottom-20 -left-24">
+          <PlacedImage image={image} place={partPlace(parts, "image", m)} />
+          <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-bg via-bg/80 to-bg/20" />
+        </motion.div>
+        <div className="relative flex h-full flex-col justify-center">{text}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full w-full items-stretch gap-12">
+      {text}
+      <motion.div
+        initial={{ opacity: 0, x: 16 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.7, ease: layoutEase, delay: 0.2 }}
+        className="w-[42%] shrink-0"
+      >
+        <PlacedImage image={image} className="rounded-2xl" place={partPlace(parts, "image", m)} />
+      </motion.div>
     </div>
   );
 }

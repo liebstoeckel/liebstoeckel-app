@@ -62,6 +62,21 @@ import counter from "../assets/counter.webp";
 - `rounded` rounds the corners.
 - A plain `<img src={counter} alt="..." />` works too.
 
+Layout slides have places for a picture, taking the same imported value:
+
+```tsx
+import { ImageSlide, TitleSlide } from "@liebstoeckel/components";
+import counter from "../assets/counter.webp";
+
+<TitleSlide title="Fresh from the oven" image={{ src: counter, alt: "Loaves on the counter" }} />
+<TitleSlide title="Fresh from the oven" image={{ src: counter, alt: "", placement: "background", focus: "50% 30%" }} />
+<ImageSlide title="Six bakers, one oven" caption="Saturday, 5 am" image={{ src: counter, alt: "The bakers at the oven" }} />
+```
+
+`TitleSlide`'s picture goes beside the title (the default) or behind it under a shade of the
+brand's background; `ImageSlide` is one picture as the slide, with an optional title and
+caption. `fit: "contain"` keeps a logo whole.
+
 In MDX, a Markdown image with a relative path is imported for you:
 
 ```mdx

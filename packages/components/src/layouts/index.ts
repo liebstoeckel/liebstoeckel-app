@@ -7,3 +7,5 @@ export { QuoteSlide } from "./QuoteSlide";
 export { BigStatSlide, type Stat } from "./BigStatSlide";
 export { ChartSlide } from "./ChartSlide";
 export { ClosingSlide } from "./ClosingSlide";
+export { ImageSlide } from "./ImageSlide";
+export { type SlideImage } from "./image-place";

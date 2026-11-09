@@ -236,7 +236,7 @@ export interface PartOverride {
 /** Per-part overrides, keyed by the part names the layout documents. */
 export type Parts<Name extends string = string> = Partial<Record<Name, PartOverride>>;
 
-export type TitleSlidePart = "kicker" | "title" | "subtitle" | "byline";
+export type TitleSlidePart = "kicker" | "title" | "subtitle" | "byline" | "image";
 export type SectionSlidePart = "index" | "title" | "subtitle";
 export type BulletsSlidePart = "kicker" | "title" | "list" | `bullets.${number}` | `bullets.${number}.detail`;
 export type TwoColumnSlidePart = "kicker" | "title" | "left" | "right" | `${"left" | "right"}.bullets.${number}` | `${"left" | "right"}.bullets.${number}.detail`;
@@ -244,6 +244,7 @@ export type QuoteSlidePart = "quote" | "attribution";
 export type BigStatSlidePart = "kicker" | "title" | "stats" | "aside" | `stat.${number}` | `stat.${number}.label` | `stat.${number}.note`;
 export type ChartSlidePart = "kicker" | "title" | "insight" | "aside" | "chart";
 export type ClosingSlidePart = "title" | "subtitle" | "contact";
+export type ImageSlidePart = "kicker" | "title" | "image" | "caption";
 
 export interface LayoutPartSpec {
   /** Parts named as they are: `title`, `kicker`. */
@@ -261,7 +262,7 @@ export interface LayoutPartSpec {
 
 /** The parts each layout names, for its `parts` prop. */
 export const LAYOUT_PARTS: Readonly<Record<string, LayoutPartSpec>> = {
-  TitleSlide: { fixed: ["kicker", "title", "subtitle", "byline"], indexed: [], arrays: {}, containers: [] },
+  TitleSlide: { fixed: ["kicker", "title", "subtitle", "byline", "image"], indexed: [], arrays: {}, containers: ["image"] },
   SectionSlide: { fixed: ["index", "title", "subtitle"], indexed: [], arrays: {}, containers: ["index"] },
   BulletsSlide: { fixed: ["kicker", "title", "list"], indexed: ["bullets", "bullets.detail"], arrays: { bullets: "bullets" }, containers: ["list"] },
   TwoColumnSlide: {
@@ -274,4 +275,5 @@ export const LAYOUT_PARTS: Readonly<Record<string, LayoutPartSpec>> = {
   BigStatSlide: { fixed: ["kicker", "title", "stats", "aside"], indexed: ["stat", "stat.label", "stat.note"], arrays: { stat: "stats" }, containers: ["stats", "aside"] },
   ChartSlide: { fixed: ["kicker", "title", "insight", "aside", "chart"], indexed: [], arrays: {}, containers: ["aside", "chart"] },
   ClosingSlide: { fixed: ["title", "subtitle", "contact"], indexed: [], arrays: {}, containers: [] },
+  ImageSlide: { fixed: ["kicker", "title", "image", "caption"], indexed: [], arrays: {}, containers: ["image"] },
 };

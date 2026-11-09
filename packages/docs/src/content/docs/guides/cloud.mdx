@@ -498,6 +498,21 @@ not edit it), or `/decks/<id>/edit`.
   assistant changes only those unless you ask for more. Click a chip to go to its slide, or its
   cross to take it off; sending the message clears them, and the message in the chat shows
   them. Esc goes back to Look. Phones have no Point mode.
+- **Pictures from your files.** Attach a photo (JPEG, PNG or WebP, up to 25 MB) and say where
+  it goes: *put this photo on the title slide*, *add our logo to the closing slide*, *the team
+  photo on its own slide*. The assistant puts it into the deck, and the progress list says so
+  with a small picture of it: *Added counter.jpg to the deck*, with *made smaller* and the
+  sizes when it was (*4.1 MB to 380 KB*). The picture is stored as a smaller copy (at most
+  2560 pixels on its longest side) without what the camera wrote into the file: no place, no
+  time, no camera model. It is a file of the deck from then on (`assets/counter.webp`): the
+  preview, the deck's page, an offline build and `pull` all show it, and it stays when the
+  chat ends, while your other attached files are still deleted then. A picture you attach only
+  to be read (a chart, a scan, a screenshot of a table) is not put into the deck; the assistant
+  uses what it says. An iPhone photo in HEIC, an SVG drawing and a GIF cannot be attached:
+  save it as JPEG or PNG first. A deck holds up to 60 pictures and 10 MB of them. To take a
+  picture out, ask the assistant, or restore a version from before it in **Versions**; its
+  stored copy is deleted once neither the deck nor a kept version names it, at the latest with
+  the deck. Pictures cannot be inserted or replaced by hand yet.
 - **Edit text by hand.** **Edit** under the stage (or the E key) lets you fix words yourself,
   free of credits: click a text on the slide and type. What you type is saved after a short
   pause, on Enter, Esc or a click elsewhere, as a small change to the slide's source (the Code
@@ -532,8 +547,8 @@ not edit it), or `/decks/<id>/edit`.
   **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
   dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
   presentation, the pictures of the slides) the slide closes up around it. Deleting such a part
-  for good is a request to the assistant. An image cannot be replaced yet, by hand or by the
-  assistant. The bar sits
+  for good is a request to the assistant. An image cannot be replaced by hand yet: ask the
+  assistant (see *Pictures from your files* above). The bar sits
   beside the part it changes, above or below it (or to its side when there is no room), and stays
   off the slide's heading, also after a drag.
 - **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle on
@@ -576,9 +591,9 @@ not edit it), or `/decks/<id>/edit`.
   comes on a new slide right after it, and the menu says so before you choose. A chart starts
   with sample data to change in Properties; the deck gets the chart's files and packages the
   first time, and a poll switches the poll on for the whole deck. Undo takes all of it back.
-  Images cannot be added to a deck in the dashboard yet, neither by hand nor by the assistant
-  (it reads pictures you attach, but does not put them on a slide). A deck built on your own
-  machine can show pictures: see [Images](/guides/building/#images).
+  Insert has no picture yet: to add one, attach it and ask the assistant (see *Pictures from
+  your files* above). A deck built on your own machine can show pictures too: see
+  [Images](/guides/building/#images).
 - **Slide actions in the list.** Hover a slide in the list for its **⋯** menu: **Duplicate**,
   **Skip when presenting** (or **Show when presenting**), **Move up**, **Move down** and
   **Delete slide**, or drag the slide to a new place (a line shows where it goes). Each is a
@@ -657,7 +672,13 @@ there.
 
 **Which files sync.** Text sources only, and never files your Git ignores or files named
 like credentials (`.env*`, `*.pem`, `*.key`, `*secret*`, `*credential*`, SSH keys,
-`.npmrc`). The CLI prints the ones it left out.
+`.npmrc`). The CLI prints the ones it left out. Pictures the assistant put into the deck come
+down with `pull` into their place under `assets/` (listed with *(picture)*, and under
+`images` in `--json`); a picture you changed in your folder is kept as it is and named. They
+do not go up yet: `push --source` and `dev --live` leave a picture added in your folder out,
+so the cloud deck cannot show it until it can upload pictures too. A checkpoint records the
+deck's pictures by name and content hash in `.liebstoeckel/assets.json`, which a read-only
+Git fetch of the deck carries (the pictures themselves are not in the Git history).
 
 **Secrets are refused.** Every upload is checked for credentials (private keys and tokens
 of well-known providers): `push --source` stops with the file and line (code

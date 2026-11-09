@@ -149,7 +149,7 @@ describe("calls to the sync service", () => {
     const { srv, access, versions } = stub([moving, () => Response.json({ commit: "c1", files: { "a.mdx": "a\n" } })]);
     try {
       const started = Date.now();
-      expect(await fetchFiles(access)).toEqual({ commit: "c1", files: { "a.mdx": "a\n" } });
+      expect(await fetchFiles(access)).toEqual({ commit: "c1", files: { "a.mdx": "a\n" }, images: {} });
       expect(Date.now() - started).toBeGreaterThanOrEqual(900);
       expect(versions).toEqual([String(SYNC_PROTOCOL), String(SYNC_PROTOCOL)]);
     } finally {
@@ -164,6 +164,83 @@ describe("calls to the sync service", () => {
       expect(err).toBeInstanceOf(SyncError);
       expect((err as SyncError).status).toBe(426);
       expect((err as SyncError).message).toBe("This client is too old for the server. Run `liebstoeckel update`.");
+    } finally {
+      srv.stop(true);
+    }
+  });
+});
+
+describe("pulling the deck's images", () => {
+  const { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync, rmSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  const bytesOf = (s: string) => new TextEncoder().encode(s);
+
+  function images(store: Record<string, Uint8Array>) {
+    const asked: string[] = [];
+    const srv = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const hash = new URL(req.url).pathname.split("/").at(-1)!;
+        asked.push(hash);
+        if (req.headers.get("authorization") !== "Bearer g") return new Response("no", { status: 401 });
+        const b = store[hash];
+        return b ? new Response(b as Uint8Array<ArrayBuffer>) : new Response("no", { status: 404 });
+      },
+    });
+    const access = { url: `http://127.0.0.1:${srv.port}/d/deck1`, wsUrl: "", grant: "g", role: "edit" as const, expiresAt: Date.now() + 60_000 };
+    return { srv, access, asked };
+  }
+
+  test("writes what the folder lacks, keeps a changed copy, removes what the deck dropped", async () => {
+    const { imageHash, pullImages } = await import("./source");
+    const a = bytesOf("picture a");
+    const b = bytesOf("picture b");
+    const old = bytesOf("picture old");
+    const [ha, hb, ho] = [imageHash(a), imageHash(b), imageHash(old)];
+    const { srv, access, asked } = images({ [ha]: a, [hb]: b });
+    const dir = mkdtempSync(join(tmpdir(), "pull-images-"));
+    try {
+      mkdirSync(join(dir, "assets"));
+      writeFileSync(join(dir, "assets/same.webp"), a);
+      writeFileSync(join(dir, "assets/mine.webp"), bytesOf("my own edit"));
+      writeFileSync(join(dir, "assets/gone.webp"), old);
+      const r = await pullImages(dir, { "assets/mine.webp": ha, "assets/gone.webp": ho }, { "assets/same.webp": ha, "assets/new.webp": hb, "assets/mine.webp": hb }, access);
+      expect(r).toEqual({ written: ["assets/new.webp"], removed: ["assets/gone.webp"], kept: ["assets/mine.webp"] });
+      expect(readFileSync(join(dir, "assets/new.webp"))).toEqual(Buffer.from(b));
+      expect(existsSync(join(dir, "assets/gone.webp"))).toBe(false);
+      expect(asked).toEqual([hb]);
+    } finally {
+      srv.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses bytes that do not match their hash, and a path through a symlink", async () => {
+    const { imageHash, pullImages } = await import("./source");
+    const a = bytesOf("picture a");
+    const { srv, access } = images({ [imageHash(a)]: bytesOf("something else") });
+    const dir = mkdtempSync(join(tmpdir(), "pull-images-"));
+    const outside = mkdtempSync(join(tmpdir(), "pull-outside-"));
+    try {
+      await expect(pullImages(dir, {}, { "assets/a.webp": imageHash(a) }, access)).rejects.toThrow("did not match its hash");
+      symlinkSync(outside, join(dir, "link"));
+      await expect(pullImages(dir, {}, { "link/a.webp": imageHash(a) }, access)).rejects.toThrow("symlink");
+      expect(existsSync(join(outside, "a.webp"))).toBe(false);
+    } finally {
+      srv.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("only safe image paths and well-formed hashes are taken from the server", async () => {
+    const { fetchFiles } = await import("./source");
+    const h = "abcdefghijABCDEFGHIJ_-";
+    const srv = Bun.serve({ port: 0, fetch: () => Response.json({ commit: "c1", files: {}, assets: { "assets/a.webp": { hash: h }, "../x.webp": { hash: h }, "assets/b.tsx": { hash: h }, "assets/c.png": { hash: "../../x" } } }) });
+    try {
+      const access = { url: `http://127.0.0.1:${srv.port}/d/deck1`, wsUrl: "", grant: "g", role: "edit" as const, expiresAt: Date.now() + 60_000 };
+      expect((await fetchFiles(access)).images).toEqual({ "assets/a.webp": h });
     } finally {
       srv.stop(true);
     }

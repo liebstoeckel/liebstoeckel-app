@@ -34,6 +34,22 @@ export function isSyncPath(rel: string): boolean {
   return isSourceFile(rel);
 }
 
+/** Extensions an image of a deck may have (its bytes live outside the document). */
+export const IMAGE_EXTS = new Set([".webp", ".png", ".jpg", ".jpeg", ".gif"]);
+
+/** Whether `rel` is a safe, normalized deck-relative path for an image: the same
+ *  rules as a source path, with an image extension instead. Everything that writes
+ *  an image onto a disk goes through this. */
+export function isImagePath(rel: string): boolean {
+  if (rel.length === 0 || rel.length > 400) return false;
+  if (rel.startsWith("/") || rel.includes("\\") || rel.includes("\0")) return false;
+  for (const s of rel.split("/")) {
+    if (s === "" || s === "." || s === ".." || SKIP_DIRS.has(s)) return false;
+  }
+  const dot = rel.lastIndexOf(".");
+  return dot > rel.lastIndexOf("/") && IMAGE_EXTS.has(rel.slice(dot).toLowerCase());
+}
+
 /** Why a tree is not acceptable as a deck source tree, or null. */
 export function treeProblem(tree: Record<string, string>): string | null {
   const paths = Object.keys(tree);

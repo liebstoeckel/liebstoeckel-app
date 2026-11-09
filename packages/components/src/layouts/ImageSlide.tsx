@@ -1,0 +1,55 @@
+import { motion } from "motion/react";
+import { plainText, type ImageSlidePart, type Parts } from "../markup";
+import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { hasImage, PlacedImage, type SlideImage } from "./image-place";
+import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
+
+/**
+ * ImageSlide: one picture as the slide, with an optional heading above it and a
+ * caption below. Made for a photo that says it better than words (the team, the
+ * shop, the product). The picture fills the room the text leaves and is cropped
+ * around `image.focus`. Text props take the inline markup; `parts` moves, sizes and
+ * styles a part by hand.
+ */
+export function ImageSlide({
+  image,
+  kicker,
+  title,
+  caption,
+  parts,
+}: {
+  image: SlideImage;
+  kicker?: string;
+  title?: string;
+  caption?: string;
+  parts?: Parts<ImageSlidePart>;
+}) {
+  const m = editMarks();
+  return (
+    <div className="flex h-full w-full flex-col">
+      {kicker && (
+        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+          <RichText text={kicker} />
+        </Kicker>
+      )}
+      {title && (
+        <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m)} {...richMark(m)}>
+          <RichText text={title} />
+        </SlideHeading>
+      )}
+      <motion.figure
+        initial={{ opacity: 0, scale: 0.985 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.7, ease: layoutEase, delay: title ? 0.2 : 0 }}
+        className={`${title || kicker ? "mt-8" : ""} flex min-h-0 flex-1 flex-col`}
+      >
+        {hasImage(image) && <PlacedImage image={image} className="min-h-0 flex-1 rounded-2xl" place={partPlace(parts, "image", m)} />}
+        {caption && (
+          <figcaption className="mt-4 break-words font-body text-lg text-muted" {...partAll(parts, "caption", m)} {...richMark(m)}>
+            <RichText text={caption} />
+          </figcaption>
+        )}
+      </motion.figure>
+    </div>
+  );
+}

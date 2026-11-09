@@ -98,7 +98,8 @@ function webpHasAlpha(b: Uint8Array): boolean {
 
 const refuse = (code: RefusedImage["code"], error: string): RefusedImage => ({ ok: false, code, error });
 
-const hashOf = (b: Uint8Array) => createHash("sha256").update(b).digest("base64url").slice(0, 22);
+/** The content hash a deck image is known by: sha256, base64url, the first 22 characters. */
+export const imageHash = (b: Uint8Array) => createHash("sha256").update(b).digest("base64url").slice(0, 22);
 
 /** Turn a file's bytes into a deck image within the caps, or say why it cannot be one. */
 export async function promoteImage(input: Uint8Array, options: PromoteOptions = {}): Promise<PromotedImage | RefusedImage> {
@@ -141,7 +142,7 @@ export async function promoteImage(input: Uint8Array, options: PromoteOptions = 
         ext: png ? ".png" : ".webp",
         width: out.width,
         height: out.height,
-        hash: hashOf(bytes),
+        hash: imageHash(bytes),
         from: { type: kind, bytes: input.length, width: meta.width, height: meta.height },
       };
     }
