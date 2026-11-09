@@ -466,6 +466,18 @@ not edit it), or `/decks/<id>/edit`.
   slides the deck has. Ask for one slide or a title (*Just a title slide for the spring
   market*) and you get one slide. On a deck that already has slides, a request is an edit
   and never brings slides you did not ask for.
+- **Planned first, checked after.** Before it writes a new deck, the assistant plans it in a
+  step of its own: what the deck should leave the audience with, one point per slide (each
+  slide's title says it), and the figures, names and dates you gave, kept exactly as you wrote
+  them (*1.2 million loaves* stays *1.2 million*, not *1M*). The progress list shows
+  *Planned 7 slides*, and the deck is written to that plan. When it is written, *Checking the
+  deck against your request* compares the slides with what you asked for: a figure changed or
+  missing, a date or name you never gave, a slide that only repeats its title, a closing slide
+  with slides after it, the empty *New deck* title left in. Anything it finds is fixed in one
+  more step (*Fixing 2 things*), which you see slide by slide like any other change; the
+  reply stays about your deck, not about the check. Both steps take a few seconds and a
+  fraction of a credit each. A rewrite of a whole deck gets the check too; edits and
+  single slides get neither.
 - **A few questions first.** When a request for a new deck leaves things open (who it is
   for, how long the talk is, what people should take away), the assistant asks up to three
   short questions in one card before it writes: pick an option or type your own answer, then
