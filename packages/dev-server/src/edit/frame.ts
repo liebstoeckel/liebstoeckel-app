@@ -833,8 +833,22 @@ export function editFrame(cfg: EditFrameNames): void {
     sized = { el, target, seq: id, allow: null };
     el.setAttribute("data-lst-sized", "");
     post({ type: "edit-sized", seq: id, slide: slideIndex(), target, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh() });
+    // The same part drawn at another size outside a gesture (an Undo, someone else's
+    // change): picked again at that size, so the editor finds it by its size.
+    sizedWatch?.disconnect();
+    sizedWatch = new MutationObserver(() => {
+      const z = sized;
+      if (!z || z.el !== el || gesture || inflightLayout) return;
+      const w = numAttr(el, "width");
+      const h = numAttr(el, "height");
+      if (w !== null && h !== null && (w !== z.target.width || h !== z.target.height)) pickSized(el);
+    });
+    sizedWatch.observe(el, { attributes: true, attributeFilter: ["width", "height"] });
   };
+  let sizedWatch: MutationObserver | null = null;
   const unpickSized = (redraw = true) => {
+    sizedWatch?.disconnect();
+    sizedWatch = null;
     sized?.el.removeAttribute("data-lst-sized");
     sized = null;
     // Let go (Esc, another part): not picked again when it shows at its new size.
