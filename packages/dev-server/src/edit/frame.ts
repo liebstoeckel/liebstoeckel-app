@@ -812,6 +812,10 @@ export function editFrame(cfg: EditFrameNames): void {
       sized.target = { ...sized.target, width: size.width, height: size.height };
       wantSized = { width: size.width, height: size.height, until: Date.now() + 6000 };
       trySized();
+    } else if (sized && sel) {
+      // A picked part sized by its props (a picture, a chart) moved: it stays the
+      // one picked (not the Box around it), found again by its size if the move
+      // draws it anew.
     } else if (sel && typeof sel.file === "string" && typeof sel.from === "number" && typeof sel.to === "number") {
       const target = { kind: "block" as const, file: sel.file, from: sel.from, to: sel.to };
       // Its new range from here on (a Box changed in place keeps its element), and
