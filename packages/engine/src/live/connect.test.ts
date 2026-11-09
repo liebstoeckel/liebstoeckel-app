@@ -1,4 +1,4 @@
-import { test, expect, describe } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import * as Y from "yjs";
 import { connectLive } from "./connect";
 import { LIVE_CLOSE, LIVE_PROTOCOL, type LiveState } from "./protocol";
@@ -51,6 +51,29 @@ class MockWS {
 }
 
 const info = { ws: "ws://h/sync?t=tok", session: "s", role: "viewer" as const, token: "tok" };
+
+// Every test runs on fake timers: reconnect delays, backoffs and the watchdog are
+// counted in fake milliseconds, so a busy host (a CI build next door) cannot make a
+// timer fire late and change what a test sees. Date.now moves with the fake clock,
+// and microtasks (a refused socket closing) run between the timers that fire.
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+/** Let `ms` fake milliseconds pass. Pending microtasks run first, as they would before
+ *  any real timer, and the promises the timers settled run after. */
+async function advance(ms: number): Promise<void> {
+  await flush();
+  jest.advanceTimersByTime(ms);
+  await flush();
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
 
 describe("connectLive (mock WS)", () => {
   test("pushes state on open, applies incoming, forwards local updates", () => {
@@ -110,13 +133,13 @@ describe("connectLive (mock WS)", () => {
     expect(created.length).toBe(1);
 
     created[0]!.close(); // network blip
-    await Bun.sleep(40);
+    await advance(40);
     expect(created.length).toBeGreaterThanOrEqual(2); // reconnected with a fresh socket
 
     const countAfterClose = created.length;
     conn.close(); // explicit close
     created[countAfterClose - 1]!.close();
-    await Bun.sleep(40);
+    await advance(40);
     expect(created.length).toBe(countAfterClose); // no further reconnect attempts
   });
 
@@ -130,7 +153,7 @@ describe("connectLive (mock WS)", () => {
 
     const conn = connectLive(info, "p", { WS, reconnectBaseMs: 10, reconnectMaxMs: 20, staleMs: 60 });
     created[0]!.open(); // connected, but no frames ever arrive (half-open)
-    await Bun.sleep(180);
+    await advance(180);
     expect(created.length).toBeGreaterThanOrEqual(2); // watchdog closed the stale socket → reconnect
     conn.close();
   });
@@ -156,7 +179,7 @@ describe("connectLive recovery escalation", () => {
       onUnrecoverable: () => recovered++,
     });
 
-    await new Promise((r) => setTimeout(r, 80));
+    await advance(80);
     expect(recovered).toBe(1); // escalated exactly once
     expect(created.length).toBeGreaterThanOrEqual(3); // retried, then gave up
     conn.close();
@@ -178,7 +201,7 @@ describe("connectLive recovery escalation", () => {
       onUnrecoverable: () => recovered++,
     });
     created[0]!.open(); // immediate success resets attempt to 0
-    await new Promise((r) => setTimeout(r, 30));
+    await advance(30);
     expect(recovered).toBe(0);
     conn.close();
   });
@@ -211,7 +234,7 @@ describe("connectLive close codes and protocol version", () => {
       conn.onState((s) => states.push(s.status));
       created[0]!.open();
       created[0]!.serverClose(code);
-      await Bun.sleep(400);
+      await advance(400);
       expect(created.length).toBe(2);
       created[1]!.open();
       expect(states).toEqual(["connecting", "connected", "reconnecting", "connected"]);
@@ -232,16 +255,16 @@ describe("connectLive close codes and protocol version", () => {
     created[0]!.open();
     refuse = true;
     created[0]!.serverClose(LIVE_CLOSE.RESTARTING);
-    await Bun.sleep(400);
+    await advance(400);
     // With a 5 s backoff there would be one attempt; quick retries make several.
     expect(created.length).toBeGreaterThan(5);
     refuse = false;
-    await Bun.sleep(100);
+    await advance(100);
     created.at(-1)!.open();
     // Back to normal: a plain drop now backs off again.
     const before = created.length;
     created.at(-1)!.serverClose(1006);
-    await Bun.sleep(300);
+    await advance(300);
     expect(created.length).toBe(before);
     conn.close();
   });
@@ -257,9 +280,9 @@ describe("connectLive close codes and protocol version", () => {
     const conn = connectLive(info, "p", { WS, staleMs: 0, reconnectBaseMs: 5000, reconnectMaxMs: 5000, quickRetryMs: 10, quickRetryWindowMs: 150 });
     created[0]!.open();
     created[0]!.serverClose(LIVE_CLOSE.MOVED);
-    await Bun.sleep(400);
+    await advance(400);
     const settled = created.length;
-    await Bun.sleep(300);
+    await advance(300);
     expect(created.length).toBe(settled); // backing off now
     conn.close();
   });
@@ -272,7 +295,7 @@ describe("connectLive close codes and protocol version", () => {
     created[0]!.open();
     conn.doc.getMap("plugin:reactions").set("r1", "x");
     created[0]!.serverClose(LIVE_CLOSE.DROPPED, "rate");
-    await Bun.sleep(400);
+    await advance(400);
     expect(created.length).toBe(2);
     created[1]!.open();
     const resent = new Y.Doc();
@@ -296,24 +319,24 @@ describe("connectLive close codes and protocol version", () => {
     conn.onState((s) => states.push(s));
     created[0]!.open();
     created[0]!.serverClose(LIVE_CLOSE.DROPPED, "rate");
-    await Bun.sleep(300);
+    await advance(300);
     created[1]!.open();
     created[1]!.serverClose(LIVE_CLOSE.DROPPED, "rate");
     expect(states.at(-1)).toEqual({ status: "reconnecting", sending: true });
-    await Bun.sleep(50);
+    await advance(50);
     expect(created.length).toBe(2); // not at once
-    await Bun.sleep(250);
+    await advance(250);
     expect(created.length).toBe(3); // after the backoff
     created[2]!.open();
     expect(states.at(-1)).toEqual({ status: "connected", sending: true });
     // a third drop in a row waits twice as long
     created[2]!.serverClose(LIVE_CLOSE.DROPPED, "rate");
-    await Bun.sleep(200);
+    await advance(200);
     expect(created.length).toBe(3);
-    await Bun.sleep(250);
+    await advance(250);
     expect(created.length).toBe(4);
     created[3]!.open();
-    await Bun.sleep(150);
+    await advance(150);
     expect(states.at(-1)).toEqual({ status: "connected", sending: undefined });
     conn.close();
   });
@@ -336,7 +359,7 @@ describe("connectLive close codes and protocol version", () => {
     const conn = connectLive(info, "p", { WS, staleMs: 0, reconnectBaseMs: 5000, reconnectMaxMs: 5000 });
     created[0]!.open();
     created[0]!.serverClose(1006);
-    await Bun.sleep(400);
+    await advance(400);
     expect(created.length).toBe(1);
     conn.close();
   });
@@ -349,7 +372,7 @@ describe("connectLive close codes and protocol version", () => {
     created[0]!.open();
     conn.doc.getMap("m").set("votes", 3);
     created[0]!.serverClose(LIVE_CLOSE.ENDED, "ended");
-    await Bun.sleep(50);
+    await advance(50);
     expect(created.length).toBe(1);
     expect(state?.status).toBe("ended");
     expect(conn.doc.getMap("m").get("votes")).toBe(3);
@@ -363,9 +386,9 @@ describe("connectLive close codes and protocol version", () => {
     conn.onState((s) => (state = s));
     created[0]!.open();
     created[0]!.serverClose(LIVE_CLOSE.FULL, "full");
-    await Bun.sleep(50);
+    await advance(50);
     globalThis.dispatchEvent?.(new Event("online"));
-    await Bun.sleep(50);
+    await advance(50);
     expect(created.length).toBe(1);
     expect(state?.status).toBe("full");
     conn.close();
@@ -377,7 +400,7 @@ describe("connectLive close codes and protocol version", () => {
     let state: LiveState | undefined;
     conn.onState((s) => (state = s));
     created[0]!.serverClose(LIVE_CLOSE.FULL, "full");
-    await Bun.sleep(50);
+    await advance(50);
     expect(created.length).toBe(1);
     expect(state?.status).toBe("full");
     expect(conn.synced).toBe(false);
@@ -390,7 +413,7 @@ describe("connectLive close codes and protocol version", () => {
     let state: LiveState | undefined;
     conn.onState((s) => (state = s));
     created[0]!.serverClose(LIVE_CLOSE.PROTOCOL_TOO_OLD, "update please");
-    await Bun.sleep(50);
+    await advance(50);
     expect(created.length).toBe(1);
     expect(state).toEqual({ status: "outdated", message: "update please" });
     conn.close();
@@ -413,7 +436,7 @@ describe("connectLive and a hung server", () => {
     const conn = connectLive(info, "p", { WS, staleMs: 60, reconnectBaseMs: 10, reconnectMaxMs: 10 });
     created[0]!.open();
     created[0]!.hung = true; // the server froze: no frames, and closing never completes
-    await Bun.sleep(250);
+    await advance(250);
     expect(created.length).toBeGreaterThanOrEqual(2);
     conn.close();
   });
@@ -422,7 +445,7 @@ describe("connectLive and a hung server", () => {
     const { created, WS } = factory();
     const conn = connectLive(info, "p", { WS, staleMs: 60_000, connectTimeoutMs: 60, reconnectBaseMs: 10, reconnectMaxMs: 10 });
     created[0]!.hung = true; // never opens
-    await Bun.sleep(250);
+    await advance(250);
     expect(created.length).toBeGreaterThanOrEqual(2);
     conn.close();
   });
@@ -516,11 +539,11 @@ describe("connectLive: refused writes (protocol 2 notices)", () => {
       sock().deliverText(JSON.stringify({ t: "reset" }));
       sock().deliver(state);
     }
-    await Bun.sleep(40);
+    await advance(40);
     expect(created.length).toBe(1);
     sock().deliverText(JSON.stringify({ t: "reset" }));
     sock().deliver(state);
-    await Bun.sleep(40);
+    await advance(40);
     expect(created.length).toBe(2);
     conn.close();
   });
@@ -550,7 +573,7 @@ describe("connectLive: session state and resume token", () => {
     expect(conn.synced).toBe(true);
     expect(calls).toBe(1);
     sock().serverClose(1006);
-    await Bun.sleep(30);
+    await advance(30);
     expect(created.length).toBe(2);
     expect(conn.synced).toBe(true);
     let late = 0;
@@ -564,13 +587,13 @@ describe("connectLive: session state and resume token", () => {
     expect(sock().url).not.toContain("r=");
     sock().deliverText(JSON.stringify({ t: "resume", token: "not a token!" }));
     sock().serverClose(1006);
-    await Bun.sleep(30);
+    await advance(30);
     expect(created[1]!.url).not.toContain("r=");
     const given = "c".repeat(32); // a well-formed token (hex, 32 chars)
     created[1]!.open();
     created[1]!.deliverText(JSON.stringify({ t: "resume", token: given }));
     created[1]!.serverClose(1006);
-    await Bun.sleep(30);
+    await advance(30);
     expect(created[2]!.url).toContain(`r=${given}`);
     conn.close();
   });
