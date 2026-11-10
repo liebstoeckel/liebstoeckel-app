@@ -101,7 +101,7 @@ describe("image manifest", () => {
     expect(bad((d) => assetsMap(d).set("assets/p.webp", { ...record(), added: { by: "x", via: "magic", at: 1 } } as never))).toContain("added");
     expect(bad((d) => assetsMap(d).set("assets/p.webp", new Y.Map() as never))).toContain("not an image record");
     expect(bad((d) => { for (let n = 0; n <= MAX_IMAGES; n++) assetsMap(d).set(`assets/p${n}.webp`, record()); })).toContain("too many images");
-    expect(bad((d) => { for (let n = 0; n < 8; n++) assetsMap(d).set(`assets/p${n}.webp`, record(undefined, 1_400_000)); })).toContain("too large");
+    expect(bad((d) => { for (let n = 0; n < 16; n++) assetsMap(d).set(`assets/p${n}.webp`, record(undefined, 1_400_000)); })).toContain("too large");
     expect(bad((d) => { d.getArray("assets"); })).toBe("assets is not a map");
   });
 

@@ -1,8 +1,8 @@
 // `liebstoeckel dev --live`: catch up with the deck's live document, then keep
 // the folder and the document mirrored while the dev server runs.
 
-import { LiveMirror } from "./live-mirror.ts";
-import { SyncClient } from "./sync.ts";
+import { LiveMirror, type MirrorImages } from "./live-mirror.ts";
+import { type AssetRecord, SyncClient } from "./sync.ts";
 
 export interface LiveSession {
   stop(): void;
@@ -73,9 +73,45 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
   }
   client.awareness.setLocalState({ user: { name: (await gitUserName(deckDir)) ?? "developer" }, kind: "cli" });
 
+  // The folder's pictures: uploaded as files of the deck (kept as they are when clean,
+  // else a cleaned copy whose hash the sync state remembers), and written when they arrive.
+  const fresh = async () => {
+    if (access.expiresAt - Date.now() < 60_000) access = await src.sourceAccess(cloud, state.deckId, false);
+    return access;
+  };
+  const images: MirrorImages = {
+    localHash: (path) => src.localImageHash(deckDir, path, src.readSyncState(deckDir)?.promoted),
+    async upload(path) {
+      if (access.role === "read") return { ok: false, error: "read-only access: your pictures are not shared" };
+      const { readFileSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const bytes = new Uint8Array(readFileSync(join(deckDir, path)));
+      const problem = await src.imageFileProblem(path, bytes);
+      if (problem) return { ok: false, error: problem.error };
+      const up = await src.uploadImage(await fresh(), bytes, (s) => log(`${path}: the upload limit is reached; waiting ${s} s`));
+      if (!up.ok) return { ok: false, error: up.error };
+      const own = src.imageHash(bytes);
+      if (up.hash !== own) {
+        const current = src.readSyncState(deckDir);
+        if (current) src.writeSyncState(deckDir, { ...current, promoted: { ...(current.promoted ?? {}), [own]: up.hash } });
+      }
+      const type = up.type as AssetRecord["type"];
+      return {
+        ok: true,
+        record: { hash: up.hash, type, bytes: up.bytes, width: up.width, height: up.height, added: { by: up.by ?? "", via: "import", at: Date.now() } },
+        ...(up.kept ? {} : { note: `the deck keeps a cleaned copy (${Math.round(bytes.length / 1024)} KB to ${Math.round(up.bytes / 1024)} KB); your file stays as it is` }),
+      };
+    },
+    async write(path, hash) {
+      src.writeDeckImage(deckDir, path, await src.fetchImage(await fresh(), hash), hash);
+    },
+    remove: (path) => src.removeDeckImage(deckDir, path),
+  };
+
   const mirror = new LiveMirror({
     dir: deckDir,
     client,
+    images,
     log,
     onCheckpoint: (record) => {
       // The folder mirrors the document, so a checkpoint is a valid merge base.

@@ -20,6 +20,23 @@ function tree(files: Record<string, string>): string {
 }
 
 describe("listDeckSources", () => {
+  test("lists pictures beside the sources, by the same ignore rules", () => {
+    const root = tree({
+      ".gitignore": "raw/\n*.draft.png\n",
+      "assets/team.jpg": "j",
+      "assets/logo.PNG": "p",
+      "assets/sketch.draft.png": "d",
+      "raw/IMG_1.jpg": "r",
+      "dist/assets/x.webp": "x",
+      "assets/clip.mp4": "m",
+      "slides/a.mdx": "a",
+    });
+    const listing = listDeckSources(root);
+    expect(listing.images).toEqual(["assets/logo.PNG", "assets/team.jpg"]);
+    expect(listing.paths).toEqual(["slides/a.mdx"]);
+    expect(listing.skipped).toEqual([{ path: "assets/sketch.draft.png", reason: "gitignore" }]);
+  });
+
   test("respects .gitignore from the repository root down, with negation and nested files", () => {
     const root = tree({
       ".git/HEAD": "ref: x\n",

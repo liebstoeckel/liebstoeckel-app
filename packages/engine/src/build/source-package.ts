@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, copyFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, copyFileSync, existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { SOURCE_ATTR } from "./source-attr";
@@ -39,6 +39,11 @@ export const DEFAULT_OUTDIR = "dist";
 export interface CollectOptions {
   /** Force past the secret gate (loud, explicit). */
   allowSecret?: boolean;
+  /** The built page the source is embedded into. A file whose exact bytes the page
+   *  already carries as a base64 data URL (an imported image, a font) is left out of
+   *  the embedded source and named in a list instead; eject takes it back from the
+   *  page. So each image is in the single file once, not twice. */
+  html?: string;
   /** The build's output folder, deck-relative (besides `dist`). Never packed, whatever
    *  `files` says: a deck whose list names it (or has none) would otherwise carry its
    *  previous build inside the next one, growing on every build. */
@@ -80,6 +85,76 @@ export interface DeckTarball {
   zstd: Uint8Array<ArrayBuffer>;
   /** deck-relative paths in the embedded source (the `package/` prefix stripped). */
   files: string[];
+  /** Of `files`, the ones eject takes from the page's data URLs instead (see `html`). */
+  inlined?: string[];
+}
+
+/** The list of files eject takes back from the page: a tar entry outside `package/`,
+ *  so an eject that does not know it (an older CLI) never writes it into a deck. */
+export const INLINED_ENTRY = "liebstoeckel-inlined.json";
+
+/** Files smaller than this stay in the source package: not worth a list entry. */
+const INLINE_MIN_BYTES = 1024;
+
+interface InlinedFile {
+  /** Deck-relative path. */
+  path: string;
+  /** sha256 of the bytes, hex. */
+  sha256: string;
+  size: number;
+}
+
+const sha256 = (b: Uint8Array) => new Bun.CryptoHasher("sha256").update(b).digest("hex");
+
+/** Every base64 data URL in a page, decoded, by the sha256 of its bytes. One pass over
+ *  the page; a malformed one is skipped. */
+export function dataUrlBytes(html: string): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  for (const m of html.matchAll(/data:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,([A-Za-z0-9+/]+={0,2})/g)) {
+    if (m[1]!.length < (INLINE_MIN_BYTES * 4) / 3) continue;
+    const bytes = new Uint8Array(Buffer.from(m[1]!, "base64"));
+    out.set(sha256(bytes), bytes);
+  }
+  return out;
+}
+
+/** Leave out of a tar the `package/` entries whose bytes `has` knows (by sha256), and
+ *  list them. Every other entry stays byte for byte. */
+function dropInlined(tar: Uint8Array, has: (hash: string) => boolean): { tar: Uint8Array<ArrayBuffer>; inlined: InlinedFile[] } {
+  const dec = new TextDecoder();
+  const inlined: InlinedFile[] = [];
+  const dropped = new Set<number>();
+  const end = tarEnd(tar);
+  for (let off = 0; off < end; ) {
+    const header = tar.subarray(off, off + 512);
+    const name = dec.decode(header.subarray(0, 100)).replace(/\0.*$/s, "");
+    const size = parseInt(dec.decode(header.subarray(124, 136)).replace(/\0.*$/s, "").trim(), 8) || 0;
+    const type = header[156];
+    if (name.startsWith(PACKAGE_PREFIX) && (type === 0x30 || type === 0) && size >= INLINE_MIN_BYTES) {
+      const body = tar.subarray(off + 512, off + 512 + size);
+      const hash = sha256(body);
+      if (has(hash)) {
+        inlined.push({ path: name.slice(PACKAGE_PREFIX.length), sha256: hash, size });
+        dropped.add(off);
+      }
+    }
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  if (inlined.length === 0) return { tar: new Uint8Array(tar), inlined };
+  const kept: Uint8Array[] = [];
+  for (let off = 0; off < end; ) {
+    const size = parseInt(dec.decode(tar.subarray(off + 124, off + 136)).replace(/\0.*$/s, "").trim(), 8) || 0;
+    const next = off + 512 + Math.ceil(size / 512) * 512;
+    if (!dropped.has(off)) kept.push(tar.subarray(off, next));
+    off = next;
+  }
+  const out = new Uint8Array(kept.reduce((n, k) => n + k.length, 0) + 1024);
+  let at = 0;
+  for (const k of kept) {
+    out.set(k, at);
+    at += k.length;
+  }
+  return { tar: out, inlined };
 }
 
 /** Parse ustar entry names from a raw tar (Bun.Archive.files() is unusable; this also
@@ -277,11 +352,24 @@ export async function collectDeckTarball(dir: string, opts: CollectOptions = {})
     // Preserve pack's reproducible tar (fixed mtimes); only swap the compressor, after
     // appending the extras with the same fixed mtime. Re-taring via Bun.Archive.write
     // would stamp wall-clock mtimes and break determinism.
-    const tar = extras.length
+    let tar: Uint8Array = extras.length
       ? appendToTar(packed, extras.map((rel) => ({ name: PACKAGE_PREFIX + rel, body: new Uint8Array(readFileSync(join(dir, rel))) })))
       : packed;
+    // Each image (or font) the page already carries as a data URL once, not twice:
+    // eject takes it back from the page. Only bytes found in the page are left out.
+    let inlined: string[] | undefined;
+    if (opts.html) {
+      const inPage = dataUrlBytes(opts.html);
+      if (inPage.size > 0) {
+        const dropped = dropInlined(tar, (h) => inPage.has(h));
+        if (dropped.inlined.length > 0) {
+          tar = appendToTar(dropped.tar, [{ name: INLINED_ENTRY, body: new TextEncoder().encode(JSON.stringify({ v: 1, files: dropped.inlined })) }]);
+          inlined = dropped.inlined.map((f) => f.path);
+        }
+      }
+    }
     const zstd = new Uint8Array(Bun.zstdCompressSync(tar));
-    return { gzip, zstd, files };
+    return { gzip, zstd, files, ...(inlined ? { inlined } : {}) };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -307,6 +395,47 @@ export function extractSource(html: string): Uint8Array | null {
   } catch {
     return null;
   }
+}
+
+/** Write the files the embedded source left out because the page carries them as data
+ *  URLs. Each must be found by its hash; a missing one fails the eject, naming it. */
+function restoreInlined(html: string, listText: string, outDir: string, taken: ReadonlySet<string>): string[] {
+  let files: InlinedFile[];
+  try {
+    const parsed = JSON.parse(listText) as { files?: unknown };
+    files = Array.isArray(parsed.files) ? (parsed.files as InlinedFile[]) : [];
+  } catch {
+    throw new Error("the embedded source package's list of inlined files is unreadable, refusing to eject");
+  }
+  if (files.length > MAX_ENTRIES) throw new Error("source package has too many entries, refusing to eject");
+  const inPage = dataUrlBytes(html);
+  const written: string[] = [];
+  const missing: string[] = [];
+  for (const f of files) {
+    const path = typeof f?.path === "string" ? f.path : "";
+    if (!path || path.startsWith("/") || path.includes("\\") || path.includes("\0") || path.split("/").some((seg) => seg === ".." || seg === "." || seg === "")) {
+      throw new Error(`unsafe path in source package: ${path}`);
+    }
+    // Never over a file the package holds, never twice, never through a symlink.
+    if (taken.has(path) || written.includes(path)) throw new Error(`unsafe path in source package: ${path}`);
+    let at = outDir;
+    for (const seg of path.split("/").slice(0, -1)) {
+      at = join(at, seg);
+      if (existsSync(at) && lstatSync(at).isSymbolicLink()) throw new Error(`unsafe path in source package: ${path}`);
+    }
+    const bytes = typeof f.sha256 === "string" ? inPage.get(f.sha256) : undefined;
+    if (!bytes) {
+      missing.push(path);
+      continue;
+    }
+    const dest = join(outDir, path);
+    if (existsSync(dest) && lstatSync(dest).isSymbolicLink()) throw new Error(`unsafe path in source package: ${path}`);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+    written.push(path);
+  }
+  if (missing.length > 0) throw new Error(`the page no longer holds ${missing.join(", ")}, so they cannot be ejected (was the .html edited?)`);
+  return written;
 }
 
 export interface EjectOptions {
@@ -365,6 +494,11 @@ export async function ejectSource(html: string, outDir: string, opts: EjectOptio
       }
     };
     lift(src, "");
+    // Files the page carries as data URLs: back from the page, checked by their hash.
+    const list = join(stage, INLINED_ENTRY);
+    if (existsSync(list)) {
+      for (const rel of restoreInlined(html, readFileSync(list, "utf8"), outDir, new Set(written))) written.push(rel);
+    }
     return written.sort();
   } finally {
     rmSync(stage, { recursive: true, force: true });

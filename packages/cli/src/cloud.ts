@@ -270,7 +270,16 @@ async function runPush(args: {
 }
 
 type SourcePushResult =
-  | { ok: true; changed: boolean; commit?: string; reset?: boolean; warnings?: Array<{ path: string; line: number; kind: string }>; skipped?: Array<{ path: string; reason: string }> }
+  | {
+      ok: true;
+      changed: boolean;
+      commit?: string;
+      reset?: boolean;
+      warnings?: Array<{ path: string; line: number; kind: string }>;
+      skipped?: Array<{ path: string; reason: string }>;
+      /** The folder's pictures: sent this time (with the sizes when the deck keeps a smaller copy), and how many it had already. */
+      images?: { uploaded: Array<{ path: string; smaller?: { from: number; to: number } }>; unchanged: number };
+    }
   | { ok: false; conflicts: { path: string; kind: string }[]; reset?: boolean };
 
 /** `push --source`: link the folder to the deck's live source (first time)
@@ -290,7 +299,7 @@ async function pushSource(
   const access = await src.sourceAccess(cloud, deckId, true);
   const { listDeckSources, describeSkipped } = await import("@liebstoeckel/dev-server/source-files");
   const skipped = listDeckSources(deckDir).skipped;
-  const outcome = await src.pushSourceFiles(deckDir, state, access, "Push from the CLI");
+  const outcome = await src.pushSourceFiles(deckDir, state, access, "Push from the CLI", { progress: (line) => console.error(line) });
   const say = json ? console.error : console.log;
   if (outcome.reset) {
     say("  note: the deck's history was reset on the server (a history purge or the compaction of old checkpoints);");
@@ -299,7 +308,11 @@ async function pushSource(
   const skippedLine = describeSkipped(skipped);
   if (skippedLine) say(`  ${skippedLine}`);
   if (outcome.ok) {
-    say(outcome.changed ? `✓ sources uploaded (${outcome.commit.slice(0, 8)})` : "✓ sources already up to date");
+    const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+    for (const u of outcome.images?.uploaded ?? []) {
+      say(`  ${u.path} (picture)${u.smaller ? `: the deck keeps a smaller copy, ${kb(u.smaller.from)} to ${kb(u.smaller.to)}; your file stays as it is` : ""}`);
+    }
+    say(outcome.changed ? `✓ sources uploaded (${outcome.commit.slice(0, 8)})` : "✓ sources already up to date, nothing to upload");
     if (outcome.warnings?.length) src.warnSecrets(outcome.warnings);
     return {
       ok: true,
@@ -308,6 +321,7 @@ async function pushSource(
       ...(outcome.reset ? { reset: true } : {}),
       ...(outcome.warnings?.length ? { warnings: outcome.warnings.map(({ path, line, kind }) => ({ path, line, kind })) } : {}),
       ...(skipped.length ? { skipped } : {}),
+      ...(outcome.images ? { images: outcome.images } : {}),
     };
   }
   console.error(outcome.reset ? "✕ these files differ between your folder and the live deck:" : "✕ the live deck changed the same lines as your local files:");

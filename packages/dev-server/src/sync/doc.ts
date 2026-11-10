@@ -54,9 +54,11 @@ export type ImageType = "image/webp" | "image/png" | "image/jpeg" | "image/gif";
 /** Deck-relative path -> record. */
 export type AssetManifest = Record<string, AssetRecord>;
 
-/** Images a deck may hold, and their stored bytes summed. */
+/** Images a deck may hold, and their stored bytes summed. The built single file
+ *  carries each image once, as base64 (a third more): 20 MB of images keep it under
+ *  the 32 MB a page capture takes. */
 export const MAX_IMAGES = 60;
-export const MAX_IMAGE_BYTES_TOTAL = 10 * 1024 * 1024;
+export const MAX_IMAGE_BYTES_TOTAL = 20 * 1024 * 1024;
 /** One stored image at most (promotion keeps to it). */
 export const MAX_IMAGE_BYTES = 1_500_000;
 

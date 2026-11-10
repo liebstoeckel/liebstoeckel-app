@@ -13,7 +13,7 @@
 import { type Dirent, existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import ignore, { type Ignore } from "ignore";
-import { SKIP_DIRS, isSyncPath } from "./sync/sources.ts";
+import { SKIP_DIRS, isImagePath, isSyncPath } from "./sync/sources.ts";
 import { isDeniedPath } from "./sync/secrets.ts";
 
 export type SkipReason = "gitignore" | "denylist";
@@ -21,6 +21,9 @@ export type SkipReason = "gitignore" | "denylist";
 export interface SourceListing {
   /** Deck-relative source paths to sync, sorted. */
   paths: string[];
+  /** Deck-relative image paths to sync (their bytes live outside the document), sorted.
+   *  The same rules as sources: skipped folders, `.gitignore`, the credential denylist. */
+  images: string[];
   /** Source files left out, and why (sorted by path). */
   skipped: Array<{ path: string; reason: SkipReason }>;
 }
@@ -81,6 +84,7 @@ function ignored(rules: RuleSet[], abs: string, isDir: boolean): boolean {
 export function listDeckSources(deckDir: string): SourceListing {
   const root = resolve(deckDir);
   const paths: string[] = [];
+  const images: string[] = [];
   const skipped: SourceListing["skipped"] = [];
   const walk = (abs: string, rel: string, rules: RuleSet[]) => {
     let entries: Dirent[];
@@ -102,13 +106,18 @@ export function listDeckSources(deckDir: string): SourceListing {
         if (isDeniedPath(childRel)) skipped.push({ path: childRel, reason: "denylist" });
         else if (ignored(here, childAbs, false)) skipped.push({ path: childRel, reason: "gitignore" });
         else paths.push(childRel);
+      } else if (e.isFile() && isImagePath(childRel)) {
+        if (isDeniedPath(childRel)) skipped.push({ path: childRel, reason: "denylist" });
+        else if (ignored(here, childAbs, false)) skipped.push({ path: childRel, reason: "gitignore" });
+        else images.push(childRel);
       }
     }
   };
   walk(root, "", ancestorRules(root));
   paths.sort();
+  images.sort();
   skipped.sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { paths, skipped };
+  return { paths, images, skipped };
 }
 
 /** A one-line summary of skipped files for people ("2 files not synced: ..."). */

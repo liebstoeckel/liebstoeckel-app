@@ -38,6 +38,10 @@ export interface SyncState {
   committed: string | null;
   /** Set when `pull` left conflict markers: the checkpoint they merged in. */
   pending?: string | null;
+  /** A picture of this folder the cloud deck stores encoded again (it carried camera
+   *  data or was over the size caps): the folder's file hash -> the deck's. So the
+   *  folder's own file counts as that picture, and is never uploaded twice. */
+  promoted?: Record<string, string>;
 }
 
 export const syncStatePath = (deckDir: string) => join(deckDir, ".liebstoeckel", "sync.json");
@@ -349,7 +353,7 @@ export async function fetchFiles(access: SyncAccess, commit?: string): Promise<L
 }
 
 /** One of the deck's images, checked against its hash. */
-async function fetchImage(access: SyncAccess, hash: string): Promise<Uint8Array> {
+export async function fetchImage(access: SyncAccess, hash: string): Promise<Uint8Array> {
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(withProtocol(`${access.url}/images/${hash}`), { headers: { authorization: `Bearer ${access.grant}` } });
     if (res.status === 503 && attempt < 20) {
@@ -364,47 +368,235 @@ async function fetchImage(access: SyncAccess, hash: string): Promise<Uint8Array>
   }
 }
 
-/** The local file's hash, or null when there is none. */
-function localImageHash(deckDir: string, path: string): string | null {
+/** The hash the deck knows the local file by (its own, or the one the deck stored it
+ *  as, see `SyncState.promoted`), or null when there is none. */
+export function localImageHash(deckDir: string, path: string, promoted: Record<string, string> = {}): string | null {
   try {
-    return imageHash(new Uint8Array(readFileSync(insideDeck(deckDir, path, true))));
+    const own = imageHash(new Uint8Array(readFileSync(insideDeck(deckDir, path, true))));
+    return promoted[own] ?? own;
   } catch (err) {
     if (err instanceof SyncError) throw err;
     return null;
   }
 }
 
+/** Write one of the deck's pictures into the folder: inside the deck only, never
+ *  through a symlink, and only bytes that match `hash`. */
+export function writeDeckImage(deckDir: string, path: string, bytes: Uint8Array, hash: string): void {
+  if (imageHash(bytes) !== hash) throw new SyncError(`an image of the deck did not match its hash: ${path}`);
+  const abs = insideDeck(deckDir, path, true);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, bytes);
+}
+
+/** Remove one of the deck's pictures from the folder (inside the deck only). */
+export function removeDeckImage(deckDir: string, path: string): void {
+  rmSync(insideDeck(deckDir, path, true), { force: true });
+}
+
 /**
  * Bring the folder's images to the live deck's: an image the folder lacks, or still
  * has as the base had it, is written; one the live deck dropped is removed when the
  * folder still has it as the base had it. An image changed in the folder is kept
- * and listed in `kept` (pictures do not merge; `push --source` does not carry
- * images yet). Paths stay inside the deck folder, never through a symlink.
+ * and listed in `kept` (pictures do not merge: the next `push --source` sends it).
+ * Paths stay inside the deck folder, never through a symlink.
  */
-export async function pullImages(deckDir: string, base: Record<string, string>, live: Record<string, string>, access: SyncAccess): Promise<{ written: string[]; removed: string[]; kept: string[] }> {
+export async function pullImages(deckDir: string, base: Record<string, string>, live: Record<string, string>, access: SyncAccess, promoted: Record<string, string> = {}): Promise<{ written: string[]; removed: string[]; kept: string[] }> {
   const written: string[] = [];
   const removed: string[] = [];
   const kept: string[] = [];
   for (const [path, hash] of Object.entries(live)) {
-    const local = localImageHash(deckDir, path);
+    const local = localImageHash(deckDir, path, promoted);
     if (local === hash) continue;
     if (local !== null && local !== base[path]) {
       kept.push(path);
       continue;
     }
-    const bytes = await fetchImage(access, hash);
-    const abs = insideDeck(deckDir, path, true);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, bytes);
+    writeDeckImage(deckDir, path, await fetchImage(access, hash), hash);
     written.push(path);
   }
   for (const [path, hash] of Object.entries(base)) {
     if (path in live) continue;
-    if (localImageHash(deckDir, path) !== hash) continue;
-    rmSync(insideDeck(deckDir, path, true), { force: true });
+    if (localImageHash(deckDir, path, promoted) !== hash) continue;
+    removeDeckImage(deckDir, path);
     removed.push(path);
   }
   return { written: written.sort(), removed: removed.sort(), kept: kept.sort() };
+}
+
+// ---- the folder's pictures, up to the deck ----------------------------------------
+
+/** The largest file the sync service takes for one picture. */
+export const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** The CLI's stable code for pictures it cannot carry to the cloud deck; each one is
+ *  in `details.images` as `{ path, code, error }`. */
+export const IMAGE_REFUSED = "image_refused";
+
+/** What the sync service answers for an uploaded picture. */
+export interface UploadedImage {
+  hash: string;
+  type: string;
+  bytes: number;
+  width: number;
+  height: number;
+  /** The file's own bytes, unchanged. */
+  kept: boolean;
+  /** Made smaller (pixels or bytes). */
+  smaller: boolean;
+  from?: { bytes: number; width: number; height: number };
+  /** Who the upload is credited to (the grant's account). */
+  by?: string;
+}
+
+export type ImageUpload = ({ ok: true } & UploadedImage) | { ok: false; code: string; error: string };
+
+/** Upload one picture of a deck folder for the deck (`?via=import`): kept as it is
+ *  when it is clean and within the caps, else encoded again in its own format. Waits
+ *  out the service's upload limit (`onWait` is told how long) and a deck changing servers. */
+export async function uploadImage(access: SyncAccess, bytes: Uint8Array, onWait?: (seconds: number) => void): Promise<ImageUpload> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(withProtocol(`${access.url}/images?via=import`), {
+      method: "POST",
+      headers: { authorization: `Bearer ${access.grant}`, "content-type": "application/octet-stream" },
+      body: bytes as Uint8Array<ArrayBuffer>,
+    });
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if ((res.status === 429 || res.status === 503) && attempt < 30) {
+      const wait = Math.min(120, Number(res.headers.get("retry-after")) || (res.status === 429 ? 60 : 2));
+      if (res.status === 429) onWait?.(wait);
+      await Bun.sleep(wait * 1000);
+      continue;
+    }
+    if (res.status === 426) throw new SyncError(`${String(body.error ?? "the sync service no longer supports this CLI")} Run \`liebstoeckel update\`.`, 426);
+    if (res.ok && typeof body.hash === "string" && IMAGE_HASH.test(body.hash)) {
+      const n = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) ? v : 0);
+      const from = body.from as Record<string, unknown> | undefined;
+      return {
+        ok: true,
+        hash: body.hash,
+        type: String(body.type),
+        bytes: n(body.bytes),
+        width: n(body.width),
+        height: n(body.height),
+        kept: body.kept === true,
+        smaller: body.smaller === true,
+        ...(from ? { from: { bytes: n(from.bytes), width: n(from.width), height: n(from.height) } } : {}),
+        ...(typeof body.by === "string" ? { by: body.by } : {}),
+      };
+    }
+    if (typeof body.code === "string" && typeof body.error === "string" && res.status < 500) return { ok: false, code: body.code, error: body.error };
+    throw new SyncError(typeof body.error === "string" ? body.error : `could not upload a picture (${res.status})`, res.status);
+  }
+}
+
+/** A refusal of one picture: its path, a stable code and a sentence. */
+export interface ImageRefusal {
+  path: string;
+  code: string;
+  error: string;
+}
+
+const EXT_KIND: Record<string, string> = { ".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp", ".gif": "gif" };
+
+/** What can be told about a folder's picture without decoding it: too large to send, not
+ *  a picture, a format the cloud deck does not keep, or a name that says another type.
+ *  Null when it may be sent. */
+export async function imageFileProblem(path: string, bytes: Uint8Array): Promise<Omit<ImageRefusal, "path"> | null> {
+  if (bytes.length > MAX_IMAGE_UPLOAD_BYTES) return { code: "too_large", error: `it is ${(bytes.length / 1048576).toFixed(0)} MB; a picture can be up to 25 MB` };
+  if (bytes.length === 0) return { code: "empty", error: "the file is empty" };
+  const { sniffImage } = await import("@liebstoeckel/build/image");
+  const kind = sniffImage(bytes);
+  if (kind === "heic") return { code: "heic", error: "HEIC photos cannot be read; export it as JPEG first" };
+  if (kind === "avif" || kind === "svg") return { code: "unsupported", error: `${kind.toUpperCase()} is not kept as a picture of a cloud deck; use a JPEG, PNG or WebP` };
+  if (!kind) return { code: "not_an_image", error: "this is not a JPEG, PNG or WebP picture" };
+  if (kind === "gif") return { code: "gif", error: `a GIF is not carried to a cloud deck; turn it into a WebP or PNG with \`liebstoeckel image add ${path}\` and import that file` };
+  const named = EXT_KIND[path.slice(path.lastIndexOf(".")).toLowerCase()];
+  if (named !== kind) {
+    const ext = kind === "jpeg" ? ".jpg" : `.${kind}`;
+    return { code: "wrong_name", error: `it holds a ${kind.toUpperCase()} picture; rename it to end in ${ext} (and its import)` };
+  }
+  return null;
+}
+
+/** All refused pictures in one error, so every one can be fixed before the next try. */
+export function imagesRefused(refused: ImageRefusal[]): CliError {
+  const list = refused.map((r) => `${r.path} (${r.error})`).join("; ");
+  return new CliError(`${refused.length === 1 ? "a picture" : `${refused.length} pictures`} cannot go to the cloud deck: ${list}`, {
+    code: IMAGE_REFUSED,
+    hint: "fix or remove them (or add them to .gitignore), then push again; nothing was uploaded to the deck's files",
+    details: { images: refused },
+  });
+}
+
+export interface PushedImages {
+  /** Pictures sent this time; `smaller` when the deck keeps a smaller copy. */
+  uploaded: Array<{ path: string; smaller?: { from: number; to: number } }>;
+  /** Pictures the deck already had. */
+  unchanged: number;
+}
+
+/**
+ * The folder's pictures as the import names them (path -> the hash the deck knows), with
+ * every new or changed one uploaded first. Every file is checked before anything is
+ * sent and all refusals come in one error; the deck's caps are the import's to check.
+ * `promoted` gains each picture the deck stored encoded again.
+ */
+export async function uploadFolderImages(o: {
+  deckDir: string;
+  paths: string[];
+  access: SyncAccess;
+  /** Hashes the deck already names (live or at the base): never uploaded again. */
+  known: Set<string>;
+  promoted: Record<string, string>;
+  progress?: (line: string) => void;
+}): Promise<{ images: Record<string, string>; pushed: PushedImages; promoted: Record<string, string> }> {
+  const { MAX_IMAGES } = await import("@liebstoeckel/dev-server/sync");
+  if (o.paths.length > MAX_IMAGES) {
+    throw imagesRefused([{ path: o.paths[MAX_IMAGES]!, code: "deck_cap", error: `the folder has ${o.paths.length} pictures; a cloud deck holds up to ${MAX_IMAGES}` }]);
+  }
+  const files: Array<{ path: string; bytes: Uint8Array; own: string }> = [];
+  const refused: ImageRefusal[] = [];
+  for (const path of o.paths) {
+    const bytes = new Uint8Array(readFileSync(insideDeck(o.deckDir, path, true)));
+    const own = imageHash(bytes);
+    if (o.known.has(o.promoted[own] ?? own)) {
+      files.push({ path, bytes, own });
+      continue;
+    }
+    const problem = await imageFileProblem(path, bytes);
+    if (problem) refused.push({ path, ...problem });
+    else files.push({ path, bytes, own });
+  }
+  if (refused.length > 0) throw imagesRefused(refused);
+  const promoted: Record<string, string> = {};
+  const images: Record<string, string> = {};
+  const pushed: PushedImages = { uploaded: [], unchanged: 0 };
+  const todo = files.filter((f) => !o.known.has(o.promoted[f.own] ?? f.own));
+  let done = 0;
+  for (const f of files) {
+    const known = o.promoted[f.own] ?? f.own;
+    if (o.known.has(known)) {
+      images[f.path] = known;
+      if (known !== f.own) promoted[f.own] = known;
+      pushed.unchanged++;
+      continue;
+    }
+    done++;
+    if (todo.length > 1) o.progress?.(`  uploading pictures ${done}/${todo.length}: ${f.path}`);
+    const up = await uploadImage(o.access, f.bytes, (s) => o.progress?.(`  the upload limit is reached; waiting ${s} s`));
+    if (!up.ok) {
+      refused.push({ path: f.path, code: up.code, error: up.error });
+      continue;
+    }
+    images[f.path] = up.hash;
+    if (up.hash !== f.own) promoted[f.own] = up.hash;
+    pushed.uploaded.push({ path: f.path, ...(up.smaller || !up.kept ? { smaller: { from: f.bytes.length, to: up.bytes } } : {}) });
+  }
+  // What was learned stays, also when another picture was refused: the next try sends less.
+  Object.assign(o.promoted, promoted);
+  if (refused.length > 0) throw imagesRefused(refused);
+  return { images, pushed, promoted };
 }
 
 export async function fetchHistory(access: SyncAccess): Promise<CheckpointRecord[]> {
@@ -417,12 +609,14 @@ export type ImportOutcome =
   | { ok: true; commit: string; changed: boolean; warnings?: ReturnType<typeof publicFindings>; reset?: boolean }
   | { ok: false; conflicts: FileConflict[]; head: string | null; reset?: boolean };
 
-export async function importFiles(access: SyncAccess, base: string | null, files: FileTree, message?: string): Promise<ImportOutcome> {
+/** `images`: the folder's pictures (path -> hash, each uploaded first); left out, the
+ *  deck's pictures stay as they are. */
+export async function importFiles(access: SyncAccess, base: string | null, files: FileTree, message?: string, images?: Record<string, string>): Promise<ImportOutcome> {
   const { status, body } = await syncCall<
     ImportOutcome & { reason?: string; code?: string; message?: string; error?: string; findings?: unknown; head?: string | null }
   >(access, "/import", {
     method: "POST",
-    body: JSON.stringify({ base, files, message }),
+    body: JSON.stringify({ base, files, message, ...(images ? { images } : {}) }),
   });
   if (status === 200) return body;
   if (status === 409) return { ok: false, conflicts: (body as { conflicts: FileConflict[] }).conflicts, head: (body as { head: string | null }).head };
@@ -432,6 +626,12 @@ export async function importFiles(access: SyncAccess, base: string | null, files
       code: SECRET_FOUND,
       hint: "remove the value (read it from an environment variable instead) or add the file to .gitignore, then try again",
       details: { findings: body.findings ?? [] },
+    });
+  }
+  if (body.code === "deck_cap" || body.code === "image_invalid") {
+    throw new CliError(body.message ?? "the cloud deck refused the folder's pictures", {
+      code: body.code,
+      hint: body.code === "deck_cap" ? "remove pictures from the folder (or add them to .gitignore), or make them smaller with `liebstoeckel image add`, then push again" : "rename or replace the picture, then push again",
     });
   }
   throw new SyncError(body.message ?? body.error ?? `import failed (${status})`, status);
@@ -502,7 +702,7 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   const plan = planPull(mine(base), local, mine(live.files));
   if (plan.kind === "merged" && plan.upload) plan.tree = { ...plan.tree, ...keepLive };
   // The deck's images, beside the sources: written from the live deck, never merged.
-  const images = await pullImages(deckDir, baseImages, live.images, access);
+  const images = await pullImages(deckDir, baseImages, live.images, access, state.promoted);
   const withImages = images.written.length || images.removed.length || images.kept.length ? { images } : {};
 
   if (plan.kind === "in-sync") {
@@ -542,31 +742,56 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   return { kind: "conflict", written, conflicts: plan.conflicts, head: live.commit, ...extra, ...withImages };
 }
 
-/** Upload local files as an import based on the last synced checkpoint. */
-export async function pushSourceFiles(deckDir: string, state: SyncState, access: SyncAccess, message?: string): Promise<ImportOutcome> {
-  const local = readLocalTree(deckDir);
+/** Upload local files and pictures as an import based on the last synced checkpoint.
+ *  `progress`: a line per picture while they upload (to stderr). */
+export async function pushSourceFiles(
+  deckDir: string,
+  state: SyncState,
+  access: SyncAccess,
+  message?: string,
+  opts: { progress?: (line: string) => void } = {},
+): Promise<ImportOutcome & { images?: PushedImages }> {
+  const listing = listDeckSources(deckDir);
+  const local = readLocalTree(deckDir, listing);
   const marked = filesWithMarkers(local);
   if (marked.length > 0) throw new SyncError(`resolve the conflict markers first: ${marked.join(", ")}`);
   const warnings = checkSecrets(local);
   // Files this folder does not sync must not read as deleted: send them as they
   // were at the base, so the merge keeps whatever the live deck has.
   const baseCommit = state.pending ?? state.base;
+  const { exclusionOf } = await import("@liebstoeckel/dev-server/source-files");
   let upload = local;
+  let base: LiveFiles | null = null;
   if (baseCommit) {
-    const { exclusionOf } = await import("@liebstoeckel/dev-server/source-files");
-    const base = await fetchFiles(access, baseCommit).catch(() => null);
+    base = await fetchFiles(access, baseCommit).catch(() => null);
     const kept = base ? Object.entries(base.files).filter(([p]) => !(p in local) && exclusionOf(deckDir, p) !== null) : [];
     if (kept.length > 0) upload = { ...local, ...Object.fromEntries(kept) };
   }
+  // The pictures: every new or changed one uploaded first, then named with the files.
+  const live = await fetchFiles(access).catch(() => null);
+  const known = new Set([...Object.values(base?.images ?? {}), ...Object.values(live?.images ?? {})]);
+  const promoted = { ...(state.promoted ?? {}) };
+  let pictures: Awaited<ReturnType<typeof uploadFolderImages>>;
+  try {
+    pictures = await uploadFolderImages({ deckDir, paths: listing.images, access, known, promoted, progress: opts.progress });
+  } catch (err) {
+    // What the uploads taught is kept for the next try.
+    if (Object.keys(promoted).length > Object.keys(state.promoted ?? {}).length) writeSyncState(deckDir, { ...state, promoted });
+    throw err;
+  }
+  const images = { ...pictures.images };
+  for (const [p, h] of Object.entries(base?.images ?? {})) if (!(p in images) && exclusionOf(deckDir, p) !== null) images[p] = h;
+  // Only the hashes of pictures still in the folder are worth remembering.
+  const remembered = Object.fromEntries(Object.entries(promoted).filter(([, stored]) => Object.values(images).includes(stored)));
   let outcome: ImportOutcome;
   try {
-    outcome = await importFiles(access, baseCommit, upload, message);
+    outcome = await importFiles(access, baseCommit, upload, message, images);
   } catch (err) {
     if (!(err instanceof HistoryReset)) throw err;
     // The base is gone: merge against the live files as they are, two-way. Files
     // both sides have alike, or only one side has, go through; files that differ
     // come back as conflicts for `pull` to mark.
-    const retried = await importFiles(access, null, local, message);
+    const retried = await importFiles(access, null, local, message, pictures.images);
     outcome = { ...retried, reset: true };
   }
   if (outcome.ok && warnings.length > 0 && !outcome.warnings) outcome = { ...outcome, warnings };
@@ -574,9 +799,12 @@ export async function pushSourceFiles(deckDir: string, state: SyncState, access:
     // The first push links the folder: what it uploaded is already in the
     // developer's history, so it is also where `sync commit` starts crediting.
     const first = state.base === null && state.committed === null;
-    writeSyncState(deckDir, { ...state, base: outcome.commit, pending: null, committed: first ? outcome.commit : state.committed });
+    writeSyncState(deckDir, { ...state, base: outcome.commit, pending: null, committed: first ? outcome.commit : state.committed, promoted: remembered });
+  } else if (Object.keys(remembered).length > 0) {
+    writeSyncState(deckDir, { ...state, promoted: remembered });
   }
-  return outcome;
+  const pushed = pictures.pushed.uploaded.length + pictures.pushed.unchanged > 0 ? { images: pictures.pushed } : {};
+  return { ...outcome, ...pushed };
 }
 
 // ---- git: status and attributed commits -------------------------------------------------

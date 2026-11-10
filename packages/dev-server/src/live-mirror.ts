@@ -7,19 +7,28 @@
 // disk: a tool that read the file before such a write and saves its old copy
 // back (a stale save) is merged against the version it read, so it cannot
 // revert remote edits on lines it did not change.
+//
+// Pictures travel too, when the session hands the mirror a way to move their bytes
+// (`images`): a picture added or replaced in the folder is uploaded and named in the
+// document; one the document names anew is fetched and written into the folder. They
+// do not merge: when both sides changed one, the folder's wins, as typed lines do.
 
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as Y from "yjs";
 import { exclusionOf, listDeckSources } from "./source-files.ts";
 import {
+  type AssetRecord,
   type CheckpointRecord,
   MAX_SOURCE_BYTES,
   type SyncClient,
+  assetRecordProblem,
+  assetsMap,
   checkpointList,
   deleteFile,
   describeFinding,
   filesMap,
+  isImagePath,
   isSyncPath,
   mergeText,
   scanText,
@@ -50,9 +59,23 @@ export function lineDistance(a: string, b: string): number {
 const LOCAL = Symbol("live-mirror");
 const TOO_LARGE = Symbol("too-large");
 
+/** How the mirror moves a picture's bytes (the document holds only its record). */
+export interface MirrorImages {
+  /** The hash the deck knows the folder's file by, or null when there is none. */
+  localHash(path: string): string | null;
+  /** Upload the folder's file: the record to name it by, or why it cannot go up. */
+  upload(path: string): Promise<{ ok: true; record: AssetRecord; note?: string } | { ok: false; error: string }>;
+  /** Fetch the deck's picture and write it into the folder (checked against `hash`). */
+  write(path: string, hash: string): Promise<void>;
+  /** Remove the folder's file. */
+  remove(path: string): void;
+}
+
 export interface LiveMirrorOptions {
   dir: string;
   client: SyncClient;
+  /** Without it, pictures stay where they are on each side. */
+  images?: MirrorImages;
   pollMs?: number;
   /** One line per remote change or notable event. */
   log?: (line: string) => void;
@@ -82,6 +105,13 @@ export class LiveMirror {
   private lastLog = new Map<string, number>();
   private readonly warned = new Set<string>();
   private readonly doc;
+  /** Per picture path: the hash disk and document last agreed on. */
+  private readonly imageAgreed = new Map<string, string>();
+  private readonly imageSeen = new Map<string, Seen>();
+  /** Picture work runs one at a time (uploads wait out the service's limit). */
+  private imageWork: Promise<void> = Promise.resolve();
+  private readonly imageQueued = new Set<string>();
+  private stopped = false;
 
   constructor(private readonly opts: LiveMirrorOptions) {
     this.doc = opts.client.doc;
@@ -106,6 +136,15 @@ export class LiveMirror {
       }
       for (const path of paths) this.sync(path, true);
     });
+    if (this.opts.images) {
+      const assets = assetsMap(this.doc);
+      for (const [path, record] of assets.entries()) if (assetRecordProblem(record) === null) this.imageAgreed.set(path, record.hash);
+      for (const path of new Set([...listDeckSources(this.opts.dir).images, ...assets.keys()])) this.queueImage(path);
+      assets.observe((event, txn) => {
+        if (txn.origin === LOCAL) return;
+        for (const path of event.keysChanged) this.queueImage(path, true);
+      });
+    }
     checkpointList(this.doc).observe((event) => {
       const added: CheckpointRecord[] = [];
       for (const item of event.changes.added) added.push(...(item.content.getContent() as CheckpointRecord[]));
@@ -122,13 +161,25 @@ export class LiveMirror {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
+  /** Resolves once the picture work queued so far is done (for tests and shutdown). */
+  async settled(): Promise<void> {
+    let last: Promise<void> | null = null;
+    while (last !== this.imageWork) {
+      last = this.imageWork;
+      await last;
+    }
+  }
+
   /** Look for local changes: stat every source file, read the ones that moved. */
   poll(): void {
-    const onDisk = new Set(listSourcePaths(this.opts.dir));
+    const listing = listDeckSources(this.opts.dir);
+    if (this.opts.images) this.pollImages(listing.images);
+    const onDisk = new Set(listing.paths);
     for (const path of onDisk) {
       let st: Seen;
       try {
@@ -270,6 +321,102 @@ export class LiveMirror {
     if (merged !== live) this.writeDoc(path, merged);
     this.remember(path, merged);
     if (remote) this.announce(path, "merged");
+  }
+
+  /** Pictures whose file moved since the last look, and agreed ones now gone. */
+  private pollImages(paths: string[]): void {
+    const onDisk = new Set(paths);
+    for (const path of paths) {
+      let st: Seen;
+      try {
+        const s = statSync(join(this.opts.dir, path));
+        st = { mtimeMs: s.mtimeMs, size: s.size };
+      } catch {
+        continue;
+      }
+      const prev = this.imageSeen.get(path);
+      if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) continue;
+      this.imageSeen.set(path, st);
+      if (prev || !this.imageAgreed.has(path) || this.opts.images!.localHash(path) !== this.imageAgreed.get(path)) this.queueImage(path);
+    }
+    for (const path of this.imageAgreed.keys()) {
+      if (!onDisk.has(path)) {
+        this.imageSeen.delete(path);
+        this.queueImage(path);
+      }
+    }
+  }
+
+  private queueImage(path: string, remote = false): void {
+    if (this.imageQueued.has(path)) return;
+    this.imageQueued.add(path);
+    this.imageWork = this.imageWork.then(async () => {
+      this.imageQueued.delete(path);
+      if (this.stopped) return;
+      try {
+        await this.reconcileImage(path, remote);
+      } catch (err) {
+        this.opts.log?.(`${path}: not synced (${err instanceof Error ? err.message : String(err)})`);
+      }
+    });
+  }
+
+  /** Reconcile one picture between disk, document and the hash last agreed. */
+  private async reconcileImage(path: string, remote: boolean): Promise<void> {
+    const images = this.opts.images!;
+    if (!isImagePath(path)) return;
+    const excluded = exclusionOf(this.opts.dir, path);
+    if (excluded) {
+      this.warnOnce(`${path}:excluded`, `${path}: not synced (${excluded === "gitignore" ? "ignored by .gitignore" : "looks like a credentials file"})`);
+      return;
+    }
+    const assets = assetsMap(this.doc);
+    const recordOf = () => {
+      const r = assets.get(path);
+      return r && assetRecordProblem(r) === null ? r : undefined;
+    };
+    const disk = images.localHash(path) ?? undefined;
+    const live = recordOf()?.hash;
+    const agreed = this.imageAgreed.get(path);
+    const agree = (hash: string | undefined) => (hash === undefined ? this.imageAgreed.delete(path) : this.imageAgreed.set(path, hash));
+    if (disk === live) {
+      agree(live);
+      return;
+    }
+    // Only the document moved, or the folder deleted a picture the document changed
+    // meanwhile (the change wins over the delete): take the document's.
+    if (disk === agreed || (disk === undefined && live !== agreed)) {
+      if (live === undefined) images.remove(path);
+      else await images.write(path, live);
+      this.noteImageWrite(path);
+      agree(live);
+      this.opts.log?.(`${path} (picture) ${live === undefined ? "deleted" : "changed"}${remote ? " remotely" : ""}`);
+      return;
+    }
+    if (disk === undefined) {
+      // Deleted in the folder, unchanged in the document: delete it there too.
+      this.doc.transact(() => assets.delete(path), LOCAL);
+      agree(undefined);
+      return;
+    }
+    const up = await images.upload(path);
+    if (!up.ok) {
+      this.warnOnce(`${path}:refused:${disk}`, `${path}: not synced (${up.error})`);
+      return;
+    }
+    // The folder's picture wins over a document change made meanwhile, as typed lines do.
+    this.doc.transact(() => assets.set(path, up.record), LOCAL);
+    agree(up.record.hash);
+    this.opts.log?.(`${path} (picture) sent${up.note ? `: ${up.note}` : ""}`);
+  }
+
+  private noteImageWrite(path: string): void {
+    try {
+      const s = statSync(join(this.opts.dir, path));
+      this.imageSeen.set(path, { mtimeMs: s.mtimeMs, size: s.size });
+    } catch {
+      this.imageSeen.delete(path);
+    }
   }
 
   /** Log a line once per key (a path and what is wrong with it). */

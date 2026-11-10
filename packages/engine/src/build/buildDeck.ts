@@ -345,9 +345,10 @@ export async function bundleDeck({
   // Embed the deck's own source so the compiled .html ejects back to an editable project.
   if (inlinePackage) {
     const { collectDeckTarball, embedSource } = await import("./source-package");
-    const { zstd, files } = await collectDeckTarball(dirname(pkgJson), { allowSecret });
+    const { zstd, files, inlined } = await collectDeckTarball(dirname(pkgJson), { allowSecret, html });
     html = embedSource(html, zstd);
-    console.log(`✓ embedded source package (${files.length} files, ${(zstd.length / 1024).toFixed(1)}KB)`);
+    const fromPage = inlined?.length ? `, ${inlined.length} taken from the page on eject` : "";
+    console.log(`✓ embedded source package (${files.length} files${fromPage}, ${(zstd.length / 1024).toFixed(1)}KB)`);
   }
 
   // Warn (don't fail) if a brand names a `"… Variable"` webfont that no @font-face

@@ -277,9 +277,10 @@ export async function bundleDeck(opts: BundleOptions = {}): Promise<BundleResult
     const { collectDeckTarball, embedSource } = await import("@liebstoeckel/engine/build/source-package");
     const deckRoot = dirname(resolve(pkgJson));
     const out = relative(deckRoot, resolve(outdir)).split(sep).join("/");
-    const { zstd, files } = await collectDeckTarball(deckRoot, { allowSecret, outdir: out.startsWith("..") ? undefined : out });
+    const { zstd, files, inlined } = await collectDeckTarball(deckRoot, { allowSecret, outdir: out.startsWith("..") ? undefined : out, html });
     html = embedSource(html, zstd);
-    log.info(`✓ embedded source package (${files.length} files, ${(zstd.length / 1024).toFixed(1)}KB)`);
+    const fromPage = inlined?.length ? `, ${inlined.length} taken from the page on eject` : "";
+    log.info(`✓ embedded source package (${files.length} files${fromPage}, ${(zstd.length / 1024).toFixed(1)}KB)`);
     // A file the deck builds from but its `files` list leaves out would be missing from an ejected copy.
     const packed = new Set(files);
     const root = realpathSync(deckRoot) + sep;

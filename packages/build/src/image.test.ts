@@ -1,7 +1,7 @@
 // Promotion: what `image add` does to a camera photo, and what it refuses.
 import { describe, expect, test } from "bun:test";
 import { deflateSync } from "node:zlib";
-import { promoteImage } from "./image.ts";
+import { onlyPicture, promoteImage } from "./image.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -55,6 +55,67 @@ describe("promoteImage", () => {
   test("a damaged JPEG is unreadable, not a crash", async () => {
     const jpeg = await cameraJpeg(400, 300, 8);
     expect(await promoteImage(jpeg.subarray(0, 300))).toMatchObject({ ok: false });
+  });
+});
+
+describe("promoteImage with keep (a file pushed from a deck folder)", () => {
+  test("a clean JPEG, PNG and WebP within the caps are kept byte for byte", async () => {
+    const jpeg = await new Bun.Image(photoBmp(640, 480, 2)).jpeg({ quality: 80 }).bytes();
+    const png = rgbPng(300, 200);
+    const webp = await new Bun.Image(photoBmp(640, 480, 3)).webp({ quality: 80 }).bytes();
+    for (const [bytes, type, ext] of [[jpeg, "image/jpeg", ".jpg"], [png, "image/png", ".png"], [webp, "image/webp", ".webp"]] as const) {
+      const p = await promoteImage(bytes, { keep: true });
+      if (!p.ok) throw new Error(p.error);
+      expect(p.kept).toBe(true);
+      expect([p.type, p.ext]).toEqual([type, ext]);
+      expect(Buffer.from(p.bytes).equals(Buffer.from(bytes))).toBe(true);
+    }
+  });
+
+  test("a camera JPEG with EXIF and GPS is encoded again as an upright JPEG without metadata", async () => {
+    const upload = await cameraJpeg(3000, 2000, 4, 6);
+    const p = await promoteImage(upload, { keep: true });
+    if (!p.ok) throw new Error(p.error);
+    expect(p.kept).toBeUndefined();
+    expect([p.type, p.ext]).toEqual(["image/jpeg", ".jpg"]);
+    expect([p.width, p.height]).toEqual([1707, 2560]);
+    expect(metadataLeft(p.bytes)).toEqual([]);
+    expect(onlyPicture(p.bytes, "jpeg")).toBe(true);
+    expect(p.bytes.length).toBeLessThanOrEqual(1_500_000);
+  }, 30_000);
+
+  test("a text chunk, an unknown chunk or bytes after the end make a PNG encode again, as a PNG", async () => {
+    const png = rgbPng(120, 80);
+    const iend = png.length - 12;
+    const withChunk = (type: string, data: string) => {
+      const body = new TextEncoder().encode(type + data);
+      const c = new Uint8Array(12 + data.length);
+      new DataView(c.buffer).setUint32(0, data.length);
+      c.set(body, 4);
+      new DataView(c.buffer).setUint32(8 + data.length, Bun.hash.crc32(body));
+      return new Uint8Array([...png.subarray(0, iend), ...c, ...png.subarray(iend)]);
+    };
+    for (const bytes of [withChunk("tEXt", "Author\0someone"), withChunk("prVt", "private"), new Uint8Array([...png, 1, 2, 3])]) {
+      expect(onlyPicture(bytes, "png")).toBe(false);
+      const p = await promoteImage(bytes, { keep: true });
+      if (!p.ok) throw new Error(p.error);
+      expect([p.type, p.kept]).toEqual(["image/png", undefined]);
+      expect(onlyPicture(p.bytes, "png")).toBe(true);
+    }
+  });
+
+  test("a large clean picture is made smaller in its own format", async () => {
+    const big = await new Bun.Image(photoBmp(3200, 1800, 6)).webp({ quality: 80 }).bytes();
+    const p = await promoteImage(big, { keep: true });
+    if (!p.ok) throw new Error(p.error);
+    expect([p.type, p.width, p.height, p.kept]).toEqual(["image/webp", 2560, 1440, undefined]);
+  }, 30_000);
+
+  test("a GIF is refused with the command that turns it into a WebP or PNG", async () => {
+    const gif = new Uint8Array(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"));
+    const p = await promoteImage(gif, { keep: true });
+    expect(p).toMatchObject({ ok: false, code: "gif" });
+    expect(!p.ok && p.error).toContain("liebstoeckel image add");
   });
 });
 

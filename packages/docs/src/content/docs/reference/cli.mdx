@@ -75,6 +75,9 @@ for every one of them.
 | `not_found` | `registry view`, `push`, `licenses`, cloud commands | the item, file or org does not exist |
 | `not_a_deck` | `pack`, `dev`, `image add` | the folder has no `index.html`; pass `--dir <deck>` |
 | `svg`, `heic`, `not_an_image`, `unsupported`, `unreadable`, `too_many_pixels`, `too_large`, `file_exists`, `outside_deck` | `image add` | the picture cannot go in as it is; see [`image add`](#image-add) |
+| `image_refused` | `push --source` | pictures of the folder cannot go to the cloud deck; `images` lists every one as `{ path, code, error }`, with `code` one of `gif`, `heic`, `unsupported`, `not_an_image`, `wrong_name` (the file holds another format than its name says), `too_large`, `too_many_pixels`, `unreadable`, `empty` or `deck_cap` (more than 60 in the folder). Fix or remove them (or add them to `.gitignore`), then push again |
+| `deck_cap` | `push --source` | the folder's pictures together pass what a cloud deck holds (60 pictures, 20 MB of them as stored); remove some or make them smaller with `image add` |
+| `image_invalid` | `push --source` | the cloud deck refused a picture as named (for example a stored picture whose type does not fit its name); rename or replace it |
 | `untrusted_deck` | `build`, `licenses` | the deck has not been trusted on this machine. Building runs its code, so a human decides; an agent should ask, not approve it on its own |
 | `build_failed` | `build` | the build threw; `error` has the message |
 | `no_notices` | `licenses` | the built `.html` carries no license notices; run it on the deck source instead |
@@ -329,7 +332,10 @@ rebuild a deck you trust**.
 `liebstoeckel build` confirms an unfamiliar deck once (see the warning under [`build`](#build)).
 The ejected project gets the deck's `bun.lock` and `.gitignore` back as well (a build embeds
 them next to the `files` allowlist), so `liebstoeckel install` restores the versions the deck
-was built with. A deck that keeps its own plugins in `plugins/` needs `"plugins"` in its `files` list
+was built with. Each picture is in the built file once: the embedded source leaves out a file
+the page already carries (an imported picture or font), and eject takes it back from the
+page byte for byte. A page edited so that it no longer holds such a file fails the eject,
+naming the file. An older CLI ejects such a file without those pictures; update it first. A deck that keeps its own plugins in `plugins/` needs `"plugins"` in its `files` list
 (new decks have it); the build warns when it is missing.
 
 ```bash
@@ -917,16 +923,32 @@ exists; the prose output then prints the `decks move` command that would move it
 With `--source` it adds `source`: `{ "ok": true, "changed": true, "commit": "…" }`, or
 `{ "ok": false, "conflicts": [{ "path", "kind" }] }` (then `ok` is false and the exit code 1).
 `source` can also carry `reset: true` (the deck's history was reset, see below),
-`warnings: [{ path, line, kind }]` (text that might be a credential, uploaded anyway) and
-`skipped: [{ path, reason }]` (files left out, `reason` `gitignore` or `denylist`).
+`warnings: [{ path, line, kind }]` (text that might be a credential, uploaded anyway),
+`skipped: [{ path, reason }]` (files left out, `reason` `gitignore` or `denylist`) and
+`images: { uploaded: [{ path, smaller? }], unchanged }` when the folder has pictures
+(`smaller: { from, to }` in bytes when the deck keeps a cleaned, smaller copy).
 
 **Which files `--source` uploads.** Text sources (`.mdx .md .tsx .ts .jsx .js .mjs .css
-.json .html .svg .toml .yaml .yml .txt`, outside `node_modules`, `dist` and the like), minus
+.json .html .svg .toml .yaml .yml .txt`) and pictures (`.jpg .jpeg .png .webp`), outside
+`node_modules`, `dist` and the like, minus
 files your Git ignores (the `.gitignore` files from the repository root down to the deck
 folder, and any inside it) and files named like credentials (`.env*`, `*.pem`, `*.key`,
 `*secret*`, `*credential*`, `id_rsa*` and other SSH keys, `.npmrc`, `.netrc`). The same rule
 applies to `pull` and `dev --live`: such files are never uploaded, and never written from
 the live deck either.
+
+**Pictures.** Each picture the cloud deck does not have yet is uploaded before the sources
+(progress on stderr: *uploading pictures 3/12*; when the service's upload limit is reached
+the CLI waits and says how long), then the sources and the pictures are imported in one
+step. A picture that is at most 2560 pixels on its longest side and 1.5 MB and holds nothing
+but the picture (and its colour profile) is stored byte for byte. Any other is stored as a
+cleaned, smaller copy in the same format, without camera data such as the place it was taken;
+your file stays as it is, the output says *the deck keeps a smaller copy* with the sizes,
+and `.liebstoeckel/sync.json` remembers which copy belongs to it, so the next push uploads
+nothing. Every picture is checked first and all refusals come in one error, code
+`image_refused`, before anything is uploaded: a GIF (turn it into a WebP or PNG with
+[`image add`](#image-add)), HEIC, a file whose name says another format than it holds, a file
+over 25 MB. A cloud deck holds up to 60 pictures and 20 MB of them (`deck_cap`).
 
 **The secret check.** Before anything is uploaded, every source file is checked for
 credentials with a set of rules like those of secret scanners: private keys and provider
@@ -1095,13 +1117,17 @@ liebstoeckel sync commit --json          # { committed, message, checkpoint }
 code 1. A folder that is not linked yet fails with code `not_linked`. `skipped` lists files
 left out (see [which files are synced](#push)).
 
-**Pictures.** A cloud deck's pictures (those the assistant put into it) come down beside the
-sources, at the paths the slides import them from (`assets/counter.webp`). `pull` writes one
-your folder lacks or still has as it was, removes one the cloud deck dropped when your copy
-is unchanged, and keeps a picture you changed in your folder (pictures do not merge). The
-text output marks them *(picture)*; `--json` adds `images: { written, removed, kept }` when
-there were any. Every picture is checked against its content hash before it is written, and
-only inside the deck folder. `push --source` and `dev --live` do not upload pictures yet.
+**Pictures.** A cloud deck's pictures (the assistant's, a teammate's, or ones pushed from
+another folder) come down beside the sources, at the paths the slides import them from
+(`assets/counter.webp`). `pull` writes one your folder lacks or still has as it was, removes
+one the cloud deck dropped when your copy is unchanged, and keeps a picture you changed in
+your folder (pictures do not merge; the next `push --source` sends yours). A picture the deck
+keeps as a cleaned copy of your own file counts as unchanged. The text output marks them
+*(picture)*; `--json` adds `images: { written, removed, kept }` when there were any. Every
+picture is checked against its content hash before it is written, and only inside the deck
+folder. `dev --live` carries pictures both ways while it runs: one you add or replace goes up
+(a refused one is named once in the log and stays in your folder), and one added in the
+cloud deck is written into the folder.
 
 **When the deck's history was reset.** An owner can purge a deck's editing history, and
 checkpoints older than 90 days are compacted regularly (see

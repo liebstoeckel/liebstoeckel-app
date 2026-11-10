@@ -178,3 +178,124 @@ describe("LiveMirror and stale saves", () => {
     expect(read(dir, "a.mdx")).toBe("1\nTWO\n3\n");
   });
 });
+
+describe("LiveMirror with pictures", () => {
+  const { createHash } = require("node:crypto") as typeof import("node:crypto");
+  const hashOf = (b: Uint8Array) => createHash("sha256").update(b).digest("base64url").slice(0, 22);
+  const bytes = (s: string) => new TextEncoder().encode(s);
+
+  /** A mirror whose pictures move through an in-memory store standing in for the sync service. */
+  function withImages(refuse: (path: string) => string | null = () => null) {
+    const dir = mkdtempSync(join(tmpdir(), "live-mirror-img-"));
+    dirs.push(dir);
+    const doc = new Y.Doc();
+    const client = { doc, awareness: new Awareness(doc) } as unknown as SyncClient;
+    const store = new Map<string, Uint8Array>();
+    const uploads: string[] = [];
+    const lines: string[] = [];
+    const record = (b: Uint8Array) => ({ hash: hashOf(b), type: "image/png" as const, bytes: b.length, width: 10, height: 10, added: { by: "dev@x.io", via: "import" as const, at: 1 } });
+    const mirror = new LiveMirror({
+      dir,
+      client,
+      pollMs: 60_000,
+      log: (l) => lines.push(l),
+      images: {
+        localHash: (p) => (existsSync(join(dir, p)) ? hashOf(new Uint8Array(readFileSync(join(dir, p)))) : null),
+        async upload(p) {
+          const why = refuse(p);
+          if (why) return { ok: false, error: why };
+          const b = new Uint8Array(readFileSync(join(dir, p)));
+          uploads.push(p);
+          store.set(hashOf(b), b);
+          return { ok: true, record: record(b) };
+        },
+        async write(p, h) {
+          mkdirSync(join(dir, p, ".."), { recursive: true });
+          writeFileSync(join(dir, p), store.get(h)!);
+        },
+        remove: (p) => rmSync(join(dir, p), { force: true }),
+      },
+    });
+    mirrors.push(mirror);
+    const remote = (change: (assets: Y.Map<unknown>) => void) => {
+      const r = new Y.Doc();
+      Y.applyUpdate(r, Y.encodeStateAsUpdate(doc));
+      change(r.getMap("assets"));
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(r, Y.encodeStateVector(doc)), "remote");
+    };
+    return { dir, doc, mirror, store, uploads, lines, record, remote };
+  }
+
+  test("a picture added in the folder goes up and is named; one named remotely comes down; deletes travel both ways", async () => {
+    const { dir, doc, mirror, store, uploads, lines, record, remote } = withImages();
+    mirror.start();
+    mkdirSync(join(dir, "assets"));
+    const a = bytes("png a");
+    writeFileSync(join(dir, "assets/a.png"), a);
+    mirror.poll();
+    await mirror.settled();
+    expect(uploads).toEqual(["assets/a.png"]);
+    expect((doc.getMap("assets").get("assets/a.png") as { hash: string }).hash).toBe(hashOf(a));
+    // Its own write is not sent again.
+    mirror.poll();
+    await mirror.settled();
+    expect(uploads).toEqual(["assets/a.png"]);
+
+    // Remote: a new picture and a replaced one reach the folder.
+    const b = bytes("png b");
+    const a2 = bytes("png a, again");
+    store.set(hashOf(b), b);
+    store.set(hashOf(a2), a2);
+    remote((m) => {
+      m.set("assets/b.png", record(b));
+      m.set("assets/a.png", record(a2));
+    });
+    await mirror.settled();
+    expect(new Uint8Array(readFileSync(join(dir, "assets/b.png")))).toEqual(b);
+    expect(new Uint8Array(readFileSync(join(dir, "assets/a.png")))).toEqual(a2);
+    expect(lines.some((l) => l === "assets/b.png (picture) changed remotely")).toBe(true);
+    mirror.poll();
+    await mirror.settled();
+    expect(uploads).toEqual(["assets/a.png"]);
+
+    // Deleted in the folder: gone from the document. Deleted remotely: gone from the folder.
+    rmSync(join(dir, "assets/a.png"));
+    mirror.poll();
+    await mirror.settled();
+    expect(doc.getMap("assets").has("assets/a.png")).toBe(false);
+    remote((m) => m.delete("assets/b.png"));
+    await mirror.settled();
+    expect(existsSync(join(dir, "assets/b.png"))).toBe(false);
+  });
+
+  test("both changed one picture: the folder's wins; a refused picture is said once and stays local", async () => {
+    const { dir, doc, mirror, store, uploads, lines, record, remote } = withImages((p) => (p.endsWith(".gif") ? "a GIF is not carried to a cloud deck" : null));
+    mkdirSync(join(dir, "assets"));
+    const base = bytes("base");
+    store.set(hashOf(base), base);
+    writeFileSync(join(dir, "assets/p.png"), base);
+    doc.getMap("assets").set("assets/p.png", record(base));
+    mirror.start();
+    await mirror.settled();
+    expect(uploads).toEqual([]);
+    const theirs = bytes("theirs");
+    store.set(hashOf(theirs), theirs);
+    const mine = bytes("mine");
+    writeFileSync(join(dir, "assets/p.png"), mine);
+    remote((m) => m.set("assets/p.png", record(theirs)));
+    mirror.poll();
+    await mirror.settled();
+    expect((doc.getMap("assets").get("assets/p.png") as { hash: string }).hash).toBe(hashOf(mine));
+    expect(new Uint8Array(readFileSync(join(dir, "assets/p.png")))).toEqual(mine);
+
+    writeFileSync(join(dir, "assets/spin.gif"), bytes("GIF89a"));
+    mirror.poll();
+    await mirror.settled();
+    writeFileSync(join(dir, "assets/spin.gif"), bytes("GIF89a"));
+    mirror.poll();
+    await mirror.settled();
+    expect(lines.filter((l) => l.startsWith("assets/spin.gif: not synced")).length).toBe(1);
+    expect(doc.getMap("assets").has("assets/spin.gif")).toBe(false);
+    expect(existsSync(join(dir, "assets/spin.gif"))).toBe(true);
+  });
+});

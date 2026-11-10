@@ -2,7 +2,7 @@ import { test, expect, describe, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendToTar, normalizeTarModes, collectDeckTarball, embedSource, extractSource, ejectSource, lockfileRegistries } from "./source-package";
+import { appendToTar, normalizeTarModes, collectDeckTarball, embedSource, extractSource, ejectSource, lockfileRegistries, INLINED_ENTRY } from "./source-package";
 
 // A minimal deck dir with a `files` allowlist (so pack is deterministic and ignore-clean).
 function makeDeck(extra: Record<string, string> = {}): string {
@@ -166,6 +166,63 @@ describe("embed / extract / eject round-trip", () => {
 
   test("extractSource is null for plain HTML", () => {
     expect(extractSource("<html><body>nothing</body></html>")).toBeNull();
+  });
+});
+
+describe("each image once: eject takes it back from the page", () => {
+  /** A deck whose page carries `assets/photo.webp` as a data URL, like a build writes it. */
+  async function built(extra: Record<string, string> = {}) {
+    const photo = new Uint8Array(6000).map((_, i) => (i * 37 + 11) & 0xff);
+    const dir = track(makeDeck(extra));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture-deck", version: "1.0.0", files: ["index.html", "slides", "assets"] }));
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "assets", "photo.webp"), photo);
+    writeFileSync(join(dir, "assets", "tiny.png"), new Uint8Array(40).fill(7));
+    const page = `<!doctype html><body><script>const a="data:image/webp;base64,${Buffer.from(photo).toString("base64")}"</script></body></html>`;
+    const pkg = await collectDeckTarball(dir, { html: page });
+    return { photo, dir, pkg, html: embedSource(page, pkg.zstd), page };
+  }
+
+  test("a file the page holds as a data URL is left out of the source and ejected byte for byte", async () => {
+    const { photo, pkg, html, dir } = await built();
+    expect(pkg.inlined).toEqual(["assets/photo.webp"]);
+    const without = await collectDeckTarball(dir);
+    expect(without.inlined).toBeUndefined();
+    expect(pkg.zstd.length).toBeLessThan(without.zstd.length);
+    const tar = Buffer.from(Bun.zstdDecompressSync(pkg.zstd));
+    expect(tar.includes(Buffer.from(photo.subarray(0, 512)))).toBe(false);
+    expect(tar.includes(Buffer.from(INLINED_ENTRY))).toBe(true);
+    const out = track(mkdtempSync(join(tmpdir(), "ejected-")));
+    rmSync(out, { recursive: true, force: true });
+    const written = await ejectSource(html, out);
+    expect(written).toEqual(expect.arrayContaining(["assets/photo.webp", "assets/tiny.png", "slides/01.tsx"]));
+    expect(written).not.toContain(INLINED_ENTRY);
+    expect(sameBytes(new Uint8Array(readFileSync(join(out, "assets", "photo.webp"))), photo)).toBe(true);
+    expect(existsSync(join(out, INLINED_ENTRY))).toBe(false);
+  });
+
+  test("a page that no longer holds the picture fails the eject, naming it", async () => {
+    const { html, photo } = await built();
+    const edited = html.replace(Buffer.from(photo).toString("base64"), "AAAA");
+    const out = track(mkdtempSync(join(tmpdir(), "ejected-")));
+    rmSync(out, { recursive: true, force: true });
+    await expect(ejectSource(edited, out)).rejects.toThrow(/assets\/photo\.webp/);
+  });
+
+  test("a list naming a path outside the deck, or a file the package holds, is refused", async () => {
+    const { page, pkg } = await built();
+    const tar = Bun.zstdDecompressSync(pkg.zstd);
+    for (const path of ["../escape.webp", "/abs.webp", "slides/01.tsx"]) {
+      const list = new TextEncoder().encode(JSON.stringify({ v: 1, files: [{ path, sha256: "0".repeat(64), size: 1 }] }));
+      // Swap the list for a forged one (the tar's last entry).
+      const names = new TextDecoder().decode(tar);
+      expect(names.includes(INLINED_ENTRY)).toBe(true);
+      const forged = appendToTar(tar.subarray(0, tar.length), [{ name: INLINED_ENTRY, body: list }]);
+      const html = embedSource(page, new Uint8Array(Bun.zstdCompressSync(forged)));
+      const out = track(mkdtempSync(join(tmpdir(), "ejected-")));
+      rmSync(out, { recursive: true, force: true });
+      await expect(ejectSource(html, out)).rejects.toThrow(/unsafe path/);
+    }
   });
 });
 

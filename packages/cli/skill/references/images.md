@@ -96,3 +96,9 @@ In MDX, a Markdown image with a relative path is imported for you:
   `"files"`.
 - A picture the user sent only so you can read it (a chart to transcribe, a screenshot
   of notes) does not go into the deck unless they ask for it.
+- **Cloud decks:** `push --source` and `dev --live` carry the deck's pictures (JPEG, PNG,
+  WebP) both ways. A picture prepared with `image add` is stored as it is; a camera photo
+  is stored as a cleaned copy and the folder keeps the original. A GIF, a HEIC photo or a
+  file whose name says another format is refused with `code: "image_refused"` and every
+  such file in `details.images`: run `image add` on it and import the new file. A cloud
+  deck holds up to 60 pictures, 20 MB together.

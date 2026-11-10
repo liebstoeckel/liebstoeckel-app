@@ -509,7 +509,7 @@ not edit it), or `/decks/<id>/edit`.
   chat ends, while your other attached files are still deleted then. A picture you attach only
   to be read (a chart, a scan, a screenshot of a table) is not put into the deck; the assistant
   uses what it says. An iPhone photo in HEIC, an SVG drawing and a GIF cannot be attached:
-  save it as JPEG or PNG first. A deck holds up to 60 pictures and 10 MB of them. To take a
+  save it as JPEG or PNG first. A deck holds up to 60 pictures and 20 MB of them. To take a
   picture out, ask the assistant, or restore a version from before it in **Versions**; its
   stored copy is deleted once neither the deck nor a kept version names it, at the latest with
   the deck. You can also add and change pictures yourself, free of credits: see *Pictures by
@@ -602,7 +602,7 @@ not edit it), or `/decks/<id>/edit`.
   file, as for the assistant's pictures, and it is a file of the deck from then on
   (`assets/counter.webp`). When it cannot be added, the card says why and stays until you close
   it: an iPhone photo in HEIC (save it as JPEG first; a phone's own file chooser usually does that
-  for you), an SVG drawing, a file over 25 MB, or a deck that already holds 60 pictures or 10 MB
+  for you), an SVG drawing, a file over 25 MB, or a deck that already holds 60 pictures or 20 MB
   of them. Insert shows how much the deck holds once it nears either. On a slide written in MDX,
   or one the assistant did not build from a layout, the picture goes at the end of the slide or
   after the part you selected, as `<Image src={counter} alt="" width={630} height={420} />` with
@@ -697,15 +697,29 @@ stays on screen and the reasons are listed under it. The preview built in your b
 frame that loads nothing from the network, so data a deck fetches while it runs does not show
 there.
 
-**Which files sync.** Text sources only, and never files your Git ignores or files named
-like credentials (`.env*`, `*.pem`, `*.key`, `*secret*`, `*credential*`, SSH keys,
-`.npmrc`). The CLI prints the ones it left out. Pictures the assistant put into the deck come
-down with `pull` into their place under `assets/` (listed with *(picture)*, and under
-`images` in `--json`); a picture you changed in your folder is kept as it is and named. They
-do not go up yet: `push --source` and `dev --live` leave a picture added in your folder out,
-so the cloud deck cannot show it until it can upload pictures too. A checkpoint records the
-deck's pictures by name and content hash in `.liebstoeckel/assets.json`, which a read-only
-Git fetch of the deck carries (the pictures themselves are not in the Git history).
+**Which files sync.** Text sources and pictures (JPEG, PNG and WebP), and never files your
+Git ignores or files named like credentials (`.env*`, `*.pem`, `*.key`, `*secret*`,
+`*credential*`, SSH keys, `.npmrc`). The CLI prints the ones it left out.
+
+**Pictures go both ways.** A picture in your folder (`assets/team.jpg`, imported by a slide)
+goes up with `push --source` and with `dev --live`, at the same path, so the slide that
+imports it shows it in the cloud deck too; pictures the assistant or a teammate put into the
+deck come down with `pull` and `dev --live` into their place. The text output marks them
+*(picture)*, and `--json` lists them under `images`. A picture that is already small enough
+(at most 2560 pixels on its longest side and 1.5 MB) and holds nothing but the picture is
+stored exactly as it is. One that carries what a camera writes into a file (the place, the
+time, the camera model) or is larger is stored as a cleaned, smaller copy in the same format,
+so its name still fits; your own file stays as it is, the CLI says *the deck keeps a smaller
+copy* with the sizes, and the folder remembers which copy belongs to it, so the next push
+sends nothing. `liebstoeckel image add` prepares a picture that way locally. A GIF does not go
+up (turn it into a WebP or PNG with `image add`), and neither does a file whose name says
+another format than it holds; `push --source` lists every such picture at once before anything
+is uploaded, and `dev --live` names it once and keeps it in your folder. A deck holds up to 60
+pictures and 20 MB of them. When the same picture changed on both sides, `push --source`
+reports a conflict and `pull` keeps your copy, which the next push sends; `dev --live` lets
+your copy win. A checkpoint records the deck's pictures by name and content hash in
+`.liebstoeckel/assets.json`, which a read-only Git fetch of the deck carries (the pictures
+themselves are not in the Git history).
 
 **Secrets are refused.** Every upload is checked for credentials (private keys and tokens
 of well-known providers): `push --source` stops with the file and line (code
