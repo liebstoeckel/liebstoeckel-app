@@ -792,3 +792,19 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 });
+
+describe("the UI's event stream", () => {
+  test("names the deck files that changed on disk", async () => {
+    const p = createDevProtocol(memoryBackend());
+    const res = await p.handleDevRequest(get("/__dev/events?token=tok"));
+    expect(res!.status).toBe(200);
+    const reader = res!.body!.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await next()).toContain('"connected"');
+    p.deckChanged([]);
+    p.deckChanged(["slides/02.tsx"]);
+    expect(await next()).toBe(`data: ${JSON.stringify({ type: "deck_changed", files: ["slides/02.tsx"] })}\n\n`);
+    await reader.cancel();
+    p.stop();
+  });
+});

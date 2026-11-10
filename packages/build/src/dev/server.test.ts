@@ -17,6 +17,7 @@ let server: Server<WsData>;
 let ws: WebSocket;
 const received: Array<{ type: string; id?: string; errors?: Array<{ file?: string }> }> = [];
 const problemReports: string[][] = [];
+const changes: string[][] = [];
 
 beforeAll(async () => {
   mkdirSync(TMP, { recursive: true });
@@ -29,7 +30,7 @@ beforeAll(async () => {
     "styles.css": '@import "tailwindcss";\n',
   };
   for (const [rel, text] of Object.entries(files)) writeFileSync(join(dir, rel), text);
-  dev = await createDeckDev({ deckDir: dir, watch: false, cacheDir: join(dir, ".cache"), onProblems: (l) => problemReports.push(l) });
+  dev = await createDeckDev({ deckDir: dir, watch: false, cacheDir: join(dir, ".cache"), onProblems: (l) => problemReports.push(l), onChange: (f) => changes.push(f) });
   await dev.ready;
   server = Bun.serve<WsData>({ port: 0, fetch: async (req, srv) => (await dev.fetch(req, srv)) ?? new Response("not found", { status: 404 }), websocket: dev.websocket });
   const base = `http://localhost:${server.port}`;
@@ -67,6 +68,12 @@ test("a new utility: the stylesheet first, then the update", async () => {
 
 test("no new utility: the update and no stylesheet", async () => {
   expect(await edit(SLIDE('<b className="grid-cols-7">Hello, more words</b>'))).toEqual(["ok", "update"]);
+});
+
+test("a host hears which deck files a change touched", async () => {
+  changes.length = 0;
+  await edit(SLIDE("Hello, once more"));
+  expect(changes).toEqual([["slide.tsx"]]);
 });
 
 test("a broken module that is no longer imported leaves the overlay, the terminal and the agent", async () => {

@@ -125,6 +125,8 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
         protocol.notify({ type: "build_status", ok: problems.length === 0, problems });
       },
       onNotice: opts.onNotice,
+      // A selected part in Edit mode reads its file again when it changes on disk.
+      onChange: (files) => protocol.deckChanged(files),
     });
   }
 

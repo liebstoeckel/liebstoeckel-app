@@ -51,6 +51,9 @@ export interface EditHost {
   /** Read the selected layout part from its file again (it may have changed on disk):
    *  false when it is let go (the file builds it in code now, with a notice). */
   refreshPart(): Promise<boolean>;
+  /** Deck files changed on disk (the agent, an editor): the selected layout part
+   *  reads its file again, and is let go only once the file builds it in code. */
+  filesChanged(): void;
   undo(): void;
   redo(): void;
   dismiss(): void;
@@ -78,6 +81,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   const undo: Array<{ file: string; splices: Splice[] }> = [];
   const redo: Array<{ file: string; splices: Splice[] }> = [];
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
+  let followTimer: ReturnType<typeof setTimeout> | undefined;
   const set = (next: Partial<EditView>) => {
     v = { ...v, ...next, canUndo: undo.length > 0, canRedo: redo.length > 0 };
     for (const l of listeners) l(v);
@@ -235,11 +239,18 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
     }
   };
-  /** The selected part as its file states it now; null (and a notice) when it cannot be changed. */
-  async function refreshPart(name: string, slide: number, box?: EditBox): Promise<boolean> {
+  /** The selected part as its file states it now; null (and a notice) when it cannot
+   *  be changed. Following a change on disk (`follow`), only a part the file now builds
+   *  in code is let go: a slide half rewritten may lack the part for a moment. */
+  async function refreshPart(name: string, slide: number, box?: EditBox, follow = false): Promise<boolean> {
     const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; figure?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } };
     if (selectedPart !== name) return false;
     if (a.ok !== true) {
+      if (follow) {
+        if (a.code !== "from-code") return false;
+        selectedPart = null;
+        post({ type: "edit-unselect-block" });
+      }
       set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: { text: words(a) } } : {}) });
       return false;
     }
@@ -247,8 +258,19 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const at = box ?? v.layoutPart?.box ?? { x: 0.02, y: 0.02, w: 0, h: 0 };
     const fig = a.figure as { text?: unknown; why?: unknown } | null | undefined;
     const figure: PartFigure | null = fig && typeof fig.text === "string" ? { text: fig.text } : fig && typeof fig.why === "string" ? { why: fig.why } : null;
-    set({ part: "moves", layoutPart: { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } } });
+    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } };
+    if (v.part === "moves" && JSON.stringify(layoutPart) === JSON.stringify(v.layoutPart)) return true;
+    set({ part: "moves", layoutPart });
     return true;
+  }
+
+  function filesChanged() {
+    if (!selectedPart) return;
+    clearTimeout(followTimer);
+    // A save comes as a burst of writes: read the part once it has settled.
+    followTimer = setTimeout(() => {
+      if (selectedPart && v.on) void refreshPart(selectedPart, currentSlide(), undefined, true);
+    }, 150);
   }
 
   async function partChange(change: PartChange): Promise<string | null> {
@@ -296,6 +318,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     format: (action) => post({ type: "edit-format", action }),
     partChange: (change) => partChange(change),
     refreshPart: async () => (selectedPart ? refreshPart(selectedPart, currentSlide()) : false),
+    filesChanged,
     undo: () => void runUndo(false),
     redo: () => void runUndo(true),
     dismiss: () => set({ notice: null }),
@@ -303,6 +326,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       window.removeEventListener("message", onMessage);
       listeners.clear();
       clearTimeout(savedTimer);
+      clearTimeout(followTimer);
     },
   };
 }

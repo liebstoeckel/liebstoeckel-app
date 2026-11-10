@@ -34,6 +34,9 @@ export interface DeckDevOptions {
   onProblems?: (lines: string[]) => void;
   /** A notice for the author (a deprecation), once per file. */
   onNotice?: (line: string) => void;
+  /** Files in the deck folder a change touched (deck-relative, `/`-separated), once
+   *  the change went out to the page: a host can re-read what it shows of them. */
+  onChange?: (files: string[]) => void;
   /** Progress lines (prebuild timings, reloads). */
   log?: (line: string) => void;
   /** Stamp the deck's MDX for hand editing (see core/stamps.ts). */
@@ -189,11 +192,17 @@ export async function createDeckDev(opts: DeckDevOptions): Promise<DeckDev> {
       const installed = paths.some((p) => p.endsWith("/package.json") || /\/(bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(p));
       if (installed) await prebuild().catch((err) => log(`the prebuild failed: ${err instanceof Error ? err.message : String(err)}`));
       const messages = await core.change(paths);
+      const changed = () => {
+        if (!opts.onChange) return;
+        const files = [...new Set(paths.map((p) => relative(deckDir, tree.disk.real(p)).split(sep).join("/")))].filter((f) => f && !f.startsWith("../") && f !== ".." && !IGNORED.test(f));
+        if (files.length) opts.onChange(files);
+      };
       if (core.missing.size > 0) {
         log(`new dependencies (${[...core.missing].join(", ")}): prebuilding again`);
         await prebuild().catch((err) => log(`the prebuild failed: ${err instanceof Error ? err.message : String(err)}`));
         broadcast({ type: "reload", reason: "new dependencies" });
         reportProblems();
+        changed();
         return;
       }
       // An edit that brings a new Tailwind utility: its stylesheet goes first (the
@@ -202,6 +211,7 @@ export async function createDeckDev(opts: DeckDevOptions): Promise<DeckDev> {
       // edits need no stylesheet and go out at once.
       if (core.stylesPending) await core.settled();
       for (const m of messages) broadcast(m);
+      changed();
       // The problems count once the stylesheets are done too, so a reader never sees
       // the build pass and then fail on one edit.
       void core.settled().then(reportProblems);

@@ -72,6 +72,8 @@ function Shell({ token }: { token: string }) {
     void loadSlides();
     // Slide files come and go under hot reload; re-read the list on every change pushed by the server.
     const unsubscribe = transport.subscribe((msg) => {
+      // A selected part in Edit mode follows its file when it changes on disk.
+      if (msg.type === "deck_changed") e.filesChanged();
       if (msg.type === "annotation_updated" || msg.type === "connected" || msg.type === "batch_resolved" || msg.type === "batch_reverted") void loadSlides();
     });
     const poll = setInterval(() => void loadSlides(), 5000);

@@ -133,6 +133,9 @@ export interface DevProtocol {
   /** Queue an informational event for the next `dev poll` (the host's own
    *  state, such as a deck that does not build). */
   notify(event: NoticeEvent): void;
+  /** Tell the open dev UIs which deck files changed on disk (deck-relative), so
+   *  what they show of them (a selected part in Edit mode) can follow. */
+  deckChanged(files: string[]): void;
   stop(): void;
 }
 
@@ -790,7 +793,12 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     setTimeout(() => backend.onStop?.(), STOP_FLUSH_MS);
   }
 
-  return { handleDevRequest, agentPolling, agentBusy, notify, stop };
+  function deckChanged(files: string[]): void {
+    if (stopped || files.length === 0) return;
+    broadcast({ type: "deck_changed", files });
+  }
+
+  return { handleDevRequest, agentPolling, agentBusy, notify, deckChanged, stop };
 }
 
 // The protocol entry re-exports the pure cores a host needs beside the handler.
