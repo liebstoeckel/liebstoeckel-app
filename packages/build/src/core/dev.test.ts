@@ -3,7 +3,7 @@
 // generated, and a stylesheet is regenerated only when one of its files changed or
 // Tailwind's output did.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { esbuild as native } from "../esbuild-native.ts";
 import { deckTree } from "../profile.ts";
@@ -226,6 +226,87 @@ describe("a removed module", () => {
     expect(r.core.problems()).toEqual([]);
     expect(types(back)).toContain("ok");
   });
+});
+
+
+describe("stylesheets after a change", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+  const served = async (rel: string) => {
+    const css = r.edit(rel, readFileSync(join(r.dir, rel), "utf8"));
+    return String((await r.core.serve(`/@fs${encodeURI(css)}`, new URLSearchParams("css"))).body);
+  };
+
+  test("an edit to a Tailwind root that another stylesheet imports shows its new rules", async () => {
+    // The page's stylesheet imports the deck's theme, which is the Tailwind root.
+    r.edit("theme.css", '@import "tailwindcss";\n.brand { color: tomato; }\n');
+    await r.core.change([r.edit("styles.css", '@import "./theme.css";\n.deck { margin: 0; }\n')]);
+    await r.core.settled();
+    expect(cssText(r.styles)).toContain("tomato");
+    r.styles.length = 0;
+    await r.core.change([r.edit("theme.css", '@import "tailwindcss";\n.brand { color: blue; }\n')]);
+    await r.core.settled();
+    const text = cssText(r.styles);
+    expect(text).toContain("blue");
+    expect(text).not.toContain("tomato");
+  });
+
+  test("a stylesheet the imported root pulls in is followed too", async () => {
+    r.edit("colors.css", ".brand { color: tomato; }\n");
+    r.edit("theme.css", '@import "tailwindcss";\n@import "./colors.css";\n');
+    await r.core.change([r.edit("styles.css", '@import "./theme.css";\n')]);
+    await r.core.settled();
+    expect(cssText(r.styles)).toContain("tomato");
+    r.styles.length = 0;
+    await r.core.change([r.edit("colors.css", ".brand { color: blue; }\n")]);
+    await r.core.settled();
+    expect(cssText(r.styles)).toContain("blue");
+  });
+
+  test("a change that reloads and adds a utility serves the new stylesheet on the first load", async () => {
+    const html = readFileSync(join(r.dir, "index.html"), "utf8");
+    const messages = await r.core.change([r.edit("index.html", html.replace("<body>", "<body><!-- moved -->")), r.edit("slide.tsx", SLIDE('<b className="grid-cols-9">Hello</b>'))]);
+    expect(types(messages)).toContain("reload");
+    expect(await served("styles.css")).toContain(".grid-cols-9");
+  });
+
+  test("a stylesheet edited in a change that reloads is served fresh", async () => {
+    const html = readFileSync(join(r.dir, "index.html"), "utf8");
+    await r.core.change([r.edit("index.html", html.replace("<body>", "<body><!-- moved -->")), r.edit("styles.css", '@import "tailwindcss";\n.deck { color: purple; }\n')]);
+    expect(await served("styles.css")).toContain("purple");
+  });
+});
+
+describe("the problems listed", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+
+  test("a module's error is not listed once nothing imports it", async () => {
+    await r.core.change([r.edit("slide.tsx", "export default function Slide() {\n  return <div>\n}\n")]);
+    expect(r.core.problems().some((m) => m.file?.endsWith("/slide.tsx"))).toBe(true);
+    const messages = await r.core.change([r.edit("main.tsx", "export const slides = [];\nimport.meta.hot.accept();\n")]);
+    expect(r.core.problems()).toEqual([]);
+    expect(types(messages)).toContain("ok");
+    // Imported again, it is listed again.
+    const back = await r.core.change([r.edit("main.tsx", 'import Slide from "./slide.tsx";\nexport const slides = [Slide];\nimport.meta.hot.accept();\n')]);
+    expect(types(back)).toContain("error");
+    expect(r.core.problems().some((m) => m.file?.endsWith("/slide.tsx"))).toBe(true);
+  });
+
+  test("a stylesheet's error is not listed once nothing imports or links it", async () => {
+    const extra = r.edit("extra.css", '@import "./missing.css";\n');
+    await r.core.change([r.edit("slide.tsx", 'import "./extra.css";\n' + SLIDE("Hello"))]);
+    // The page loads the stylesheet the slide imports now, and it fails.
+    expect((await r.core.serve(`/@fs${encodeURI(extra)}`, new URLSearchParams("css"))).status).toBe(500);
+    expect(r.core.problems().some((m) => m.text.includes("missing.css"))).toBe(true);
+    await r.core.change([r.edit("slide.tsx", SLIDE("Hello"))]);
+    expect(r.core.problems()).toEqual([]);
+  });
+
 });
 
 

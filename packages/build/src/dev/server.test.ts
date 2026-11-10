@@ -15,7 +15,8 @@ let dir: string;
 let dev: DeckDev;
 let server: Server<WsData>;
 let ws: WebSocket;
-const received: Array<{ type: string; id?: string }> = [];
+const received: Array<{ type: string; id?: string; errors?: Array<{ file?: string }> }> = [];
+const problemReports: string[][] = [];
 
 beforeAll(async () => {
   mkdirSync(TMP, { recursive: true });
@@ -28,7 +29,7 @@ beforeAll(async () => {
     "styles.css": '@import "tailwindcss";\n',
   };
   for (const [rel, text] of Object.entries(files)) writeFileSync(join(dir, rel), text);
-  dev = await createDeckDev({ deckDir: dir, watch: false, cacheDir: join(dir, ".cache") });
+  dev = await createDeckDev({ deckDir: dir, watch: false, cacheDir: join(dir, ".cache"), onProblems: (l) => problemReports.push(l) });
   await dev.ready;
   server = Bun.serve<WsData>({ port: 0, fetch: async (req, srv) => (await dev.fetch(req, srv)) ?? new Response("not found", { status: 404 }), websocket: dev.websocket });
   const base = `http://localhost:${server.port}`;
@@ -48,10 +49,10 @@ afterAll(() => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-async function edit(text: string) {
+async function edit(text: string, rel = "slide.tsx") {
   received.length = 0;
-  writeFileSync(join(dir, "slide.tsx"), text);
-  await dev.notify([join(dir, "slide.tsx")]);
+  writeFileSync(join(dir, rel), text);
+  await dev.notify([join(dir, rel)]);
   await Bun.sleep(50);
   return received.map((m) => m.type);
 }
@@ -66,4 +67,14 @@ test("a new utility: the stylesheet first, then the update", async () => {
 
 test("no new utility: the update and no stylesheet", async () => {
   expect(await edit(SLIDE('<b className="grid-cols-7">Hello, more words</b>'))).toEqual(["ok", "update"]);
+});
+
+test("a broken module that is no longer imported leaves the overlay, the terminal and the agent", async () => {
+  await edit("export default function Slide() {\n  return <div>\n}\n");
+  expect(received.find((m) => m.type === "error")?.errors?.some((e) => e.file === "slide.tsx")).toBe(true);
+  expect(problemReports.at(-1)?.some((l) => l.startsWith("slide.tsx:"))).toBe(true);
+  // The entry stops importing it: nothing is left to report.
+  expect(await edit("export const slides = [];\nimport.meta.hot.accept();\n", "main.tsx")).toContain("ok");
+  await Bun.sleep(50);
+  expect(problemReports.at(-1)).toEqual([]);
 });

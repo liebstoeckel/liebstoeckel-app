@@ -240,7 +240,10 @@ does not run). The overlay names the file, line and column; `dev` prints the
 same lines (`✕ build: ...`), and a polling agent gets a `build_status` event
 with them under `problems`. Fix the file and save: the overlay goes, the slide
 updates, and the agent gets `build_status` with `ok: true`. The deck is never
-reloaded for it, so it stays on its slide.
+reloaded for it, so it stays on its slide. Only files the deck still imports are
+listed: once nothing imports a broken file (or it is deleted), its problem goes
+from the overlay, the terminal and the agent's `build_status`, and it comes back
+if the file is imported again while still broken.
 
 **`dev` says bunfig.toml lists a Bun plugin.** Decks from before 0.4 listed Bun
 bundler plugins in `bunfig.toml` under `[serve.static] plugins`, for Bun's dev

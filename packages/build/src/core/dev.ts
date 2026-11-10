@@ -63,6 +63,8 @@ interface ModuleInfo {
   imports: string[];
   /** bare specifiers it imports */
   bare: string[];
+  /** stylesheets it imports */
+  styles: string[];
   accepts: boolean;
 }
 
@@ -105,6 +107,9 @@ export class DevCore {
   /** modules a page has loaded (only those take part in hot updates) */
   private loaded = new Set<string>();
   private importers = new Map<string, Set<string>>();
+  /** the deck files (modules and stylesheets) each module imports, as its last good
+   *  transform found them */
+  private importsOf = new Map<string, string[]>();
   /** Tailwind candidates per source file */
   private sources = new Map<string, Set<string>>();
   /** generated stylesheet text per stylesheet module */
@@ -183,9 +188,39 @@ export class DevCore {
     return `${this.base}/@fs${encodeURI(path)}`;
   }
 
-  /** Current problems, every file's. */
+  /** Current problems of the deck as it is. A problem left over from an earlier
+   *  build is not one: a removed file's, or a module's the deck no longer imports
+   *  (its problems stay recorded, and count again once it is imported again). */
   problems(): BuildMessage[] {
-    return [...this.errors.values()].flat();
+    if (this.errors.size === 0) return [];
+    const reached = this.reachable();
+    const out: BuildMessage[] = [];
+    for (const [path, list] of this.errors) if (this.current(path, reached)) out.push(...list);
+    return out;
+  }
+
+  private current(path: string, reached: Set<string>): boolean {
+    if (!path.startsWith(`${this.deckDir}/`)) return true;
+    if (this.files.stat(path) !== "file") return false;
+    return path === this.html || reached.has(path);
+  }
+
+  /** The deck's modules and stylesheets reachable from its index.html (its module
+   *  entries and stylesheet links), over the imports of each module's last good
+   *  transform: a module that fails while it is being edited keeps the problems of
+   *  what it imported listed. */
+  private reachable(): Set<string> {
+    const text = readText(this.files, this.html);
+    const entries = text === null ? null : htmlEntries(text);
+    const queue = entries ? [...entries.scripts, ...entries.styles].map((src) => join(this.deckDir, src)) : [];
+    const seen = new Set<string>();
+    while (queue.length) {
+      const p = queue.shift()!;
+      if (seen.has(p)) continue;
+      seen.add(p);
+      queue.push(...(this.importsOf.get(p) ?? []));
+    }
+    return seen;
   }
 
   private setErrors(path: string, list: BuildMessage[] | null): boolean {
@@ -251,8 +286,9 @@ export class DevCore {
     const info = this.transform(path);
     this.modules.set(path, { text, info });
     info.then(
-      () => {
+      (done) => {
         this.setErrors(path, null);
+        if (this.modules.get(path)?.info === info) this.importsOf.set(path, [...done.imports, ...done.styles]);
       },
       () => {
         if (this.modules.get(path)?.info === info) this.modules.delete(path);
@@ -269,6 +305,7 @@ export class DevCore {
 
   private async transform(path: string): Promise<ModuleInfo> {
     const imports: string[] = [];
+    const styles = new Set<string>();
     const bare = new Set<string>();
     const self = this;
     const saw = new Set<string>();
@@ -299,7 +336,10 @@ export class DevCore {
                 }
                 if (resolved && "path" in resolved) {
                   const ext = extname(resolved.path);
-                  if (ext === ".css") return { path: self.cssUrl(resolved.path), external: true };
+                  if (ext === ".css") {
+                    styles.add(resolved.path);
+                    return { path: self.cssUrl(resolved.path), external: true };
+                  }
                   if (isAsset(resolved.path)) return { path: resolved.path, namespace: "lst-asset" };
                 }
                 if (isBare) {
@@ -365,7 +405,7 @@ export class DevCore {
       if (!set) this.importers.set(dep, (set = new Set()));
       set.add(path);
     }
-    return { template: code, imports, bare: [...bare].sort(), accepts };
+    return { template: code, imports, bare: [...bare].sort(), styles: [...styles], accepts };
   }
 
   /** Transform the module graph from the HTML entries: collects every reachable
@@ -459,8 +499,13 @@ export class DevCore {
       throw new Error(list.map(formatMessage).join("\n"));
     }
     this.setErrors(path, null);
-    const root = await this.ctx.tailwindRoots.get(path)?.catch(() => null);
-    for (const d of root?.dependencies ?? []) deps.add(d);
+    // What every Tailwind root among them pulled in itself (Tailwind inlines a root's
+    // imports, so esbuild never sees those files). The stylesheet it imports or its
+    // own may be the root: an edit to either has to reach this stylesheet.
+    for (const d of [...deps]) {
+      const root = await this.ctx.tailwindRoots.get(d)?.catch(() => null);
+      for (const x of root?.dependencies ?? []) deps.add(x);
+    }
     this.cssDeps.set(path, deps);
     // What this stylesheet was generated from, for the lane's test whether an edit
     // changes it. The compiler is incremental: building again for the same
@@ -535,6 +580,7 @@ export class DevCore {
         // importers can only fail now, so they are transformed again to say which
         // import is missing (their text did not change, their resolution did).
         this.modules.delete(path);
+        this.importsOf.delete(path);
         if (this.setErrors(path, null)) errorsChanged = true;
         for (const up of this.importers.get(path) ?? []) {
           if (paths.includes(up) || (!this.modules.has(up) && !this.loaded.has(up))) continue;
@@ -569,21 +615,22 @@ export class DevCore {
         else queue.push(...up);
       }
     }
-    // The loaded stylesheets this change makes stale, for the lane: one that pulls in
-    // an edited file, or one whose Tailwind output the edited sources change. Asking
-    // Tailwind's incremental compiler is cheap; the esbuild pass over the stylesheet
-    // is the lane's. A reload loads every stylesheet again anyway.
+    // The loaded stylesheets this change makes stale: one that pulls in an edited
+    // file, or one whose Tailwind output the edited sources change. Asking Tailwind's
+    // incremental compiler is cheap; the esbuild pass over the stylesheet is the
+    // lane's. An edited stylesheet that is a Tailwind root is compiled again from its
+    // new text, as is every root of a stylesheet that pulls in an edited file (one of
+    // them inlined it).
     const cssTouched = paths.filter((p) => extname(p) === ".css");
+    for (const p of cssTouched) this.ctx.tailwindRoots.delete(p);
     const restyle: string[] = [];
-    if (!reload) {
-      let now: Set<string> | null = null;
-      for (const id of [...this.cssLoaded]) {
-        const deps = this.cssDeps.get(id) ?? new Set([id]);
-        if (cssTouched.some((p) => deps.has(p))) {
-          this.ctx.tailwindRoots.delete(id);
-          restyle.push(id);
-        } else if (sourceChanged.length && (await this.tailwindChanged(id, deps, (now ??= this.candidates())))) restyle.push(id);
-      }
+    let now: Set<string> | null = null;
+    for (const id of [...this.cssLoaded]) {
+      const deps = this.cssDeps.get(id) ?? new Set([id]);
+      if (cssTouched.some((p) => deps.has(p))) {
+        for (const d of deps) this.ctx.tailwindRoots.delete(d);
+        restyle.push(id);
+      } else if (sourceChanged.length && (await this.tailwindChanged(id, deps, (now ??= this.candidates())))) restyle.push(id);
     }
     // A stylesheet's own problems are the lane's to report.
     if (errorsChanged || paths.some((p) => extname(p) !== ".css" && this.errors.has(p))) {
@@ -594,6 +641,9 @@ export class DevCore {
       } else this.statusPending = true;
     }
     if (reload) {
+      // The reload loads every stylesheet again: the stale ones are generated then,
+      // from the deck as it is now, not served from before this change.
+      for (const id of restyle) this.cssCache.delete(id);
       messages.push({ type: "reload", reason: reload });
       return messages;
     }
