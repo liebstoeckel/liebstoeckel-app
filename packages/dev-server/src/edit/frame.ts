@@ -529,6 +529,14 @@ export function editFrame(cfg: EditFrameNames): void {
     return { moveEl: b.el, sizeEl: (inner ?? b.el) as HTMLElement, scaleSize: !!inner, target: b.target, move: true, resize: true };
   };
 
+  /** Whether an element is inside the frame drawn around the picked chart, where
+   *  that frame is the part or Box that holds it rather than the chart itself. */
+  const onPickedFrame = (el: Element | null): boolean => {
+    if (!sized || !el) return false;
+    const lp = layoutPart();
+    return !!lp && lp.target.kind === "sized" && lp.moveEl !== sized.el && lp.moveEl.contains(el);
+  };
+
   // The frame, its handles, the guides and the size label: one layer over the page,
   // outside the deck's root, so nothing of it is stamped or picked.
   const layer = document.createElement("div");
@@ -953,9 +961,10 @@ export function editFrame(cfg: EditFrameNames): void {
       const p = press;
       if (!p || e.pointerId !== p.pointer || Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_START) return;
       press = null;
-      // What a press-and-drag moves: the picked chart (when it may move), else the
+      // What a press-and-drag moves: the picked chart (when it may move), also from
+      // anywhere inside the frame drawn around it (the part that holds it), else the
       // block under the press, selected first.
-      const sz = sizedAround(p.el);
+      const sz = onPickedFrame(p.el) ? sized!.el : sizedAround(p.el);
       if (sz) {
         if (sized?.el !== sz || !sized.allow?.move) return;
       } else {
@@ -1233,8 +1242,33 @@ export function editFrame(cfg: EditFrameNames): void {
     return true;
   };
 
+  // The brand's colours, for the editor's swatches. A page often mounts the deck
+  // (and its `[data-brand]`) after it loaded, so they are told again once they are
+  // there or change: when the deck shows up, and when Edit mode is switched on.
+  let toldTones: string | null = null;
+  let brandSeen: Element | null = null;
+  function announce(first = false): void {
+    const brand = document.querySelector("[data-brand]");
+    brandSeen = brand;
+    const cs = getComputedStyle(brand ?? document.documentElement);
+    const tones: Record<string, string> = {};
+    for (const t of ["text", "muted", "primary", "accent", "accent2"]) {
+      const v = cs.getPropertyValue(`--brand-${t}`).trim();
+      if (v) tones[t] = v;
+    }
+    // A brand without a second accent shows its accent there (as the layouts do).
+    if (!tones.accent2 && tones.accent) tones.accent2 = tones.accent;
+    const key = JSON.stringify(tones);
+    if (!first && key === toldTones) return;
+    toldTones = key;
+    post({ type: "edit-ready", tones });
+  }
+
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
+    // (Also while its colours are not there yet: its stylesheet can come after it.)
+    const brand = document.querySelector("[data-brand]");
+    if (brand && (brand !== brandSeen || toldTones === "{}")) announce();
     if (on) revealHidden(true);
     // React may reuse an element for the moved block's new place (list items): look
     // for the wanted range on every change, not only once the old one is gone.
@@ -1466,6 +1500,7 @@ export function editFrame(cfg: EditFrameNames): void {
         selectPart(null, false);
       }
       if (on) {
+        announce();
         mountStyle();
         document.documentElement.setAttribute("data-lst-edit-on", "");
         revealHidden(true);
@@ -1725,7 +1760,18 @@ export function editFrame(cfg: EditFrameNames): void {
     post({ type: "edit-file-drag", on: true });
   };
   for (const type of ["dragenter", "dragover", "drop"]) window.addEventListener(type, fileDrag as EventListener, true);
-  for (const type of ["keyup", "keypress", "paste", "cut", "copy", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick", "contextmenu"]) window.addEventListener(type, stop, true);
+  for (const type of ["keyup", "keypress", "paste", "cut", "copy", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick"]) window.addEventListener(type, stop, true);
+  // A right click on the slide opens no browser menu over it; in the text being
+  // typed the browser's own menu (spelling, paste) stays.
+  window.addEventListener(
+    "contextmenu",
+    (e) => {
+      if (!on) return;
+      e.stopImmediatePropagation();
+      if (!inSession(e.target)) e.preventDefault();
+    },
+    true,
+  );
 
   window.addEventListener(
     "focusout",
@@ -1814,6 +1860,8 @@ export function editFrame(cfg: EditFrameNames): void {
         if (sized?.el !== part) pickSized(part);
         return;
       }
+      // A click inside the picked chart's frame, off any text, keeps it picked.
+      if (sized && onPickedFrame(e.target instanceof Element ? e.target : null) && !textNear(e.clientX, e.clientY)) return;
       if (sized) unpickSized();
       // A part hidden by hand is selected whole (to show it again), not typed in.
       const under = document.elementFromPoint(e.clientX, e.clientY);
@@ -1848,18 +1896,8 @@ export function editFrame(cfg: EditFrameNames): void {
 
   observe();
 
-  const announce = () => {
-    const root = document.querySelector("[data-brand]") ?? document.documentElement;
-    const cs = getComputedStyle(root);
-    const tones: Record<string, string> = {};
-    for (const t of ["text", "muted", "primary", "accent", "accent2"]) {
-      const v = cs.getPropertyValue(`--brand-${t}`).trim();
-      if (v) tones[t] = v;
-    }
-    post({ type: "edit-ready", tones });
-  };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce, { once: true });
-  else announce();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => announce(true), { once: true });
+  else announce(true);
 }
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */

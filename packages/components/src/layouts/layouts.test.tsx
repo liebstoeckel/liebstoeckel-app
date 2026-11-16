@@ -158,6 +158,16 @@ describe("parts", () => {
     const shown = render(BigStatSlide as ComponentType<never>, { title: "T", stats: [{ value: 1, label: "L" }] });
     expect(shown).not.toContain("data-lst-hidden");
   });
+  test("a height set by hand holds where the layout would stretch or shrink the part", () => {
+    const img = { src: "/assets/team.webp", alt: "" };
+    // The picture is flex-1 in a column on ImageSlide: min and max hold it at h.
+    const image = render(ImageSlide as ComponentType<never>, { title: "T", image: img, parts: { image: { w: 640, h: 300 } } });
+    expect(image).toMatch(/<img[^>]*style="[^"]*width:640px;height:300px;[^"]*min-height:300px;max-height:300px"/);
+    const title = render(TitleSlide as ComponentType<never>, { title: "T", image: img, parts: { image: { h: 280 } } });
+    expect(title).toMatch(/<img[^>]*style="[^"]*height:280px;[^"]*min-height:280px;max-height:280px"/);
+    const chart = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { h: 360 } }, children: createElement("svg", { width: 620, height: 420 }) });
+    expect(chart).toMatch(/class="flex flex-1 items-center[^"]*" style="height:360px;min-height:360px;max-height:360px;/);
+  });
   test("values outside the closed sets and inherited keys do nothing", () => {
     const plain = render(TitleSlide as ComponentType<never>, { title: "T" });
     const parts = JSON.parse('{"__proto__": {"x": 5}, "constructor": {"x": 5}}');

@@ -256,13 +256,40 @@ function freeName(source: string, hint: string): string | null {
   return null;
 }
 
-/** A free file next to `file` for a new slide: `<stem>-<suffix>.tsx`, then `-2`... */
-export function newSlideFile(file: string, suffix: string, exists: (f: string) => boolean): string | null {
+/** A free file next to `file` for a new slide, named for what it holds: `<suffix>.tsx`,
+ *  then `-2`... When the slide before is numbered (`02-highlights.tsx`), the new one
+ *  takes the next number in the same form (`03-image.tsx`) when no other slide file
+ *  (`others`) has it, else that number with a letter (`02a-image.tsx`), so the files
+ *  still sort in slide order and no number is there twice. */
+export function newSlideFile(file: string, suffix: string, exists: (f: string) => boolean, others: readonly (string | null)[] = []): string | null {
   const slash = file.lastIndexOf("/");
-  const dot = file.lastIndexOf(".");
-  const stem = dot > slash + 1 ? file.slice(0, dot) : file;
+  const dir = file.slice(0, slash + 1);
+  const numbered = /^(\d{1,4})([a-z]?)([-_.])/.exec(file.slice(slash + 1));
+  let prefix = "";
+  if (numbered) {
+    const [, digits, letter, sep] = numbered as unknown as [string, string, string, string];
+    const used = new Set<string>();
+    for (const o of others) {
+      if (!o || !o.startsWith(dir) || o.indexOf("/", dir.length) >= 0) continue;
+      const m = /^(\d{1,4}[a-z]?)[-_.]/.exec(o.slice(dir.length));
+      if (m) used.add(m[1]!.replace(/^0+(?=\d)/, ""));
+    }
+    const pad = (n: number) => String(n).padStart(digits.length, "0");
+    const next = String(Number(digits) + 1);
+    const tail = sep === "." ? "-" : sep;
+    if (!letter && !used.has(next)) prefix = `${pad(Number(digits) + 1)}${tail}`;
+    else {
+      const from = letter ? letter.charCodeAt(0) + 1 : 97;
+      for (let c = from; c <= 122 && !prefix; c++) {
+        const tag = `${Number(digits)}${String.fromCharCode(c)}`;
+        if (!used.has(tag)) prefix = `${pad(Number(digits))}${String.fromCharCode(c)}${tail}`;
+      }
+    }
+  }
+  // Never a folder outside the slide's own (a `.` or `..` in the path before it).
+  if (dir.split("/").some((seg) => seg === "." || seg === "..")) return null;
   for (let n = 1; n < 100; n++) {
-    const candidate = `${stem}-${suffix}${n === 1 ? "" : `-${n}`}.tsx`;
+    const candidate = `${dir}${prefix}${suffix}${n === 1 ? "" : `-${n}`}.tsx`;
     if (SAFE_FILE.test(candidate) && !exists(candidate)) return candidate;
   }
   return null;
@@ -299,7 +326,7 @@ export function planAddSlide(ctx: EntryContext, index: number, suffix: string, n
   if (!item.ident) return refuse("from-code", SLIDE_WORDS.code);
   const imp = importOf(source, item.ident);
   if (!imp || imp.form === "named") return refuse("from-code", SLIDE_WORDS.code);
-  const file = newSlideFile(after, suffix, ctx.exists);
+  const file = newSlideFile(after, suffix, ctx.exists, ctx.files);
   const name = freeName(source, nameHint);
   const spec = file ? copySpec(imp.spec, after, file) : null;
   if (!file || !name || !spec) return refuse("invalid", SLIDE_WORDS.invalid);

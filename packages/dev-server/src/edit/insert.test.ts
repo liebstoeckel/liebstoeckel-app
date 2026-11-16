@@ -3,6 +3,7 @@ import catalogJson from "@liebstoeckel/registry/catalog.json";
 import type { CatalogEntry } from "./components";
 import { insertWhere, planInsert, type InsertContext, type InsertPart } from "./insert";
 import { applySplices } from "./splice";
+import { newSlideFile } from "./entry";
 import { mdxBlocks } from "./blocks";
 
 const catalog = catalogJson as unknown as CatalogEntry[];
@@ -74,13 +75,46 @@ describe("inserting", () => {
     const p = apply(d.files, d.ctx(1), { kind: "chart", item: bar, size: { width: 620, height: 440 } });
     expect(p.ok && p.needs).toEqual({ items: ["bar-chart"], packages: ["@liebstoeckel/components"] });
     expect(p.ok && p.focus).toBe(2);
-    const created = d.files["slides/02-bullets-chart.tsx"]!;
+    const created = d.files["slides/03-chart.tsx"]!;
     expect(created).toContain('import { BarChart } from "../charts/BarChart";');
     expect(created).toContain("export default function NewChart() {");
     expect(created).toContain('<BarChart data={[\n        { label: "Q1", value: 128 },');
     expect(created).toContain("width={620} height={440} />");
-    expect(d.files["main.tsx"]).toContain('import Slide02 from "./slides/02-bullets";\nimport newChart from "./slides/02-bullets-chart";\n');
+    expect(d.files["main.tsx"]).toContain('import Slide02 from "./slides/02-bullets";\nimport newChart from "./slides/03-chart";\n');
     expect(d.files["main.tsx"]).toContain("slides={[Slide01, Slide02, newChart]}");
+  });
+
+  test("a new slide's file is named for what it holds, numbered as the deck numbers its files, -2 on a clash", () => {
+    const d = deck(FREE, LAYOUT, { "slides/03-text.tsx": "taken" });
+    expect(apply(d.files, d.ctx(1), { kind: "text" }).ok).toBe(true);
+    expect(d.files["slides/03-text-2.tsx"]).toContain("<BulletsSlide");
+    expect(d.files["main.tsx"]).toContain('import newText from "./slides/03-text-2";');
+    // Not numbered: the plain name, then -2.
+    const plain = { "main.tsx": MAIN.replace("./slides/02-bullets", "./slides/bullets"), "slides/01-title.tsx": FREE, "slides/bullets.tsx": LAYOUT } as Record<string, string>;
+    const ctx = (): InsertContext => ({ entry: "main.tsx", read: (f) => plain[f] ?? null, exists: (f) => f in plain, files: ["slides/01-title.tsx", "slides/bullets.tsx"], slide: 1 });
+    expect(apply(plain, ctx(), { kind: "quote" }).ok).toBe(true);
+    expect(plain["slides/quote.tsx"]).toContain("<QuoteSlide");
+    expect(apply(plain, { ...ctx(), files: ["slides/01-title.tsx", "slides/bullets.tsx", "slides/quote.tsx"] }, { kind: "quote" }).ok).toBe(true);
+    expect(plain["slides/quote-2.tsx"]).toContain("<QuoteSlide");
+  });
+
+  test("a slide inserted between numbered slides takes the number before it with a letter, never a number twice", () => {
+    const d = deck(LAYOUT.replace("Slide02", "Slide01"), LAYOUT);
+    // After slide 1, slide 2's file holds number 02: the new one goes in between as 01a.
+    expect(apply(d.files, d.ctx(0), { kind: "text" }).ok).toBe(true);
+    expect(Object.keys(d.files).filter((f) => f.startsWith("slides/01a-"))).toEqual(["slides/01a-text.tsx"]);
+    // The next one after 01a: 01b.
+    expect(apply(d.files, d.ctx(1, ["slides/01-title.tsx", "slides/01a-text.tsx", "slides/02-bullets.tsx"]), { kind: "quote" }).ok).toBe(true);
+    expect("slides/01b-quote.tsx" in d.files).toBe(true);
+  });
+
+  test("a new slide's file never goes outside the folder of the slide before it", () => {
+    const none = () => false;
+    expect(newSlideFile("slides/02-a.tsx", "text", none)).toBe("slides/03-text.tsx");
+    expect(newSlideFile("02-a.tsx", "text", none)).toBe("03-text.tsx");
+    expect(newSlideFile("slides/../02-a.tsx", "text", none)).toBeNull();
+    expect(newSlideFile("./02-a.tsx", "text", none)).toBeNull();
+    expect(newSlideFile("slides/009_a.tsx", "chart", none)).toBe("slides/010_chart.tsx");
   });
 
   test("a poll: the question asked first, the plugin switched on in the entry, a second poll its own instance", () => {
@@ -92,7 +126,7 @@ describe("inserting", () => {
     expect(d.files["main.tsx"]).toContain('import poll from "@liebstoeckel/plugin-poll";');
     expect(d.files["main.tsx"]).toContain("slides={[Slide01, Slide02]} plugins={[poll]} />");
     apply(d.files, d.ctx(1), { kind: "poll", question: "And now?", options: ["Yes", "No"] });
-    expect(d.files["slides/02-bullets-poll.tsx"]).toContain('<Plugin id="poll" instance="poll-2" props={{ question: "And now?"');
+    expect(d.files["slides/03-poll.tsx"]).toContain('<Plugin id="poll" instance="poll-2" props={{ question: "And now?"');
     // The plugin is listed once.
     expect(d.files["main.tsx"]!.match(/plugins=/g)!.length).toBe(1);
     expect(planInsert(d.ctx(0), { kind: "poll", question: "", options: ["a", "b"] }).ok).toBe(false);

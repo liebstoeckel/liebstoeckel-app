@@ -94,7 +94,14 @@ export function partLook(parts: Parts | undefined, name: string, marks: boolean)
   const w = num(o.w);
   const h = num(o.h);
   if (w !== null) style.width = Math.max(8, w);
-  if (h !== null) style.height = Math.max(8, h);
+  if (h !== null) {
+    // A height set by hand holds also where the layout lets the part grow or
+    // shrink with the room (a picture filling a column).
+    const hh = Math.max(8, h);
+    style.height = hh;
+    style.minHeight = hh;
+    style.maxHeight = hh;
+  }
   if (Object.keys(style).length) place.style = style;
   if (o.hidden === true) {
     place.hidden = true;

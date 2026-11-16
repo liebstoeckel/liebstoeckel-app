@@ -145,7 +145,7 @@ describe("inserting a picture", () => {
     expect(insertWhere(d.ctx(1), "image")).toEqual({ where: "new-slide" });
     const p = d.apply(1, { ...photo, path: "assets/team.webp" });
     expect(p.ok && p.focus).toBe(2);
-    const created = d.files["slides/02-title-image.tsx"]!;
+    const created = d.files["slides/02a-image.tsx"]!;
     expect(created).toBe(`import { ImageSlide } from "@liebstoeckel/components";\nimport team from "../assets/team.webp";\n\nexport default function NewImage() {\n  return <ImageSlide image={{ src: team, alt: "" }} />;\n}\n`);
     expect(d.files["main.tsx"]).toContain("slides={[Slide01, Slide02, newImage, Slide03]}");
   });
