@@ -543,7 +543,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     id: "item.delete",
-    title: (s) => (s.list && s.list.index !== null ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
+    title: (s) => (s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
     group: "list",
     icon: "trash-2",
     keys: ["Delete", "Backspace"],
@@ -552,13 +552,13 @@ export const COMMANDS: readonly Command[] = [
     when(s) {
       if (s.text || !s.part) return "hidden";
       const l = s.list;
-      if (l && l.index !== null) return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : "shown";
-      // A fixed part is hidden, as Hide does: it stays in the slide.
+      if (l && l.index !== null && !l.piece) return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : "shown";
+      // A fixed part (or a piece of an item) is hidden, as Hide does: it stays in the slide.
       return s.part.current.hidden ? { disabled: `${capital(s.part.noun)} is hidden already. Show brings it back.` } : "shown";
     },
     run(s, a) {
       const l = s.list;
-      if (l && l.index !== null) return after(a.listOp?.({ op: "remove", path: `${l.list}.${l.index}` }) ?? null);
+      if (l && l.index !== null && !l.piece) return after(a.listOp?.({ op: "remove", path: `${l.list}.${l.index}` }) ?? null);
       if (!s.part) return null;
       const r = a.partChange({ kind: "hide", hidden: true });
       const told = (why: string | null) => {

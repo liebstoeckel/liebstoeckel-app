@@ -112,6 +112,25 @@ describe("remove", () => {
   });
 });
 
+describe("parts on its own line", () => {
+  test("the last override going takes its line with it, no empty line left", () => {
+    const src = `${imp("BulletsSlide")}export default () => (\n  <BulletsSlide\n    title="x"\n    bullets={["a", "b"]}\n    parts={{ "bullets.1": { tone: "accent" } }}\n  />\n);\n`;
+    expect(run(src, { op: "remove", path: "bullets.1" }).text).toContain(`    bullets={["a"]}\n  />`);
+  });
+});
+
+describe("listState", () => {
+  test("an item, the part around a list, and a piece of an item (which stands for its item, but is no item to delete)", async () => {
+    const { listState } = await import("./ops");
+    const doc = readSlide("s.tsx", `${imp("BigStatSlide")}export default () => <BigStatSlide stats={[{ value: 1, label: "a" }, { value: 2, label: "b" }]} />;\n`)!;
+    expect(listState(doc, "stat.1")).toMatchObject({ list: "stat", index: 1, piece: false, count: 2, noun: "figure", full: null, last: null });
+    expect(listState(doc, "stat.1.label")).toMatchObject({ list: "stat", index: 1, piece: true });
+    expect(listState(doc, "stats")).toMatchObject({ list: "stat", index: null });
+    expect(listState(doc, "stat.1.nope")).toBeNull();
+    expect(listState(doc, "title")).toBeNull();
+  });
+});
+
 describe("move", () => {
   test("down and up within a list: the texts change places, overrides follow their items", () => {
     const down = run(BULLETS, { op: "move", path: "bullets.0", to: { list: "bullets", index: 2 } });

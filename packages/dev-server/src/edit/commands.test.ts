@@ -346,6 +346,15 @@ describe("list commands", () => {
     expect(view("item.delete", { ...FIX.part, part: { ...FIX.part.part, current: { ...FIX.part.part.current, hidden: true } } }).disabled).toBe("The heading is hidden already. Show brings it back.");
   });
 
+  test("with a piece of an item selected (a figure's label), Delete hides that piece, the rest works on the item", () => {
+    const { a, calls } = recorder();
+    const s = bullet(1, { piece: true });
+    expect(view("item.delete", s).title).toContain("hides");
+    runCommand("item.delete", s, a);
+    runCommand("item.add", s, a);
+    expect(calls).toEqual([["partChange", { kind: "hide", hidden: true }], ["tell", "Bullet 2 is hidden, not deleted. Show brings it back."], ["listOp", { op: "insert", list: "bullets", index: 2 }]]);
+  });
+
   test("they change the source, and stay out of typing", () => {
     for (const id of ["item.add", "item.up", "item.down", "item.otherColumn", "item.delete"] as const) {
       expect(command(id).changes, id).toBe(true);

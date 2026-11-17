@@ -213,9 +213,10 @@ function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutList[], 
   });
   if (gone.size === 0) return out;
   if (gone.size === lit.entries.length) {
-    // No override left: the prop goes, with the space before it.
+    // No override left: the prop goes, with the space before it (its own line, when
+    // it had one).
     let from = a.from;
-    while (from > doc.element.nameTo && /[ \t]/.test(src[from - 1]!)) from--;
+    while (from > doc.element.nameTo && /\s/.test(src[from - 1]!)) from--;
     return [{ from, to: a.to, expect: src.slice(from, a.to), insert: "" }];
   }
   // Runs of entries that go, each with the separator after it (or before it, at the end).
@@ -434,6 +435,9 @@ export interface ListState {
   list: string;
   /** The selected item; null with the part around the list selected. */
   index: number | null;
+  /** A piece of the item is selected (its second line, a figure's label), not all of it:
+   *  Delete hides that piece, it does not take the item out. */
+  piece?: boolean;
   count: number;
   /** "bullet", "figure". */
   noun: string;
@@ -450,14 +454,19 @@ export interface ListState {
 /** What `path` is among the slide's lists, or null when it is in none. */
 export function listState(doc: SlideDoc, path: string): ListState | null {
   if (typeof path !== "string") return null;
-  const m = ITEM.exec(path);
+  // A piece of an item (a bullet's second line, a figure's label) stands for its item.
+  const piece = /^(.+\.(?:0|[1-9]\d?))\.([a-z]{1,20})$/.exec(path);
+  const itemPath = piece ? piece[1]! : path;
+  const m = ITEM.exec(itemPath);
   const lists = doc.nodes.filter((n) => n.kind === "list" && n.list);
   let node = m ? lists.find((n) => n.path === m[1]) : undefined;
   let index: number | null = null;
   if (node && m) {
     index = Number(m[2]);
-    if (index >= node.list!.count || nodeAt(doc, path)?.kind !== "item") return null;
+    if (index >= node.list!.count || nodeAt(doc, itemPath)?.kind !== "item") return null;
+    if (piece && !node.list!.pieces.includes(piece[2]!)) return null;
   } else {
+    if (piece) return null;
     node = lists.find((n) => n.list!.container === path);
     if (!node) return null;
   }
@@ -468,6 +477,7 @@ export function listState(doc: SlideDoc, path: string): ListState | null {
   return {
     list: l.part,
     index,
+    piece: !!piece,
     count: l.count,
     noun: itemNoun(l.part),
     full: l.count >= l.max ? fullWords(l) : null,

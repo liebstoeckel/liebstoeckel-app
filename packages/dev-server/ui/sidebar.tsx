@@ -849,7 +849,7 @@ function DevListTools({ host }: { host: EditHost }) {
       {LIST_TOOLS.map((t) => {
         const c = commandView(t.id, s);
         // Delete on the part around a list only hides it, which Hide offers already.
-        if (!c.shown || (t.id === "item.delete" && s.list?.index === null)) return null;
+        if (!c.shown || (t.id === "item.delete" && (s.list?.index === null || s.list?.piece))) return null;
         const key = command(t.id).keys[0];
         return (
           <button key={t.id} type="button" className="lst-btn" disabled={!!c.disabled} title={c.disabled ?? (key ? `${c.title} (${keyLabel(key, mac)})` : c.title)} data-command={t.id} onClick={() => void runCommand(t.id, host.state(), host.actions)}>

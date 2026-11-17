@@ -504,6 +504,7 @@ function readListState(v: unknown): ListState | null {
   return {
     list: o.list,
     index: typeof o.index === "number" ? o.index : null,
+    piece: o.piece === true,
     count: o.count,
     noun: o.noun,
     full: str(o.full),
