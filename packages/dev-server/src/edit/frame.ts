@@ -2319,7 +2319,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (listWait && !e.isComposing) {
         const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
         if (e.key === "Escape") listWait = null;
-        else if (plain && (e.key === "Enter" || e.key === "Backspace" || startsTyping(e))) {
+        else if (plain && (e.key === "Enter" || e.key === "Backspace" || e.key === " " || startsTyping(e))) {
           e.preventDefault();
           const w = listWait;
           if (e.key === "Enter") w.typed += "\n";
