@@ -1193,6 +1193,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     s.root.removeAttribute("contenteditable");
     s.root.removeAttribute("data-lst-editing");
     if (session === s) session = null;
+    // The words selected in it do not stay highlighted in a text no longer edited.
+    try {
+      const sel = getSelection();
+      if (sel && sel.rangeCount > 0 && sel.anchorNode && (s.root.contains(sel.anchorNode) || !sel.anchorNode.isConnected)) sel.removeAllRanges();
+    } catch {
+      // nothing selected
+    }
     lastSel = null;
     caretMemo = null;
     restoreLater = false;
