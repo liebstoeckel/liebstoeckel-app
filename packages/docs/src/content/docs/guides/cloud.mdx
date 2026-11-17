@@ -519,8 +519,8 @@ not edit it), or `/decks/<id>/edit`.
   pause, on Enter, Esc or a click elsewhere, as a small change to the slide's source (the Code
   tab shows it, and the assistant reads it next time). Select words for the bar over the text:
   bold, italic, strikethrough, a link, a colour from the deck's brand and a size. **Undo** in
-  the bar (or Ctrl+Z) takes back your own last edit, and says so when someone changed that
-  text since. Slides the assistant writes and slides written in MDX take every mark on every
+  the bar (or Ctrl+Z, Cmd+Z on a Mac) takes back your own last edit, and says so when someone
+  changed that text since. Slides the assistant writes and slides written in MDX take every mark on every
   visible text; on the assistant's
   slides the marks land in the slide's own text, so `title="**Eighteen** owners"` is what a bold
   word writes. Text a slide builds from data (a chart's labels, numbers it calculates) cannot
@@ -567,6 +567,18 @@ not edit it), or `/decks/<id>/edit`.
   (a click on a column's heading the whole column), so one bullet moves, resizes, takes a style or
   hides on its own. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
   Edit mode.
+- **Keys in Edit mode.** A key means the same whether the slide or the page around it has the
+  focus, also right after you picked something from a menu of the bar. **Esc** steps out one
+  level at a time: from the text you type in to the part around it, then to nothing selected,
+  then out of Edit mode. **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
+  puts it back; **Ctrl+B** and **Ctrl+I** make the selected words bold or italic, or all of a
+  selected part's text. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
+  part (Shift: 10 pixels); with nothing selected that moves, they and Page Up and Page Down go
+  to the previous or next slide. While you are not typing, **E** leaves Edit mode and **P**
+  switches to Point. While you type, letters, Tab and the arrow keys stay in the text, and the
+  deck's own keys (Space, B for a black screen) never act in Edit mode. A key that cannot act on
+  what is selected says why under the stage. **?**, or the keyboard button beside **Insert**,
+  lists every key.
 - **What the assistant does with your formatting.** The assistant keeps your marks on the words
   that stay when it rewrites a text, keeps each part's move and style (a hidden part stays
   hidden), and moves a bullet's

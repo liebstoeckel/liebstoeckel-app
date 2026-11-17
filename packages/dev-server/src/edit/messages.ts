@@ -34,7 +34,11 @@ export type FrameEditMessage =
   | { type: "edit-select"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean }
   | { type: "edit-commit"; seq: number; session: number; slide: number; commit: EditCommit }
   | { type: "edit-end"; session: number }
-  | { type: "edit-undo"; redo: boolean }
+  /** A key the page did not keep for the text being edited, for the editor's key
+   *  router. `typing`: it went to that text; `unsaved`: its typing is not saved yet.
+   *  The page is deck code's window, so this can only start what a key of the
+   *  editor's own could, and those flags only ever hold a key back as typing. */
+  | { type: "edit-key"; key: string; code: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; typing: boolean; unsaved: boolean }
   /** The block the person selected (around the text they clicked, or a part without
    *  text), with its tag in lower case (`li` for a list item); null: none any more. */
   | { type: "edit-block"; slide: number; block: BlockTarget; tag: string; box: EditBox }
@@ -76,8 +80,9 @@ export type BarAction = { wrap: Wrap } | { unwrap: Format | "link" } | { restyle
 /** Editor to page. */
 export type EditorEditMessage =
   /** `blocks`: the editor moves and deletes blocks too, so the page selects them.
-   *  `layout`: the editor takes drags and resizes, so the page offers them. */
-  | { type: "edit-mode"; on: boolean; blocks?: boolean; layout?: boolean }
+   *  `layout`: the editor takes drags and resizes, so the page offers them.
+   *  `keys`: the key names its commands take, which the page holds back from the browser. */
+  | { type: "edit-mode"; on: boolean; blocks?: boolean; layout?: boolean; keys?: readonly string[] }
   /** `code` "stale": the slide is behind its file; the page asks again once it caught up. */
   | { type: "edit-allow"; seq: number; ok: boolean; marks: boolean; code?: RefusalCode }
   | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]> }
@@ -85,7 +90,8 @@ export type EditorEditMessage =
   | { type: "edit-stop" }
   /** Select the block at [from, to) once the slide shows it (after a move). */
   | { type: "edit-select-block"; file: string; from: number; to: number; kind: "block" | "item" }
-  | { type: "edit-unselect-block" }
+  /** Let go of the selected block and part; `all`: the picked chart too (Esc). */
+  | { type: "edit-unselect-block"; all?: boolean }
   /** What the picked part allows: moving it, resizing it (nothing: let it go). */
   | { type: "edit-sized-allow"; seq: number; ok: boolean; move: boolean; resize: boolean }
   /** The answer to edit-layout; on success the part to select again (a block by its
@@ -302,8 +308,13 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const session = int(d.session);
       return session !== null ? { type: "edit-end", session } : null;
     }
-    case "edit-undo":
-      return { type: "edit-undo", redo: d.redo === true };
+    case "edit-key": {
+      // A key as the browser names it (a character, or a name such as ArrowLeft).
+      const key = typeof d.key === "string" && d.key.length > 0 && d.key.length <= 24 && !/[\u0000-\u001f\u007f]/.test(d.key) ? d.key : null;
+      const code = d.code === undefined || d.code === "" ? "" : typeof d.code === "string" && /^[A-Za-z0-9]{1,24}$/.test(d.code) ? d.code : null;
+      if (key === null || code === null) return null;
+      return { type: "edit-key", key, code, ctrl: d.ctrl === true, meta: d.meta === true, alt: d.alt === true, shift: d.shift === true, typing: d.typing === true, unsaved: d.unsaved === true };
+    }
     case "edit-block": {
       const slide = int(d.slide, 10_000);
       if (slide === null) return null;

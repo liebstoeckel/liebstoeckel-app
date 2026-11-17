@@ -1,0 +1,650 @@
+// What a person can do by hand in Edit mode, each action once: a command has a
+// title, a group, an icon, its keys, whether it applies to what is selected now (and
+// why not, in words), its pressed state or current value, and what it runs. The
+// edit bars, the slide rail's menu, the keys (keys.ts) and the shortcut sheet all
+// take their actions from here, in the dashboard and in the dev shell alike.
+// For now `run` calls the host's existing functions (the planners behind them stay
+// as they are). Pure and browser-safe.
+
+import type { BlockAction } from "./blocks";
+import type { SlideAction } from "./entry";
+import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
+import type { BarAction, BarState } from "./messages";
+import type { PartChange, PartFigure } from "./parts";
+import { SIZES, TONES } from "./plan";
+
+/** The hand styles a selected layout part has now. */
+export interface PartCurrent {
+  tone?: string;
+  size?: string;
+  align?: string;
+  bold: boolean;
+  italic: boolean;
+  hidden: boolean;
+  moved: boolean;
+}
+
+/** What the editor knows when a command is drawn or started: what is selected (in
+ *  the shapes the editor has for it today) and what its host offers. */
+export interface EditState {
+  /** Edit mode is on. */
+  on: boolean;
+  /** A text on the slide is being edited, with what its marks allow. */
+  text: BarState | null;
+  /** The selected part of a layout slide (a heading, a bullet), in words. */
+  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null } | null;
+  /** The selected block of an MDX slide, and what can be done with it (null: nothing, `why` says). */
+  block: { noun: string; options: { up: boolean; down: boolean; remove: boolean } | null; why: string | null } | null;
+  /** A picked chart (a part sized by its props). */
+  sized: { why: string | null } | null;
+  /** A picked picture the host offers its tools for. */
+  picture: PictureState | null;
+  /** Something selected on the slide moves with the arrow keys. */
+  movable: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** A slide of the rail a menu or a key is for. */
+  rail: { index: number; count: number; skipped: boolean; actionable: boolean; off: string | null } | null;
+  /** What the host offers at all. */
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean };
+}
+
+/** The host's own functions, which commands call. */
+export interface EditActions {
+  format(action: BarAction): void;
+  /** Null once applied, else why not (also shown by the host). */
+  partChange(change: PartChange): string | null | Promise<string | null>;
+  blockAction(action: BlockAction): void;
+  undo(): void;
+  redo(): void;
+  nudge(dx: number, dy: number): void;
+  /** Stop editing the text (its typing saved first); what is around it stays selected. */
+  stopText(): void;
+  /** Let go of the selected part, block, chart or picture. */
+  unselect(): void;
+  /** Leave Edit mode. */
+  leave(): void;
+  /** Hand the selection to the assistant as a pointer for the next message. */
+  ask?(): void;
+  picture?: { replace(file: File): void; change(c: PictureChange): string | null };
+  slide?(action: SlideAction): void;
+  askSlide?(index: number): void;
+  navigate?(dir: "prev" | "next"): void;
+  point?(): void;
+  shortcuts?(): void;
+}
+
+export type CommandId =
+  | "undo"
+  | "redo"
+  | "bold"
+  | "italic"
+  | "strike"
+  | "link"
+  | "colour"
+  | "size"
+  | "align"
+  | "hide"
+  | "reset"
+  | "figure"
+  | "block.up"
+  | "block.down"
+  | "block.delete"
+  | "picture.replace"
+  | "picture.fill"
+  | "picture.fit"
+  | "picture.focus"
+  | "picture.description"
+  | "nudge.left"
+  | "nudge.right"
+  | "nudge.up"
+  | "nudge.down"
+  | "escape"
+  | "slide.prev"
+  | "slide.next"
+  | "mode.point"
+  | "mode.leave"
+  | "shortcuts"
+  | "ask"
+  | "slide.duplicate"
+  | "slide.skip"
+  | "slide.moveUp"
+  | "slide.moveDown"
+  | "slide.delete"
+  | "slide.ask";
+
+export type CommandGroup = "history" | "text" | "part" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
+
+/** The groups in the order the shortcut sheet lists them, with their headings. */
+export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
+  { id: "history", title: "Undo and redo" },
+  { id: "text", title: "Text" },
+  { id: "part", title: "Parts of a layout" },
+  { id: "block", title: "Blocks" },
+  { id: "picture", title: "Pictures" },
+  { id: "move", title: "Moving" },
+  { id: "select", title: "Selection" },
+  { id: "slides", title: "Slides" },
+  { id: "mode", title: "Edit mode" },
+  { id: "assistant", title: "Assistant" },
+];
+
+/** Shown, hidden (not for this selection), or shown but off, with why in words. */
+export type When = "shown" | "hidden" | { disabled: string };
+
+/** What a run asks of its host: input first (a menu, a field, a file), or why it
+ *  was not applied; null when it ran. */
+export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" } | { refused: string };
+
+/** The value a run takes: a menu's choice (null: "as the slide sets it"), a typed
+ *  field, a file, a point, or the key that started it. */
+export interface RunArg {
+  value?: string | null;
+  file?: File;
+  point?: { x: number; y: number };
+  key?: string;
+}
+
+export interface CommandOption {
+  value: string | null;
+  label: string;
+}
+
+export interface Command {
+  id: CommandId;
+  title(s: EditState): string;
+  group: CommandGroup;
+  /** A lucide icon name; each host draws its own. */
+  icon: string;
+  /** Key names as keys.ts writes them (`Mod+B`, `Shift+ArrowLeft`). */
+  keys: readonly string[];
+  /** When its keys work, in the shortcut sheet's words ("with a part selected"). */
+  keyWhen?: string;
+  when(s: EditState): When;
+  state?(s: EditState): { pressed?: boolean; value?: string | null };
+  options?(s: EditState): CommandOption[];
+  /** Changes the deck's source: started from the deck's page, it is rate limited. */
+  changes?: boolean;
+  /** Never started by a key from the deck's page (the rail, the assistant). */
+  editorOnly?: boolean;
+  run(s: EditState, a: EditActions, arg?: RunArg): RunResult | Promise<RunResult>;
+}
+
+/** What a selected block is, in words, from its tag. */
+export function blockNoun(tag: string): string {
+  if (tag === "li") return "bullet";
+  if (/^h[1-6]$/.test(tag)) return "heading";
+  if (tag === "p") return "paragraph";
+  if (tag === "ul" || tag === "ol") return "list";
+  if (tag === "img") return "image";
+  if (tag === "blockquote") return "quote";
+  if (tag === "table") return "table";
+  return "part";
+}
+
+/** How far out of the selection Esc is: typing, a part, nothing. */
+export function selectionLevel(s: EditState): "text" | "object" | "none" {
+  if (s.text) return "text";
+  if (s.part || s.block || s.sized || s.picture) return "object";
+  return "none";
+}
+
+export const ALIGNS = [
+  { value: "start", label: "Left" },
+  { value: "center", label: "Centre" },
+  { value: "end", label: "Right" },
+] as const;
+
+const AS_SET: CommandOption = { value: null, label: "As the slide sets it" };
+const NO_TEXT_STYLE = "Colours and sizes go on its words: click a text inside it.";
+const NO_TEXT_ALIGN = "Alignment goes on its words: click a text inside it.";
+const SLIDE_IN_CODE = "This slide is built in code in the deck's main file. The assistant can change it.";
+
+const refused = (why: string | null | void): RunResult => (why ? { refused: why } : null);
+const after = (r: string | null | Promise<string | null>): RunResult | Promise<RunResult> => (r instanceof Promise ? r.then(refused) : refused(r));
+
+/** Bold, italic, strike: on the words of the text being edited (a toggle), and bold
+ *  and italic on all of a selected layout part's text. */
+function mark(id: "bold" | "italic" | "strike", title: string, icon: string, keys: string[]): Command {
+  return {
+    id,
+    title: (s) => (s.text || id === "strike" || !s.part ? title : s.part.current[id as "bold" | "italic"] ? `${title} off for all of ${s.part.noun}` : `${title}, all of ${s.part.noun}`),
+    group: "text",
+    icon,
+    keys,
+    keyWhen: "with words selected, or a part of a layout",
+    changes: true,
+    when(s) {
+      if (s.text) {
+        const on = s.text.active[id];
+        if (!s.text.marks || (!s.text.range && !on)) return { disabled: s.text.hint ?? "Select some words first." };
+        return "shown";
+      }
+      if (id !== "strike" && s.part?.text) return "shown";
+      return "hidden";
+    },
+    state: (s) => ({ pressed: s.text ? s.text.active[id] : id !== "strike" && !!s.part?.current[id as "bold" | "italic"] }),
+    run(s, a) {
+      if (s.text) {
+        a.format(s.text.active[id] ? { unwrap: id } : { wrap: { kind: "format", format: id } });
+        return null;
+      }
+      if (s.part && id !== "strike") return after(a.partChange({ kind: "style", [id]: !s.part.current[id] }));
+      return null;
+    },
+  };
+}
+
+/** Colour and size: of the selected words (or the whole text) while typing, of all of
+ *  a selected part's text otherwise. */
+function style(id: "colour" | "size"): Command {
+  const list = id === "colour" ? TONES : SIZES;
+  const attr = id === "colour" ? "tone" : "size";
+  return {
+    id,
+    title: () => (id === "colour" ? "Colour" : "Size"),
+    group: "text",
+    icon: id === "colour" ? "palette" : "a-large-small",
+    keys: [],
+    changes: true,
+    when(s) {
+      if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
+      if (s.part) return s.part.text ? "shown" : { disabled: NO_TEXT_STYLE };
+      return "hidden";
+    },
+    state: (s) => ({ value: s.text ? s.text.active[attr] : (s.part?.current[attr] ?? null) }),
+    options: (s) => [...list.map((t) => ({ value: t.value as string, label: t.label as string })), ...(!s.text && s.part ? [AS_SET] : [])],
+    run(s, a, arg) {
+      if (!arg || arg.value === undefined) return { input: id };
+      const v = arg.value;
+      if (s.text) {
+        if (v === null || !list.some((t) => t.value === v)) return null;
+        a.format({ restyle: attr, value: v });
+        return null;
+      }
+      if (s.part) return after(a.partChange({ kind: "style", [attr]: v }));
+      return null;
+    },
+  };
+}
+
+function nudge(id: "nudge.left" | "nudge.right" | "nudge.up" | "nudge.down", dx: number, dy: number, base: string, words: string): Command {
+  return {
+    id,
+    title: () => `Nudge ${words} (Shift: 10 px)`,
+    group: "move",
+    icon: `arrow-${words}`,
+    keys: [base, `Shift+${base}`],
+    keyWhen: "with a part selected that moves",
+    // Only when something moves: with nothing selected the arrows turn slides.
+    when: (s) => (s.on && !s.text && s.movable ? "shown" : "hidden"),
+    run(_s, a, arg) {
+      const step = arg?.key?.startsWith("Shift+") ? 10 : 1;
+      a.nudge(dx * step, dy * step);
+      return null;
+    },
+  };
+}
+
+function railCommand(id: "slide.duplicate" | "slide.skip" | "slide.moveUp" | "slide.moveDown" | "slide.delete", title: (s: EditState) => string, icon: string, act: (index: number, s: EditState) => SlideAction, edge?: (r: NonNullable<EditState["rail"]>) => string | null): Command {
+  return {
+    id,
+    title,
+    group: "slides",
+    icon,
+    keys: [],
+    changes: true,
+    editorOnly: true,
+    when(s) {
+      const r = s.rail;
+      if (!r || !s.host.slides) return "hidden";
+      if (r.off) return { disabled: r.off };
+      if (!r.actionable) return { disabled: SLIDE_IN_CODE };
+      const e = edge?.(r);
+      return e ? { disabled: e } : "shown";
+    },
+    run(s, a) {
+      if (s.rail) a.slide?.(act(s.rail.index, s));
+      return null;
+    },
+  };
+}
+
+export const COMMANDS: readonly Command[] = [
+  {
+    id: "undo",
+    title: () => "Undo your last edit",
+    group: "history",
+    icon: "undo-2",
+    keys: ["Mod+Z"],
+    changes: true,
+    when: (s) => (s.canUndo ? "shown" : { disabled: "Nothing of yours to undo" }),
+    run: (_s, a) => (a.undo(), null),
+  },
+  {
+    id: "redo",
+    title: () => "Redo",
+    group: "history",
+    icon: "redo-2",
+    keys: ["Mod+Shift+Z", "Mod+Y"],
+    changes: true,
+    when: (s) => (s.canRedo ? "shown" : { disabled: "Nothing to redo" }),
+    run: (_s, a) => (a.redo(), null),
+  },
+  mark("bold", "Bold", "bold", ["Mod+B"]),
+  mark("italic", "Italic", "italic", ["Mod+I"]),
+  mark("strike", "Strikethrough", "strikethrough", []),
+  {
+    id: "link",
+    title: (s) => (s.text?.active.link && s.text.marks ? "Remove the link" : "Link"),
+    group: "text",
+    icon: "link",
+    keys: [],
+    changes: true,
+    when(s) {
+      if (!s.text) return "hidden";
+      const on = s.text.active.link;
+      return !s.text.marks || (!s.text.range && !on) ? { disabled: s.text.hint ?? "Select some words first." } : "shown";
+    },
+    state: (s) => ({ pressed: !!s.text?.active.link && !!s.text.marks }),
+    run(s, a, arg) {
+      if (!s.text) return null;
+      if (s.text.active.link) {
+        a.format({ unwrap: "link" });
+        return null;
+      }
+      if (typeof arg?.value !== "string" || !arg.value) return { input: "link" };
+      a.format({ wrap: { kind: "link", href: arg.value } });
+      return null;
+    },
+  },
+  style("colour"),
+  style("size"),
+  {
+    id: "align",
+    title: (s) => `Align ${s.part?.noun ?? "the part"}`,
+    group: "part",
+    icon: "align-left",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.part ? "hidden" : s.part.text ? "shown" : { disabled: NO_TEXT_ALIGN }),
+    state: (s) => ({ value: s.part?.current.align ?? null }),
+    options: () => [...ALIGNS.map((x) => ({ value: x.value as string, label: x.label as string })), AS_SET],
+    run(s, a, arg) {
+      if (!s.part) return null;
+      if (!arg || arg.value === undefined) return { input: "align" };
+      return after(a.partChange({ kind: "style", align: arg.value }));
+    },
+  },
+  {
+    id: "hide",
+    title: (s) => (s.part?.current.hidden ? `Show ${s.part.noun} on the slide again` : `Hide ${s.part?.noun ?? "the part"}: it stays in the slide and shows again with Show, here in Edit mode`),
+    group: "part",
+    icon: "eye-off",
+    keys: [],
+    changes: true,
+    when: (s) => (s.part ? "shown" : "hidden"),
+    state: (s) => ({ pressed: !!s.part?.current.hidden }),
+    run: (s, a) => (s.part ? after(a.partChange({ kind: "hide", hidden: !s.part.current.hidden })) : null),
+  },
+  {
+    id: "reset",
+    title: (s) => `Put ${s.part?.noun ?? "the part"} back where the slide places it, as it looks there`,
+    group: "part",
+    icon: "rotate-ccw",
+    keys: [],
+    changes: true,
+    when(s) {
+      const p = s.part;
+      if (!p) return "hidden";
+      const c = p.current;
+      const styled = c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
+      return styled ? "shown" : { disabled: `Nothing to reset: ${p.noun} is as the slide places it.` };
+    },
+    run: (s, a) => (s.part ? after(a.partChange({ kind: "reset" })) : null),
+  },
+  {
+    id: "figure",
+    title: () => "Change the figure",
+    group: "part",
+    icon: "hash",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.part?.figure ? "hidden" : "why" in s.part.figure ? { disabled: s.part.figure.why } : "shown"),
+    state: (s) => ({ value: s.part?.figure && "text" in s.part.figure ? s.part.figure.text : null }),
+    run(s, a, arg) {
+      if (!s.part?.figure) return null;
+      if (typeof arg?.value !== "string") return { input: "figure" };
+      return after(a.partChange({ kind: "figure", text: arg.value }));
+    },
+  },
+  {
+    id: "block.up",
+    title: (s) => `Move the ${s.block?.noun ?? "part"} up`,
+    group: "block",
+    icon: "arrow-up",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.block ? "hidden" : s.block.options?.up ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} is at the top` }),
+    run: (_s, a) => (a.blockAction("up"), null),
+  },
+  {
+    id: "block.down",
+    title: (s) => `Move the ${s.block?.noun ?? "part"} down`,
+    group: "block",
+    icon: "arrow-down",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.block ? "hidden" : s.block.options?.down ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} is at the bottom` }),
+    run: (_s, a) => (a.blockAction("down"), null),
+  },
+  {
+    id: "block.delete",
+    title: (s) => `Delete the ${s.block?.noun ?? "part"}`,
+    group: "block",
+    icon: "trash-2",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.block ? "hidden" : s.block.options?.remove ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} cannot be deleted by hand.` }),
+    run: (_s, a) => (a.blockAction("delete"), null),
+  },
+  {
+    id: "picture.replace",
+    title: () => "Replace...",
+    group: "picture",
+    icon: "image-up",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.picture ? "hidden" : s.picture.path ? "shown" : { disabled: IMAGE_WORDS.notOurs }),
+    run(s, a, arg) {
+      if (!s.picture) return null;
+      if (!arg?.file) return { input: "picture-file" };
+      a.picture?.replace(arg.file);
+      return null;
+    },
+  },
+  {
+    id: "picture.fill",
+    title: () => "Fill: fill the frame, cropping the edges",
+    group: "picture",
+    icon: "crop",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { disabled: IMAGE_WORDS.plain }),
+    state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "cover" }),
+    run: (_s, a) => refused(a.picture?.change({ kind: "fit", fit: "cover" })),
+  },
+  {
+    id: "picture.fit",
+    title: () => "Fit: show the whole picture",
+    group: "picture",
+    icon: "shrink",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { disabled: IMAGE_WORDS.plain }),
+    state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "contain" }),
+    run: (_s, a) => refused(a.picture?.change({ kind: "fit", fit: "contain" })),
+  },
+  {
+    id: "picture.focus",
+    title: () => "Focus: drag to choose what stays in view",
+    group: "picture",
+    icon: "crosshair",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.picture ? "hidden" : !s.picture.fits ? { disabled: IMAGE_WORDS.plain } : s.picture.fit === "contain" ? { disabled: IMAGE_WORDS.focus } : "shown"),
+    run(_s, a, arg) {
+      if (!arg?.point) return { input: "focus" };
+      return refused(a.picture?.change({ kind: "focus", x: arg.point.x, y: arg.point.y }));
+    },
+  },
+  {
+    id: "picture.description",
+    title: (s) => (s.picture?.alt ? "Description" : "No description: add one"),
+    group: "picture",
+    icon: "text-quote",
+    keys: [],
+    changes: true,
+    when: (s) => (s.picture ? "shown" : "hidden"),
+    state: (s) => ({ value: s.picture?.alt ?? null }),
+    run(_s, a, arg) {
+      if (typeof arg?.value !== "string") return { input: "description" };
+      return refused(a.picture?.change({ kind: "alt", alt: arg.value }));
+    },
+  },
+  nudge("nudge.left", -1, 0, "ArrowLeft", "left"),
+  nudge("nudge.right", 1, 0, "ArrowRight", "right"),
+  nudge("nudge.up", 0, -1, "ArrowUp", "up"),
+  nudge("nudge.down", 0, 1, "ArrowDown", "down"),
+  {
+    id: "escape",
+    title: (s) => {
+      const l = selectionLevel(s);
+      return l === "text" ? "Stop typing, keep the part selected" : l === "object" ? "Let go of the part" : "Leave Edit mode";
+    },
+    group: "select",
+    icon: "x",
+    keys: ["Escape"],
+    keyWhen: "one step out each time: the text, then the part, then Edit mode",
+    when: (s) => (s.on ? "shown" : "hidden"),
+    run(s, a) {
+      const l = selectionLevel(s);
+      if (l === "text") a.stopText();
+      else if (l === "object") a.unselect();
+      else a.leave();
+      return null;
+    },
+  },
+  {
+    id: "slide.prev",
+    title: () => "Previous slide",
+    group: "slides",
+    icon: "chevron-left",
+    keys: ["ArrowLeft", "PageUp"],
+    keyWhen: "with nothing selected that moves",
+    when: (s) => (s.on && s.host.nav && !s.text && !s.movable ? "shown" : "hidden"),
+    run: (_s, a) => (a.navigate?.("prev"), null),
+  },
+  {
+    id: "slide.next",
+    title: () => "Next slide",
+    group: "slides",
+    icon: "chevron-right",
+    keys: ["ArrowRight", "PageDown"],
+    keyWhen: "with nothing selected that moves",
+    when: (s) => (s.on && s.host.nav && !s.text && !s.movable ? "shown" : "hidden"),
+    run: (_s, a) => (a.navigate?.("next"), null),
+  },
+  {
+    id: "mode.point",
+    title: () => "Point at parts for the assistant",
+    group: "mode",
+    icon: "crosshair",
+    keys: ["P"],
+    keyWhen: "while not typing",
+    when: (s) => (s.on && s.host.point && !s.text ? "shown" : "hidden"),
+    run: (_s, a) => (a.point?.(), null),
+  },
+  {
+    id: "mode.leave",
+    title: () => "Leave Edit mode",
+    group: "mode",
+    icon: "log-out",
+    keys: ["E"],
+    keyWhen: "while not typing",
+    when: (s) => (s.on && !s.text ? "shown" : "hidden"),
+    run: (_s, a) => (a.leave(), null),
+  },
+  {
+    id: "shortcuts",
+    title: () => "Keyboard shortcuts",
+    group: "mode",
+    icon: "keyboard",
+    keys: ["?"],
+    keyWhen: "while not typing",
+    when: (s) => (s.on && s.host.shortcuts ? "shown" : "hidden"),
+    run: (_s, a) => (a.shortcuts?.(), null),
+  },
+  {
+    id: "ask",
+    title: () => "Ask the assistant",
+    group: "assistant",
+    icon: "sparkles",
+    keys: [],
+    editorOnly: true,
+    when: (s) => (s.host.assistant && selectionLevel(s) !== "none" ? "shown" : "hidden"),
+    run: (_s, a) => (a.ask?.(), null),
+  },
+  railCommand("slide.duplicate", () => "Duplicate", "copy", (index) => ({ kind: "duplicate", index })),
+  railCommand("slide.skip", (s) => (s.rail?.skipped ? "Show when presenting" : "Skip when presenting"), "eye-off", (index, s) => ({ kind: "skip", index, skip: !s.rail?.skipped })),
+  railCommand("slide.moveUp", () => "Move up", "arrow-up", (index) => ({ kind: "move", from: index, to: index - 1 }), (r) => (r.index === 0 ? "This is the first slide." : null)),
+  railCommand("slide.moveDown", () => "Move down", "arrow-down", (index) => ({ kind: "move", from: index, to: index + 1 }), (r) => (r.index >= r.count - 1 ? "This is the last slide." : null)),
+  railCommand("slide.delete", () => "Delete slide", "trash-2", (index) => ({ kind: "delete", index })),
+  {
+    id: "slide.ask",
+    title: () => "Ask the assistant",
+    group: "slides",
+    icon: "sparkles",
+    keys: [],
+    editorOnly: true,
+    // Offered for a slide the rail cannot change by hand.
+    when: (s) => (s.rail && s.host.slides && s.host.assistant && !s.rail.actionable && !s.rail.off ? "shown" : "hidden"),
+    run: (s, a) => (s.rail ? a.askSlide?.(s.rail.index) : undefined, null),
+  },
+];
+
+const BY_ID = new Map<CommandId, Command>(COMMANDS.map((c) => [c.id, c]));
+
+export function command(id: CommandId): Command {
+  return BY_ID.get(id)!;
+}
+
+/** A command as a host draws it now: its title, whether it shows, why it is off,
+ *  and its pressed state or value. */
+export function commandView(id: CommandId, s: EditState): { id: CommandId; title: string; shown: boolean; disabled: string | null; pressed: boolean; value: string | null } {
+  const c = command(id);
+  const w = c.when(s);
+  const st = c.state?.(s) ?? {};
+  return { id, title: c.title(s), shown: w !== "hidden", disabled: typeof w === "object" ? w.disabled : null, pressed: st.pressed === true, value: st.value ?? null };
+}
+
+/** Run a command if it applies now: null when it ran (or was not for this selection),
+ *  else what it asks for first or why it was not applied. */
+export function runCommand(id: CommandId, s: EditState, a: EditActions, arg?: RunArg): RunResult | Promise<RunResult> {
+  const c = command(id);
+  const w = c.when(s);
+  if (w === "hidden") return null;
+  if (typeof w === "object") return { refused: w.disabled };
+  return c.run(s, a, arg);
+}
+
+/** The shortcut sheet: every command with keys, by group, with when its keys work. */
+export function shortcutSheet(): Array<{ group: string; entries: Array<{ id: CommandId; title: string; keys: readonly string[]; when?: string }> }> {
+  // Titles as they read with nothing in particular selected.
+  const neutral: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: {} };
+  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part, then Edit mode", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic" };
+  return GROUPS.map((g) => ({
+    group: g.title,
+    entries: COMMANDS.filter((c) => c.group === g.id && c.keys.length > 0).map((c) => ({ id: c.id, title: titles[c.id] ?? c.title(neutral), keys: c.keys, ...(c.keyWhen ? { when: c.keyWhen } : {}) })),
+  })).filter((g) => g.entries.length > 0);
+}

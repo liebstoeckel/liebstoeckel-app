@@ -13,10 +13,15 @@
 //   slide was only behind, for the slide to catch up) before trying again.
 //
 // While Edit mode is on, deck code gets no clicks or keys (they are stopped before
-// it sees them, links do not navigate), so typing never turns a slide.
+// it sees them, links do not navigate), so typing never turns a slide. The page keeps
+// the keys the text being edited needs and reports every other key to the editor,
+// whose key router decides what it is (keys.ts), the same way as for its own keys.
 //
 // Self-contained: serialized with toString() into hosted pages, and called as it is
-// by the dev drawer. No imports, nothing from the module around it.
+// by the dev drawer. No imports, nothing from the module around it: the two key
+// functions it shares with the editor's router come in as arguments.
+
+import { keyName, pageKeeps } from "./key-name";
 
 export interface EditFrameNames {
   /** `source` of messages from the page to its parent. */
@@ -25,7 +30,14 @@ export interface EditFrameNames {
   editor: string;
 }
 
-export function editFrame(cfg: EditFrameNames): void {
+/** The editor's key functions, run in the page as they are: a key in one normal
+ *  form, and whether the text being edited keeps a key. */
+export interface EditFrameKeys {
+  name: typeof keyName;
+  keeps: typeof pageKeeps;
+}
+
+export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   if (window.parent === window) return;
   const W = window as unknown as Record<string, unknown>;
   if (W.__lstEditFrame) return;
@@ -86,6 +98,10 @@ export function editFrame(cfg: EditFrameNames): void {
   const rectOf = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 
   let on = false;
+  /** The key names the editor binds (it names them with Edit mode), and whether the
+   *  command key is Cmd here. */
+  let bound = new Set<string>();
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
   /** The editor offers block actions (it said so with Edit mode): select blocks then. */
   let blocksOn = false;
   let seq = 0;
@@ -1487,6 +1503,8 @@ export function editFrame(cfg: EditFrameNames): void {
     if (!d || d.source !== cfg.editor || typeof d.type !== "string") return;
     if (d.type === "edit-mode") {
       on = d.on === true;
+      const named = (d as { keys?: unknown }).keys;
+      if (Array.isArray(named)) bound = new Set(named.filter((k): k is string => typeof k === "string" && k.length <= 40).slice(0, 200));
       blocksOn = on && (d as { blocks?: unknown }).blocks === true;
       layoutOn = on && (d as { layout?: unknown }).layout === true;
       if (!layoutOn) {
@@ -1593,6 +1611,8 @@ export function editFrame(cfg: EditFrameNames): void {
       wantBlock = null;
       selectBlock(null, false);
       selectPart(null, false);
+      // Esc from the editor: the picked chart is let go too.
+      if ((d as { all?: unknown }).all === true) unpickSized();
     }
   });
 
@@ -1683,6 +1703,10 @@ export function editFrame(cfg: EditFrameNames): void {
     report();
   });
 
+  // Keys: the text being edited keeps what typing needs (its characters, the caret,
+  // the clipboard; Enter and Esc end the edit here, saved first; Tab stays in it).
+  // Every other key goes to the editor, which decides what it means as it does for
+  // its own keys; the keys it binds are held back from the browser here.
   window.addEventListener(
     "keydown",
     (e) => {
@@ -1690,44 +1714,18 @@ export function editFrame(cfg: EditFrameNames): void {
       if (!on || !e.isTrusted) return;
       e.stopImmediatePropagation();
       const s = session;
-      const mod = e.ctrlKey || e.metaKey;
-      if (!s) {
-        const arrow = e.key === "ArrowLeft" ? [-1, 0] : e.key === "ArrowRight" ? [1, 0] : e.key === "ArrowUp" ? [0, -1] : e.key === "ArrowDown" ? [0, 1] : null;
-        if (arrow && !mod && layoutPart()?.move) {
+      const here = !!s && (inSession(e.target) || inSession(document.activeElement));
+      const unsaved = !!s && (changed(s).length > 0 || !!s.inflight);
+      if (s && here && keys.keeps(e, true, unsaved, mac)) {
+        if (!e.isComposing && (e.key === "Enter" || e.key === "Escape")) {
           e.preventDefault();
-          const step = e.shiftKey ? 10 : 1;
-          nudgeBy(arrow[0]! * step, arrow[1]! * step);
-          return;
-        }
-        if (e.key === "Escape" && sized) unpickSized();
-        else if (e.key === "Escape" && block) selectBlock(null);
-        else if (e.key === "Escape" && part) selectPart(null);
-        else if (e.key === "Escape") post({ type: "edit-end", session: 0 });
-        else if (mod && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
-          e.preventDefault();
-          post({ type: "edit-undo", redo: e.key === "y" || e.shiftKey });
-        }
+          if (s.blocked === "changed" || s.blocked === "refused" || s.blocked === "stale") s.blocked = null;
+          finish(s);
+        } else if (e.key === "Tab") e.preventDefault();
         return;
       }
-      if (!inSession(e.target) && !inSession(document.activeElement)) return;
-      if (e.key === "Enter" || e.key === "Escape") {
-        e.preventDefault();
-        if (s.blocked === "changed" || s.blocked === "refused" || s.blocked === "stale") s.blocked = null;
-        finish(s);
-        return;
-      }
-      if (mod && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
-        // Typing not saved yet is the browser's to undo; saved edits are the editor's.
-        if (changed(s).length > 0 || s.inflight) return;
-        e.preventDefault();
-        end(s);
-        post({ type: "edit-undo", redo: e.key === "y" || e.shiftKey });
-        return;
-      }
-      if (mod && !e.altKey && (e.key === "b" || e.key === "i")) {
-        e.preventDefault();
-        format({ wrap: { kind: "format", format: e.key === "b" ? "bold" : "italic" } });
-      }
+      if (bound.has(keys.name(e, mac))) e.preventDefault();
+      post({ type: "edit-key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, typing: here, unsaved });
     },
     true,
   );
@@ -1900,7 +1898,11 @@ export function editFrame(cfg: EditFrameNames): void {
   else announce(true);
 }
 
+/** The key functions the page shares with the editor's router. */
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps };
+
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
-  return `(${editFrame.toString()})(${JSON.stringify(names).replace(/</g, "\\u003c")})`;
+  const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()} })`;
 }

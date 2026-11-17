@@ -1,0 +1,272 @@
+// The command registry: each command applies to the selections it is for, says why
+// when it is off, shows its pressed state, and runs the host's function for it.
+import { describe, expect, test } from "bun:test";
+import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, type CommandId, type EditActions, type EditState } from "./commands";
+import { barState } from "./messages";
+
+const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
+const noMarks = { bold: false, italic: false, strike: false, link: false, tone: null, size: null };
+
+/** Today's selections, as the editor has them. */
+const FIX = {
+  none: NONE,
+  // MDX prose, words selected.
+  words: { ...NONE, text: barState(true, { marks: { ...noMarks, bold: true }, range: true, whole: false }), block: { noun: "paragraph", options: { up: true, down: false, remove: true }, why: null }, movable: true },
+  // MDX prose, a caret only.
+  caret: { ...NONE, text: barState(true, { marks: noMarks, range: false, whole: false }) },
+  // TSX text matched by value: only its words change.
+  plain: { ...NONE, text: barState(false, null) },
+  // A layout part with text, bold on, moved.
+  part: { ...NONE, part: { noun: "the heading", text: true, current: { bold: true, italic: false, hidden: false, moved: true, tone: "accent" }, figure: null }, movable: true },
+  // A layout part without text of its own (the chart's frame).
+  frame: { ...NONE, part: { noun: "the chart", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null }, movable: true },
+  // A big-number figure the file states as text.
+  figure: { ...NONE, part: { noun: "figure 1", text: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: { text: "40%" } }, movable: true },
+  // A block built in code.
+  coded: { ...NONE, block: { noun: "part", options: null, why: "This part is built in code. Ask the assistant to move or remove it." }, movable: true },
+  // A chart picked by its size, resize only.
+  chart: { ...NONE, sized: { why: null } },
+  // A picture in an <Image>.
+  picture: { ...NONE, picture: { file: "slides/01.mdx", form: "element", fits: true, path: "images/a.png", alt: "", fit: "contain", focus: "50% 50%" }, part: null, movable: true },
+  // A plain <img> from elsewhere.
+  img: { ...NONE, picture: { file: "slides/01.mdx", form: "element", fits: false, path: null, alt: null, fit: "cover", focus: "50% 50%" } },
+  // A slide of the rail.
+  rail: { ...NONE, rail: { index: 0, count: 3, skipped: true, actionable: true, off: null } },
+  railCoded: { ...NONE, rail: { index: 2, count: 3, skipped: false, actionable: false, off: null } },
+  railBusy: { ...NONE, rail: { index: 1, count: 3, skipped: false, actionable: true, off: "The assistant is working on the deck." } },
+} satisfies Record<string, EditState>;
+
+const view = (id: CommandId, s: EditState) => commandView(id, s);
+const shown = (id: CommandId, s: EditState) => view(id, s).shown;
+
+function recorder() {
+  const calls: unknown[][] = [];
+  const rec = (name: string) => (...args: unknown[]) => {
+    calls.push([name, ...args]);
+    return null;
+  };
+  const a: EditActions = {
+    format: rec("format"),
+    partChange: rec("partChange") as EditActions["partChange"],
+    blockAction: rec("blockAction"),
+    undo: rec("undo"),
+    redo: rec("redo"),
+    nudge: rec("nudge"),
+    stopText: rec("stopText"),
+    unselect: rec("unselect"),
+    leave: rec("leave"),
+    ask: rec("ask"),
+    picture: { replace: rec("replace"), change: rec("pictureChange") as never },
+    slide: rec("slide"),
+    askSlide: rec("askSlide"),
+    navigate: rec("navigate"),
+    point: rec("point"),
+    shortcuts: rec("shortcuts"),
+  };
+  return { a, calls };
+}
+
+describe("every command", () => {
+  test("has a title, a known group, an icon, and the shortcut sheet lists every key", () => {
+    const groups = new Set(GROUPS.map((g) => g.id));
+    for (const c of COMMANDS) {
+      expect(c.title(NONE).length).toBeGreaterThan(0);
+      expect(groups.has(c.group)).toBe(true);
+      expect(c.icon.length).toBeGreaterThan(0);
+    }
+    const listed = shortcutSheet().flatMap((g) => g.entries.flatMap((e) => e.keys));
+    expect(listed.sort()).toEqual(COMMANDS.flatMap((c) => c.keys).sort());
+  });
+
+  test("no two commands that can show at once share a key", () => {
+    for (const [name, s] of Object.entries(FIX))
+      for (const st of [s, { ...s, movable: !s.movable }]) {
+        const seen = new Map<string, CommandId>();
+        for (const c of COMMANDS) {
+          if (c.when(st) === "hidden") continue;
+          for (const k of c.keys) {
+            const other = seen.get(k);
+            if (other) throw new Error(`${k}: ${other} and ${c.id} both show for ${name}`);
+            seen.set(k, c.id);
+          }
+        }
+      }
+  });
+
+  test("ids are unique", () => {
+    expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length);
+  });
+});
+
+describe("marks", () => {
+  test("bold on selected words is pressed when they are bold, and off without a selection or marks", () => {
+    expect(view("bold", FIX.words)).toMatchObject({ shown: true, disabled: null, pressed: true });
+    expect(view("bold", FIX.caret).disabled).toBe("Select some words first.");
+    expect(view("bold", FIX.plain).disabled).toContain("ask the assistant");
+    expect(shown("strike", FIX.part)).toBe(false);
+    expect(shown("bold", FIX.none)).toBe(false);
+  });
+
+  test("bold toggles the words' mark while typing, and all of a part's text otherwise", () => {
+    const r = recorder();
+    runCommand("bold", FIX.words, r.a);
+    runCommand("italic", FIX.words, r.a);
+    runCommand("bold", FIX.part, r.a);
+    expect(r.calls).toEqual([
+      ["format", { unwrap: "bold" }],
+      ["format", { wrap: { kind: "format", format: "italic" } }],
+      ["partChange", { kind: "style", bold: false }],
+    ]);
+    expect(view("bold", FIX.part).title).toBe("Bold off for all of the heading");
+  });
+
+  test("a disabled command does not run and says why", () => {
+    const r = recorder();
+    expect(runCommand("bold", FIX.caret, r.a)).toEqual({ refused: "Select some words first." });
+    expect(r.calls).toEqual([]);
+  });
+
+  test("link asks for its address first, takes it, and removes an existing link", () => {
+    const r = recorder();
+    expect(runCommand("link", FIX.words, r.a)).toEqual({ input: "link" });
+    runCommand("link", FIX.words, r.a, { value: "https://liebstoeckel.app" });
+    const linked = { ...FIX.words, text: barState(true, { marks: { ...noMarks, link: true }, range: false, whole: false }) };
+    expect(view("link", linked)).toMatchObject({ title: "Remove the link", pressed: true, disabled: null });
+    runCommand("link", linked, r.a);
+    expect(r.calls).toEqual([
+      ["format", { wrap: { kind: "link", href: "https://liebstoeckel.app" } }],
+      ["format", { unwrap: "link" }],
+    ]);
+  });
+
+  test("colour and size: brand tones while typing, plus 'as the slide sets it' on a part; off on a part without text", () => {
+    expect(command("colour").options!(FIX.words).map((o) => o.value)).toEqual(["text", "muted", "primary", "accent", "accent2"]);
+    expect(command("colour").options!(FIX.part).at(-1)).toEqual({ value: null, label: "As the slide sets it" });
+    expect(view("colour", FIX.part).value).toBe("accent");
+    expect(view("size", FIX.frame).disabled).toContain("click a text inside it");
+    const r = recorder();
+    expect(runCommand("colour", FIX.words, r.a)).toEqual({ input: "colour" });
+    runCommand("colour", FIX.words, r.a, { value: "accent" });
+    runCommand("size", FIX.part, r.a, { value: null });
+    runCommand("colour", FIX.words, r.a, { value: "neon" });
+    expect(r.calls).toEqual([
+      ["format", { restyle: "tone", value: "accent" }],
+      ["partChange", { kind: "style", size: null }],
+    ]);
+  });
+});
+
+describe("parts, blocks, pictures", () => {
+  test("align, hide, reset and the figure follow the selected part", () => {
+    expect(view("align", FIX.frame).disabled).toContain("Alignment goes on its words");
+    expect(view("hide", FIX.part)).toMatchObject({ shown: true, pressed: false });
+    expect(view("reset", FIX.part).disabled).toBeNull();
+    expect(view("reset", FIX.figure).disabled).toBe("Nothing to reset: figure 1 is as the slide places it.");
+    expect(view("figure", FIX.figure)).toMatchObject({ shown: true, value: "40%" });
+    expect(shown("figure", FIX.part)).toBe(false);
+    const r = recorder();
+    runCommand("hide", FIX.part, r.a);
+    runCommand("align", FIX.part, r.a, { value: "center" });
+    runCommand("figure", FIX.figure, r.a, { value: "45%" });
+    expect(r.calls).toEqual([
+      ["partChange", { kind: "hide", hidden: true }],
+      ["partChange", { kind: "style", align: "center" }],
+      ["partChange", { kind: "figure", text: "45%" }],
+    ]);
+  });
+
+  test("a part change's refusal comes back in words, also from an async host", async () => {
+    const a = { ...recorder().a, partChange: async () => "Someone changed it." };
+    expect(await runCommand("hide", FIX.part, a)).toEqual({ refused: "Someone changed it." });
+  });
+
+  test("block moves say where the block is, a block in code says why", () => {
+    expect(view("block.up", FIX.words).disabled).toBeNull();
+    expect(view("block.down", FIX.words).disabled).toBe("The paragraph is at the bottom");
+    expect(view("block.delete", FIX.coded).disabled).toContain("built in code");
+    const r = recorder();
+    runCommand("block.up", FIX.words, r.a);
+    expect(r.calls).toEqual([["blockAction", "up"]]);
+    expect(blockNoun("li")).toBe("bullet");
+  });
+
+  test("picture tools: fit pressed, focus off while it fits, a plain img says why", () => {
+    expect(view("picture.fit", FIX.picture)).toMatchObject({ pressed: true, disabled: null });
+    expect(view("picture.focus", FIX.picture).disabled).toContain("fills its frame");
+    expect(view("picture.fill", FIX.img).disabled).toContain("Image");
+    expect(view("picture.replace", FIX.img).disabled).toContain("not one of the deck's own files");
+    const r = recorder();
+    expect(runCommand("picture.description", FIX.picture, r.a)).toEqual({ input: "description" });
+    runCommand("picture.fill", FIX.picture, r.a);
+    runCommand("picture.description", FIX.picture, r.a, { value: "Loaves on the counter" });
+    expect(r.calls).toEqual([
+      ["pictureChange", { kind: "fit", fit: "cover" }],
+      ["pictureChange", { kind: "alt", alt: "Loaves on the counter" }],
+    ]);
+  });
+});
+
+describe("selection, moving and slides", () => {
+  test("Esc steps out one level: the text, the part, then Edit mode", () => {
+    expect(selectionLevel(FIX.words)).toBe("text");
+    expect(selectionLevel(FIX.part)).toBe("object");
+    expect(selectionLevel(FIX.chart)).toBe("object");
+    expect(selectionLevel(FIX.none)).toBe("none");
+    const r = recorder();
+    runCommand("escape", FIX.words, r.a);
+    runCommand("escape", FIX.part, r.a);
+    runCommand("escape", FIX.none, r.a);
+    expect(r.calls).toEqual([["stopText"], ["unselect"], ["leave"]]);
+  });
+
+  test("arrows nudge what moves (Shift: 10 px) and turn slides with nothing that moves", () => {
+    expect(shown("nudge.left", FIX.part)).toBe(true);
+    expect(shown("slide.prev", FIX.part)).toBe(false);
+    expect(shown("nudge.left", FIX.none)).toBe(false);
+    expect(shown("slide.prev", FIX.none)).toBe(true);
+    // Typing keeps the arrows for the caret.
+    expect(shown("nudge.left", FIX.words)).toBe(false);
+    const r = recorder();
+    runCommand("nudge.left", FIX.part, r.a, { key: "Shift+ArrowLeft" });
+    runCommand("nudge.down", FIX.part, r.a, { key: "ArrowDown" });
+    runCommand("slide.next", FIX.none, r.a);
+    expect(r.calls).toEqual([["nudge", -10, 0], ["nudge", 0, 1], ["navigate", "next"]]);
+  });
+
+  test("undo and redo are off with nothing to take back", () => {
+    expect(view("undo", FIX.none).disabled).toBe("Nothing of yours to undo");
+    expect(view("redo", { ...FIX.none, canRedo: true }).disabled).toBeNull();
+  });
+
+  test("the rail's slide actions: off while the assistant works, refused for a slide in code, ends of the list", () => {
+    expect(view("slide.skip", FIX.rail).title).toBe("Show when presenting");
+    expect(view("slide.moveUp", FIX.rail).disabled).toBe("This is the first slide.");
+    expect(view("slide.moveDown", FIX.railCoded).disabled).toContain("built in code");
+    expect(view("slide.delete", FIX.railBusy).disabled).toBe("The assistant is working on the deck.");
+    expect(shown("slide.ask", FIX.railCoded)).toBe(true);
+    expect(shown("slide.ask", FIX.rail)).toBe(false);
+    expect(shown("slide.duplicate", FIX.none)).toBe(false);
+    const r = recorder();
+    runCommand("slide.skip", FIX.rail, r.a);
+    runCommand("slide.moveDown", FIX.rail, r.a);
+    runCommand("slide.ask", FIX.railCoded, r.a);
+    expect(r.calls).toEqual([
+      ["slide", { kind: "skip", index: 0, skip: false }],
+      ["slide", { kind: "move", from: 0, to: 1 }],
+      ["askSlide", 2],
+    ]);
+  });
+
+  test("ask the assistant needs a selection and an assistant", () => {
+    expect(shown("ask", FIX.part)).toBe(true);
+    expect(shown("ask", FIX.none)).toBe(false);
+    expect(shown("ask", { ...FIX.part, host: {} })).toBe(false);
+  });
+
+  test("E leaves Edit mode and P points while not typing; the sheet only where the host has one", () => {
+    expect(shown("mode.leave", FIX.part)).toBe(true);
+    expect(shown("mode.leave", FIX.words)).toBe(false);
+    expect(shown("mode.point", FIX.none)).toBe(true);
+    expect(shown("shortcuts", { ...FIX.none, host: {} })).toBe(false);
+  });
+});

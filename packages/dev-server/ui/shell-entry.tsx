@@ -41,17 +41,23 @@ function Shell({ token }: { token: string }) {
       if (typeof e.slide === "number") slideRef.current = e.slide;
     });
     setHost(h);
-    const e = createEditHost(iframe, transport, () => slideRef.current);
+    const e = createEditHost(iframe, transport, () => slideRef.current, { goto: (index) => h.bridge.goto(index) });
     setEdit(e);
-    // E switches Edit mode from anywhere in the shell but a text field (inside the
-    // deck's frame the deck page has the keys; Esc there leaves Edit mode).
+    // In Edit mode every key goes through the editor's key router, here and in the
+    // deck's frame alike (Esc steps out one level: the text, the part, Edit mode).
+    // Outside it, E switches Edit mode on from anywhere in the shell but a text field.
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement | null;
-      if (ev.ctrlKey || ev.metaKey || ev.altKey || t?.closest?.("input, textarea, select, [contenteditable]")) return;
+      const field = !!t?.closest?.("input, textarea, select, [contenteditable]");
+      if (e.view().on) {
+        e.key(ev, "editor", field);
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || field) return;
       if ((ev.key === "e" || ev.key === "E") && e.view().ready) {
-        if (!e.view().on) h.bridge.setMode("off");
-        e.setOn(!e.view().on);
-      } else if (ev.key === "Escape" && e.view().on) e.setOn(false);
+        h.bridge.setMode("off");
+        e.setOn(true);
+      }
     };
     window.addEventListener("keydown", onKey);
     // A click on a sidebar button moves focus into the shell document, and the

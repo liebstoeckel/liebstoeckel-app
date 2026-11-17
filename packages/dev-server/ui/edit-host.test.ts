@@ -12,8 +12,11 @@ let posted: Array<Record<string, unknown>> = [];
 let answer: Record<string, unknown> = {};
 let asked = 0;
 let host: EditHost;
+let changes = 0;
+let went: number[] = [];
 const frameWindow = { postMessage: (m: Record<string, unknown>) => posted.push(m) };
-const saved = { window: (globalThis as { window?: unknown }).window, location: (globalThis as { location?: unknown }).location };
+const iframe = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+const saved = { window: (globalThis as { window?: unknown }).window, location: (globalThis as { location?: unknown }).location, document: (globalThis as { document?: unknown }).document };
 
 const fromFrame = (data: Record<string, unknown>) => {
   for (const l of listeners) l({ source: frameWindow, origin: ORIGIN, data: { source: DEV_EDIT_FRAME, ...data } } as unknown as MessageEvent);
@@ -32,13 +35,18 @@ beforeEach(async () => {
     removeEventListener: (_t: string, l: (e: MessageEvent) => void) => (listeners = listeners.filter((x) => x !== l)),
   };
   g.location = { origin: ORIGIN };
+  // The deck's frame has the focus, as it does when a key is pressed in it.
+  (globalThis as unknown as { document: unknown }).document = { activeElement: iframe };
+  changes = 0;
+  went = [];
   const transport = {
     handEdit: async (body: Record<string, unknown>) => {
       if (body.action === "part-options") asked++;
+      if (body.action === "part-change") changes++;
       return answer;
     },
   } as unknown as DevTransport;
-  host = createEditHost({ contentWindow: frameWindow } as unknown as HTMLIFrameElement, transport, () => 0);
+  host = createEditHost(iframe, transport, () => 0, { goto: (i) => went.push(i) });
   fromFrame({ type: "edit-ready" });
   host.setOn(true);
   fromFrame({ type: "edit-part", seq: 1, slide: 0, part: "title", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
@@ -52,6 +60,7 @@ afterEach(() => {
   const g = globalThis as unknown as { window: unknown; location: unknown };
   g.window = saved.window;
   g.location = saved.location;
+  (globalThis as unknown as { document: unknown }).document = saved.document;
 });
 
 test("a change on disk shows in the bar, once for a burst of writes", async () => {
@@ -90,4 +99,87 @@ test("a slide half rewritten keeps the selection as it was", async () => {
   host.filesChanged();
   await Bun.sleep(200);
   expect(host.view().layoutPart?.current.tone).toBe("muted");
+});
+
+// Keys: the shell's own and the page's reported ones take the same route.
+const pageKey = (key: string, mods: Record<string, unknown> = {}) => fromFrame({ type: "edit-key", key, code: "", ctrl: false, meta: false, alt: false, shift: false, typing: false, unsaved: false, ...mods });
+const shellKey = (key: string, mods: Record<string, unknown> = {}) => host.key({ key, ...mods }, "editor");
+
+test("Edit mode names the keys the page holds back", () => {
+  const fresh = createEditHost(iframe, { handEdit: async () => ({}) } as unknown as DevTransport, () => 0);
+  posted = [];
+  fresh.setOn(true);
+  const mode = posted.find((m) => m.type === "edit-mode") as { keys?: string[] } | undefined;
+  expect(mode?.keys).toContain("Mod+B");
+  expect(mode?.keys).toContain("Escape");
+  fresh.destroy();
+});
+
+for (const [name, press] of [
+  ["the page", pageKey],
+  ["the shell", shellKey],
+] as const) {
+  test(`Esc from ${name}: the part goes, then Edit mode`, async () => {
+    press("Escape");
+    await settle();
+    expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-unselect-block", all: true });
+    expect(host.view().layoutPart).toBeNull();
+    expect(host.view().on).toBe(true);
+    press("Escape");
+    await settle();
+    expect(host.view().on).toBe(false);
+  });
+
+  test(`Ctrl+B from ${name} bolds all of the selected part; arrows nudge it`, async () => {
+    press("b", { ctrl: true, ctrlKey: true });
+    press("ArrowLeft", { shift: true, shiftKey: true });
+    await settle();
+    expect(changes).toBe(1);
+    expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-nudge", dx: -10, dy: 0 });
+  });
+}
+
+test("with nothing selected the arrows turn slides, and deck keys do nothing", async () => {
+  pageKey("Escape");
+  await settle();
+  posted = [];
+  pageKey("ArrowRight");
+  pageKey(" ");
+  pageKey("b");
+  await settle();
+  expect(went).toEqual([1]);
+  expect(posted).toEqual([]);
+  expect(host.view().on).toBe(true);
+});
+
+test("a key the page posts while it does not have the focus is dropped", async () => {
+  (globalThis as unknown as { document: unknown }).document = { activeElement: null };
+  pageKey("Escape");
+  await settle();
+  expect(host.view().layoutPart).not.toBeNull();
+  expect(posted).toEqual([]);
+});
+
+test("keys from the page that change the source are rate limited", async () => {
+  for (let i = 0; i < 12; i++) pageKey("b", { ctrl: true });
+  await settle();
+  expect(changes).toBe(8);
+  // The shell's own keys are the person's: not limited.
+  for (let i = 0; i < 3; i++) shellKey("b", { ctrlKey: true });
+  await settle();
+  expect(changes).toBe(11);
+});
+
+test("a key that is off says why under the bar", async () => {
+  // No text is being edited: Ctrl+B has nothing to do on a part without text.
+  answer = { ok: true, noun: "the picture", text: false, figure: null, current: { bold: false, italic: false, hidden: false, moved: false } };
+  fromFrame({ type: "edit-part", seq: 2, slide: 0, part: "image", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  await settle();
+  expect(shellKey("b", { ctrlKey: true })).toBe(false);
+  answer = { ok: true, marks: true };
+  fromFrame({ type: "edit-begin", seq: 3, slide: 0, target: { kind: "literal", original: "Hi", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  // A caret only, no words selected: bold is off, with the reason.
+  expect(shellKey("b", { ctrlKey: true })).toBe(true);
+  expect(host.view().notice?.text).toBe("Select some words first.");
 });

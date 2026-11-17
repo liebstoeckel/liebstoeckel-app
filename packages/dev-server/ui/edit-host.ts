@@ -1,11 +1,13 @@
-import { barState, readFrameEdit, type BarAction, type BarState, type BlockTarget, type EditBox, type EditorEditMessage, type LayoutTarget, type PartChange, type PartFigure, type Splice } from "../src/edit";
+import { barState, boundKeys, command, isMac, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type PartChange, type PartFigure, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
 // code) makes a clicked text editable and sends what is typed; this side hands
 // each request to the dev server, which plans it against the file on disk and
 // writes it, and tells the page the answer. Undo walks this tab's own edits back
-// through the server, refused where the text changed since.
+// through the server, refused where the text changed since. Keys, the shell's own
+// and those the page reports, go through the editor's key router (as in the
+// dashboard), so a key means the same whichever window has the focus.
 
 /** `source` names of the edit messages between the deck's page and the shell. */
 export const DEV_EDIT_FRAME = "liebstoeckel-dev-frame";
@@ -57,8 +59,25 @@ export interface EditHost {
   undo(): void;
   redo(): void;
   dismiss(): void;
+  /** What is selected now, for the command registry. */
+  state(): EditState;
+  /** The host's functions the commands call. */
+  actions: EditActions;
+  /** A key pressed in the shell (not the deck's frame): true when it was the editor's
+   *  (a command ran or was off), so the shell's other key handling leaves it. */
+  key(e: KeyLike & { preventDefault?: () => void }, from?: KeyFrom, field?: boolean): boolean;
   destroy(): void;
 }
+
+export interface EditHostOptions {
+  /** Go to a slide (the frame bridge's goto). */
+  goto?: (index: number) => void;
+}
+
+/** Commands that change the source a page key may start in a short window, as layout
+ *  changes from the page are limited: a person presses a few keys a second at most. */
+const KEY_BURST = 8;
+const KEY_WINDOW_MS = 2000;
 
 type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; file?: unknown; shifts?: unknown; inverse?: unknown; move?: unknown; resize?: unknown; select?: unknown; size?: unknown };
 
@@ -69,7 +88,7 @@ const MISS: Record<string, string> = {
   lost: "The slide changed while you typed, and your text could not stay on it. Here is what you typed:",
 };
 
-export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number): EditHost {
+export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number, opts: EditHostOptions = {}): EditHost {
   const listeners = new Set<(v: EditView) => void>();
   let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, heading: null, dragging: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
@@ -87,6 +106,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     for (const l of listeners) l(v);
   };
   const post = (m: EditorEditMessage) => iframe.contentWindow?.postMessage({ source: DEV_EDIT_SHELL, ...m }, location.origin);
+  /** When the page's keys last started a command that changes the source. */
+  const keyTimes: number[] = [];
+  const mac = isMac();
   const saved = () => {
     set({ saving: "saved" });
     clearTimeout(savedTimer);
@@ -123,7 +145,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (!m) return;
     if (m.type === "edit-ready") {
       set({ ready: true });
-      if (v.on) post({ type: "edit-mode", on: true, layout: true });
+      if (v.on) post({ type: "edit-mode", on: true, layout: true, keys: boundKeys() });
       return;
     }
     if (!v.on) return;
@@ -156,8 +178,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ notice: null });
       saved();
     } else if (m.type === "edit-end") {
-      if (m.session === 0) setOn(false);
-      else if (v.session?.id === m.session) set({ session: null });
+      if (v.session?.id === m.session) set({ session: null });
+    } else if (m.type === "edit-key") {
+      // Only while the deck's frame has the focus: a real key in the page means it
+      // has, so a key posted at any other time is deck code's, and dropped.
+      if (document.activeElement !== iframe) return;
+      runKey({ key: m.key, code: m.code, ctrlKey: m.ctrl, metaKey: m.meta, altKey: m.alt, shiftKey: m.shift }, "page", { typing: m.typing, unsaved: m.unsaved });
     } else if (m.type === "edit-part") {
       selected = null;
       picked = null;
@@ -233,8 +259,6 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       // The heading counts even before the selected part's answer is back, which can
       // come after the page's one report of where things are.
       if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
-    } else if (m.type === "edit-undo") {
-      void runUndo(m.redo);
     } else if (m.type === "edit-miss") {
       set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
     }
@@ -297,9 +321,68 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
 
   window.addEventListener("message", onMessage);
 
+  /** What is selected, in the registry's terms. The shell offers no block actions,
+   *  no rail and no assistant of its own. */
+  function state(): EditState {
+    const sized = (v.part === "moves" || v.part === "resizes") && !v.layoutPart;
+    return {
+      on: v.on,
+      text: v.session?.bar ?? null,
+      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure } : null,
+      block: v.part === "block" ? { noun: "part", options: null, why: null } : null,
+      sized: sized ? { why: null } : null,
+      picture: null,
+      movable: v.part === "block" || v.part === "moves" || !!v.layoutPart,
+      canUndo: v.canUndo,
+      canRedo: v.canRedo,
+      rail: null,
+      host: { nav: !!opts.goto },
+    };
+  }
+
+  function unselect() {
+    selected = null;
+    picked = null;
+    selectedPart = null;
+    post({ type: "edit-unselect-block", all: true });
+    set({ part: null, layoutPart: null });
+  }
+
+  const actions: EditActions = {
+    format: (action) => post({ type: "edit-format", action }),
+    partChange: (change) => partChange(change),
+    blockAction: () => undefined,
+    undo: () => void runUndo(false),
+    redo: () => void runUndo(true),
+    nudge: (dx, dy) => post({ type: "edit-nudge", dx, dy }),
+    stopText: () => post({ type: "edit-stop" }),
+    unselect,
+    leave: () => setOn(false),
+    navigate: (dir) => opts.goto?.(Math.max(0, currentSlide() + (dir === "next" ? 1 : -1))),
+  };
+
+  /** Run a key through the router: true when it was the editor's. */
+  function runKey(e: KeyLike, from: KeyFrom, more: { typing?: boolean; unsaved?: boolean; field?: boolean } = {}): boolean {
+    const r = routeKey(e, { from, mac, state: state(), ...more });
+    if (!r || typeof r !== "object") return false;
+    if (r.disabled) {
+      // Said where the bar's words go, except for keys that are off most of the time.
+      if (r.command !== "undo" && r.command !== "redo") set({ notice: { text: r.disabled } });
+      return true;
+    }
+    if (from === "page" && command(r.command).changes) {
+      const now = Date.now();
+      while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
+      if (keyTimes.length >= KEY_BURST) return true;
+      keyTimes.push(now);
+    }
+    void runCommand(r.command, state(), actions, { key: r.key });
+    return true;
+  }
+
   function setOn(on: boolean) {
     if (on === v.on) return;
-    post({ type: "edit-mode", on, layout: true });
+    post({ type: "edit-mode", on, layout: true, ...(on ? { keys: boundKeys() } : {}) });
     if (!on) {
       selected = null;
       picked = null;
@@ -322,6 +405,13 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     undo: () => void runUndo(false),
     redo: () => void runUndo(true),
     dismiss: () => set({ notice: null }),
+    state,
+    actions,
+    key(e, from = "editor", field = false) {
+      const taken = runKey(e, from, { field });
+      if (taken) e.preventDefault?.();
+      return taken;
+    },
     destroy() {
       window.removeEventListener("message", onMessage);
       listeners.clear();

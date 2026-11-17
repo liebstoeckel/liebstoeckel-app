@@ -113,6 +113,15 @@ link, a colour from your brand and a size (written as `**bold**`, `*italic*`, `~
 `[text](url)` and [`<Text tone size>`](/reference/components/#mdx-element-map)). **Undo** in the
 sidebar walks your own edits back, and refuses once the text changed since.
 
+In Edit mode the keys mean the same whether the deck or the sidebar has the focus. **Esc** steps
+out one level at a time: from the text you type in to the part around it, then to nothing
+selected, then out of Edit mode. **Ctrl+Z** (Cmd+Z on a Mac) undoes, **Ctrl+Shift+Z** or
+**Ctrl+Y** redoes, **Ctrl+B** and **Ctrl+I** make the selected words bold or italic (or all of a
+selected layout part's text). The arrow keys nudge a selected part (Shift: 10 px), and with
+nothing selected that moves they, and Page Up and Page Down, turn slides. **E** leaves Edit mode
+while you are not typing. While you type, letters, Tab and the arrow keys stay in the text; the
+deck's own keys never act in Edit mode.
+
 - Text written in MDX gets every mark, and so does the text of the
   [layouts](/reference/components/#slide-layouts) (`TitleSlide`, `BulletsSlide`, ...): a mark
   there is written into the prop's own string, `title="Grow **fast**"` (see
