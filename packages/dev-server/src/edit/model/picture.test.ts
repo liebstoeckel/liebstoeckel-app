@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
 import type { InsertContext, InsertPart } from "../insert";
-import { planInsert } from "../parity";
+import { blockPathAt, planInsertOp } from "./insert";
+/** Insert as the editor plans it: the selected MDX block named by its place. */
+function planInsert(ctx: InsertContext, part: InsertPart) {
+  const file = ctx.files[ctx.slide];
+  const src = file ? ctx.read(file) : null;
+  const after = ctx.after && file && ctx.after.file === file && src !== null ? blockPathAt(src, ctx.after) : null;
+  return planInsertOp(ctx, { op: "insert", list: "slide", after, value: part });
+}
+
 import { pictureAt, type PictureChange, type PictureTarget } from "../image";
 import type { PlanContext } from "../plan";
 import { planOp } from "./ops";

@@ -1,11 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import type { CatalogEntry } from "./components";
-import { insertWhere, type InsertContext, type InsertPart } from "./insert";
-import { planInsert } from "./parity";
-import { applySplices } from "./splice";
-import { newSlideFile } from "./entry";
-import { mdxBlocks } from "./blocks";
+import type { CatalogEntry } from "../components";
+import { insertWhere, type InsertContext, type InsertPart } from "../insert";
+import { blockPathAt, planInsertOp } from "./insert";
+/** Insert as the editor plans it: the selected MDX block named by its place. */
+function planInsert(ctx: InsertContext, part: InsertPart) {
+  const file = ctx.files[ctx.slide];
+  const src = file ? ctx.read(file) : null;
+  const after = ctx.after && file && ctx.after.file === file && src !== null ? blockPathAt(src, ctx.after) : null;
+  return planInsertOp(ctx, { op: "insert", list: "slide", after, value: part });
+}
+
+import { applySplices } from "../splice";
+import { newSlideFile } from "../entry";
+import { mdxBlocks } from "../blocks";
 
 const catalog = catalogJson as unknown as CatalogEntry[];
 const bar = catalog.find((c) => c.name === "bar-chart")!;

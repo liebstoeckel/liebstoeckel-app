@@ -1,7 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
 import { findComponents, inspectComponent, parseNumber, sameShape, specFor, type CatalogEntry, type ComponentEdit } from "./components";
-import { planComponentEdit, type ComponentContext } from "./parity";
+import { componentEditOp, componentPath, planOps } from "./model";
+
+type ComponentContext = { read(file: string): string | null; catalog: readonly CatalogEntry[]; slideFile: string | null };
+
+/** An inspector edit as the editor plans it: the component named by its path in the
+ *  file as it is now, its edit as an op. */
+function planComponentEdit(ctx: ComponentContext, ref: { file: string; from: number; tag: string }, edit: ComponentEdit) {
+  const src = ctx.slideFile === ref.file ? ctx.read(ref.file) : null;
+  const path = src === null ? null : componentPath(ref.file, src, ctx.catalog, ref);
+  if (src === null || path === null) return { ok: false as const, refusal: { code: "stale", words: "stale" } };
+  const c = findComponents(ref.file, src, ctx.catalog).find((x) => x.from === ref.from && x.tag === ref.tag)!;
+  const p = planOps(ref.file, src, [componentEditOp(path, inspectComponent(c, src), edit)], { catalog: ctx.catalog });
+  if (!p.ok) return { ok: false as const, refusal: { code: p.code, words: p.words } };
+  return { ok: true as const, changes: p.splices.length ? [{ file: ref.file, splices: p.splices }] : [] };
+}
 import { flatten, scanCode } from "./jsx-scan";
 import { quoteString, readLiteral, valueOf } from "./literal-value";
 import { applySplices } from "./splice";

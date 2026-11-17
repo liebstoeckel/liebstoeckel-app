@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "./splice";
 import { slideActionable, skippedInEntry, type EntryContext, type FileChange, type SlideAction } from "./entry";
-import { planSlideAction } from "./parity";
+import { planEntryOp, slideActionOp } from "./model";
 
 // The entry as `liebstoeckel new` scaffolds it, grown to four slides, with a
 // comment and the hosted assistant's namespace imports mixed in.
@@ -46,8 +46,8 @@ function ctx(files: Record<string, string> = FILES, slideFiles: (string | null)[
 
 /** Apply a plan to a copy of the files. */
 function run(action: SlideAction, files = FILES, slideFiles?: (string | null)[]) {
-  const plan = planSlideAction(ctx(files, slideFiles), action);
-  if (!plan.ok) return { refused: plan.refusal.code, words: plan.refusal.words } as const;
+  const plan = planEntryOp(ctx(files, slideFiles), slideActionOp(action));
+  if (!plan.ok) return { refused: plan.code, words: plan.words } as const;
   const out = { ...files };
   for (const c of plan.changes as FileChange[]) {
     if ("create" in c) out[c.file] = c.create;
@@ -57,7 +57,7 @@ function run(action: SlideAction, files = FILES, slideFiles?: (string | null)[])
       out[c.file] = r.text;
     }
   }
-  return { files: out, focus: plan.focus, changes: plan.changes } as const;
+  return { files: out, focus: plan.selection.slides[0], changes: plan.changes } as const;
 }
 
 const arrayOf = (text: string) => text.slice(text.indexOf("slides={["), text.indexOf("]}") + 2);
@@ -131,8 +131,8 @@ describe("slide actions on the entry", () => {
   test("slides the entry does not name plainly are refused", () => {
     const files = { ...FILES, "main.tsx": ENTRY.replace("Figures,\n", "<Section title=\"x\" />,\n") };
     expect(slideActionable(files["main.tsx"]!, 4)).toEqual([true, true, false, true]);
-    expect(run({ kind: "delete", index: 2 }, files, [SLIDE_FILES[0]!, SLIDE_FILES[1]!, null, SLIDE_FILES[3]!]).refused).toBe("from-code");
-    expect(run({ kind: "duplicate", index: 2 }, files, [SLIDE_FILES[0]!, SLIDE_FILES[1]!, null, SLIDE_FILES[3]!]).refused).toBe("from-code");
+    expect(run({ kind: "delete", index: 2 }, files, [SLIDE_FILES[0]!, SLIDE_FILES[1]!, null, SLIDE_FILES[3]!]).refused).toBe("code");
+    expect(run({ kind: "duplicate", index: 2 }, files, [SLIDE_FILES[0]!, SLIDE_FILES[1]!, null, SLIDE_FILES[3]!]).refused).toBe("code");
   });
 
   test("a list that changed since it was shown is refused", () => {
