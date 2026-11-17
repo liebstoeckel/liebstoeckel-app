@@ -1244,7 +1244,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const active = document.activeElement;
     const a = charsBefore(s.root, sel.anchorNode!, sel.anchorOffset);
     const f = charsBefore(s.root, sel.focusNode!, sel.focusOffset);
-    caretMemo = { anchor: { t: anchor, offset: sel.anchorOffset }, focus: { t: focus, offset: sel.focusOffset }, focused: !!active && s.root.contains(active), chars: a !== null && f !== null ? { a, f } : null };
+    // The page's body holding the focus (the slide redrew the text, or the page just got
+    // the focus back) does not mean the person went elsewhere: that keeps what was known.
+    const focused = !active || active === document.body ? (caretMemo?.focused ?? true) : s.root.contains(active);
+    caretMemo = { anchor: { t: anchor, offset: sel.anchorOffset }, focus: { t: focus, offset: sel.focusOffset }, focused, chars: a !== null && f !== null ? { a, f } : null };
   };
   /** Put the selection back where it was noted, when the slide moved it. */
   const restoreCaret = (s: Session) => {
@@ -2173,7 +2176,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   // (a click into the text places it after this, where the person clicked).
   window.addEventListener("focus", () => {
     const s = session;
-    if (!s || !restoreLater) return;
+    if (!s) return;
+    // Back from the editor's menu: the text takes the focus again (the browser leaves
+    // it on the page's body when the slide redrew it meanwhile).
+    const active = document.activeElement;
+    if (!restoreLater && !(caretMemo?.focused && (!active || active === document.body || !active.isConnected))) return;
     restoreLater = false;
     restoreCaret(s);
   });
