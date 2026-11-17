@@ -9,6 +9,7 @@ import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } fr
 import { PART_NAME, type PartChange } from "./parts";
 import type { Pick } from "./selection";
 import { figureTextOk } from "./figure";
+import { LIST_KEYS, type ListKey, type ListText } from "./model";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -98,8 +99,12 @@ export type EditorEditMessage =
    *  `keys`: the key names its commands take, which the page holds back from the browser. */
   | { type: "edit-mode"; on: boolean; blocks?: boolean; layout?: boolean; keys?: readonly string[] }
   /** `code` "stale": the slide is behind its file; the page asks again once it caught up. */
-  | { type: "edit-allow"; seq: number; ok: boolean; marks: boolean; code?: RefusalCode }
-  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]> }
+  /** `list`: the text is a bullet's text or its second line, so the page sends the list
+   *  keys pressed in it (Enter, Backspace at its start, Tab, Shift+Tab). */
+  | { type: "edit-allow"; seq: number; ok: boolean; marks: boolean; code?: RefusalCode; list?: ListText }
+  /** `list` "done": the list key sent with the text was applied, the text is done; the
+   *  editor selects what comes next with edit-selection. */
+  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]>; list?: "done" }
   | { type: "edit-format"; action: BarAction }
   | { type: "edit-stop" }
   /** Select the block at [from, to) once the slide shows it (after a move). */
@@ -165,6 +170,11 @@ export function readTarget(v: unknown): EditTarget | null {
     const nth = int(t.nth, 1000);
     const of = int(t.of, 1000);
     if (nth === null || of === null) return null;
+    if (t.kind === "rich" && t.part !== undefined) {
+      // Only a name as a layout writes it; whether the slide has it is the file's to say.
+      const part = readPartName(t.part);
+      return part ? { kind: "rich", original, nth, of, part } : null;
+    }
     return { kind: t.kind, original, nth, of };
   }
   return null;
@@ -269,7 +279,14 @@ export function readCommit(v: unknown): EditCommit | null {
   }
   const op = readOp(c.op);
   if (op === null) return null;
-  return op ? { changes, op } : { changes };
+  let list: EditCommit["list"];
+  if (c.list !== undefined) {
+    const l = obj(c.list);
+    const at = int(l?.at, MAX_TEXT);
+    if (!l || typeof l.key !== "string" || !(LIST_KEYS as readonly string[]).includes(l.key) || at === null || op) return null;
+    list = { key: l.key as ListKey, at };
+  }
+  return { changes, ...(op ? { op } : {}), ...(list ? { list } : {}) };
 }
 
 const COLOR = /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color)\([0-9a-zA-Z.,%\s/+-]{1,80}\))$/;

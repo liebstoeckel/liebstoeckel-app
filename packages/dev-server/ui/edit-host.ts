@@ -1,4 +1,4 @@
-import { LOOSE_TEXT, barState, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
@@ -92,10 +92,10 @@ export interface EditHostOptions {
 
 /** Commands that change the source a page key may start in a short window, as layout
  *  changes from the page are limited: a person presses a few keys a second at most. */
-const KEY_BURST = 8;
-const KEY_WINDOW_MS = 2000;
+const KEY_BURST = PAGE_BURST;
+const KEY_WINDOW_MS = PAGE_WINDOW_MS;
 
-type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; file?: unknown; shifts?: unknown; inverse?: unknown; move?: unknown; resize?: unknown; select?: unknown; size?: unknown };
+type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; file?: unknown; shifts?: unknown; inverse?: unknown; move?: unknown; resize?: unknown; select?: unknown; size?: unknown; list?: unknown };
 
 const MISS: Record<string, string> = {
   code: "This text comes from the slide's code or data. Ask your agent to change it.",
@@ -103,6 +103,21 @@ const MISS: Record<string, string> = {
   changed: "This text changed on disk just now. Your text is kept; press Enter to save yours instead.",
   lost: "The slide changed while you typed, and your text could not stay on it. Here is what you typed:",
 };
+
+/** A list key's answer from the dev server: applied, with what to select next, or not,
+ *  with why in words (`once`: said the first time only). */
+function readListAnswer(v: unknown): { done: true; selection: { path: string; text?: { from: number; to: number; expect: string } } | null } | { done: false; words: string | null; once: boolean } | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (o.done === true) {
+    const s = o.selection as Record<string, unknown> | null | undefined;
+    const t = s?.text as Record<string, unknown> | undefined;
+    const path = s && typeof s.path === "string" ? s.path : null;
+    const text = t && typeof t.from === "number" && typeof t.to === "number" && typeof t.expect === "string" ? { from: t.from, to: t.to, expect: t.expect } : undefined;
+    return { done: true, selection: path ? { path, ...(text ? { text } : {}) } : null };
+  }
+  return { done: false, words: typeof o.words === "string" ? o.words : null, once: o.once === true };
+}
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number, opts: EditHostOptions = {}): EditHost {
   const listeners = new Set<(v: EditView) => void>();
@@ -113,6 +128,10 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   let selected: BlockTarget | null = null;
   let picked: Extract<LayoutTarget, { kind: "sized" }> | null = null;
   let marks = false;
+  /** The text being typed in is a bullet's text or its second line (it takes the list keys). */
+  let listText: "item" | "detail" | null = null;
+  /** Words said once in this tab (a list key the slide does not take, pressed again). */
+  const toldOnce = new Set<string>();
   /** A step: its inverse, the slide it was made on, what was selected before and after. */
   type Step = { file: string; splices: Splice[]; slide: number; before: Place | null; after: Place | null };
   const undo: Step[] = [];
@@ -199,13 +218,21 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       const a = await ask({ action: "check", slideIndex: slide, target: m.target });
       const ok = a.ok === true;
       marks = ok && a.marks === true;
-      post({ type: "edit-allow", seq: m.seq, ok, marks, ...(!ok && a.code === "stale" ? { code: "stale" as const } : {}) });
+      listText = ok && (a.list === "item" || a.list === "detail") ? a.list : null;
+      post({ type: "edit-allow", seq: m.seq, ok, marks, ...(!ok && a.code === "stale" ? { code: "stale" as const } : {}), ...(listText ? { list: listText } : {}) });
       if (ok) set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
       else if (a.code !== "stale") set({ notice: { text: words(a) } });
     } else if (m.type === "edit-select") {
       if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m), ...(m.from !== undefined && m.to !== undefined ? { range: { from: m.from, to: m.to } } : v.session.range ? { range: v.session.range } : {}) } });
     } else if (m.type === "edit-commit") {
       if (v.session?.id !== m.session || m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
+      // A list key only in a text the editor said takes them, within the page's budget.
+      if (m.commit.list) {
+        const now = Date.now();
+        while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
+        if (!listText || keyTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
+        keyTimes.push(now);
+      }
       set({ saving: "saving" });
       const a = await ask({ action: "commit", slideIndex: slide, commit: m.commit });
       if (a.ok !== true) {
@@ -213,10 +240,23 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         set({ saving: null, notice: { text: words(a) } });
         return;
       }
-      post({ type: "edit-result", seq: m.seq, ok: true, shifts: (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]> });
-      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[]);
-      set({ notice: null });
+      const list = readListAnswer(a.list);
+      const sel = list?.done ? list.selection : null;
+      const after: Place | undefined = sel ? { pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : undefined;
+      post({ type: "edit-result", seq: m.seq, ok: true, shifts: (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]>, ...(list?.done ? { list: "done" as const } : {}) });
+      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after);
+      if (list && !list.done) {
+        const w = list.words;
+        if (w && !(list.once && toldOnce.has(w))) {
+          if (list.once) toldOnce.add(w);
+          set({ notice: { text: w } });
+        } else set({ notice: null });
+      } else set({ notice: null });
       saved();
+      if (sel) {
+        selectedPart = sel.path;
+        post({ type: "edit-selection", slide, pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+      }
     } else if (m.type === "edit-end") {
       if (v.session?.id === m.session) set({ session: null });
     } else if (m.type === "edit-key") {

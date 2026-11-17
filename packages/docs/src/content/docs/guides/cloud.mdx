@@ -517,7 +517,7 @@ not edit it), or `/decks/<id>/edit`.
 - **Edit text by hand.** **Edit** under the stage (or the E key) lets you fix words yourself,
   free of credits: select a part of the slide, then click its text and type (see *Selecting and
   editing* below). What you type is saved after a short
-  pause, on Enter, Esc or a click elsewhere, as a small change to the slide's source (the Code
+  pause, on Enter (in a bullet, Enter starts a new bullet: see below), Esc or a click elsewhere, as a small change to the slide's source (the Code
   tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
   slide, so it never covers a line you want to click next: **Undo** and **Redo**, **Insert**,
   then the marks for selected words (bold, italic, strikethrough, a link, a colour from the
@@ -589,6 +589,20 @@ not edit it), or `/decks/<id>/edit`.
   added, deleted or moved, and goes with it to the other column. Each change is one step for
   **Undo**. A slide keeps at least one bullet (a big-number slide one figure) and takes at most
   twelve bullets, eight per column or four figures; the button says so when it is off.
+- **Bullets while you type.** In a bullet's text the keys work as in a document. **Enter** cuts
+  the bullet at the caret: the rest becomes a new bullet after it, with the caret at its start (at
+  the end of a bullet you get an empty one, at its start an empty one goes in before it). Keep
+  typing: what you type while the slide catches up goes into the new bullet, so you can type a
+  list without touching the mouse. **Backspace** at the start of a bullet joins it to the one
+  before, with the caret where they meet; on an empty bullet it takes the bullet out and puts the
+  caret at the end of the one before. **Tab** makes the bullet the second line under the bullet
+  above (the smaller line a bullet can have), and **Shift+Tab** in a second line makes it a bullet
+  of its own again. Bold, colour and the other marks stay on the words they were on; a colour or
+  place you gave a whole bullet stays with the bullet's first half. Each key is one step for
+  **Undo**, together with what you typed just before it. Where it cannot be done the line under
+  the stage says why: the list is full, the bullet above already has a second line, both bullets
+  have one. A text that is not a bullet (a title, a quote) takes no line break: Enter ends it as
+  before. Empty bullets show a dashed outline in Edit mode, so you can find them again.
 - **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
   its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
   or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the

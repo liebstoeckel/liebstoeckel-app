@@ -359,7 +359,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       const target = readTarget(body.target);
       if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
       const a = checkTarget(ctx, target);
-      return a.ok ? { ok: true, marks: a.marks } : { ok: false, code: a.refusal.code, words: a.refusal.words };
+      return a.ok ? { ok: true, marks: a.marks, ...(a.list ? { list: a.list } : {}) } : { ok: false, code: a.refusal.code, words: a.refusal.words };
     }
     if (body.action === "part-options" || body.action === "part-change") {
       // A part of the slide's layout: what it takes, or a whole-part style for it.
@@ -425,11 +425,13 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     if (!commit) return { ok: false, code: "invalid", words: WORDS.invalid };
     const plan = planEdit(ctx, commit);
     if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
-    if (plan.splices.length === 0) return { ok: true, file: plan.file, shifts: [], inverse: [] };
+    // A list key sent with the text: whether it went, what to select next, or why not.
+    const list = plan.list ? { list: plan.list } : {};
+    if (plan.splices.length === 0) return { ok: true, file: plan.file, shifts: [], inverse: [], ...list };
     const r = applySplices(readSource(plan.file) ?? "", plan.splices);
     if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
     writeSource(plan.file, r.text);
-    return { ok: true, file: plan.file, shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]), inverse: r.inverse };
+    return { ok: true, file: plan.file, shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]), inverse: r.inverse, ...list };
   }
 
   async function handleDevRequest(req: Request): Promise<Response | null> {

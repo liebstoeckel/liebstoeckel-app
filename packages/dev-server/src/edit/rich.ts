@@ -152,13 +152,21 @@ export const MAX_RICH = 2000;
 
 const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s()<>"'`\\]+$/;
 
-/** The strings of a slide file's layout that render as `shown`, in file order. */
-export function findRich(file: string, src: string, shown: string): RichString[] {
-  if (typeof shown !== "string" || !shown.trim() || shown.length > MAX_RICH) return [];
+/** The strings of a slide file's layout that render as `shown`, in file order. With
+ *  `part` (the layout part the page found the text in), a string written at that path
+ *  is the one, when there is one; an empty text is found only that way (the slide can
+ *  hold empty strings it does not show). */
+export function findRich(file: string, src: string, shown: string, part?: string): RichString[] {
+  if (typeof shown !== "string" || shown.length > MAX_RICH) return [];
+  const empty = shown === "";
+  if (!empty && !shown.trim()) return [];
+  if (empty && typeof part !== "string") return [];
   const found = layoutElement(file, src);
   if (!found) return [];
   const want = shown.replace(/\u00a0/g, " ");
-  return layoutStrings(src, found).filter((s) => s.value.length <= MAX_RICH && plainText(s.value).replace(/\u00a0/g, " ") === want);
+  const all = layoutStrings(src, found).filter((s) => s.value.length <= MAX_RICH && plainText(s.value).replace(/\u00a0/g, " ") === want);
+  const at = typeof part === "string" ? all.filter((s) => s.path === part) : [];
+  return at.length === 1 || empty ? at : all;
 }
 
 /** A change to a layout text: new text, or a mark, a link or a colour/size over
@@ -255,6 +263,37 @@ export function applyRich(value: string, change: RichChange): { ok: true; value:
   return { ok: true, value: written };
 }
 
+/** A text's characters with their marks, and the value written from them, checked
+ *  by reading it back (null when the markup cannot say it). */
+function marksOf(value: string): Chars {
+  return charsOf(parseRich(value)).map((c) => ({ ch: c.ch, marks: clean(c.marks) }));
+}
+function written(chars: Chars): string | null {
+  const out = serialiseRich(runsOf(chars));
+  const back = marksOf(out);
+  if (back.length !== chars.length || back.some((c, i) => c.ch !== chars[i]!.ch || JSON.stringify(c.marks) !== JSON.stringify(clean(chars[i]!.marks)))) return null;
+  return out;
+}
+
+/** A text cut in two at `at` (UTF-16 units of the text as it shows), each half
+ *  keeping its marks; null when `at` is not between two characters of it, or a half
+ *  cannot be written. */
+export function splitRich(value: string, at: number): [string, string] | null {
+  const chars = marksOf(value);
+  let u = 0;
+  let i = 0;
+  while (i < chars.length && u < at) u += chars[i++]!.ch.length;
+  if (!Number.isInteger(at) || at < 0 || u !== at) return null;
+  const a = written(chars.slice(0, i));
+  const b = written(chars.slice(i));
+  return a === null || b === null ? null : [a, b];
+}
+
+/** Two texts as one, each keeping its marks (null when the markup cannot say it). */
+export function joinRich(a: string, b: string): string | null {
+  return written([...marksOf(a), ...marksOf(b)]);
+}
+
 /** A string literal written back with a new value, in the form it had: a JSX
  *  attribute stays one while the value allows (no quote of its own, no `&`, one
  *  line), else it becomes an expression; a JavaScript string keeps its quote. */
@@ -279,8 +318,8 @@ export function pickRich(found: RichString[], nth: number, of: number): RichStri
 }
 
 /** Plan changes, applied in order, on the nth of `of` texts that show `shown`. */
-export function planRich(file: string, src: string, target: { shown: string; nth: number; of: number }, changes: readonly RichChange[]): RichPlanned {
-  const s = pickRich(findRich(file, src, target.shown), target.nth, target.of);
+export function planRich(file: string, src: string, target: { shown: string; nth: number; of: number; part?: string }, changes: readonly RichChange[]): RichPlanned {
+  const s = pickRich(findRich(file, src, target.shown, target.part), target.nth, target.of);
   if (typeof s === "string") return { ok: false, why: s };
   let value = s.value;
   for (const c of changes) {

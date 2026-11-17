@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
-import { checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
+import { WORDS, checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
 import { findLiterals } from "./literals";
 import { applySplices, minimalSplice } from "./splice";
 import { barState, readFrameEdit, readColor } from "./messages";
@@ -377,5 +377,67 @@ describe("messages from the page", () => {
   test("the bar says why marks are off", () => {
     expect(barState(false, null)).toMatchObject({ marks: false });
     expect(barState(true, { marks: { bold: true, italic: false, strike: false, link: false, tone: null, size: null }, range: false, whole: false })).toMatchObject({ marks: true, range: false, hint: "Select some words first." });
+  });
+});
+
+describe("list keys while typing: the text and the key as one change", () => {
+  const LIST = `import { BulletsSlide } from "@liebstoeckel/components";
+
+export default function S() {
+  return <BulletsSlide title="Plan" bullets={["One", "Two", "Same", "Same"]} />;
+}
+`;
+  const at = { file: "slides/list.tsx", uses: [] as string[] };
+  const rich = (original: string, nth = 0, of = 1, part?: string): EditTarget => ({ kind: "rich", original, nth, of, ...(part ? { part } : {}) });
+
+  test("a bullet's text says it takes the list keys; its second line too; a title does not", () => {
+    const c = ctx({ "slides/list.tsx": LIST.replace(`"Two"`, `{ text: "Two", detail: "More" }`) }, at);
+    expect(checkTarget(c, rich("One"))).toEqual({ ok: true, file: "slides/list.tsx", marks: true, list: "item" });
+    expect(checkTarget(c, rich("More"))).toEqual({ ok: true, file: "slides/list.tsx", marks: true, list: "detail" });
+    expect(checkTarget(c, rich("Plan"))).toEqual({ ok: true, file: "slides/list.tsx", marks: true });
+  });
+
+  test("Enter after typing: the typed text and the split are one splice, the new bullet selected", () => {
+    const c = ctx({ "slides/list.tsx": LIST }, at);
+    const r = run(c, { changes: [{ target: rich("One"), now: "One more" }], list: { key: "split", at: 3 } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.splices.length).toBe(1);
+    expect(r.text).toContain(`bullets={["One", " more", "Two", "Same", "Same"]}`);
+    expect(r.list).toEqual({ done: true, selection: { path: "bullets.1", text: { from: 0, to: 0, expect: " more" } } });
+    // One step back gives the file before the typing.
+    expect(applySplices(r.text, r.inverse).ok && (applySplices(r.text, r.inverse) as { text: string }).text).toBe(LIST);
+  });
+
+  test("a key the slide refuses still saves the text, with the words; a key the text does not take is refused", () => {
+    const c = ctx({ "slides/list.tsx": LIST }, at);
+    const r = run(c, { changes: [{ target: rich("One"), now: "One!" }], list: { key: "indent", at: 4 } });
+    expect(r.ok && r.text).toContain(`bullets={["One!", "Two"`);
+    expect(r.ok && r.list).toEqual({ done: false, words: "The first bullet has no bullet above it to go under." });
+    expect(planEdit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("Two"), now: "Two" }], list: { key: "outdent", at: 0 } })).toEqual({ ok: false, refusal: { code: "invalid", words: WORDS.invalid } });
+    expect(planEdit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("Plan"), now: "Plan" }], list: { key: "split", at: 2 } }).ok).toBe(false);
+    expect(planEdit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("One"), now: "One" }], list: { key: "split", at: 9 } }).ok).toBe(false);
+    // Text the slide's code states plainly takes no list keys.
+    expect(planEdit(ctx({ "slides/a.mdx": MDX }), { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello" }], list: { key: "split", at: 2 } }).ok).toBe(false);
+  });
+
+  test("an empty bullet is found by its part, never by its text alone; a part breaks a tie of equal texts", () => {
+    const c = ctx({ "slides/list.tsx": LIST.replace(`"Two"`, `""`) }, at);
+    expect(checkTarget(c, rich("")).ok).toBe(false);
+    expect(checkTarget(c, rich("", 0, 1, "bullets.1"))).toEqual({ ok: true, file: "slides/list.tsx", marks: true, list: "item" });
+    expect(checkTarget(c, rich("", 0, 1, "bullets.0")).ok).toBe(false);
+    const r = run(c, { changes: [{ target: rich("", 0, 1, "bullets.1"), now: "Typed" }] });
+    expect(r.ok && r.text).toContain(`bullets={["One", "Typed", "Same", "Same"]}`);
+    const t = run(c, { changes: [{ target: rich("Same", 0, 1, "bullets.3"), now: "Last" }] });
+    expect(t.ok && t.text).toContain(`"Same", "Last"]`);
+  });
+
+  test("the page's commit is read with its key, its caret and its part, nothing else", () => {
+    const base = { source: "p", type: "edit-commit", seq: 1, session: 1, slide: 0 };
+    const target = { kind: "rich", original: "One", nth: 0, of: 1, part: "bullets.0" };
+    expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], list: { key: "split", at: 2 } } }, "p")).toEqual({ type: "edit-commit", seq: 1, session: 1, slide: 0, commit: { changes: [{ target: { kind: "rich", original: "One", nth: 0, of: 1, part: "bullets.0" }, now: "One" }], list: { key: "split", at: 2 } } });
+    for (const list of [{ key: "explode", at: 0 }, { key: "split", at: -1 }, { key: "split", at: 1.5 }, "split"]) expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], list } }, "p")).toBeNull();
+    expect(readFrameEdit({ ...base, commit: { changes: [{ target: { ...target, part: "../x" }, now: "One" }] } }, "p")).toBeNull();
+    expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], op: { op: "unwrap", mark: "bold" }, list: { key: "split", at: 1 } } }, "p")).toBeNull();
   });
 });

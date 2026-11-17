@@ -1,7 +1,7 @@
 // The command registry: each command applies to the selections it is for, says why
 // when it is off, shows its pressed state, and runs the host's function for it.
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, type CommandId, type EditActions, type EditState } from "./commands";
+import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, TYPING_KEYS, type CommandId, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -78,8 +78,13 @@ describe("every command", () => {
       expect(groups.has(c.group)).toBe(true);
       expect(c.icon.length).toBeGreaterThan(0);
     }
-    const listed = shortcutSheet().flatMap((g) => g.entries.flatMap((e) => e.keys));
+    const sheet = shortcutSheet();
+    const listed = sheet.filter((g) => g.group !== TYPING_KEYS.group).flatMap((g) => g.entries.flatMap((e) => e.keys));
     expect(listed.sort()).toEqual(COMMANDS.flatMap((c) => c.keys).sort());
+    // The keys a bullet's text takes while typing come right after the list's commands.
+    const names = sheet.map((g) => g.group);
+    expect(names[names.indexOf("Bullets and figures") + 1]).toBe("While typing in a bullet");
+    expect(sheet.find((g) => g.group === TYPING_KEYS.group)!.entries.flatMap((e) => e.keys)).toEqual(["Enter", "Backspace", "Tab", "Shift+Tab"]);
   });
 
   test("no two commands that can show at once share a key", () => {

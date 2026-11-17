@@ -812,12 +812,30 @@ export function runCommand(id: CommandId, s: EditState, a: EditActions, arg?: Ru
 }
 
 /** The shortcut sheet: every command with keys, by group, with when its keys work. */
-export function shortcutSheet(): Array<{ group: string; entries: Array<{ id: CommandId; title: string; keys: readonly string[]; when?: string }> }> {
+/** The keys a bullet's text takes while it is typed in. The deck's page handles them
+ *  itself (they are typing, never routed): listed here for the shortcut sheet. */
+export const TYPING_KEYS = {
+  group: "While typing in a bullet",
+  entries: [
+    { id: "typing.split", title: "A new bullet from the caret on", keys: ["Enter"] },
+    { id: "typing.join", title: "Join with the bullet before (an empty bullet goes)", keys: ["Backspace"], when: "at the start of a bullet" },
+    { id: "typing.indent", title: "Make it the second line under the bullet above", keys: ["Tab"] },
+    { id: "typing.outdent", title: "Make a second line a bullet of its own", keys: ["Shift+Tab"], when: "in a second line" },
+  ],
+} as const;
+
+export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (typeof TYPING_KEYS.entries)[number]["id"]; title: string; keys: readonly string[]; when?: string }> };
+
+export function shortcutSheet(): SheetGroup[] {
   // Titles as they read with nothing in particular selected.
   const neutral: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: {} };
   const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part, then Edit mode", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic" };
-  return GROUPS.map((g) => ({
+  const groups: SheetGroup[] = GROUPS.map((g) => ({
     group: g.title,
     entries: COMMANDS.filter((c) => c.group === g.id && c.keys.length > 0).map((c) => ({ id: c.id, title: titles[c.id] ?? c.title(neutral), keys: c.keys, ...(c.keyWhen ? { when: c.keyWhen } : {}) })),
   })).filter((g) => g.entries.length > 0);
+  // Right after the list's own commands.
+  const at = groups.findIndex((g) => g.group === GROUPS.find((x) => x.id === "list")!.title);
+  groups.splice(at < 0 ? groups.length : at + 1, 0, { group: TYPING_KEYS.group, entries: TYPING_KEYS.entries.map((e) => ({ ...e })) });
+  return groups;
 }

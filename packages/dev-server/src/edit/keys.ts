@@ -10,6 +10,11 @@ import { keyName, pageKeeps, type KeyLike } from "./key-name";
 
 export { keyName, pageKeeps, type KeyLike } from "./key-name";
 
+/** Changes the deck's page starts by itself (keys it reports, list keys sent with its
+ *  text, a drag in a list): at most this many in this window, one budget for all. */
+export const PAGE_BURST = 8;
+export const PAGE_WINDOW_MS = 2000;
+
 /** Where a key was pressed. */
 export type KeyFrom = "page" | "editor" | "rail";
 

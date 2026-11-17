@@ -809,6 +809,31 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("list keys while typing: check says a bullet takes them, a commit with Enter writes the text and the new bullet as one edit on disk", async () => {
+    const TSX = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default () => <BulletsSlide title="Plan" bullets={["One", "Two"]} />;\n`;
+    const files: Record<string, string> = { "slides/02.tsx": TSX };
+    const p = createDevProtocol(
+      { ...memoryBackend(), readSource: (rel) => files[rel] ?? null, writeSource: (rel, text) => void (files[rel] = text), slideFiles: (i) => (i === 0 ? { file: "slides/02.tsx", uses: [] } : null) },
+      { leaseMs: 60_000 },
+    );
+    const rich = (original: string, part?: string) => ({ kind: "rich", original, nth: 0, of: 1, ...(part ? { part } : {}) });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: rich("One") })))).toEqual({ ok: true, marks: true, list: "item" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: rich("Plan") })))).toEqual({ ok: true, marks: true });
+    const split = await body<{ ok: boolean; inverse: unknown[]; list: unknown }>(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("One"), now: "One more" }], list: { key: "split", at: 4 } } })));
+    expect(split).toMatchObject({ ok: true, list: { done: true, selection: { path: "bullets.1", text: { from: 0, to: 0, expect: "more" } } } });
+    expect(split.inverse.length).toBe(1);
+    expect(files["slides/02.tsx"]).toContain(`bullets={["One ", "more", "Two"]}`);
+    // The new empty bullet's text is found by its part.
+    await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("Two"), now: "Two" }], list: { key: "split", at: 3 } } }));
+    expect(files["slides/02.tsx"]).toContain(`bullets={["One ", "more", "Two", ""]}`);
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("", "bullets.3"), now: "Three" }] } })))).toMatchObject({ ok: true });
+    expect(files["slides/02.tsx"]).toContain(`bullets={["One ", "more", "Two", "Three"]}`);
+    // Tab on the first bullet: the text is saved, the key says why not.
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("One "), now: "One" }], list: { key: "indent", at: 0 } } })))).toMatchObject({ ok: true, list: { done: false, words: "The first bullet has no bullet above it to go under." } });
+    expect(files["slides/02.tsx"]).toContain(`bullets={["One", "more"`);
+    p.stop();
+  });
+
   test("refused while an agent holds a batch", async () => {
     const { files, p } = editable();
     await p.handleDevRequest(post("/__dev/annotations", { slideIndex: 0, comments: [{ x: 0, y: 0, text: "t" }] }));

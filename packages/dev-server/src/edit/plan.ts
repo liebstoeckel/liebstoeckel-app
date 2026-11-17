@@ -9,8 +9,9 @@
 
 import { scanOpeningTag, setAttrSplice } from "./jsx-tag";
 import { findLiterals, literalSplices, matchableText } from "./literals";
-import { findRich, pickRich, planRich, type RichChange } from "./rich";
-import { minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
+import { keyFits, listTextAt, planListKey, readSlide, type ListKey, type ListText, type OpSelection } from "./model";
+import { findRich, pickRich, planRich, type RichChange, type RichString } from "./rich";
+import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
 
 /** Brand colours text can take, with the words the bar shows. */
 export const TONES = [
@@ -40,12 +41,13 @@ const MARK_ALT: Record<Format, string[]> = { bold: ["**", "__"], italic: ["*", "
 /** Where the changed text is: an MDX text node by its edit stamp, text the slide's
  *  code states plainly, by value (the `nth` of `of` equal texts on the slide, in
  *  page order), or the whole text of a layout's text prop as it shows (the page saw
- *  the layout's marker on it; the file decides). `original` is the text as the
- *  slide showed it. */
+ *  the layout's marker on it; the file decides; `part`: the layout part the page
+ *  found it in, which names an empty text). `original` is the text as the slide
+ *  showed it. */
 export type EditTarget =
   | { kind: "stamp"; file: string; from: number; to: number; exact: boolean; original: string }
   | { kind: "literal"; original: string; nth: number; of: number }
-  | { kind: "rich"; original: string; nth: number; of: number };
+  | { kind: "rich"; original: string; nth: number; of: number; part?: string };
 
 export interface TextChange {
   target: EditTarget;
@@ -62,9 +64,17 @@ export type EditOp =
   | { op: "unwrap"; mark: Format | "link"; a?: number; b?: number }
   | { op: "restyle"; attr: "tone" | "size"; value: string; a?: number; b?: number };
 
+/** A list key pressed while a bullet's text is typed in, with the caret's place in
+ *  the text as typed now: saved with the text, as one change. */
+export interface ListKeyPress {
+  key: ListKey;
+  at: number;
+}
+
 export interface EditCommit {
   changes: TextChange[];
   op?: EditOp;
+  list?: ListKeyPress;
 }
 
 /** The slide on the stage: its own file and the deck files it uses (deck-relative). */
@@ -87,10 +97,16 @@ export interface Refusal {
   words: string;
 }
 
-export type Planned = { ok: true; file: string; splices: Splice[] } | { ok: false; refusal: Refusal };
+/** How a list key went: applied (what to select next), or not, with why in words
+ *  (null: nothing to say; `once`: say it the first time only). The typed text is
+ *  saved either way. */
+export type ListKeyResult = { done: true; selection: OpSelection | null } | { done: false; words: string | null; once?: boolean };
 
-/** What a target allows, checked against the file before anything is typed. */
-export type Allowed = { ok: true; file: string; marks: boolean } | { ok: false; refusal: Refusal };
+export type Planned = { ok: true; file: string; splices: Splice[]; list?: ListKeyResult } | { ok: false; refusal: Refusal };
+
+/** What a target allows, checked against the file before anything is typed. `list`:
+ *  the text is a bullet's text or its second line, which take the list keys. */
+export type Allowed = { ok: true; file: string; marks: boolean; list?: ListText } | { ok: false; refusal: Refusal };
 
 export const WORDS: Record<RefusalCode, string> = {
   stale: "This slide changed since it was shown. Your text is kept; it is saved once the slide has caught up.",
@@ -244,14 +260,20 @@ function literalsOf(ctx: PlanContext, original: string) {
 
 /** The layout text a rich target means, in the slide's own file: null when the
  *  file has none that shows it. */
-function richOf(ctx: PlanContext, t: Extract<EditTarget, { kind: "rich" }>): { file: string; source: string } | "ambiguous" | null {
+function richOf(ctx: PlanContext, t: Extract<EditTarget, { kind: "rich" }>): { file: string; source: string; string: RichString } | "ambiguous" | null {
   const file = ctx.slide.file;
   if (!file || !/\.(tsx|jsx|mdx)$/.test(file)) return null;
   const source = ctx.read(file);
   if (source === null) return null;
-  const picked = pickRich(findRich(file, source, t.original), t.nth, t.of);
+  const picked = pickRich(findRich(file, source, t.original, t.part), t.nth, t.of);
   if (picked === "ambiguous") return "ambiguous";
-  return picked === "not-found" ? null : { file, source };
+  return picked === "not-found" ? null : { file, source, string: picked };
+}
+
+/** Whether a layout text is a bullet's text or its second line. */
+function listTextOf(file: string, source: string, s: RichString): ListText | null {
+  const doc = readSlide(file, source);
+  return doc ? listTextAt(doc, s.path) : null;
 }
 
 /** The changes a commit makes to a layout text: the typed text, then its mark. */
@@ -298,7 +320,10 @@ export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
   if (t.kind === "rich") {
     const rich = richOf(ctx, t);
     if (rich === "ambiguous") return refuse("ambiguous");
-    if (rich) return { ok: true, file: rich.file, marks: true };
+    if (rich) {
+      const list = listTextOf(rich.file, rich.source, rich.string);
+      return { ok: true, file: rich.file, marks: true, ...(list ? { list } : {}) };
+    }
     // Not a layout's text prop after all: as text the code states plainly, words only.
   }
   if (!matchableText(t.original)) return refuse("from-code");
@@ -427,11 +452,30 @@ export function typedText(original: string, now: string): string {
   return original.includes("\u00a0") ? now : now.replace(/\u00a0/g, " ");
 }
 
+/** A layout text's typed change and the list key pressed in it, as one change: the
+ *  key is planned on the file with the text already in it, and both go as one splice
+ *  (one change set, one undo step). A key the text does not take is refused; one the
+ *  slide refuses still saves the text, with the words why. */
+function planWithKey(file: string, source: string, s: RichString, textSplices: Splice[], now: string, press: ListKeyPress): Planned {
+  if (!Number.isInteger(press.at) || press.at < 0 || press.at > now.length) return refuse("invalid");
+  const kind = listTextOf(file, source, s);
+  if (!kind || !keyFits(press.key, kind)) return refuse("invalid");
+  const typed = textSplices.length ? applySplices(source, textSplices) : { ok: true as const, text: source };
+  if (!typed.ok) return refuse("stale");
+  const k = planListKey(file, typed.text, s.path, press.key, press.at);
+  if (!k.ok) return { ok: true, file, splices: textSplices, list: { done: false, words: k.words, ...("once" in k && k.once ? { once: true } : {}) } };
+  const after = applySplices(typed.text, k.splices);
+  if (!after.ok) return refuse("invalid");
+  const one = minimalSplice(0, source, after.text);
+  return { ok: true, file, splices: one ? [one] : [], list: { done: true, selection: k.selection } };
+}
+
 /** Plan one commit from the frame: all its changes on one file, or a refusal. */
 export function planEdit(ctx: PlanContext, commit: EditCommit): Planned {
   const changes = commit.changes;
   if (!Array.isArray(changes) || changes.length === 0) return refuse("invalid");
   if (changes.length > MAX_CHANGES) return refuse("too-much");
+  if (commit.list && (changes.length !== 1 || changes[0]!.target?.kind !== "rich")) return refuse("invalid");
   let file: string | null = null;
   let source: string | null = null;
   const splices: Splice[] = [];
@@ -469,12 +513,16 @@ export function planEdit(ctx: PlanContext, commit: EditCommit): Planned {
         if (changes.length !== 1) return refuse("invalid");
         const list = richChanges(t.original, now, op);
         if (!list) return refuse("invalid");
-        const plan = planRich(rich.file, rich.source, { shown: t.original, nth: t.nth, of: t.of }, list);
+        const plan = planRich(rich.file, rich.source, { shown: t.original, nth: t.nth, of: t.of, ...(t.part !== undefined ? { part: t.part } : {}) }, list);
         if (!plan.ok) return plan.why === "not-found" ? refuse("stale") : plan.why === "ambiguous" ? refuse("ambiguous") : refuse("invalid");
-        return { ok: true, file: rich.file, splices: plan.splices };
+        if (!commit.list) return { ok: true, file: rich.file, splices: plan.splices };
+        if (op) return refuse("invalid");
+        return planWithKey(rich.file, rich.source, plan.string, plan.splices, now, commit.list);
       }
     }
     if (t.kind !== "literal" && t.kind !== "rich") return refuse("invalid");
+    // The list keys are a layout's bullets' only.
+    if (commit.list) return refuse("invalid");
     if (op) return refuse("no-marks");
     const lits = literalsOf(ctx, t.original);
     if (!lits) return refuse("from-code");

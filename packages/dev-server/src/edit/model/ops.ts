@@ -36,7 +36,9 @@ export interface OpSelection {
 
 export type OpRefusal = "not-layout" | "unknown" | "code" | "bounds" | "invalid";
 
-export type OpPlanned = { ok: true; splices: Splice[]; selection: OpSelection | null } | { ok: false; code: OpRefusal; words: string };
+/** `once`: words worth saying the first time only (a key that does nothing on this
+ *  slide, pressed again). */
+export type OpPlanned = { ok: true; splices: Splice[]; selection: OpSelection | null } | { ok: false; code: OpRefusal; words: string; once?: boolean };
 
 export const OP_WORDS = {
   notLayout: "Only the slides the assistant writes from a layout take this by hand.",
@@ -73,12 +75,12 @@ const ITEM = /^(.+)\.(0|[1-9]\d?)$/;
 /** The array behind a list path, as the file writes it: the attribute's literal, or
  *  an object prop's entry. `missing`: the object prop has no such key yet (a column
  *  without bullets), with where a new entry goes. */
-type ListAt =
+export type ListAt =
   | { state: "array"; lit: Extract<Lit, { kind: "array" }> }
   | { state: "missing"; object: Extract<Lit, { kind: "object" }>; key: string }
   | { state: "refused"; words: string };
 
-function listAt(doc: SlideDoc, src: string, l: LayoutList): ListAt {
+export function listAt(doc: SlideDoc, src: string, l: LayoutList): ListAt {
   const [prop, key] = l.path.split(".") as [string, string | undefined];
   const a = attrOf(doc.element, prop);
   if (doc.element.attrs.some((x) => x.name === null)) return { state: "refused", words: MODEL_WORDS.spread };
@@ -113,14 +115,14 @@ function itemGap(src: string, lit: Extract<Lit, { kind: "array" }>): string {
 
 /** The quote the file's strings use around a list, for new strings (never a
  *  template string: a new item is plain text). */
-function quoteNear(lit: Lit | null): '"' | "'" {
+export function quoteNear(lit: Lit | null): '"' | "'" {
   const strings = (l: Lit): Array<Extract<Lit, { kind: "string" }>> => (l.kind === "string" ? [l] : l.kind === "array" ? l.items.flatMap(strings) : l.kind === "object" ? l.entries.flatMap((e) => strings(e.value)) : []);
   const s = lit ? strings(lit).find((x) => x.quote !== "`") : undefined;
   return s?.quote === "'" ? "'" : '"';
 }
 
 /** Splices that put `text` in as item `index` of the array. */
-function insertSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index: number, text: string): Splice[] {
+export function insertSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index: number, text: string): Splice[] {
   const items = lit.items;
   if (items.length === 0) {
     const inner = src.slice(lit.from + 1, lit.to - 1);
@@ -142,7 +144,7 @@ function insertSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index:
 }
 
 /** Splices that take item `index` out of the array, with its separator. */
-function removeSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index: number): Splice[] {
+export function removeSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index: number): Splice[] {
   const items = lit.items;
   const item = items[index]!;
   if (items.length === 1) {
@@ -176,7 +178,7 @@ function typeInto(l: LayoutList, path: string): OpSelection {
 
 /** The new name of a `parts` key after the lists change, or null when it goes. Keys
  *  of other parts keep their names. */
-type Rename = (list: string, index: number) => { list: string; index: number } | null;
+export type Rename = (list: string, index: number, piece: string | null) => { list: string; index: number; piece?: string | null } | null;
 
 function renameKey(key: string, lists: readonly LayoutList[], rename: Rename): string | null | undefined {
   for (const l of lists) {
@@ -184,16 +186,17 @@ function renameKey(key: string, lists: readonly LayoutList[], rename: Rename): s
     const m = /^(0|[1-9]\d?)(?:\.([a-z]{1,20}))?$/.exec(key.slice(l.part.length + 1));
     if (!m) continue;
     if (m[2] && !l.pieces.includes(m[2])) continue;
-    const to = rename(l.part, Number(m[1]));
+    const to = rename(l.part, Number(m[1]), m[2] ?? null);
     if (to === null) return null;
-    return `${to.list}.${to.index}${m[2] ? `.${m[2]}` : ""}`;
+    const piece = to.piece === undefined ? m[2] : to.piece;
+    return `${to.list}.${to.index}${piece ? `.${piece}` : ""}`;
   }
   return undefined;
 }
 
 /** Splices that rename and drop `parts` keys, each where it is written (the rest of
  *  the overrides keep their text). */
-function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutList[], rename: Rename): Splice[] | { words: string } {
+export function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutList[], rename: Rename): Splice[] | { words: string } {
   if (!doc.parts.attr) return [];
   if ("why" in doc.parts) return { words: doc.parts.why };
   const a = attrOf(doc.element, "parts")!;
@@ -201,8 +204,13 @@ function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutList[], 
   if (!lit || lit.kind !== "object") return { words: MODEL_WORDS.partsCode };
   const out: Splice[] = [];
   const gone = new Set<number>();
+  const names = lit.entries.map((e) => renameKey(e.key, lists, rename));
+  // A key renamed onto one that stays as it is (an override left over for a line that
+  // was empty): the renamed one is the part's look now, the old one goes.
+  const renamed = new Set(names.filter((n, i) => typeof n === "string" && n !== lit.entries[i]!.key));
   lit.entries.forEach((e, i) => {
-    const to = renameKey(e.key, lists, rename);
+    let to = names[i];
+    if ((to === undefined || to === e.key) && renamed.has(e.key)) to = null;
     if (to === undefined || to === e.key) return;
     if (to === null) {
       gone.add(i);
@@ -237,7 +245,7 @@ function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutList[], 
   return out;
 }
 
-function finish(src: string, splices: Splice[], selection: OpSelection | null): OpPlanned {
+export function finish(src: string, splices: Splice[], selection: OpSelection | null): OpPlanned {
   const sorted = orderedSplices(splices);
   if (!sorted || !splicesFit(src, sorted)) return refuse("invalid", OP_WORDS.invalid);
   return { ok: true, splices: sorted, selection };
@@ -245,7 +253,7 @@ function finish(src: string, splices: Splice[], selection: OpSelection | null): 
 
 /** Why the node at a path, or a node around it (a column written as code), cannot
  *  be changed by hand; null when nothing says so. */
-function whyAt(doc: SlideDoc, path: string): string | null {
+export function whyAt(doc: SlideDoc, path: string): string | null {
   for (let p = path; p; p = p.includes(".") ? p.slice(0, p.lastIndexOf(".")) : "") {
     const n = nodeAt(doc, p);
     if (n?.why) return n.why;
@@ -254,13 +262,13 @@ function whyAt(doc: SlideDoc, path: string): string | null {
 }
 
 /** A list of this slide by path, with its node. */
-function listNode(doc: SlideDoc, path: string): { node: DocNode; l: LayoutList & { count: number } } | null {
+export function listNode(doc: SlideDoc, path: string): { node: DocNode; l: LayoutList & { count: number } } | null {
   const node = nodeAt(doc, path);
   return node?.kind === "list" && node.list ? { node, l: node.list } : null;
 }
 
 /** An item of this slide by path: its list and its place. */
-function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { node: DocNode; l: LayoutList & { count: number } }; index: number } | null {
+export function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { node: DocNode; l: LayoutList & { count: number } }; index: number } | null {
   if (typeof path !== "string" || path.length > 60) return null;
   const m = ITEM.exec(path);
   if (!m) return null;
@@ -391,7 +399,7 @@ export function planOp(file: string, src: string, op: ListOp): OpPlanned {
 }
 
 /** Splices that add `key: value` to an object literal, in its style. */
-function entrySplices(src: string, obj: Extract<Lit, { kind: "object" }>, key: string, value: string): Splice[] {
+export function entrySplices(src: string, obj: Extract<Lit, { kind: "object" }>, key: string, value: string): Splice[] {
   const last = obj.entries[obj.entries.length - 1];
   if (!last) {
     const inner = src.slice(obj.from + 1, obj.to - 1);

@@ -107,7 +107,7 @@ removes the file and the registration again.
 
 For the last words, you do not need the agent. **Edit** under *Edit text* in the sidebar (or
 the E key) turns the slide into an editor: select a part, click its text and type. Each pause,
-Enter, Esc or a click elsewhere saves it, and the change lands in the slide's file as a one- or two-line edit
+Enter (in a layout's bullet it starts a new bullet, see below), Esc or a click elsewhere saves it, and the change lands in the slide's file as a one- or two-line edit
 that hot reload shows at once. Select words for the bar over the text: **B**, *I*, ~~S~~, a
 link, a colour from your brand and a size (written as `**bold**`, `*italic*`, `~~strike~~`,
 `[text](url)` and [`<Text tone size>`](/reference/components/#mdx-element-map)). **Undo** in the
@@ -209,6 +209,19 @@ list in the same change, so an override stays with its item:
 
 A list your file builds in code (a variable, a `.map`) is refused with the reason, as are changes
 while your agent holds a batch.
+
+While you type in a layout's bullet, **Enter** cuts it at the caret into two bullets, **Backspace**
+at its start joins it to the bullet before (an empty bullet goes, the caret to the end of the one
+before), **Tab** makes it the `detail` (the second line) of the bullet above and **Shift+Tab** makes
+a `detail` a bullet of its own again. Each is one edit of the array, with what you typed just
+before it, marks kept on their words and the `parts` keys renumbered:
+
+```diff
+-  bullets={["One", "Two"]}
++  bullets={[{ text: "One", detail: "Two" }]}
+```
+
+Bullets in MDX lists do not take these keys yet: there Enter ends the edit, as in any other text.
 
 A selected part follows its file: when the slide's file changes on disk while it is selected (your
 agent's reply, a save in your editor), the bar shows what the file says now. If the file now builds
