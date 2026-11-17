@@ -517,10 +517,17 @@ not edit it), or `/decks/<id>/edit`.
 - **Edit text by hand.** **Edit** under the stage (or the E key) lets you fix words yourself,
   free of credits: click a text on the slide and type. What you type is saved after a short
   pause, on Enter, Esc or a click elsewhere, as a small change to the slide's source (the Code
-  tab shows it, and the assistant reads it next time). Select words for the bar over the text:
-  bold, italic, strikethrough, a link, a colour from the deck's brand and a size. **Undo** in
-  the bar (or Ctrl+Z, Cmd+Z on a Mac) takes back your own last edit, and says so when someone
-  changed that text since. Slides the assistant writes and slides written in MDX take every mark on every
+  tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
+  slide, so it never covers a line you want to click next: **Undo** and **Redo**, **Insert**,
+  then the marks for selected words (bold, italic, strikethrough, a link, a colour from the
+  deck's brand and a size), then what the selected part takes, and **Ask the assistant** at its
+  end. The marks keep their place whatever is selected; when they cannot act on it, they show
+  off and say why when you hover or tab to them, as does any button that is off. Bold and the
+  other marks show pressed when the caret is in words that have them, and the colour and size
+  buttons show the current one. On a narrow stage, what does not fit goes under **...** (More
+  tools). The line under the slide says why something was not done, or *Saved*, and is
+  otherwise empty. **Undo** (or Ctrl+Z, Cmd+Z on a Mac) takes back your own last edit, and
+  says so when someone changed that text since. Slides the assistant writes and slides written in MDX take every mark on every
   visible text; on the assistant's
   slides the marks land in the slide's own text, so `title="**Eighteen** owners"` is what a bold
   word writes. Text a slide builds from data (a chart's labels, numbers it calculates) cannot
@@ -531,14 +538,14 @@ not edit it), or `/decks/<id>/edit`.
   again. Editing by hand needs the preview in your browser, so it is off for decks our servers
   build, and on phones.
 - **Move and delete parts by hand.** In Edit mode a click selects the part it lands on as well:
-  the paragraph or heading around the text, one bullet, an image. The bar then has **Move up**,
+  the paragraph or heading around the text, one bullet, an image. The toolbar then has **Move up**,
   **Move down** and **Delete** for that whole part (for a bullet, that bullet only), each a
   change of a few lines in the slide's source; the part stays selected after a move, so it can
   move again. This works on slides written in MDX. On slides the assistant writes, the click
   selects the layout's part instead (the heading, one bullet, the quote, a figure): it moves and
-  resizes as below, and with its text let go (Esc) the bar sets its colour, size, **Bold**,
+  resizes as below, and with its text let go (Esc) the toolbar sets its colour, size, **Bold**,
   **Italic** and alignment as a whole, or **Reset** puts it back where the slide places it.
-  On a big-number slide a click on a figure's number selects that figure, and the bar shows the
+  On a big-number slide a click on a figure's number selects that figure, and the toolbar shows the
   number as the slide states it (`40%`): click it and type the figure as it should show, then
   press Enter or **Save**. One number, with text around it that holds no digits (`45%`, `€1.2M`,
   `+12`), counts up to it when the slide opens; anything else (`24/7`, `1,200`) shows exactly as
@@ -548,10 +555,9 @@ not edit it), or `/decks/<id>/edit`.
   **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
   dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
   presentation, the pictures of the slides) the slide closes up around it. Deleting such a part
-  for good is a request to the assistant. A picture has a bar of its own (see *Pictures by
-  hand* below). The bar sits
-  beside the part it changes, above or below it (or to its side when there is no room), and stays
-  off the slide's heading, also after a drag.
+  for good is a request to the assistant. A selected picture brings its own buttons to the
+  toolbar (see *Pictures by hand* below). Over the slide itself there is only the selected
+  part's frame and its handles.
 - **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle on
   the bottom edge of its frame) to move it, pull a corner to resize it, or nudge it with the arrow keys (Shift
   moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
@@ -568,7 +574,7 @@ not edit it), or `/decks/<id>/edit`.
   hides on its own. Each drag is one change, taken back by Undo or Ctrl+Z like any other. Phones have no
   Edit mode.
 - **Keys in Edit mode.** A key means the same whether the slide or the page around it has the
-  focus, also right after you picked something from a menu of the bar. **Esc** steps out one
+  focus, also right after you picked something from a menu of the toolbar. **Esc** steps out one
   level at a time: from the text you type in to the part around it, then to nothing selected,
   then out of Edit mode. **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
   puts it back; **Ctrl+B** and **Ctrl+I** make the selected words bold or italic, or all of a
@@ -577,8 +583,9 @@ not edit it), or `/decks/<id>/edit`.
   to the previous or next slide. While you are not typing, **E** leaves Edit mode and **P**
   switches to Point. While you type, letters, Tab and the arrow keys stay in the text, and the
   deck's own keys (Space, B for a black screen) never act in Edit mode. A key that cannot act on
-  what is selected says why under the stage. **?**, or the keyboard button beside **Insert**,
-  lists every key.
+  what is selected says why under the stage. **?**, or the keyboard button under the slide
+  beside **Properties**, lists every key; each button of the toolbar also shows its key when
+  you hover it.
 - **What the assistant does with your formatting.** The assistant keeps your marks on the words
   that stay when it rewrites a text, keeps each part's move and style (a hidden part stays
   hidden), and moves a bullet's
@@ -594,10 +601,10 @@ not edit it), or `/decks/<id>/edit`.
   between charts that read the same data (bars, horizontal bars and donut), and the other
   settings (its size, choices such as a direction) are fields. Each change is a small change
   to the slide's source, saved at once, which the Code tab shows and the assistant reads; Undo
-  in the edit bar or Ctrl+Z takes it back. What the slide works out in code (data it
+  in the toolbar or Ctrl+Z takes it back. What the slide works out in code (data it
   calculates or loads from another file) shows greyed out with the reason and **Ask the
   assistant**. Colours always come from the deck's brand: to change one, ask the assistant.
-- **Insert** beside the modes adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
+- **Insert** in the toolbar adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
   question and options come first). On a slide written in MDX, or one the assistant did not
   build from a layout, the part goes at the end of the slide, or after the part you selected;
   slides made from a layout (most slides the assistant writes) have fixed places, so the part
@@ -625,7 +632,7 @@ not edit it), or `/decks/<id>/edit`.
   slide whose picture place is empty it goes into that place; otherwise it comes on a new
   picture slide right after. Adding one is a single change: **Undo** (or Ctrl+Z) takes the
   picture and its place on the slide back together, and Redo brings both back. Click a picture
-  on the stage for its bar: **Replace...** puts a new file in the same place (the slide keeps
+  on the stage for its buttons in the toolbar: **Replace...** puts a new file in the same place (the slide keeps
   its import; a picture of another type gets a file of its own), **Fill** fills the frame and
   crops the edges, **Fit** shows the whole picture, and **Focus** puts a cross over the picture
   that you drag (or move with the arrow keys) to the point that should stay in view when it is
@@ -643,7 +650,7 @@ not edit it), or `/decks/<id>/edit`.
   also copies the slide's file next to it. A skipped slide stays in the deck, dimmed in the
   list with a crossed-out eye: presenting steps over it, so the audience does not see it.
   Delete takes the slide out of the list and leaves its file in the deck, and every action can
-  be undone from the message that confirms it, with Undo in the edit bar or with Ctrl+Z. Slides the main
+  be undone from the message that confirms it, with Undo in the toolbar or with Ctrl+Z. Slides the main
   file builds in code (written inline, or in a loop) have the menu switched off, with the way
   to the assistant. While the assistant works on the deck, slide actions wait for it.
 - **The side panel** on the right has three tabs. **Assistant** is the chat. **Code** is the
