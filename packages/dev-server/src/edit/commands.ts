@@ -189,6 +189,10 @@ export function selectionLevel(s: EditState): "text" | "object" | "none" {
   return "none";
 }
 
+// With a part that has text selected on the slide, a letter typed there goes into
+// its text: these keys are shortcuts only with nothing like that selected.
+const LETTER_KEYS = "when no text or part with text is selected on the slide (Esc first: there a letter is typed into it)";
+
 export const ALIGNS = [
   { value: "start", label: "Left" },
   { value: "center", label: "Centre" },
@@ -561,7 +565,7 @@ export const COMMANDS: readonly Command[] = [
     group: "mode",
     icon: "crosshair",
     keys: ["P"],
-    keyWhen: "while not typing",
+    keyWhen: LETTER_KEYS,
     when: (s) => (s.on && s.host.point && !s.text ? "shown" : "hidden"),
     run: (_s, a) => (a.point?.(), null),
   },
@@ -571,7 +575,7 @@ export const COMMANDS: readonly Command[] = [
     group: "mode",
     icon: "log-out",
     keys: ["E"],
-    keyWhen: "while not typing",
+    keyWhen: LETTER_KEYS,
     when: (s) => (s.on && !s.text ? "shown" : "hidden"),
     run: (_s, a) => (a.leave(), null),
   },
@@ -581,7 +585,7 @@ export const COMMANDS: readonly Command[] = [
     group: "mode",
     icon: "keyboard",
     keys: ["?"],
-    keyWhen: "while not typing",
+    keyWhen: LETTER_KEYS,
     when: (s) => (s.on && s.host.shortcuts ? "shown" : "hidden"),
     run: (_s, a) => (a.shortcuts?.(), null),
   },

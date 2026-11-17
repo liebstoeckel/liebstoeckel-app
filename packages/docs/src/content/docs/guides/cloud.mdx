@@ -515,7 +515,8 @@ not edit it), or `/decks/<id>/edit`.
   the deck. You can also add and change pictures yourself, free of credits: see *Pictures by
   hand* below.
 - **Edit text by hand.** **Edit** under the stage (or the E key) lets you fix words yourself,
-  free of credits: click a text on the slide and type. What you type is saved after a short
+  free of credits: select a part of the slide, then click its text and type (see *Selecting and
+  editing* below). What you type is saved after a short
   pause, on Enter, Esc or a click elsewhere, as a small change to the slide's source (the Code
   tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
   slide, so it never covers a line you want to click next: **Undo** and **Redo**, **Insert**,
@@ -537,14 +538,28 @@ not edit it), or `/decks/<id>/edit`.
   a slide, that slide waits; your text stays where you typed it, saved once you press Enter
   again. Editing by hand needs the preview in your browser, so it is off for decks our servers
   build, and on phones.
-- **Move and delete parts by hand.** In Edit mode a click selects the part it lands on as well:
-  the paragraph or heading around the text, one bullet, an image. The toolbar then has **Move up**,
+- **Selecting and editing.** In Edit mode a click selects the part it lands on, as in other
+  slide editors: a heading, one bullet, the quote, a paragraph, an image. The part gets a frame
+  with handles and no caret, and the toolbar shows what it takes. To type in it, click its text
+  again (the caret goes where you click), double-click a word (the word is selected), or
+  triple-click to select all of its text. With a part selected, **Enter** puts the caret at the
+  end of its text, and a letter you type goes there too, so a letter does not replace the text.
+  A click on an empty spot of the slide lets go of the part. On a hand-written TSX slide, text
+  its code states sits in no part of a layout: a click there goes straight into typing. After
+  **Bold**, a colour or a size you keep typing, and the same words stay selected, so you can
+  make them bold, then pick a colour, then a size without selecting them again. The marks are
+  switches: **Bold** on bold words takes the bold off. **Undo** goes back to the slide where
+  the change was made, also from another slide, and selects what it changed (the same words,
+  for a mark).
+- **Move and delete parts by hand.** On slides written in MDX, the part a click selects is
+  the paragraph or heading around the text, one bullet or an image. The toolbar then has **Move up**,
   **Move down** and **Delete** for that whole part (for a bullet, that bullet only), each a
   change of a few lines in the slide's source; the part stays selected after a move, so it can
   move again. This works on slides written in MDX. On slides the assistant writes, the click
   selects the layout's part instead (the heading, one bullet, the quote, a figure): it moves and
-  resizes as below, and with its text let go (Esc) the toolbar sets its colour, size, **Bold**,
-  **Italic** and alignment as a whole, or **Reset** puts it back where the slide places it.
+  resizes as below, and while it is selected (and you are not typing in it) the toolbar sets its
+  colour, size, **Bold**, **Italic** and alignment as a whole, or **Reset** puts it back where
+  the slide places it.
   On a big-number slide a click on a figure's number selects that figure, and the toolbar shows the
   number as the slide states it (`40%`): click it and type the figure as it should show, then
   press Enter or **Save**. One number, with text around it that holds no digits (`45%`, `€1.2M`,
@@ -558,9 +573,9 @@ not edit it), or `/decks/<id>/edit`.
   for good is a request to the assistant. A selected picture brings its own buttons to the
   toolbar (see *Pictures by hand* below). Over the slide itself there is only the selected
   part's frame and its handles.
-- **Drag and resize by hand.** The selected part gets a frame: drag the part (or the handle on
-  the bottom edge of its frame) to move it, pull a corner to resize it, or nudge it with the arrow keys (Shift
-  moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
+- **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
+  its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
+  or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
   layout gives it, and to a grid of 8 pixels; hold Alt to place it freely. On a slide written in
   MDX the part is moved by wrapping it in [`<Box x y w h>`](/reference/components/#mdx-element-map):
   `x` and `y` shift it from its place in the layout, so nothing else on the slide moves, and
@@ -580,8 +595,10 @@ not edit it), or `/decks/<id>/edit`.
   puts it back; **Ctrl+B** and **Ctrl+I** make the selected words bold or italic, or all of a
   selected part's text. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
   part (Shift: 10 pixels); with nothing selected that moves, they and Page Up and Page Down go
-  to the previous or next slide. While you are not typing, **E** leaves Edit mode and **P**
-  switches to Point. While you type, letters, Tab and the arrow keys stay in the text, and the
+  to the previous or next slide. With nothing selected (or a part without text, such as a
+  chart), **E** leaves Edit mode, **P** switches to Point and **?** lists the keys; with a part
+  that has text selected on the slide, those letters are typed into it, so press Esc first.
+  While you type, letters, Tab and the arrow keys stay in the text, and the
   deck's own keys (Space, B for a black screen) never act in Edit mode. A key that cannot act on
   what is selected says why under the stage. **?**, or the keyboard button under the slide
   beside **Properties**, lists every key; each button of the toolbar also shows its key when

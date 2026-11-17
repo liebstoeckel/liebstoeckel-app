@@ -1,0 +1,135 @@
+// One selection in Edit mode, owned by the editor (the dashboard hosted, the dev
+// shell locally) and mirrored by the deck's page: what is selected on which slide,
+// and the stretch of text being edited, if any. The page tells the editor what the
+// person picked; the editor checks it against the file, keeps the value, stores it
+// with each undo step and sends it back after a change, so a marked range stays
+// selected and Undo puts the person back where they were.
+//
+// Until the slide's source has a model of its own, an item is named by what the page
+// reported and the editor accepted (it checks each pick against the slide's file
+// first): a layout's part by its name (`title`, `bullets.2`), an MDX block or list
+// item by its range in the file, a part sized by its props (a chart) by its size and
+// place among the parts of that size. Those names start with `@`, so they never meet
+// a part's name; they are keys, never read back.
+//
+// Pure and browser-safe. `pressIntent` and `wordAt` run in the deck's page as they
+// are (their source is inlined into it), so this module imports nothing.
+
+/** An item on a slide, as the editor names it. */
+export type Path = string;
+
+/** A stretch of the text in an item, in characters as the slide shows them. */
+export interface TextRange {
+  path: Path;
+  from: number;
+  to: number;
+}
+
+export interface Selection {
+  slide: number;
+  items: Path[];
+  /** The text being edited, with the caret (from = to) or the words selected. */
+  text?: TextRange;
+}
+
+/** What the page picks today, as it names it. */
+export type Pick =
+  | { kind: "part"; part: string }
+  | { kind: "block" | "item"; file: string; from: number; to: number }
+  | { kind: "sized"; width: number; height: number; nth: number; of: number };
+
+/** Text on a slide that is in no part (text a code slide states by value). */
+export const LOOSE_TEXT: Path = "@text";
+
+export function pickPath(p: Pick): Path {
+  if (p.kind === "part") return p.part;
+  if (p.kind === "sized") return `@s:${p.width}x${p.height}:${p.nth}:${p.of}`;
+  return `@${p.kind === "item" ? "i" : "b"}:${p.file}#${p.from}-${p.to}`;
+}
+
+/** What a click does, object first: the first click on a part selects it; a click on
+ *  the selected part's text puts the caret there; a double click edits with the word
+ *  selected, a triple click with the whole text. A click on text that is in no part
+ *  (a code slide's text) goes straight into it: there is nothing around it to select.
+ *  Self-contained: the deck's page runs it. */
+export function pressIntent(p: { inObject: boolean; selected: boolean; onText: boolean; clicks: number }): "select" | "caret" | "word" | "all" | "none" {
+  if (!p.inObject && !p.onText) return "none";
+  if (p.onText && (p.selected || !p.inObject || p.clicks >= 2)) return p.clicks >= 3 ? "all" : p.clicks === 2 ? "word" : "caret";
+  return "select";
+}
+
+/** The word around a place in a text (what a double click selects): letters, digits
+ *  and the marks inside a word; between words, the run of spaces or signs there.
+ *  Self-contained: the deck's page runs it. */
+export function wordAt(text: string, offset: number): { from: number; to: number } {
+  const at = Math.max(0, Math.min(offset, text.length));
+  const word = /[\p{L}\p{N}\p{M}_'\u2019]/u;
+  const space = /\s/;
+  const kind = (c: string | undefined) => (c === undefined ? -1 : word.test(c) ? 0 : space.test(c) ? 1 : 2);
+  // At the end of a word the caret sits after it: that word.
+  const k = kind(text[at]) === 0 || kind(text[at - 1]) !== 0 ? kind(text[at]) : 0;
+  if (k < 0) return { from: at, to: at };
+  let from = at;
+  let to = at;
+  while (from > 0 && kind(text[from - 1]) === k) from--;
+  while (to < text.length && kind(text[to]) === k) to++;
+  // A word's quote marks at its edges are not part of it.
+  while (k === 0 && to > from && /['\u2019]/.test(text[to - 1]!)) to--;
+  while (k === 0 && from < to && /['\u2019]/.test(text[from]!)) from++;
+  return { from, to };
+}
+
+/** What happened to the selection. */
+export type SelectionEvent =
+  /** The person pressed on the slide (as the page sees it). */
+  | { type: "press"; slide: number; item: Path | null; text: { value: string; offset: number } | null; clicks: number }
+  /** The page selected an item and the editor accepted it. */
+  | { type: "picked"; slide: number; item: Path }
+  /** Editing a text began, or its caret or selected words moved. */
+  | { type: "text"; slide: number; range: TextRange }
+  /** Editing the text stopped; its item stays selected. */
+  | { type: "text-end" }
+  /** Esc: one step out. */
+  | { type: "escape" }
+  /** A change was applied and says what is selected after it. */
+  | { type: "changed"; selection: Selection | null }
+  /** Nothing selected any more (another slide, Edit mode off). */
+  | { type: "clear" };
+
+/** The selection after an event, and whether Esc went past it (leave Edit mode). */
+export function reduceSelection(sel: Selection | null, e: SelectionEvent): { selection: Selection | null; leave?: true } {
+  switch (e.type) {
+    case "press": {
+      const selected = !!sel && sel.slide === e.slide && e.item !== null && sel.items.includes(e.item);
+      const intent = pressIntent({ inObject: e.item !== null, selected, onText: e.text !== null, clicks: e.clicks });
+      if (intent === "none") return { selection: null };
+      const items = e.item ? [e.item] : [];
+      if (intent === "select" || !e.text) return { selection: { slide: e.slide, items } };
+      const path = e.item ?? LOOSE_TEXT;
+      const len = e.text.value.length;
+      const r = intent === "all" ? { from: 0, to: len } : intent === "word" ? wordAt(e.text.value, e.text.offset) : { from: e.text.offset, to: e.text.offset };
+      return { selection: { slide: e.slide, items, text: { path, ...r } } };
+    }
+    case "picked":
+      return { selection: { slide: e.slide, items: [e.item] } };
+    case "text": {
+      const items = sel && sel.slide === e.slide ? sel.items : [];
+      return { selection: { slide: e.slide, items: e.range.path === LOOSE_TEXT || items.includes(e.range.path) ? items : [e.range.path], text: e.range } };
+    }
+    case "text-end":
+      return { selection: sel ? (sel.items.length ? { slide: sel.slide, items: sel.items } : null) : null };
+    case "escape":
+      if (!sel) return { selection: null, leave: true };
+      if (sel.text) return reduceSelection(sel, { type: "text-end" });
+      return { selection: null };
+    case "changed":
+      return { selection: e.selection };
+    case "clear":
+      return { selection: null };
+  }
+}
+
+export function sameSelection(a: Selection | null, b: Selection | null): boolean {
+  if (!a || !b) return a === b;
+  return a.slide === b.slide && a.items.length === b.items.length && a.items.every((x, i) => x === b.items[i]) && (a.text?.path ?? null) === (b.text?.path ?? null) && a.text?.from === b.text?.from && a.text?.to === b.text?.to;
+}

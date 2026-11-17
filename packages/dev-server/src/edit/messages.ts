@@ -7,6 +7,7 @@ import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type
 import type { BlockTarget } from "./blocks";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
 import { PART_NAME, type PartChange } from "./parts";
+import type { Pick } from "./selection";
 import { figureTextOk } from "./figure";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
@@ -31,7 +32,10 @@ export interface ActiveMarks {
 export type FrameEditMessage =
   | { type: "edit-ready"; tones: Record<string, string> }
   | { type: "edit-begin"; seq: number; slide: number; target: EditTarget; box: EditBox }
-  | { type: "edit-select"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean }
+  /** The caret or the selected words moved in the text being edited: where they show,
+   *  their marks, and (when the page can say) where they are in the text, in
+   *  characters as shown. The editor only keeps that place to select it again. */
+  | { type: "edit-select"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean; from?: number; to?: number }
   | { type: "edit-commit"; seq: number; session: number; slide: number; commit: EditCommit }
   | { type: "edit-end"; session: number }
   /** A key the page did not keep for the text being edited, for the editor's key
@@ -90,6 +94,11 @@ export type EditorEditMessage =
   | { type: "edit-stop" }
   /** Select the block at [from, to) once the slide shows it (after a move). */
   | { type: "edit-select-block"; file: string; from: number; to: number; kind: "block" | "item" }
+  /** Select this part on the slide (as a click would, so the page reports it and the
+   *  editor checks it again), and with `text` edit its text with those characters
+   *  selected; held until the slide shows it, for a few seconds. After an Undo or
+   *  Redo: the person is put back where the change was made. */
+  | { type: "edit-selection"; slide: number; pick: Pick; text?: { from: number; to: number } }
   /** Let go of the selected block and part; `all`: the picked chart too (Esc). */
   | { type: "edit-unselect-block"; all?: boolean }
   /** What the picked part allows: moving it, resizing it (nothing: let it go). */
@@ -295,7 +304,12 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
     case "edit-select": {
       const session = int(d.session);
       const box = readBox(d.rect, d.vw, d.vh);
-      return session !== null && box ? { type: "edit-select", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true } : null;
+      if (session === null || !box) return null;
+      // Where the selection is, only as a place to select again: whole, in order, capped.
+      const from = int(d.from, MAX_TEXT);
+      const to = int(d.to, MAX_TEXT);
+      const at = from !== null && to !== null && from <= to ? { from, to } : {};
+      return { type: "edit-select", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true, ...at };
     }
     case "edit-commit": {
       const seq = int(d.seq);

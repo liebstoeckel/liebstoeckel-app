@@ -1,11 +1,12 @@
-import { barState, boundKeys, command, isMac, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type PartChange, type PartFigure, type Splice } from "../src/edit";
+import { LOOSE_TEXT, barState, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
 // code) makes a clicked text editable and sends what is typed; this side hands
 // each request to the dev server, which plans it against the file on disk and
 // writes it, and tells the page the answer. Undo walks this tab's own edits back
-// through the server, refused where the text changed since. Keys, the shell's own
+// through the server, refused where the text changed since, and goes back to the
+// slide of the change with what it changed selected again. Keys, the shell's own
 // and those the page reports, go through the editor's key router (as in the
 // dashboard), so a key means the same whichever window has the focus.
 
@@ -17,7 +18,10 @@ export interface EditView {
   on: boolean;
   /** The page takes Edit mode (the drawer said so). */
   ready: boolean;
-  session: { id: number; box: EditBox; bar: BarState } | null;
+  session: { id: number; box: EditBox; bar: BarState; range?: { from: number; to: number } } | null;
+  /** What is selected on the slide, as one value (what the page picked and the dev
+   *  server accepted, and the text being edited). */
+  selection: Selection | null;
   saving: "saving" | "saved" | null;
   notice: { text: string; typed?: string } | null;
   canUndo: boolean;
@@ -69,6 +73,13 @@ export interface EditHost {
   destroy(): void;
 }
 
+/** What was selected, as the page can select it again: a part, and maybe a stretch
+ *  of its text (in characters as shown). */
+export interface Place {
+  pick: Pick;
+  text?: { from: number; to: number };
+}
+
 export interface EditHostOptions {
   /** Go to a slide (the frame bridge's goto). */
   goto?: (index: number) => void;
@@ -90,19 +101,42 @@ const MISS: Record<string, string> = {
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number, opts: EditHostOptions = {}): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, heading: null, dragging: false };
+  let v: EditView = { on: false, ready: false, session: null, selection: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, heading: null, dragging: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
   let selectedPart: string | null = null;
   /** What the page selected or picked: the only parts a drag from it may change. */
   let selected: BlockTarget | null = null;
   let picked: Extract<LayoutTarget, { kind: "sized" }> | null = null;
   let marks = false;
-  const undo: Array<{ file: string; splices: Splice[] }> = [];
-  const redo: Array<{ file: string; splices: Splice[] }> = [];
+  /** A step: its inverse, the slide it was made on, what was selected before and after. */
+  type Step = { file: string; splices: Splice[]; slide: number; before: Place | null; after: Place | null };
+  const undo: Step[] = [];
+  const redo: Step[] = [];
+  /** What is selected now, as the page can select it again. */
+  const placeNow = (): Place | null => {
+    const pick: Pick | null = selected ?? (selectedPart ? { kind: "part", part: selectedPart } : picked);
+    if (!pick) return null;
+    return v.session?.range ? { pick, text: v.session.range } : { pick };
+  };
+  const pushStep = (file: string, inverse: Splice[], after?: Place | null, before: Place | null = placeNow()) => {
+    undo.push({ file, splices: inverse, slide: currentSlide(), before, after: after === undefined ? before : after });
+    if (undo.length > 50) undo.shift();
+    redo.length = 0;
+  };
+  /** The one selection value, from what the page picked and the server accepted. */
+  const selectionNow = (): Selection | null => {
+    if (!v.on) return null;
+    const pick: Pick | null = selected ?? (selectedPart ? { kind: "part", part: selectedPart } : picked);
+    const items = pick ? [pickPath(pick)] : [];
+    const slide = currentSlide();
+    if (v.session) return { slide, items, text: { path: items[0] ?? LOOSE_TEXT, from: v.session.range?.from ?? 0, to: v.session.range?.to ?? 0 } };
+    return items.length ? { slide, items } : null;
+  };
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let followTimer: ReturnType<typeof setTimeout> | undefined;
   const set = (next: Partial<EditView>) => {
     v = { ...v, ...next, canUndo: undo.length > 0, canRedo: redo.length > 0 };
+    v = { ...v, selection: selectionNow() };
     for (const l of listeners) l(v);
   };
   const post = (m: EditorEditMessage) => iframe.contentWindow?.postMessage({ source: DEV_EDIT_SHELL, ...m }, location.origin);
@@ -133,8 +167,13 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ notice: { text: fromRedo ? "That edit cannot be redone: the text changed since." : "That edit cannot be undone: the text changed since." } });
       return;
     }
-    (fromRedo ? undo : redo).push({ file: item.file, splices: a.inverse as Splice[] });
+    (fromRedo ? undo : redo).push({ ...item, splices: a.inverse as Splice[] });
     saved();
+    // Back on the slide of the change, with what it changed selected (the words of a
+    // mark too); the page holds it until that slide shows.
+    if (item.slide !== currentSlide()) opts.goto?.(item.slide);
+    const place = fromRedo ? item.after : item.before;
+    if (place) post({ type: "edit-selection", slide: item.slide, pick: place.pick, ...(place.text ? { text: place.text } : {}) });
     // The selected layout part's bar shows its styles as the file has them now.
     if (selectedPart) void refreshPart(selectedPart, currentSlide());
   };
@@ -159,7 +198,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       if (ok) set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
       else if (a.code !== "stale") set({ notice: { text: words(a) } });
     } else if (m.type === "edit-select") {
-      if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m) } });
+      if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m), ...(m.from !== undefined && m.to !== undefined ? { range: { from: m.from, to: m.to } } : v.session.range ? { range: v.session.range } : {}) } });
     } else if (m.type === "edit-commit") {
       if (v.session?.id !== m.session || m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
       set({ saving: "saving" });
@@ -170,11 +209,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         return;
       }
       post({ type: "edit-result", seq: m.seq, ok: true, shifts: (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]> });
-      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
-        undo.push({ file: a.file, splices: a.inverse as Splice[] });
-        if (undo.length > 50) undo.shift();
-        redo.length = 0;
-      }
+      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[]);
       set({ notice: null });
       saved();
     } else if (m.type === "edit-end") {
@@ -240,14 +275,11 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       }
       const sel = a.select as { file: string; from: number; to: number } | undefined;
       const size = a.size as { width: number; height: number } | undefined;
+      const before = placeNow();
       if (sel && selected) selected = { kind: "block", ...sel };
       if (size && picked) picked = { ...picked, ...size };
       post({ type: "edit-layout-result", seq: m.seq, ok: true, ...(sel ? { select: sel } : {}), ...(size ? { size } : {}) });
-      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
-        undo.push({ file: a.file, splices: a.inverse as Splice[] });
-        if (undo.length > 50) undo.shift();
-        redo.length = 0;
-      }
+      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], placeNow(), before);
       set({ notice: null });
       saved();
       if (t.kind === "part") void refreshPart(t.part, slide);
@@ -308,11 +340,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ saving: null, ...(change.kind === "figure" ? {} : { notice: { text: words(a) } }) });
       return words(a);
     }
-    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
-      undo.push({ file: a.file, splices: a.inverse as Splice[] });
-      if (undo.length > 50) undo.shift();
-      redo.length = 0;
-    }
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[]);
     set({ notice: null });
     saved();
     await refreshPart(name, slide);

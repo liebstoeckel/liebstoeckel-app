@@ -106,12 +106,27 @@ removes the file and the registration again.
 ## Editing text by hand
 
 For the last words, you do not need the agent. **Edit** under *Edit text* in the sidebar (or
-the E key) turns the slide into an editor: click a text and type. Each pause, Enter, Esc or a
-click elsewhere saves it, and the change lands in the slide's file as a one- or two-line edit
+the E key) turns the slide into an editor: select a part, click its text and type. Each pause,
+Enter, Esc or a click elsewhere saves it, and the change lands in the slide's file as a one- or two-line edit
 that hot reload shows at once. Select words for the bar over the text: **B**, *I*, ~~S~~, a
 link, a colour from your brand and a size (written as `**bold**`, `*italic*`, `~~strike~~`,
 `[text](url)` and [`<Text tone size>`](/reference/components/#mdx-element-map)). **Undo** in the
 sidebar walks your own edits back, and refuses once the text changed since.
+
+### Selecting and editing
+
+A click selects the part it lands on, as in other slide editors: a heading, a paragraph, one
+bullet, an image, a layout's part. It gets a frame with handles and no caret. To type in it,
+click its text again (the caret goes where you click), double-click a word (the word is
+selected), or triple-click to select all of its text. With a part selected, **Enter** puts the
+caret at the end of its text, and a letter you type goes there too (it does not replace the
+text). A click on an empty spot of the slide lets go. Text a TSX slide's own code states (a line
+of JSX text outside the layouts) sits in no part: a click there goes straight into typing.
+
+After a mark, a colour or a size you keep typing, with the same words selected, so bold, then a
+colour, then a size land on the same words without selecting them again. The marks are switches:
+**B** on bold words takes the bold off. **Undo** goes back to the slide of the change, also from
+another slide, and selects what it changed (the same words, for a mark).
 
 In Edit mode the keys mean the same whether the deck or the sidebar has the focus. **Esc** steps
 out one level at a time: from the text you type in to the part around it, then to nothing
@@ -119,8 +134,9 @@ selected, then out of Edit mode. **Ctrl+Z** (Cmd+Z on a Mac) undoes, **Ctrl+Shif
 **Ctrl+Y** redoes, **Ctrl+B** and **Ctrl+I** make the selected words bold or italic (or all of a
 selected layout part's text). The arrow keys nudge a selected part (Shift: 10 px), and with
 nothing selected that moves they, and Page Up and Page Down, turn slides. **E** leaves Edit mode
-while you are not typing. While you type, letters, Tab and the arrow keys stay in the text; the
-deck's own keys never act in Edit mode.
+with nothing selected (or a part without text, such as a chart); with a part that has text
+selected on the slide, E is typed into it, so press Esc first. While you type, letters, Tab and
+the arrow keys stay in the text; the deck's own keys never act in Edit mode.
 
 - Text written in MDX gets every mark, and so does the text of the
   [layouts](/reference/components/#slide-layouts) (`TitleSlide`, `BulletsSlide`, ...): a mark
@@ -139,8 +155,9 @@ deck's own keys never act in Edit mode.
 ### Moving and resizing parts
 
 In Edit mode a click on a part of an MDX slide (a heading, a paragraph, a list, an image) selects
-it with a frame: drag it, or the handle on the bottom edge of the frame, to move it; pull a corner to resize it;
-or nudge it with the arrow keys (Shift: 10 px). Drags snap to the slide's edges and middle, the
+it with a frame: press anywhere on it and drag to move it (while you type in its text, a drag
+selects words instead: Esc first); pull a corner to resize it; or nudge it with the arrow keys
+(Shift: 10 px). Drags snap to the slide's edges and middle, the
 part's own place and an 8 px grid; Alt turns snapping off. The first move wraps the part in
 [`<Box x y w h>`](/reference/components/#mdx-element-map) on lines of its own, and every later
 move changes only its numbers:
@@ -170,7 +187,7 @@ entry of the layout's [`parts`](/reference/components/#parts) prop:
 +  return <BulletsSlide title="Where we already win" bullets={bullets} parts={{ title: { x: 40, y: -16 } }} />;
 ```
 
-With the part's text let go (Esc), the bar sets its colour, size, **B** (bold), **I** (italic)
+While the part is selected (and you are not typing in it), the bar sets its colour, size, **B** (bold), **I** (italic)
 and alignment as a whole, **Hide** writes `hidden: true` for it (in Edit mode the part stays on
 the stage, dimmed, so a click selects it and **Show** brings it back; everywhere else the slide
 closes up around it), and **Reset** removes its entry. Each is one step for Undo. Other parts of a

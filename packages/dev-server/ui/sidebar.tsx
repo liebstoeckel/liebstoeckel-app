@@ -701,12 +701,14 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
                 ? `${v.layoutPart.noun.charAt(0).toUpperCase()}${v.layoutPart.noun.slice(1)} is hidden: it shows here, dimmed, only in Edit mode, and the slide closes up around it everywhere else. Show puts it back.`
                 : v.layoutPart.figure && "text" in v.layoutPart.figure
                   ? `# ${v.layoutPart.figure.text} in the bar changes the number of ${v.layoutPart.noun}. Drag it to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px); the bar also sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
-                  : `Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
-              : v.part === "block" || v.part === "moves"
+                  : `Click its text again to type in it. Drag ${v.layoutPart.noun} to move it, pull a corner to resize it, arrow keys nudge (Shift: 10 px). The bar sets its colour, size, bold, italic and alignment, or hides it. Esc to let go.`
+              : v.part === "block"
+              ? "Click its text again to type in it. Drag to move, pull a corner to resize, arrow keys nudge (Shift: 10 px). Esc to let go."
+              : v.part === "moves"
               ? "Drag to move, pull a corner to resize, arrow keys nudge (Shift: 10 px). Esc to let go."
               : v.part === "resizes"
                 ? "Pull the corner to resize. The slide's layout places this part."
-                : "Click a text on the slide to change it, or a part to move or resize it."
+                : "Click a part of the slide to select it, then its text to change it."
           : "Change a slide's text in place, move and resize its parts. Each edit is a small change to its source.");
   return (
     <section className="lst-section" aria-labelledby="lst-h-edit">

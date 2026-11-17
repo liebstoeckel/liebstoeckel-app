@@ -1,0 +1,117 @@
+import { describe, expect, test } from "bun:test";
+import { LOOSE_TEXT, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
+
+const press = (sel: Selection | null, item: string | null, clicks = 1, text: { value: string; offset: number } | null = { value: "Revenue grew in Q3", offset: 9 }) =>
+  reduceSelection(sel, { type: "press", slide: 2, item, text, clicks }).selection;
+
+describe("a press on the slide, object first", () => {
+  test("the first click selects the part, with no caret", () => {
+    expect(press(null, "bullets.1")).toEqual({ slide: 2, items: ["bullets.1"] });
+  });
+
+  test("a second click on the selected part's text puts the caret where it landed", () => {
+    const once = press(null, "bullets.1");
+    expect(press(once, "bullets.1")).toEqual({ slide: 2, items: ["bullets.1"], text: { path: "bullets.1", from: 9, to: 9 } });
+  });
+
+  test("a click on another part selects that one instead", () => {
+    const once = press(null, "bullets.1");
+    expect(press(once, "bullets.2")).toEqual({ slide: 2, items: ["bullets.2"] });
+  });
+
+  test("the same part on another slide is not the selected one", () => {
+    const elsewhere: Selection = { slide: 3, items: ["bullets.1"] };
+    expect(press(elsewhere, "bullets.1")).toEqual({ slide: 2, items: ["bullets.1"] });
+  });
+
+  test("a double click edits with the word under the pointer selected, also on a part not selected yet", () => {
+    expect(press(null, "bullets.1", 2)).toEqual({ slide: 2, items: ["bullets.1"], text: { path: "bullets.1", from: 8, to: 12 } });
+  });
+
+  test("a triple click selects the whole text", () => {
+    expect(press(null, "title", 3)?.text).toEqual({ path: "title", from: 0, to: 18 });
+  });
+
+  test("a click beside the text in the selected part keeps it selected, with no caret", () => {
+    const once = press(null, "bullets.1");
+    expect(press(once, "bullets.1", 1, null)).toEqual({ slide: 2, items: ["bullets.1"] });
+  });
+
+  test("a click on empty slide lets go", () => {
+    expect(press({ slide: 2, items: ["title"] }, null, 1, null)).toBeNull();
+  });
+
+  test("text in no part (a code slide's) goes straight into typing", () => {
+    expect(press(null, null)).toEqual({ slide: 2, items: [], text: { path: LOOSE_TEXT, from: 9, to: 9 } });
+  });
+
+  test("pressIntent alone, as the page runs it", () => {
+    expect(pressIntent({ inObject: true, selected: false, onText: true, clicks: 1 })).toBe("select");
+    expect(pressIntent({ inObject: true, selected: true, onText: true, clicks: 1 })).toBe("caret");
+    expect(pressIntent({ inObject: true, selected: true, onText: false, clicks: 2 })).toBe("select");
+    expect(pressIntent({ inObject: false, selected: false, onText: false, clicks: 1 })).toBe("none");
+  });
+});
+
+describe("Esc steps out one level", () => {
+  const typing: Selection = { slide: 1, items: ["title"], text: { path: "title", from: 2, to: 5 } };
+  test("text, then the part, then nothing, then Edit mode", () => {
+    const a = reduceSelection(typing, { type: "escape" });
+    expect(a.selection).toEqual({ slide: 1, items: ["title"] });
+    const b = reduceSelection(a.selection, { type: "escape" });
+    expect(b).toEqual({ selection: null });
+    expect(reduceSelection(b.selection, { type: "escape" })).toEqual({ selection: null, leave: true });
+  });
+
+  test("a code slide's text has no part around it: Esc lets go of everything", () => {
+    expect(reduceSelection({ slide: 1, items: [], text: { path: LOOSE_TEXT, from: 0, to: 0 } }, { type: "escape" }).selection).toBeNull();
+  });
+});
+
+describe("the editor's side", () => {
+  test("a pick the editor accepted, then the text in it and its selected words", () => {
+    const picked = reduceSelection(null, { type: "picked", slide: 0, item: "bullets.0" }).selection;
+    const typing = reduceSelection(picked, { type: "text", slide: 0, range: { path: "bullets.0", from: 4, to: 9 } }).selection;
+    expect(typing).toEqual({ slide: 0, items: ["bullets.0"], text: { path: "bullets.0", from: 4, to: 9 } });
+    expect(reduceSelection(typing, { type: "text-end" }).selection).toEqual({ slide: 0, items: ["bullets.0"] });
+  });
+
+  test("a change says what is selected after it: the marked words stay selected", () => {
+    const before: Selection = { slide: 0, items: ["title"], text: { path: "title", from: 4, to: 9 } };
+    const after = reduceSelection(before, { type: "changed", selection: { ...before } }).selection;
+    expect(sameSelection(after, before)).toBe(true);
+    expect(sameSelection(after, { ...before, text: { path: "title", from: 4, to: 8 } })).toBe(false);
+  });
+
+  test("Edit mode off or another slide: nothing selected", () => {
+    expect(reduceSelection({ slide: 0, items: ["title"] }, { type: "clear" }).selection).toBeNull();
+  });
+
+  test("the page's picks as keys: a part by its name, the others never meet a part's name", () => {
+    expect(pickPath({ kind: "part", part: "left.bullets.1" })).toBe("left.bullets.1");
+    expect(pickPath({ kind: "item", file: "slides/02.mdx", from: 40, to: 70 })).toBe("@i:slides/02.mdx#40-70");
+    expect(pickPath({ kind: "block", file: "slides/02.mdx", from: 0, to: 12 })).toBe("@b:slides/02.mdx#0-12");
+    expect(pickPath({ kind: "sized", width: 620, height: 440, nth: 0, of: 1 })).toBe("@s:620x440:0:1");
+  });
+});
+
+describe("wordAt", () => {
+  test("the word under a place, its end included", () => {
+    expect(wordAt("Revenue grew in Q3", 2)).toEqual({ from: 0, to: 7 });
+    expect(wordAt("Revenue grew in Q3", 7)).toEqual({ from: 0, to: 7 });
+    expect(wordAt("Revenue grew in Q3", 18)).toEqual({ from: 16, to: 18 });
+  });
+
+  test("letters beyond ASCII and a word's own apostrophe", () => {
+    expect(wordAt("Größe der Märkte", 12)).toEqual({ from: 10, to: 16 });
+    expect(wordAt("the team's plan", 6)).toEqual({ from: 4, to: 10 });
+    expect(wordAt("'quoted' word", 3)).toEqual({ from: 1, to: 7 });
+  });
+
+  test("between words: the run of spaces or signs there", () => {
+    expect(wordAt("one   two", 4)).toEqual({ from: 3, to: 6 });
+    expect(wordAt("up 19% now", 5)).toEqual({ from: 3, to: 5 });
+    expect(wordAt("x -- y", 3)).toEqual({ from: 2, to: 4 });
+    expect(wordAt("", 0)).toEqual({ from: 0, to: 0 });
+  });
+});

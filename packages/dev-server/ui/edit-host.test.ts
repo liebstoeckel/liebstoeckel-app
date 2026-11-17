@@ -183,3 +183,56 @@ test("a key that is off says why under the bar", async () => {
   expect(shellKey("b", { ctrlKey: true })).toBe(true);
   expect(host.view().notice?.text).toBe("Select some words first.");
 });
+
+test("one selection value: the part, then the words selected in its text", async () => {
+  expect(host.view().selection).toEqual({ slide: 0, items: ["title"] });
+  answer = { ok: true, marks: true };
+  fromFrame({ type: "edit-begin", seq: 4, slide: 0, target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  fromFrame({ type: "edit-select", session: 4, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 8, to: 12 });
+  expect(host.view().selection).toEqual({ slide: 0, items: ["title"], text: { path: "title", from: 8, to: 12 } });
+  // A place the page claims outside the text's bounds is not kept.
+  fromFrame({ type: "edit-select", session: 4, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 9, to: 3 });
+  expect(host.view().session?.range).toEqual({ from: 8, to: 12 });
+});
+
+test("Undo goes back to the slide of the change and selects its words again", async () => {
+  let slideNow = 2;
+  posted = [];
+  const going: number[] = [];
+  const steps: Array<Record<string, unknown>> = [];
+  const transport = {
+    handEdit: async (body: Record<string, unknown>) => {
+      steps.push(body);
+      if (body.action === "check") return { ok: true, marks: true };
+      if (body.action === "commit") return { ok: true, file: "slides/03.tsx", inverse: [{ from: 40, to: 52, expect: "**grew**", insert: "grew" }], shifts: [] };
+      if (body.action === "splices") return { ok: true, inverse: [{ from: 40, to: 44, expect: "grew", insert: "**grew**" }] };
+      return ok("accent");
+    },
+  } as unknown as DevTransport;
+  const h = createEditHost(iframe, transport, () => slideNow, { goto: (i) => going.push(i) });
+  fromFrame({ type: "edit-ready" });
+  h.setOn(true);
+  fromFrame({ type: "edit-part", seq: 1, slide: 2, part: "bullets.1", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  await settle();
+  fromFrame({ type: "edit-begin", seq: 2, slide: 2, target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  fromFrame({ type: "edit-select", session: 2, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 8, to: 12 });
+  fromFrame({ type: "edit-commit", seq: 3, session: 2, slide: 2, commit: { changes: [{ target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, now: "Revenue grew" }], op: { op: "wrap", a: 8, b: 12, with: { kind: "format", format: "bold" } } } });
+  await settle();
+  expect(h.view().canUndo).toBe(true);
+  // The person went on to another slide.
+  slideNow = 5;
+  posted = [];
+  h.undo();
+  await settle();
+  expect(going).toEqual([2]);
+  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
+  // Redo puts the bold back, on the same slide and words.
+  slideNow = 2;
+  posted = [];
+  h.redo();
+  await settle();
+  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
+  h.destroy();
+});
