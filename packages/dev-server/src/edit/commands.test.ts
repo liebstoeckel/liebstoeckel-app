@@ -227,8 +227,10 @@ describe("selection, moving and slides", () => {
     // Typing keeps the arrows for the caret.
     expect(shown("nudge.left", FIX.words)).toBe(false);
     const r = recorder();
-    runCommand("nudge.left", FIX.part, r.a, { key: "Shift+ArrowLeft" });
-    runCommand("nudge.down", FIX.part, r.a, { key: "ArrowDown" });
+    /** The key that started a command, as the router passes it. */
+    const pressed = (name: string) => ({ key: name });
+    runCommand("nudge.left", FIX.part, r.a, pressed("Shift+ArrowLeft"));
+    runCommand("nudge.down", FIX.part, r.a, pressed("ArrowDown"));
     runCommand("slide.next", FIX.none, r.a);
     expect(r.calls).toEqual([["nudge", -10, 0], ["nudge", 0, 1], ["navigate", "next"]]);
   });
