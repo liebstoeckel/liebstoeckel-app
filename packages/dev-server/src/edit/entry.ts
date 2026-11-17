@@ -258,36 +258,39 @@ function freeName(source: string, hint: string): string | null {
 
 /** A free file next to `file` for a new slide, named for what it holds: `<suffix>.tsx`,
  *  then `-2`... When the slide before is numbered (`02-highlights.tsx`), the new one
- *  takes the next number in the same form (`03-image.tsx`) when no other slide file
- *  (`others`) has it, else that number with a letter (`02a-image.tsx`), so the files
- *  still sort in slide order and no number is there twice. */
+ *  takes the next number in the same form (`03-image.tsx`), or that slide's number
+ *  with the next letter (`02a-image.tsx`) when the next number is taken; either only
+ *  when no other slide file (`others`, in slide order) has it and it sorts before
+ *  the slide after, so the files keep the slides' order. Else the plain name. */
 export function newSlideFile(file: string, suffix: string, exists: (f: string) => boolean, others: readonly (string | null)[] = []): string | null {
   const slash = file.lastIndexOf("/");
   const dir = file.slice(0, slash + 1);
-  const numbered = /^(\d{1,4})([a-z]?)([-_.])/.exec(file.slice(slash + 1));
-  let prefix = "";
-  if (numbered) {
-    const [, digits, letter, sep] = numbered as unknown as [string, string, string, string];
-    const used = new Set<string>();
-    for (const o of others) {
-      if (!o || !o.startsWith(dir) || o.indexOf("/", dir.length) >= 0) continue;
-      const m = /^(\d{1,4}[a-z]?)[-_.]/.exec(o.slice(dir.length));
-      if (m) used.add(m[1]!.replace(/^0+(?=\d)/, ""));
-    }
-    const pad = (n: number) => String(n).padStart(digits.length, "0");
-    const next = String(Number(digits) + 1);
-    const tail = sep === "." ? "-" : sep;
-    if (!letter && !used.has(next)) prefix = `${pad(Number(digits) + 1)}${tail}`;
-    else {
-      const from = letter ? letter.charCodeAt(0) + 1 : 97;
-      for (let c = from; c <= 122 && !prefix; c++) {
-        const tag = `${Number(digits)}${String.fromCharCode(c)}`;
-        if (!used.has(tag)) prefix = `${pad(Number(digits))}${String.fromCharCode(c)}${tail}`;
-      }
-    }
-  }
   // Never a folder outside the slide's own (a `.` or `..` in the path before it).
   if (dir.split("/").some((seg) => seg === "." || seg === "..")) return null;
+  const NUMBERED = /^(\d{1,4})([a-z]?)([-_.])/;
+  /** A numbered slide file in this folder: its number and letter. */
+  const keyOf = (f: string | null | undefined): { n: number; l: string } | null => {
+    if (!f || !f.startsWith(dir) || f.indexOf("/", dir.length) >= 0) return null;
+    const m = NUMBERED.exec(f.slice(dir.length));
+    return m ? { n: Number(m[1]), l: m[2]! } : null;
+  };
+  const before = (x: { n: number; l: string }, y: { n: number; l: string }) => x.n < y.n || (x.n === y.n && x.l < y.l);
+  let prefix = "";
+  const numbered = NUMBERED.exec(file.slice(slash + 1));
+  const at = keyOf(file);
+  if (numbered && at) {
+    const [, digits, , sep] = numbered as unknown as [string, string, string, string];
+    const used = new Set(others.map(keyOf).filter((k): k is { n: number; l: string } => !!k).map((k) => `${k.n}${k.l}`));
+    const i = others.indexOf(file);
+    const next = i >= 0 ? keyOf(others.slice(i + 1).find((o) => keyOf(o)) ?? null) : null;
+    const fits = (k: { n: number; l: string }) => !used.has(`${k.n}${k.l}`) && before(at, k) && (!next || before(k, next));
+    const pad = (n: number) => String(n).padStart(digits.length, "0");
+    const tail = sep === "." ? "-" : sep;
+    const candidates = [{ n: at.n + 1, l: "" }];
+    for (let c = at.l ? at.l.charCodeAt(0) + 1 : 97; c <= 122; c++) candidates.push({ n: at.n, l: String.fromCharCode(c) });
+    const k = candidates.find(fits);
+    if (k) prefix = `${pad(k.n)}${k.l}${tail}`;
+  }
   for (let n = 1; n < 100; n++) {
     const candidate = `${dir}${prefix}${suffix}${n === 1 ? "" : `-${n}`}.tsx`;
     if (SAFE_FILE.test(candidate) && !exists(candidate)) return candidate;

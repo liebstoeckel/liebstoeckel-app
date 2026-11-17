@@ -106,6 +106,10 @@ describe("inserting", () => {
     // The next one after 01a: 01b.
     expect(apply(d.files, d.ctx(1, ["slides/01-title.tsx", "slides/01a-text.tsx", "slides/02-bullets.tsx"]), { kind: "quote" }).ok).toBe(true);
     expect("slides/01b-quote.tsx" in d.files).toBe(true);
+    // Between 01 and 01a nothing sorts in between: the plain name, never 01c before 01a.
+    expect(apply(d.files, d.ctx(0, ["slides/01-title.tsx", "slides/01a-text.tsx", "slides/01b-quote.tsx", "slides/02-bullets.tsx"]), { kind: "text" }).ok).toBe(true);
+    expect("slides/text.tsx" in d.files).toBe(true);
+    expect(Object.keys(d.files).some((f) => /^slides\/01c-/.test(f))).toBe(false);
   });
 
   test("a new slide's file never goes outside the folder of the slide before it", () => {
