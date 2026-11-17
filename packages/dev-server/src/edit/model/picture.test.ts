@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
-import { planInsert, type InsertContext, type InsertPart } from "../insert";
+import type { InsertContext, InsertPart } from "../insert";
+import { planInsert } from "../parity";
 import { pictureAt, type PictureChange, type PictureTarget } from "../image";
 import type { PlanContext } from "../plan";
 import { planOp } from "./ops";

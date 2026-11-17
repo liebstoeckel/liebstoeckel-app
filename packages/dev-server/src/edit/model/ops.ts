@@ -26,6 +26,7 @@ import { chainOps, planTextOp, type MarkOp, type TextOp } from "./text";
 import { planAtOps } from "./mdx-text";
 import { planMdxMove, planMdxRemove } from "./mdx-blocks";
 import { planBoxOverride, type BoxOptions } from "./box";
+import { COMPONENT_PATH, planComponentOp } from "./component";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
@@ -271,8 +272,8 @@ export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp;
 /** An MDX slide's path: a block or an item of a list (`block.3`, `block.3.item.1`). */
 const MDX_PATH = /^block\.\d{1,3}(?:\.item\.\d{1,3}){0,4}$/;
 
-/** What planning may need beyond the slide's file (a chart's default size, a constant
- *  in another file). */
+/** What planning may need beyond the slide's file: the registry's catalog (a chart's
+ *  props and default size), a constant in another file. */
 export type OpOptions = BoxOptions;
 
 /** Plan one change on a slide file. */
@@ -281,6 +282,12 @@ export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}):
   // A text the page found by a hint of its own (an MDX text's stamp, a string the
   // code states plainly): planned where it is written.
   if ((op.op === "text" || op.op === "mark") && op.at) return planAtOps(src, [op]);
+  // A registry component's props, on any slide (`component.0.data.2.value`).
+  const named = op.op === "insert" ? op.list : "path" in op ? op.path : null;
+  if (typeof named === "string" && COMPONENT_PATH.test(named)) {
+    if (op.op === "text" || op.op === "mark" || op.op === "override") return refuse("invalid", OP_WORDS.invalid);
+    return planComponentOp(file, src, op, opts.catalog ?? []);
+  }
   if (file.endsWith(".mdx") && "path" in op && typeof op.path === "string" && MDX_PATH.test(op.path)) {
     if (op.op === "move") return planMdxMove(file, src, op.path, op.to);
     if (op.op === "remove") return planMdxRemove(file, src, op.path);

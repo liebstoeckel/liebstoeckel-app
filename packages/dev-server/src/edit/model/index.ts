@@ -10,3 +10,6 @@ export { MDX_WORDS, boxIsOurs, mdxListItems, mdxNodeAround, mdxNodeAt, mdxPathAt
 export { MDX_KEY_WORDS, inlineCuts, mdxListTextAt, planMdxListKey, planMdxMove, planMdxRemove, type MdxKeyPlanned } from "./mdx-blocks";
 export { planAtOps, type TextAt } from "./mdx-text";
 export { planBoxOverride, sizedParts, type BoxOptions, type Sized } from "./box";
+export { componentEditOp, componentPath, planComponentOp, type ComponentOp } from "./component";
+export { planEntryOp, readEntry, slideActionOp, SLIDE_WORDS, type EntryNode, type EntryOp, type EntryPlanned, type NewSlide } from "./entry";
+export { blockPathAt, planInsertOp, type InsertOp, type InsertPlanned, type SlideContext } from "./insert";

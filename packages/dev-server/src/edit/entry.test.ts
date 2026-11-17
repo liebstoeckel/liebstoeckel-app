@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "./splice";
-import { planSlideAction, slideActionable, skippedInEntry, type EntryContext, type FileChange, type SlideAction } from "./entry";
+import { slideActionable, skippedInEntry, type EntryContext, type FileChange, type SlideAction } from "./entry";
+import { planSlideAction } from "./parity";
 
 // The entry as `liebstoeckel new` scaffolds it, grown to four slides, with a
 // comment and the hosted assistant's namespace imports mixed in.

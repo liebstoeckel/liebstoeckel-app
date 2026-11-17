@@ -32,6 +32,14 @@ export interface Selection {
   text?: TextRange;
 }
 
+/** The selection on the slide rail: slides by index (one for now). Slide actions
+ *  plan against it and leave the slide acted on, the copy, or the one that took a
+ *  deleted slide's place selected. */
+export interface RailSelection {
+  where: "rail";
+  slides: number[];
+}
+
 /** What the page picks today, as it names it. */
 export type Pick =
   | { kind: "part"; part: string }

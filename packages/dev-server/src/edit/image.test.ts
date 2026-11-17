@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "./splice";
 import { mdxBlocks } from "./blocks";
-import { planInsert, insertWhere, type InsertContext, type InsertPart } from "./insert";
+import { insertWhere, type InsertContext, type InsertPart } from "./insert";
+import { planInsert } from "./parity";
 import { attrString, fittedSize, focusPoint, focusText, imagePath, imageSlug, importName, otherImporters } from "./image";
 import { deckTextFiles, slideFilesAt } from "./slides";
 import type { PlanContext } from "./plan";

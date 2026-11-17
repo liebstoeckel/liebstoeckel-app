@@ -9,7 +9,8 @@
 // assistant's to change. Every number is clamped. Pure and browser-safe.
 
 import { attrOf, scanElementAt, type JsxAttr, type JsxElement } from "../jsx-scan";
-import { elementsOf, findComponents, planComponentEdit, type CatalogEntry, type ComponentRef } from "../components";
+import { elementsOf, findComponents, type CatalogEntry, type ComponentRef } from "../components";
+import { componentPath, planComponentOp } from "./component";
 import type { Splice } from "../splice";
 import { boxNumbers, mdxNodeAt, readMdx, type BoxNumbers } from "./read-mdx";
 import { finish, refuse, type OpPlanned } from "./result";
@@ -136,10 +137,13 @@ export function resizeSized(opts: BoxOptions, file: string, src: string, part: S
   if (part.ref) {
     // A registry component's props follow the inspector's rules (a literal, a
     // default written out, a const of the file used only there).
+    const catalog = opts.catalog ?? [];
+    const path = componentPath(file, src, catalog, part.ref);
+    if (!path) return { code: "code", words: LAYOUT_WORDS.sizeInCode };
     for (const [prop, value] of want) {
-      const plan = planComponentEdit({ read: (f) => (f === file ? src : (opts.read?.(f) ?? null)), catalog: opts.catalog ?? [], slideFile: file }, part.ref, { kind: "set", prop, value });
-      if (!plan.ok) return { code: "code", words: plan.refusal.code === "from-code" ? LAYOUT_WORDS.sizeInCode : plan.refusal.words };
-      for (const c of plan.changes) if ("splices" in c) out.push(...c.splices);
+      const plan = planComponentOp(file, src, { op: "set", path: `${path}.${prop}`, value }, catalog);
+      if (!plan.ok) return { code: "code", words: plan.code === "code" ? LAYOUT_WORDS.sizeInCode : plan.words };
+      out.push(...plan.splices);
     }
     return out;
   }

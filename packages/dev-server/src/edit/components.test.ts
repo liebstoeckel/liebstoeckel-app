@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { findComponents, inspectComponent, parseNumber, planComponentEdit, sameShape, specFor, type CatalogEntry, type ComponentContext, type ComponentEdit } from "./components";
+import { findComponents, inspectComponent, parseNumber, sameShape, specFor, type CatalogEntry, type ComponentEdit } from "./components";
+import { planComponentEdit, type ComponentContext } from "./parity";
 import { flatten, scanCode } from "./jsx-scan";
 import { quoteString, readLiteral, valueOf } from "./literal-value";
 import { applySplices } from "./splice";

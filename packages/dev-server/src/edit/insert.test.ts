@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
 import type { CatalogEntry } from "./components";
-import { insertWhere, planInsert, type InsertContext, type InsertPart } from "./insert";
+import { insertWhere, type InsertContext, type InsertPart } from "./insert";
+import { planInsert } from "./parity";
 import { applySplices } from "./splice";
 import { newSlideFile } from "./entry";
 import { mdxBlocks } from "./blocks";
