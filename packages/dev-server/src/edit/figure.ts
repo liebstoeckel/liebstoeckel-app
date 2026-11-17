@@ -82,7 +82,7 @@ const KEYS = ["value", "prefix", "suffix", "decimals"] as const;
 type Found = { obj: Extract<Lit, { kind: "object" }>; figure: Figure };
 
 /** The stat object a part name (`stat.2`) means in the slide's file, and its figure. */
-function findStat(file: string, src: string, name: unknown): Found | { ok: false; why: FigureRefusal } {
+export function findStat(file: string, src: string, name: unknown): Found | { ok: false; why: FigureRefusal } {
   const found = layoutElement(file, src);
   if (!found || found.layout !== "BigStatSlide") return { ok: false, why: "no-layout" };
   const m = typeof name === "string" ? STAT.exec(name) : null;
@@ -107,7 +107,7 @@ const entryOf = (obj: Extract<Lit, { kind: "object" }>, key: string): LitEntry |
 
 /** The figure a stat object states, or null when a key holds something the layout
  *  would not read as written (a `prefix` that is no string, odd decimals). */
-function figureOf(obj: Extract<Lit, { kind: "object" }>): Figure | null {
+export function figureOf(obj: Extract<Lit, { kind: "object" }>): Figure | null {
   const v = entryOf(obj, "value")?.value;
   if (!v || (v.kind !== "number" && v.kind !== "string")) return null;
   const str = (key: string): string | null => {

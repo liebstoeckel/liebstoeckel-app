@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
-import { PART_NAME, partName, partNoun, planPart, readParts, type PartChange } from "./parts";
+import { PART_NAME, partName, partNoun, readParts, type PartChange } from "./parts";
+import { planPart } from "./parity";
 import { editFrame } from "./frame";
 import { layoutOptions, planLayout, planPartChange, type LayoutContext } from "./layout";
 import { readFrameEdit, readLayoutTarget } from "./messages";

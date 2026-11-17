@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
-import { figureHint, figureText, parseFigure, planFigure, statFigure } from "./figure";
+import { figureHint, figureText, parseFigure, statFigure } from "./figure";
+import { planFigure } from "./parity";
 import { partOptions } from "./parts";
 import { planPartChange } from "./layout";
 import { readPartChange } from "./messages";

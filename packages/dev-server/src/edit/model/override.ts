@@ -1,0 +1,158 @@
+// The `override` op: a whole part of a layout slide moved, sized, styled, hidden,
+// shown or reset. The layouts of @liebstoeckel/components take a `parts` prop of
+// per-part overrides keyed by the part names each layout documents (`title`,
+// `bullets.2`, `stat.1.label`). The path is checked against the layout's names and
+// the file's own array lengths (`bullets.3` only with four bullets); the `parts`
+// literal is read only when it is plain data (code or a spread is refused) and
+// written back whole with the change. The first change adds the prop; taking the
+// last override away removes it. Offsets and sizes are whole canvas pixels, clamped
+// to the slide; tones, sizes and alignments come from closed sets. Pure and
+// browser-safe.
+
+import { TEXT_SIZES, TEXT_TONES, type PartOverride } from "@liebstoeckel/components/markup";
+import { attrOf, type JsxElement } from "../jsx-scan";
+import { findPart, type PartRefusal } from "../parts";
+import type { Splice } from "../splice";
+import { finish, refuse, type OpPlanned, type OpRefusal } from "./result";
+
+/** A change to a whole part. Offsets and sizes in canvas pixels, whole numbers. */
+export type OverridePatch =
+  | { kind: "move"; dx: number; dy: number; w?: number; h?: number }
+  | { kind: "style"; tone?: string | null; size?: string | null; align?: string | null; bold?: boolean; italic?: boolean }
+  | { kind: "hide"; hidden: boolean }
+  | { kind: "reset" };
+
+export type OverrideOp = { op: "override"; path: string; patch: OverridePatch };
+
+/** Why a part's override cannot be changed, in words. */
+export const OVERRIDE_WORDS = {
+  code: "This part is set in code, so it cannot be changed by hand. Ask the assistant to change it.",
+  gone: "This part changed since the slide was shown. Click it again in a moment.",
+  notText: "Colours and sizes go on its words: click a text inside it.",
+  invalid: "This part cannot be moved by hand. Ask the assistant.",
+} as const;
+
+const REFUSED: Record<PartRefusal, [OpRefusal, string]> = {
+  "no-layout": ["not-layout", OVERRIDE_WORDS.gone],
+  "unknown-part": ["unknown", OVERRIDE_WORDS.gone],
+  "not-literal": ["code", OVERRIDE_WORDS.code],
+  "not-text": ["invalid", OVERRIDE_WORDS.notText],
+  invalid: ["invalid", OVERRIDE_WORDS.invalid],
+};
+const no = (why: PartRefusal): OpPlanned => refuse(REFUSED[why][0], REFUSED[why][1]);
+
+const CANVAS_W = 1280;
+const CANVAS_H = 720;
+const MIN = 8;
+const ALIGNS = ["start", "center", "end"] as const;
+
+const whole = (n: unknown, lo: number, hi: number) => (typeof n === "number" && Number.isInteger(n) && n >= lo && n <= hi ? n : null);
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Plan an override op on a slide's file. */
+export function planOverride(file: string, src: string, op: OverrideOp): OpPlanned {
+  const name = op.path;
+  const change = op.patch;
+  if (!change || typeof change !== "object") return no("invalid");
+  const f = findPart(file, src, name);
+  if ("ok" in f) return no(f.why);
+  const { found, info, current } = f;
+  const key = name;
+  const prev: PartOverride = Object.hasOwn(current, key) ? { ...current[key] } : {};
+  const next: PartOverride = { ...prev };
+  if (change.kind === "move") {
+    const dx = whole(change.dx, -2 * CANVAS_W, 2 * CANVAS_W);
+    const dy = whole(change.dy, -2 * CANVAS_W, 2 * CANVAS_W);
+    if (dx === null || dy === null) return no("invalid");
+    const at = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+    const x = clamp(Math.round(at(prev.x) + dx), -CANVAS_W, CANVAS_W);
+    const y = clamp(Math.round(at(prev.y) + dy), -CANVAS_H, CANVAS_H);
+    if (x) next.x = x;
+    else delete next.x;
+    if (y) next.y = y;
+    else delete next.y;
+    if (change.w !== undefined) {
+      const w = whole(change.w, MIN, CANVAS_W);
+      if (w === null) return no("invalid");
+      next.w = w;
+    }
+    if (change.h !== undefined) {
+      const h = whole(change.h, MIN, CANVAS_H);
+      if (h === null) return no("invalid");
+      next.h = h;
+    }
+  } else if (change.kind === "style") {
+    if (!info.text) return no("not-text");
+    const pick = (v: string | null | undefined, set: readonly string[], k: "tone" | "size" | "align") => {
+      if (v === undefined) return true;
+      if (v === null) {
+        delete next[k];
+        return true;
+      }
+      if (typeof v !== "string" || !set.includes(v)) return false;
+      (next as Record<string, unknown>)[k] = v;
+      return true;
+    };
+    if (!pick(change.tone, TEXT_TONES, "tone") || !pick(change.size, TEXT_SIZES, "size") || !pick(change.align, ALIGNS, "align")) return no("invalid");
+    for (const k of ["bold", "italic"] as const) {
+      const v = change[k];
+      if (v === true) next[k] = true;
+      else if (v === false) delete next[k];
+      else if (v !== undefined) return no("invalid");
+    }
+  } else if (change.kind === "hide") {
+    if (change.hidden === true) next.hidden = true;
+    else if (change.hidden === false) delete next.hidden;
+    else return no("invalid");
+  } else if (change.kind === "reset") {
+    for (const k of Object.keys(next)) delete (next as Record<string, unknown>)[k];
+  } else return no("invalid");
+
+  const parts: Record<string, PartOverride> = {};
+  for (const [k, v] of Object.entries(current)) if (k !== key) parts[k] = v;
+  if (Object.keys(next).length) parts[key] = next;
+  // In the order the file had them, a new one last.
+  const order = [...Object.keys(current).filter((k) => Object.hasOwn(parts, k)), ...(Object.hasOwn(current, key) ? [] : Object.hasOwn(parts, key) ? [key] : [])];
+  const ordered: Record<string, PartOverride> = {};
+  for (const k of order) ordered[k] = parts[k]!;
+  return finish(src, attrSplices(src, found.el, ordered), { path: key });
+}
+
+const KEY_ORDER = ["x", "y", "w", "h", "tone", "size", "align", "bold", "italic", "hidden"] as const;
+
+/** `{ title: { x: 40, y: -12 }, "bullets.2": { tone: "accent" } }`, or null when empty. */
+export function writeParts(parts: Record<string, PartOverride>): string | null {
+  const entries = Object.entries(parts).filter(([, o]) => o && Object.keys(o).length);
+  if (!entries.length) return null;
+  const obj = (o: PartOverride) => {
+    const known = KEY_ORDER.filter((k) => o[k] !== undefined).map((k) => `${k}: ${JSON.stringify(o[k])}`);
+    // Keys this editor does not know (written by someone else) stay as they were.
+    const other = Object.keys(o)
+      .filter((k) => !(KEY_ORDER as readonly string[]).includes(k))
+      .map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${JSON.stringify((o as Record<string, unknown>)[k])}`);
+    return `{ ${[...known, ...other].join(", ")} }`;
+  };
+  return `{ ${entries.map(([k, o]) => `${/^[a-z]+$/.test(k) ? k : JSON.stringify(k)}: ${obj(o)}`).join(", ")} }`;
+}
+
+/** The splices that write the `parts` prop as `parts`: replaced, added after the
+ *  element's last attribute, or removed with the space before it. */
+function attrSplices(src: string, el: JsxElement, parts: Record<string, PartOverride>): Splice[] {
+  const a = attrOf(el, "parts");
+  const text = writeParts(parts);
+  if (a) {
+    if (text === null) {
+      // The attribute and the space before it go.
+      let from = a.from;
+      while (from > el.nameTo && /[ \t]/.test(src[from - 1]!)) from--;
+      return [{ from, to: a.to, expect: src.slice(from, a.to), insert: "" }];
+    }
+    const now = `parts={${text}}`;
+    return src.slice(a.from, a.to) === now ? [] : [{ from: a.from, to: a.to, expect: src.slice(a.from, a.to), insert: now }];
+  }
+  if (text === null) return [];
+  // A new attribute after the element's last one.
+  const at = el.attrs.length ? el.attrs[el.attrs.length - 1]!.to : el.nameTo;
+  return [{ from: at, to: at, expect: "", insert: ` parts={${text}}` }];
+}
+

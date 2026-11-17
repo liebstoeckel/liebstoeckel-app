@@ -119,7 +119,7 @@ export interface ImageImport {
   specTo: number;
 }
 
-const IMAGE_SPEC = /\.(webp|png|jpe?g|gif)$/i;
+export const IMAGE_SPEC = /\.(webp|png|jpe?g|gif)$/i;
 
 /** The default imports of picture files in a slide file. */
 export function imageImports(file: string, src: string): ImageImport[] {
@@ -156,7 +156,7 @@ const refuse = (code: RefusalCode, words: string): { ok: false; refusal: Refusal
 
 /** One entry of a layout's image object: a string, an identifier (the picture), or
  *  code (anything else). */
-interface ObjEntry {
+export interface ObjEntry {
   key: string;
   /** The whole entry, key to value. */
   from: number;
@@ -240,7 +240,7 @@ export interface PictureState {
 /** A picture on the stage, as the page names it. */
 export type PictureTarget = { kind: "sized"; width: number; height: number; nth: number; of: number } | { kind: "part"; part: string };
 
-interface Located {
+export interface Located {
   file: string;
   src: string;
   form: "element" | "layout";
@@ -263,6 +263,11 @@ function locate(ctx: PlanContext, target: PictureTarget): Located | { ok: false;
   const file = ctx.slide.file;
   const src = file ? ctx.read(file) : null;
   if (!file || src === null) return refuse("not-on-slide", IMAGE_WORDS.notOurs);
+  return locatePicture(file, src, target);
+}
+
+/** The picture a target names in a slide file, or why not. */
+export function locatePicture(file: string, src: string, target: PictureTarget): Located | { ok: false; refusal: Refusal } {
   if (target.kind === "part") {
     if (target.part !== "image") return refuse("invalid", IMAGE_WORDS.invalid);
     const found = layoutElement(file, src);
@@ -281,7 +286,7 @@ function locate(ctx: PlanContext, target: PictureTarget): Located | { ok: false;
   return { file, src, form: "element", el: same[target.nth]! };
 }
 
-function srcBinding(l: Located): string | null {
+export function srcBinding(l: Located): string | null {
   if (l.form === "layout") return l.obj!.entries.find((e) => e.key === "src")?.value.ident ?? null;
   const a = attrOf(l.el, "src");
   if (!a?.value) return null;
@@ -290,7 +295,7 @@ function srcBinding(l: Located): string | null {
 }
 
 /** A string prop of the element as written: its value, absent, or code. */
-function attrText(src: string, el: JsxElement, name: string): string | null | undefined {
+export function attrText(src: string, el: JsxElement, name: string): string | null | undefined {
   const a = attrOf(el, name);
   if (!a) return undefined;
   if (!a.value) return null;
@@ -301,7 +306,7 @@ function attrText(src: string, el: JsxElement, name: string): string | null | un
   return null;
 }
 
-function stateOf(l: Located): PictureState {
+export function stateOf(l: Located): PictureState {
   const binding = srcBinding(l);
   const imp = binding ? imageImports(l.file, l.src).find((i) => i.local === binding) : undefined;
   const get = (key: string): string | null | undefined => {

@@ -14,8 +14,15 @@
 import type { LayoutList } from "@liebstoeckel/components/markup";
 import { attrOf } from "../jsx-scan";
 import { literalText, readLiteral, type Lit } from "../literal-value";
-import { orderedSplices, splicesFit, type Splice } from "../splice";
+import type { Splice } from "../splice";
 import { MODEL_WORDS, nodeAt, readSlide, type DocNode, type SlideDoc } from "./read";
+import { planFigureSet, FIGURE_PATH } from "./figure";
+import { planOverride, type OverrideOp } from "./override";
+import { planPictureSet, PICTURE_PATH, type SetOp } from "./picture";
+import { finish, OP_WORDS, refuse, type OpPlanned, type OpSelection } from "./result";
+import { chainOps, planTextOp, type MarkOp, type TextOp } from "./text";
+
+export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
 /** A list change. Lists and items are named by path: `bullets`, `left.bullets`,
  *  `stat`; `bullets.2`, `stat.0`. */
@@ -25,27 +32,6 @@ export type ListOp =
   | { op: "remove"; path: string }
   /** To `index` of `list` (counted without the item itself). */
   | { op: "move"; path: string; to: { list: string; index: number } };
-
-/** What is selected after a change: the path, and the text to type into, with the
- *  text the page should find there before it opens it (it may still show the slide
- *  from before the change for a moment). */
-export interface OpSelection {
-  path: string;
-  text?: { from: number; to: number; expect: string };
-}
-
-export type OpRefusal = "not-layout" | "unknown" | "code" | "bounds" | "invalid";
-
-/** `once`: words worth saying the first time only (a key that does nothing on this
- *  slide, pressed again). */
-export type OpPlanned = { ok: true; splices: Splice[]; selection: OpSelection | null } | { ok: false; code: OpRefusal; words: string; once?: boolean };
-
-export const OP_WORDS = {
-  notLayout: "Only the slides the assistant writes from a layout take this by hand.",
-  unknown: "This slide does not have that any more. Select it again.",
-  invalid: "That change does not fit this slide.",
-  children: "This column shows content of its own, not bullets. Ask the assistant to change it.",
-} as const;
 
 /** A list's items in words: "bullet", "figure". */
 export function itemNoun(list: string, plural = false): string {
@@ -69,7 +55,6 @@ export function lastWords(l: LayoutList): string {
   return `This list keeps at least ${count(l.min)} ${itemNoun(l.part, l.min !== 1)}. Ask the assistant for another layout.`;
 }
 
-const refuse = (code: OpRefusal, words: string): OpPlanned => ({ ok: false, code, words });
 const ITEM = /^(.+)\.(0|[1-9]\d?)$/;
 
 /** The array behind a list path, as the file writes it: the attribute's literal, or
@@ -245,11 +230,6 @@ export function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutL
   return out;
 }
 
-export function finish(src: string, splices: Splice[], selection: OpSelection | null): OpPlanned {
-  const sorted = orderedSplices(splices);
-  if (!sorted || !splicesFit(src, sorted)) return refuse("invalid", OP_WORDS.invalid);
-  return { ok: true, splices: sorted, selection };
-}
 
 /** Why the node at a path, or a node around it (a column written as code), cannot
  *  be changed by hand; null when nothing says so. */
@@ -280,11 +260,34 @@ export function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { 
 
 const isIndex = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
 
-/** Plan one list change on a slide file. */
-export function planOp(file: string, src: string, op: ListOp): OpPlanned {
+/** A change to a layout slide's document model, named by path. */
+export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp;
+
+/** Plan one change on a slide file. */
+export function planOp(file: string, src: string, op: Op): OpPlanned {
+  if (!op || typeof op !== "object") return refuse("invalid", OP_WORDS.invalid);
+  if (op.op === "text" || op.op === "mark") return planTextOp(file, src, op);
+  if (op.op === "override") return planOverride(file, src, op);
+  if (op.op === "set") {
+    if (!readSlide(file, src)) return refuse("not-layout", OP_WORDS.notLayout);
+    if (typeof op.path === "string" && FIGURE_PATH.test(op.path)) return planFigureSet(file, src, op.path, op.value);
+    if (typeof op.path === "string" && PICTURE_PATH.test(op.path)) return planPictureSet(file, src, op.path, op.value);
+    return refuse("unknown", OP_WORDS.unknown);
+  }
+  return planListOp(file, src, op);
+}
+
+/** Plan changes on a slide file, each on the text the ones before leave, as one
+ *  change (one undo step); the selection the last one leaves. */
+export function planOps(file: string, src: string, ops: readonly Op[]): OpPlanned {
+  if (!Array.isArray(ops) || ops.length === 0 || ops.length > 16) return refuse("invalid", OP_WORDS.invalid);
+  if (ops.length === 1) return planOp(file, src, ops[0]!);
+  return chainOps(src, ops.map((op) => (text: string) => planOp(file, text, op)));
+}
+
+function planListOp(file: string, src: string, op: ListOp): OpPlanned {
   const doc = readSlide(file, src);
   if (!doc) return refuse("not-layout", OP_WORDS.notLayout);
-  if (!op || typeof op !== "object") return refuse("invalid", OP_WORDS.invalid);
   const lists = doc.nodes.flatMap((n) => (n.kind === "list" && n.list ? [n.list] : []));
 
   if (op.op === "insert") {

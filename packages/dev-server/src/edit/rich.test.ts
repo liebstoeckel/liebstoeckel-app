@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { plainText } from "@liebstoeckel/components/markup";
 import { applySplices, type Splice } from "./splice";
-import { applyRich, findRich, layoutElement, layoutStrings, planRich, type RichChange } from "./rich";
+import { applyRich, findRich, layoutElement, layoutStrings, type RichChange } from "./rich";
+import { planRich } from "./parity";
 import { checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
 
 const FILE = "slides/02-plan.tsx";

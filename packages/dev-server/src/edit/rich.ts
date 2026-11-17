@@ -150,7 +150,7 @@ export function layoutStrings(src: string, found: LayoutElement): RichString[] {
 /** Longest text a mark goes on by hand. */
 export const MAX_RICH = 2000;
 
-const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s()<>"'`\\]+$/;
+export const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s()<>"'`\\]+$/;
 
 /** The strings of a slide file's layout that render as `shown`, in file order. With
  *  `part` (the layout part the page found the text in), a string written at that path
