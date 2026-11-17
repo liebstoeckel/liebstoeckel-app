@@ -603,6 +603,15 @@ not edit it), or `/decks/<id>/edit`.
   what is selected says why under the stage. **?**, or the keyboard button under the slide
   beside **Properties**, lists every key; each button of the toolbar also shows its key when
   you hover it.
+- **Right click in Edit mode.** A right click on the slide selects what is under the pointer and
+  opens a menu there with what the toolbar offers for it: the text's marks, colour and size, the
+  part's alignment, **Hide** and **Reset**, a block's moves, a picture's tools, and **Ask the
+  assistant** last. Entries that cannot act say why. On empty slide the menu has the slide's own
+  actions (the ones of the **⋯** menu in the list). A right click inside the text you type opens
+  the same menu for the selected words; hold **Shift** for the browser's own menu (spelling,
+  paste). **Esc** closes the menu and keeps you in Edit mode; it also closes when the slide
+  changes. Entries that need more (a link's address, a picture's description, a new file) open
+  that tool in the toolbar.
 - **What the assistant does with your formatting.** The assistant keeps your marks on the words
   that stay when it rewrites a text, keeps each part's move and style (a hidden part stays
   hidden), and moves a bullet's
@@ -660,9 +669,15 @@ not edit it), or `/decks/<id>/edit`.
   the same keys in a layout's `image={{ ... }}`), taken back by Undo. A plain `<img>` takes
   **Replace** and **Description** only. A deck built on your own machine can show pictures too:
   see [Images](/guides/building/#images).
-- **Slide actions in the list.** Hover a slide in the list for its **⋯** menu: **Duplicate**,
-  **Skip when presenting** (or **Show when presenting**), **Move up**, **Move down** and
-  **Delete slide**, or drag the slide to a new place (a line shows where it goes). Each is a
+- **Slide actions in the list.** Hover a slide in the list for its **⋯** menu, or right click
+  it: **Duplicate**, **Skip when presenting** (or **Show when presenting**), **Move up**,
+  **Move down** and **Delete slide**, or drag the slide to a new place (a line shows where it
+  goes). With a slide in the list focused (click it, or Tab to it), the keys work there too:
+  **Up** and **Down** go to the previous or next slide and show it, **Home** and **End** to the
+  first and last, **Delete** or **Backspace** deletes it, **Ctrl+D** (Cmd+D on a Mac)
+  duplicates it, **Alt+Up** and **Alt+Down** move it, and **Enter** puts the focus on the slide
+  on the stage. The focus stays with the slide you acted on (after a delete, with the slide
+  that took its place). Each is a
   change to the deck's main file and its list of slides, which the Code tab shows; Duplicate
   also copies the slide's file next to it. A skipped slide stays in the deck, dimmed in the
   list with a crossed-out eye: presenting steps over it, so the audience does not see it.

@@ -148,6 +148,7 @@ describe("routeKey: the table per state", () => {
     expect(route(ctrl("z"), OBJECT, rail)).toBe("undo");
     expect(route(k("Escape"), OBJECT, rail)).toBe("escape");
     expect(route(k("?"), OBJECT, rail)).toBe("shortcuts");
+    // Without a slide of the rail named, its own keys have nothing to act on.
     expect(route(k("ArrowDown"), OBJECT, rail)).toBeNull();
     expect(route(ctrl("b"), OBJECT, rail)).toBeNull();
     expect(route(k("e"), OBJECT, rail)).toBeNull();
@@ -173,6 +174,48 @@ describe("routeKey: the table per state", () => {
     expect(routeKey(ctrl("z"), { from: "editor", mac: true, state: OBJECT })).toBeNull();
     expect(routeKey(cmd("z"), { from: "editor", mac: false, state: OBJECT })).toBeNull();
     expect(routeKey(cmd("y"), { from: "editor", mac: true, state: OBJECT })).toMatchObject({ command: "redo" });
+  });
+
+  test("rail keys, a pure function of the key and the focused slide", () => {
+    const slide = (index: number, more: Partial<NonNullable<EditState["rail"]>> = {}) => ({ index, count: 4, skipped: false, actionable: true, off: null, ...more });
+    const on = (index: number, more: Partial<NonNullable<EditState["rail"]>> = {}, state: EditState = OBJECT) => ({ ...state, rail: slide(index, more) });
+    const rail = { from: "rail" as const };
+    expect(route(k("ArrowDown"), on(1), rail)).toBe("rail.next");
+    expect(route(k("ArrowUp"), on(1), rail)).toBe("rail.prev");
+    expect(route(k("Home"), on(1), rail)).toBe("rail.first");
+    expect(route(k("End"), on(1), rail)).toBe("rail.last");
+    expect(route(k("Enter"), on(1), rail)).toBe("rail.stage");
+    expect(route(k("Delete"), on(1), rail)).toBe("slide.delete");
+    expect(route(k("Backspace"), on(1), rail)).toBe("slide.delete");
+    expect(route(ctrl("d"), on(1), rail)).toBe("slide.duplicate");
+    expect(route(cmd("d"), on(1), { ...rail, mac: true })).toBe("slide.duplicate");
+    expect(route(k("ArrowDown", { altKey: true }), on(1), rail)).toBe("slide.moveDown");
+    expect(route(k("ArrowUp", { altKey: true }), on(1), rail)).toBe("slide.moveUp");
+    // At the ends, in code, while the assistant works: the key is still the rail's (no
+    // browser dialog, no scrolling), off with why.
+    expect(route(k("ArrowUp", { altKey: true }), on(0), rail)).toBe("slide.moveUp (off)");
+    expect(route(k("Delete"), on(1, { actionable: false }), rail)).toBe("slide.delete (off)");
+    expect(route(ctrl("d"), on(1, { off: "The assistant is working on the deck." }), rail)).toBe("slide.duplicate (off)");
+    // Outside Edit mode too: the rail's slide actions are there in both modes.
+    const look = { ...NONE, on: false };
+    expect(route(k("ArrowDown"), on(1, {}, look), rail)).toBe("rail.next");
+    expect(route(ctrl("d"), on(1, {}, look), rail)).toBe("slide.duplicate");
+    // The same keys elsewhere are not the rail's.
+    expect(route(k("ArrowDown"), on(1), { from: "editor" })).toBe("nudge.down");
+    expect(route(ctrl("d"), on(1), { from: "editor" })).toBeNull();
+    expect(route(k("Delete"), on(1, {}, NONE), { from: "editor" })).toBeNull();
+    // From the deck's page and the editor, with a rail slide named or not, in Edit mode
+    // and outside it: never a slide action or a rail walk.
+    for (const from of ["page", "editor"] as const)
+      for (const state of [on(1), on(1, {}, look), on(1, {}, NONE), on(1, {}, { ...OBJECT, movable: false })])
+        for (const e of [k("Delete"), k("Backspace"), ctrl("d"), cmd("d"), k("ArrowUp", { altKey: true }), k("ArrowDown", { altKey: true }), k("Home"), k("End"), k("Enter"), k("ArrowDown")]) {
+          const r = routeKey(e, { from, mac: false, state });
+          if (r && typeof r === "object") expect(r.command.startsWith("slide.") && r.command !== "slide.prev" && r.command !== "slide.next").toBe(false);
+          if (r && typeof r === "object") expect(r.command.startsWith("rail.")).toBe(false);
+        }
+    // The page keeps the rail's keys as they are (they are not held back there).
+    expect(boundKeys()).not.toContain("Mod+D");
+    expect(boundKeys()).not.toContain("Home");
   });
 
   test("a key from the deck's page never reaches the rail's actions or the assistant", () => {
@@ -204,5 +247,22 @@ describe("the page's key message", () => {
   });
   test("the page's old undo and leave messages are gone: a key is the only way", () => {
     expect(readFrameEdit({ source: "p", type: "edit-undo", redo: false }, "p")).toBeNull();
+  });
+});
+
+describe("the page's right click message", () => {
+  const read = (d: Record<string, unknown>) => readFrameEdit({ source: "p", type: "edit-context", ...d }, "p");
+  test("only a slide and a place on the page, as fractions inside it", () => {
+    expect(read({ slide: 2, rect: { x: 480, y: 135, w: 0, h: 0 }, vw: 960, vh: 540 })).toEqual({ type: "edit-context", slide: 2, at: { x: 0.5, y: 0.25 } });
+    // Outside the page: held at its edge.
+    expect(read({ slide: 0, rect: { x: -40, y: 900, w: 0, h: 0 }, vw: 960, vh: 540 })).toEqual({ type: "edit-context", slide: 0, at: { x: 0, y: 1 } });
+    // Whatever else the page sends is not read.
+    expect(read({ slide: 0, rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10, items: ["slide.delete"] })).toEqual({ type: "edit-context", slide: 0, at: { x: 0.1, y: 0.1 } });
+  });
+  test("refused: no slide, no place, no page size", () => {
+    expect(read({ rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10 })).toBeNull();
+    expect(read({ slide: 0, vw: 10, vh: 10 })).toBeNull();
+    expect(read({ slide: 0, rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 0, vh: 10 })).toBeNull();
+    expect(read({ slide: -1, rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10 })).toBeNull();
   });
 });

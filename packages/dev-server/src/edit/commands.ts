@@ -70,6 +70,10 @@ export interface EditActions {
   slide?(action: SlideAction): void;
   askSlide?(index: number): void;
   navigate?(dir: "prev" | "next"): void;
+  /** The rail: put the focus on this slide's thumbnail and show the slide. */
+  railGo?(index: number): void;
+  /** The rail: put the focus on the stage, on the slide shown there. */
+  toStage?(): void;
   point?(): void;
   shortcuts?(): void;
 }
@@ -111,7 +115,12 @@ export type CommandId =
   | "slide.moveUp"
   | "slide.moveDown"
   | "slide.delete"
-  | "slide.ask";
+  | "slide.ask"
+  | "rail.prev"
+  | "rail.next"
+  | "rail.first"
+  | "rail.last"
+  | "rail.stage";
 
 export type CommandGroup = "history" | "text" | "part" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
 
@@ -167,6 +176,9 @@ export interface Command {
   changes?: boolean;
   /** Never started by a key from the deck's page (the rail, the assistant). */
   editorOnly?: boolean;
+  /** Its keys work only with the focus on a slide in the rail, and there also
+   *  outside Edit mode (the rail's slide actions are there in both). */
+  rail?: boolean;
   run(s: EditState, a: EditActions, arg?: RunArg): RunResult | Promise<RunResult>;
 }
 
@@ -290,15 +302,19 @@ function nudge(id: "nudge.left" | "nudge.right" | "nudge.up" | "nudge.down", dx:
   };
 }
 
-function railCommand(id: "slide.duplicate" | "slide.skip" | "slide.moveUp" | "slide.moveDown" | "slide.delete", title: (s: EditState) => string, icon: string, act: (index: number, s: EditState) => SlideAction, edge?: (r: NonNullable<EditState["rail"]>) => string | null): Command {
+const ON_RAIL = "with a slide in the rail focused";
+
+function railCommand(id: "slide.duplicate" | "slide.skip" | "slide.moveUp" | "slide.moveDown" | "slide.delete", title: (s: EditState) => string, icon: string, keys: readonly string[], act: (index: number, s: EditState) => SlideAction, edge?: (r: NonNullable<EditState["rail"]>) => string | null): Command {
   return {
     id,
     title,
     group: "slides",
     icon,
-    keys: [],
+    keys,
+    ...(keys.length ? { keyWhen: ON_RAIL } : {}),
     changes: true,
     editorOnly: true,
+    rail: true,
     when(s) {
       const r = s.rail;
       if (!r || !s.host.slides) return "hidden";
@@ -309,6 +325,28 @@ function railCommand(id: "slide.duplicate" | "slide.skip" | "slide.moveUp" | "sl
     },
     run(s, a) {
       if (s.rail) a.slide?.(act(s.rail.index, s));
+      return null;
+    },
+  };
+}
+
+/** Up, Down, Home and End on the rail: the focus goes to that slide, which shows on
+ *  the stage. At either end of the list it stays. */
+function railWalk(id: "rail.prev" | "rail.next" | "rail.first" | "rail.last", title: string, icon: string, key: string, to: (r: NonNullable<EditState["rail"]>) => number): Command {
+  return {
+    id,
+    title: () => title,
+    group: "slides",
+    icon,
+    keys: [key],
+    keyWhen: ON_RAIL,
+    editorOnly: true,
+    rail: true,
+    when: (s) => (s.rail ? "shown" : "hidden"),
+    run(s, a) {
+      const r = s.rail;
+      if (!r || r.count === 0) return null;
+      a.railGo?.(Math.min(r.count - 1, Math.max(0, to(r))));
       return null;
     },
   };
@@ -599,11 +637,11 @@ export const COMMANDS: readonly Command[] = [
     when: (s) => (s.host.assistant && selectionLevel(s) !== "none" ? "shown" : "hidden"),
     run: (_s, a) => (a.ask?.(), null),
   },
-  railCommand("slide.duplicate", () => "Duplicate", "copy", (index) => ({ kind: "duplicate", index })),
-  railCommand("slide.skip", (s) => (s.rail?.skipped ? "Show when presenting" : "Skip when presenting"), "eye-off", (index, s) => ({ kind: "skip", index, skip: !s.rail?.skipped })),
-  railCommand("slide.moveUp", () => "Move up", "arrow-up", (index) => ({ kind: "move", from: index, to: index - 1 }), (r) => (r.index === 0 ? "This is the first slide." : null)),
-  railCommand("slide.moveDown", () => "Move down", "arrow-down", (index) => ({ kind: "move", from: index, to: index + 1 }), (r) => (r.index >= r.count - 1 ? "This is the last slide." : null)),
-  railCommand("slide.delete", () => "Delete slide", "trash-2", (index) => ({ kind: "delete", index })),
+  railCommand("slide.duplicate", () => "Duplicate", "copy", ["Mod+D"], (index) => ({ kind: "duplicate", index })),
+  railCommand("slide.skip", (s) => (s.rail?.skipped ? "Show when presenting" : "Skip when presenting"), "eye-off", [], (index, s) => ({ kind: "skip", index, skip: !s.rail?.skipped })),
+  railCommand("slide.moveUp", () => "Move up", "arrow-up", ["Alt+ArrowUp"], (index) => ({ kind: "move", from: index, to: index - 1 }), (r) => (r.index === 0 ? "This is the first slide." : null)),
+  railCommand("slide.moveDown", () => "Move down", "arrow-down", ["Alt+ArrowDown"], (index) => ({ kind: "move", from: index, to: index + 1 }), (r) => (r.index >= r.count - 1 ? "This is the last slide." : null)),
+  railCommand("slide.delete", () => "Delete slide", "trash-2", ["Delete", "Backspace"], (index) => ({ kind: "delete", index })),
   {
     id: "slide.ask",
     title: () => "Ask the assistant",
@@ -614,6 +652,26 @@ export const COMMANDS: readonly Command[] = [
     // Offered for a slide the rail cannot change by hand.
     when: (s) => (s.rail && s.host.slides && s.host.assistant && !s.rail.actionable && !s.rail.off ? "shown" : "hidden"),
     run: (s, a) => (s.rail ? a.askSlide?.(s.rail.index) : undefined, null),
+  },
+  railWalk("rail.prev", "Previous slide in the rail", "arrow-up", "ArrowUp", (r) => r.index - 1),
+  railWalk("rail.next", "Next slide in the rail", "arrow-down", "ArrowDown", (r) => r.index + 1),
+  railWalk("rail.first", "First slide", "arrow-up-to-line", "Home", () => 0),
+  railWalk("rail.last", "Last slide", "arrow-down-to-line", "End", (r) => r.count - 1),
+  {
+    id: "rail.stage",
+    title: () => "Go to the slide on the stage",
+    group: "slides",
+    icon: "corner-down-right",
+    keys: ["Enter"],
+    keyWhen: ON_RAIL,
+    editorOnly: true,
+    rail: true,
+    when: (s) => (s.rail ? "shown" : "hidden"),
+    run(s, a) {
+      if (s.rail) a.railGo?.(s.rail.index);
+      a.toStage?.();
+      return null;
+    },
   },
 ];
 

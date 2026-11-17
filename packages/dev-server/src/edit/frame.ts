@@ -2145,14 +2145,24 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   for (const type of ["dragenter", "dragover", "drop"]) window.addEventListener(type, fileDrag as EventListener, true);
   for (const type of ["keyup", "keypress", "paste", "cut", "copy", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick"]) window.addEventListener(type, stop, true);
-  // A right click on the slide opens no browser menu over it; in the text being
-  // typed the browser's own menu (spelling, paste) stays.
+  // A right click on the slide opens the editor's menu, not the browser's: what is
+  // under the pointer is selected first, as a click selects it (never typed in; in
+  // the text being typed it stays as it is), then the page says where the click was
+  // and the editor draws its menu there from what it selected. With Shift the
+  // browser's own menu shows (spelling, Inspect).
   window.addEventListener(
     "contextmenu",
     (e) => {
       if (!on) return;
       e.stopImmediatePropagation();
-      if (!inSession(e.target)) e.preventDefault();
+      if (e.shiftKey) return;
+      e.preventDefault();
+      if (!e.isTrusted) return;
+      if (!inSession(e.target) && leaveText()) pickUnder(e.clientX, e.clientY, e.target);
+      // The person's own right click: the page has the focus, which the editor asks for
+      // before it opens a menu the page asked for.
+      window.focus();
+      post({ type: "edit-context", slide: slideIndex(), rect: { x: e.clientX, y: e.clientY, w: 0, h: 0 }, vw: vw(), vh: vh() });
     },
     true,
   );
@@ -2226,6 +2236,61 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     true,
   );
 
+  /** A press elsewhere than the text being typed: that text is saved and let go
+   *  first. False when it stays (its typing cannot be saved). */
+  const leaveText = (): boolean => {
+    const s = session;
+    if (!s) return true;
+    // Another text: this one is saved first; a text that cannot be saved stays.
+    if (changed(s).length > 0 || s.inflight || s.blocked) {
+      finish(s);
+      if (session) return false;
+    } else end(s);
+    return true;
+  };
+  /** Select what is under a press at (x, y), as a click selects it: a chart whole, a
+   *  part hidden by hand whole, else the block or the layout's part around what is
+   *  there (nothing on empty slide). Null when that was all (a chart, a hidden part);
+   *  else the text under the press, and whether the part was selected before. */
+  const pickUnder = (x: number, y: number, target: EventTarget | null): { hit: { node: Text; offset: number } | null; figure: boolean; inObject: boolean; selected: boolean } | null => {
+    staleClick = null;
+    wantBlock = null;
+    wantSized = null;
+    const el = target instanceof Element ? target : null;
+    // A chart (a part sized by its props): picked whole, for its frame and Properties.
+    const chart = layoutOn ? sizedAround(el) : null;
+    if (chart) {
+      if (sized?.el !== chart) pickSized(chart);
+      return null;
+    }
+    // A press inside the picked chart's frame, off any text, keeps it picked.
+    if (sized && onPickedFrame(el) && !textNear(x, y)) return null;
+    if (sized) unpickSized();
+    // A part hidden by hand is selected whole (to show it again), not typed in.
+    const under = document.elementFromPoint(x, y);
+    const hiddenPart = layoutOn ? under?.closest("[data-lst-hidden][data-lst-part]") : null;
+    if (hiddenPart instanceof HTMLElement && deckRoot()?.contains(hiddenPart)) {
+      selectBlock(null, false);
+      selectPart(hiddenPart);
+      return null;
+    }
+    const hit = textNear(x, y);
+    // A big-number figure's count is drawn by the layout: the press selects its
+    // part, whose bar takes the figure typed.
+    const figure = !!hit && layoutOn && !!hit.node.parentElement?.closest("[data-lst-figure]");
+    // The block around what was pressed: its text's, or the part itself (an image);
+    // on a layout slide, the layout's part around it.
+    const at = hit ? hit.node.parentElement : under;
+    const b = blocksOn || layoutOn ? blockAround(at) : null;
+    const pe = b || !layoutOn ? null : partAround(at);
+    const selected = b ? block?.el === b.el : !!pe && part?.el === pe;
+    if (!selected) {
+      selectBlock(b);
+      if (!b) selectPart(pe);
+    }
+    return { hit, figure, inObject: !!(b || pe), selected };
+  };
+
   window.addEventListener(
     "click",
     (e) => {
@@ -2250,52 +2315,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         return;
       }
       e.preventDefault();
-      const s = session;
-      if (s) {
-        // Another text: this one is saved first; a text that cannot be saved stays.
-        if (changed(s).length > 0 || s.inflight || s.blocked) {
-          finish(s);
-          if (session) return;
-        } else end(s);
-      }
-      staleClick = null;
-      wantBlock = null;
-      wantSized = null;
-      // A chart (a part sized by its props): picked whole, for its frame and Properties.
-      const chart = layoutOn ? sizedAround(e.target instanceof Element ? e.target : null) : null;
-      if (chart) {
-        if (sized?.el !== chart) pickSized(chart);
-        return;
-      }
-      // A click inside the picked chart's frame, off any text, keeps it picked.
-      if (sized && onPickedFrame(e.target instanceof Element ? e.target : null) && !textNear(e.clientX, e.clientY)) return;
-      if (sized) unpickSized();
-      // A part hidden by hand is selected whole (to show it again), not typed in.
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      const hiddenPart = layoutOn ? under?.closest("[data-lst-hidden][data-lst-part]") : null;
-      if (hiddenPart instanceof HTMLElement && deckRoot()?.contains(hiddenPart)) {
-        selectBlock(null, false);
-        selectPart(hiddenPart);
-        return;
-      }
-      const hit = textNear(e.clientX, e.clientY);
-      // A big-number figure's count is drawn by the layout: the click selects its
-      // part, whose bar takes the figure typed.
-      const figure = !!hit && layoutOn && !!hit.node.parentElement?.closest("[data-lst-figure]");
-      // The block around what was clicked: its text's, or the part itself (an image);
-      // on a layout slide, the layout's part around it.
-      const at = hit ? hit.node.parentElement : document.elementFromPoint(e.clientX, e.clientY);
-      const b = blocksOn || layoutOn ? blockAround(at) : null;
-      const pe = b || !layoutOn ? null : partAround(at);
-      const selected = b ? block?.el === b.el : !!pe && part?.el === pe;
+      if (!leaveText()) return;
+      const p = pickUnder(e.clientX, e.clientY, e.target);
+      if (!p) return;
       // Object first: a click selects the part; a click on the selected part's text,
       // or a double click, edits it (a code slide's text has no part: straight in).
-      const how = keys.press({ inObject: !!(b || pe), selected, onText: !!hit && !figure, clicks: e.detail || 1 });
-      if (!selected) {
-        selectBlock(b);
-        if (!b) selectPart(pe);
-      }
-      if (hit && !figure && how !== "select" && how !== "none") begin(hit, how);
+      const how = keys.press({ inObject: p.inObject, selected: p.selected, onText: !!p.hit && !p.figure, clicks: e.detail || 1 });
+      if (p.hit && !p.figure && how !== "select" && how !== "none") begin(p.hit, how);
     },
     true,
   );

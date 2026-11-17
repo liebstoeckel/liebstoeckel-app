@@ -34,7 +34,7 @@ export type KeyRoute = { command: CommandId; key: string; disabled?: string } | 
 
 /** Commands that also work outside Edit mode, from the editor's side. */
 const OUTSIDE = new Set<CommandId>(["undo", "redo"]);
-/** Commands a key on the rail starts; the slide's own commands need the slide. */
+/** Commands of the slide a key on the rail also starts (besides the rail's own). */
 const ON_RAIL = new Set<CommandId>(["undo", "redo", "escape", "shortcuts"]);
 
 let byKey: Map<string, Command[]> | null = null;
@@ -51,10 +51,11 @@ function commandsFor(name: string): Command[] {
   return byKey.get(name) ?? [];
 }
 
-/** Every key name some command takes: the page holds these back from the browser
- *  (no bookmark dialog on Ctrl+B, no scrolling on an arrow). */
+/** Every key name some command of the slide takes: the page holds these back from
+ *  the browser (no bookmark dialog on Ctrl+B, no scrolling on an arrow). */
 export function boundKeys(): string[] {
-  return [...new Set(COMMANDS.flatMap((c) => c.keys))].sort();
+  // The rail's keys never come from the page, which keeps them as they are.
+  return [...new Set(COMMANDS.flatMap((c) => (c.rail ? [] : c.keys)))].sort();
 }
 
 export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
@@ -65,8 +66,10 @@ export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
   const name = keyName(e, ctx.mac);
   if (!name) return null;
   for (const c of commandsFor(name)) {
-    if (!s.on && !OUTSIDE.has(c.id)) continue;
-    if (ctx.from === "rail" && !ON_RAIL.has(c.id)) continue;
+    // The rail's own keys work there only, in Edit mode and outside it; the slide's
+    // commands never from the rail.
+    if (c.rail ? ctx.from !== "rail" : ctx.from === "rail" && !ON_RAIL.has(c.id)) continue;
+    if (!s.on && !OUTSIDE.has(c.id) && !c.rail) continue;
     // A key from the deck's page (deck code's window) never reaches the rail's slide
     // actions or the assistant, whatever it carries.
     if (ctx.from === "page" && c.editorOnly) continue;

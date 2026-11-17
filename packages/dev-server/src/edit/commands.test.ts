@@ -62,6 +62,8 @@ function recorder() {
     navigate: rec("navigate"),
     point: rec("point"),
     shortcuts: rec("shortcuts"),
+    railGo: rec("railGo"),
+    toStage: rec("toStage"),
   };
   return { a, calls };
 }
@@ -81,10 +83,12 @@ describe("every command", () => {
   test("no two commands that can show at once share a key", () => {
     for (const [name, s] of Object.entries(FIX))
       for (const st of [s, { ...s, movable: !s.movable }]) {
+        // The rail's own keys only work with the focus on the rail, the others never there.
         const seen = new Map<string, CommandId>();
         for (const c of COMMANDS) {
           if (c.when(st) === "hidden") continue;
-          for (const k of c.keys) {
+          for (const key of c.keys) {
+            const k = `${c.rail ? "rail" : "slide"}:${key}`;
             const other = seen.get(k);
             if (other) throw new Error(`${k}: ${other} and ${c.id} both show for ${name}`);
             seen.set(k, c.id);
@@ -257,6 +261,23 @@ describe("selection, moving and slides", () => {
       ["slide", { kind: "move", from: 0, to: 1 }],
       ["askSlide", 2],
     ]);
+  });
+
+  test("the rail's walk: Up, Down, Home and End stay inside the list, Enter goes to the stage", () => {
+    const r = recorder();
+    const at = (index: number) => ({ ...NONE, rail: { index, count: 3, skipped: false, actionable: true, off: null } });
+    runCommand("rail.prev", at(0), r.a);
+    runCommand("rail.next", at(0), r.a);
+    runCommand("rail.next", at(2), r.a);
+    runCommand("rail.first", at(2), r.a);
+    runCommand("rail.last", at(0), r.a);
+    runCommand("rail.stage", at(1), r.a);
+    expect(r.calls).toEqual([["railGo", 0], ["railGo", 1], ["railGo", 2], ["railGo", 0], ["railGo", 2], ["railGo", 1], ["toStage"]]);
+    // Off the rail they are not there.
+    expect(shown("rail.next", NONE)).toBe(false);
+    // They walk also while the assistant works; the slide actions wait.
+    expect(view("rail.next", FIX.railBusy).disabled).toBeNull();
+    expect(view("slide.duplicate", FIX.railBusy).disabled).toBe("The assistant is working on the deck.");
   });
 
   test("ask the assistant needs a selection and an assistant", () => {

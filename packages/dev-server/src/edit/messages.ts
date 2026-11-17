@@ -73,7 +73,12 @@ export type FrameEditMessage =
   /** A picture was pasted on the page while no text was being edited. The page is
    *  deck code's window, so this is only an offer: the editor asks the person before
    *  it adds anything. */
-  | { type: "edit-paste-file"; name: string; mime: string; data: ArrayBuffer };
+  | { type: "edit-paste-file"; name: string; mime: string; data: ArrayBuffer }
+  /** A right click on the slide (Edit mode), at this point (fractions of the page),
+   *  after the page selected what is under it as a click would. The editor opens its
+   *  own menu there, drawn from what it has accepted as selected: the page names only
+   *  the place. */
+  | { type: "edit-context"; slide: number; at: { x: number; y: number } };
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
@@ -321,6 +326,11 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
     case "edit-end": {
       const session = int(d.session);
       return session !== null ? { type: "edit-end", session } : null;
+    }
+    case "edit-context": {
+      const slide = int(d.slide, 10_000);
+      const box = readBox(d.rect, d.vw, d.vh);
+      return slide !== null && box ? { type: "edit-context", slide, at: { x: box.x, y: box.y } } : null;
     }
     case "edit-key": {
       // A key as the browser names it (a character, or a name such as ArrowLeft).
