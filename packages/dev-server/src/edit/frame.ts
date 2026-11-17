@@ -1502,6 +1502,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     return x === null || y === null ? null : { a: Math.min(x, y), b: Math.max(x, y), collapsed: x === y };
   };
 
+  /** The text holds nothing but spaces (an empty bullet, which may hold a selected
+   *  no-break space to type over): Backspace takes the bullet out, whatever is selected. */
+  const blankNow = (s: Session): boolean => !/[^\s\u00a0]/.test(s.tracked.map(typed).join(""));
   /** A list key in a bullet's text: sent with the text as one change (after a change
    *  still on its way), the keys typed after it kept for the text that opens next. */
   const listKey = (s: Session, key: "split" | "join" | "indent" | "outdent", at: number, rest = ""): boolean => {
@@ -1524,7 +1527,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const rest = seq.slice(k + 1);
     const c = caretChars(s);
     if (seq[k] === "\n" && c && listKey(s, "split", c.b, rest)) return;
-    if (seq[k] === "\b" && c && c.collapsed && c.a === 0 && s.list === "item" && listKey(s, "join", 0, rest)) return;
+    if (seq[k] === "\b" && c && ((c.collapsed && c.a === 0) || blankNow(s)) && s.list === "item" && listKey(s, "join", 0, rest)) return;
     replay(s, rest);
   };
 
@@ -2341,7 +2344,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
           const c = caretChars(s);
           let sent = false;
           if (c && e.key === "Enter" && !e.shiftKey) sent = listKey(s, "split", c.b);
-          else if (c && e.key === "Backspace" && !e.shiftKey && c.collapsed && c.a === 0 && s.list === "item") sent = listKey(s, "join", 0);
+          else if (c && e.key === "Backspace" && !e.shiftKey && ((c.collapsed && c.a === 0) || blankNow(s)) && s.list === "item") sent = listKey(s, "join", 0);
           else if (c && e.key === "Tab") sent = e.shiftKey ? s.list === "detail" && listKey(s, "outdent", c.a) : s.list === "item" && listKey(s, "indent", c.a);
           if (sent) {
             e.preventDefault();
