@@ -18,13 +18,19 @@ export function ChartSlide({
   parts,
   children,
 }: {
+  /** @part kicker @role kicker */
   kicker?: string;
+  /** @part title @role title */
   title: string;
-  /** The one-sentence takeaway the audience should leave with. */
+  /** The one-sentence takeaway the audience should leave with.
+   *  @part insight @role lede */
   insight?: string;
-  /** Extra left-column content under the insight, like a legend. */
+  /** Extra left-column content under the insight, like a legend.
+   *  @part aside */
   aside?: ReactNode;
   parts?: Parts<ChartSlidePart>;
+  /** The chart.
+   *  @part chart @role figure */
   children: ReactNode;
 }) {
   const m = editMarks();

@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, partNoun, partOptions, partWords, planEdit, planLayout, planPartChange, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, listState, partNoun, partOptions, partWords, planEdit, planLayout, planOp, planPartChange, readCommit, readListOp, readSlide, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -371,7 +371,9 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
         const o = partOptions(file, src, part);
         if (!o.ok) return { ok: false, ...partWords(o.why) };
         const c = o.current;
-        return { ok: true, move: true, resize: true, text: o.text, noun: partNoun(part), figure: o.figure, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined } };
+        const doc = readSlide(file, src);
+        const list = doc ? listState(doc, part) : null;
+        return { ok: true, move: true, resize: true, text: o.text, noun: partNoun(part), figure: o.figure, list, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined } };
       }
       const change = readPartChange(body.change);
       if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
@@ -382,6 +384,22 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
       writeSource(plan.file, r.text);
       return { ok: true, file: plan.file, inverse: r.inverse };
+    }
+    if (body.action === "ops") {
+      // A list change on the slide's own file: add, delete or move an item. Only the
+      // shapes readListOp knows; the new item is the layout's own, never text from
+      // the request.
+      const op = readListOp((body as { op?: unknown }).op);
+      const file = slide.file;
+      const src = file ? readSource(file) : null;
+      if (!op || !file || src === null) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const plan = planOp(file, src, op);
+      if (!plan.ok) return { ok: false, code: plan.code, words: plan.words };
+      if (plan.splices.length === 0) return { ok: true, file, inverse: [], selection: plan.selection };
+      const r = applySplices(src, plan.splices);
+      if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
+      writeSource(file, r.text);
+      return { ok: true, file, inverse: r.inverse, selection: plan.selection };
     }
     if (body.action === "layout-options" || body.action === "layout") {
       // Drag and resize: the part by its stamp or its size, the change as numbers.

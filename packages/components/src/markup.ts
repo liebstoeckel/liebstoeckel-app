@@ -12,7 +12,10 @@
 // mailto; anything else shows as its text. A string without markup shows exactly
 // as it is written.
 
+import { LAYOUT_SCHEMA } from "./layout-schema";
 import type { TextSize, TextTone } from "./text";
+
+export { LAYOUT_SCHEMA };
 
 export type Mark = "bold" | "italic" | "strike";
 
@@ -246,6 +249,91 @@ export type ChartSlidePart = "kicker" | "title" | "insight" | "aside" | "chart";
 export type ClosingSlidePart = "title" | "subtitle" | "contact";
 export type ImageSlidePart = "kicker" | "title" | "image" | "caption";
 
+// ---- the layout schema ----
+
+/** What a prop of a layout is for, so an editor can fill a new slide or move content
+ *  from one layout to another: its heading, the line above it, the sentence under it,
+ *  its list of items, its picture, its figure. */
+export type LayoutRole = "title" | "kicker" | "lede" | "items" | "picture" | "figure";
+
+/** A value a layout prop (or a field of one of its items) takes. */
+export type LayoutValue =
+  /** Text with the inline markup. */
+  | { kind: "text" }
+  | { kind: "number" }
+  /** A number that counts up, or a string shown as it is (`"24/7"`). */
+  | { kind: "number-or-text" }
+  | { kind: "boolean" }
+  | { kind: "enum"; values: readonly string[] }
+  /** A picture: `{ src, alt, fit?, focus? }` (and a placement where the layout takes one). */
+  | { kind: "picture"; placements?: readonly string[] }
+  /** A plain object with fields of its own (a column). */
+  | { kind: "object"; fields: Readonly<Record<string, LayoutField>> }
+  /** A list. `part` names its items (`bullets` for `bullets.2`), relative to the prop
+   *  holding the list; `container` is the part around all of them. `min` and `max`
+   *  bound it for editing by hand; `newItem` is what a new item starts as. An item
+   *  given as a string stands for an object whose `shorthand` field holds it. */
+  | {
+      kind: "list";
+      item: LayoutValue;
+      part: string;
+      container?: string;
+      min: number;
+      max: number;
+      newItem: unknown;
+      shorthand?: string;
+    }
+  /** Content a deck writes as JSX (a chart, a legend). */
+  | { kind: "slot" }
+  /** The per-part overrides. */
+  | { kind: "parts" };
+
+/** A prop of a layout, or a field of an object or an item: its value, whether it must
+ *  be there, the part it renders as (relative to what holds it) and its role. */
+export type LayoutField = LayoutValue & { required: boolean; part?: string; role?: LayoutRole };
+
+/** One layout as an editor reads it: its props, by name. */
+export interface LayoutSchema {
+  props: Readonly<Record<string, LayoutField>>;
+}
+
+/** A list of a layout as editors address it: the part name its items take (`bullets`,
+ *  `left.bullets`, `stat`), the prop path that holds it (`bullets`, `left.bullets`,
+ *  `stats`), the part around its items, its bounds, a new item, and the sub-parts of
+ *  an item (`detail`, `label`, `note`). */
+export interface LayoutList {
+  part: string;
+  path: string;
+  container: string | null;
+  min: number;
+  max: number;
+  newItem: unknown;
+  shorthand: string | null;
+  item: LayoutValue;
+  pieces: readonly string[];
+}
+
+/** The lists of a layout, from the schema (a list in an object prop, such as a
+ *  column's bullets, too). */
+export function layoutLists(layout: string): LayoutList[] {
+  if (!Object.hasOwn(LAYOUT_SCHEMA, layout)) return [];
+  const out: LayoutList[] = [];
+  const visit = (fields: Readonly<Record<string, LayoutField>>, path: string, part: string) => {
+    for (const [key, f] of Object.entries(fields)) {
+      const p = path ? `${path}.${key}` : key;
+      const named = f.part ? (part ? `${part}.${f.part}` : f.part) : null;
+      if (f.kind === "object" && named) visit(f.fields, p, named);
+      if (f.kind !== "list") continue;
+      const item = f.item;
+      const pieces = item.kind === "object" ? Object.values(item.fields).flatMap((x) => (x.part ? [x.part] : [])) : [];
+      const listPart = part ? `${part}.${f.part}` : f.part;
+      out.push({ part: listPart, path: p, container: f.container ?? (part || null), min: f.min, max: f.max, newItem: f.newItem, shorthand: f.shorthand ?? null, item, pieces });
+    }
+  };
+  visit(LAYOUT_SCHEMA[layout]!.props, "", "");
+  return out;
+}
+
 export interface LayoutPartSpec {
   /** Parts named as they are: `title`, `kicker`. */
   fixed: readonly string[];
@@ -260,20 +348,34 @@ export interface LayoutPartSpec {
   containers: readonly string[];
 }
 
-/** The parts each layout names, for its `parts` prop. */
-export const LAYOUT_PARTS: Readonly<Record<string, LayoutPartSpec>> = {
-  TitleSlide: { fixed: ["kicker", "title", "subtitle", "byline", "image"], indexed: [], arrays: {}, containers: ["image"] },
-  SectionSlide: { fixed: ["index", "title", "subtitle"], indexed: [], arrays: {}, containers: ["index"] },
-  BulletsSlide: { fixed: ["kicker", "title", "list"], indexed: ["bullets", "bullets.detail"], arrays: { bullets: "bullets" }, containers: ["list"] },
-  TwoColumnSlide: {
-    fixed: ["kicker", "title", "left", "right"],
-    indexed: ["left.bullets", "left.bullets.detail", "right.bullets", "right.bullets.detail"],
-    arrays: { "left.bullets": "left.bullets", "right.bullets": "right.bullets" },
-    containers: ["left", "right"],
-  },
-  QuoteSlide: { fixed: ["quote", "attribution"], indexed: [], arrays: {}, containers: [] },
-  BigStatSlide: { fixed: ["kicker", "title", "stats", "aside"], indexed: ["stat", "stat.label", "stat.note"], arrays: { stat: "stats" }, containers: ["stats", "aside"] },
-  ChartSlide: { fixed: ["kicker", "title", "insight", "aside", "chart"], indexed: [], arrays: {}, containers: ["aside", "chart"] },
-  ClosingSlide: { fixed: ["title", "subtitle", "contact"], indexed: [], arrays: {}, containers: [] },
-  ImageSlide: { fixed: ["kicker", "title", "image", "caption"], indexed: [], arrays: {}, containers: ["image"] },
-};
+/** A layout's part names, from its schema. */
+function partSpec(schema: LayoutSchema, layout: string): LayoutPartSpec {
+  const fixed: string[] = [];
+  const containers: string[] = [];
+  const box = (k: LayoutValue["kind"]) => k === "picture" || k === "slot" || k === "object" || k === "number";
+  for (const f of Object.values(schema.props)) {
+    if (f.kind === "list") {
+      if (f.container && !fixed.includes(f.container)) {
+        fixed.push(f.container);
+        containers.push(f.container);
+      }
+    } else if (f.part && !fixed.includes(f.part)) {
+      fixed.push(f.part);
+      if (box(f.kind)) containers.push(f.part);
+    }
+  }
+  const indexed: string[] = [];
+  const arrays: Record<string, string> = {};
+  for (const l of layoutLists(layout)) {
+    indexed.push(l.part, ...l.pieces.map((p) => `${l.part}.${p}`));
+    arrays[l.part] = l.path;
+  }
+  return { fixed, indexed, arrays, containers };
+}
+
+/**
+ * The parts each layout names, for its `parts` prop.
+ * @deprecated Read `LAYOUT_SCHEMA` (or `layoutLists`): this table is derived from it
+ * and stays for code written against it.
+ */
+export const LAYOUT_PARTS: Readonly<Record<string, LayoutPartSpec>> = Object.fromEntries(Object.entries(LAYOUT_SCHEMA).map(([name, schema]) => [name, partSpec(schema, name)]));

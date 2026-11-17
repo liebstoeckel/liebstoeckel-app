@@ -23,7 +23,9 @@ export function QuoteSlide({
   role,
   parts,
 }: {
+  /** @part quote @role title */
   quote: string;
+  /** @part attribution */
   attribution?: string;
   role?: string;
   parts?: Parts<QuoteSlidePart>;

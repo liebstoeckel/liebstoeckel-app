@@ -64,6 +64,8 @@ function recorder() {
     shortcuts: rec("shortcuts"),
     railGo: rec("railGo"),
     toStage: rec("toStage"),
+    listOp: rec("listOp") as EditActions["listOp"],
+    tell: rec("tell"),
   };
   return { a, calls };
 }
@@ -291,5 +293,63 @@ describe("selection, moving and slides", () => {
     expect(shown("mode.leave", FIX.words)).toBe(false);
     expect(shown("mode.point", FIX.none)).toBe(true);
     expect(shown("shortcuts", { ...FIX.none, host: {} })).toBe(false);
+  });
+});
+
+describe("list commands", () => {
+  const bullet = (index: number | null, more: Partial<NonNullable<EditState["list"]>> = {}): EditState => ({
+    ...NONE,
+    part: { noun: index === null ? "the list" : `bullet ${index + 1}`, text: index !== null, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null },
+    list: { list: "bullets", index, count: 3, noun: "bullet", full: null, last: null, other: null, why: null, ...more },
+    movable: true,
+  });
+
+  test("add, move, delete on a bullet; add at the end on the list around them", () => {
+    const { a, calls } = recorder();
+    runCommand("item.add", bullet(1), a);
+    runCommand("item.up", bullet(1), a);
+    runCommand("item.down", bullet(1), a);
+    runCommand("item.delete", bullet(1), a);
+    runCommand("item.add", bullet(null), a);
+    expect(calls).toEqual([
+      ["listOp", { op: "insert", list: "bullets", index: 2 }],
+      ["listOp", { op: "move", path: "bullets.1", to: { list: "bullets", index: 0 } }],
+      ["listOp", { op: "move", path: "bullets.1", to: { list: "bullets", index: 2 } }],
+      ["listOp", { op: "remove", path: "bullets.1" }],
+      ["listOp", { op: "insert", list: "bullets", index: 3 }],
+    ]);
+    expect(view("item.add", bullet(null)).title).toBe("Add a bullet");
+    expect(shown("item.up", bullet(null))).toBe(false);
+  });
+
+  test("off with the reason at the ends and bounds", () => {
+    expect(view("item.up", bullet(0)).disabled).toBe("This is the first bullet.");
+    expect(view("item.down", bullet(2)).disabled).toBe("This is the last bullet.");
+    expect(view("item.add", bullet(1, { full: "A big-number slide shows at most four figures." })).disabled).toBe("A big-number slide shows at most four figures.");
+    expect(view("item.delete", bullet(0, { last: "keeps one" })).disabled).toBe("keeps one");
+    expect(view("item.add", bullet(0, { why: "code" })).disabled).toBe("code");
+  });
+
+  test("to the other column only where there is one", () => {
+    const { a, calls } = recorder();
+    const s = bullet(2, { list: "left.bullets", other: { list: "right.bullets", words: "the right column", full: null } });
+    expect(view("item.otherColumn", s).title).toBe("Move to the right column");
+    runCommand("item.otherColumn", s, a);
+    expect(calls).toEqual([["listOp", { op: "move", path: "left.bullets.2", to: { list: "right.bullets", index: 0 } }]]);
+    expect(shown("item.otherColumn", bullet(1))).toBe(false);
+  });
+
+  test("Delete on a part that is no item hides it, and says it is not gone", () => {
+    const { a, calls } = recorder();
+    runCommand("item.delete", FIX.part, a);
+    expect(calls).toEqual([["partChange", { kind: "hide", hidden: true }], ["tell", "The heading is hidden, not deleted. Show brings it back."]]);
+    expect(view("item.delete", { ...FIX.part, part: { ...FIX.part.part, current: { ...FIX.part.part.current, hidden: true } } }).disabled).toBe("The heading is hidden already. Show brings it back.");
+  });
+
+  test("they change the source, and stay out of typing", () => {
+    for (const id of ["item.add", "item.up", "item.down", "item.otherColumn", "item.delete"] as const) {
+      expect(command(id).changes, id).toBe(true);
+      expect(shown(id, { ...bullet(1), text: barState(true, null) }), id).toBe(false);
+    }
   });
 });

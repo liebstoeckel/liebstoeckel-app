@@ -134,7 +134,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   let staleClick: { caret: { node: Text; offset: number }; range: Chars; until: number } | null = null;
   /** What the editor asked to have selected (after an Undo), held until the slide
    *  shows it: a part, and maybe a stretch of its text. */
-  let want: { slide: number; pick: { kind: "part"; part: string } | { kind: "block" | "item"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number }; text: Chars | null; until: number } | null = null;
+  let want: { slide: number; pick: { kind: "part"; part: string } | { kind: "block" | "item"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number }; text: Chars | null; expect: string | null; until: number } | null = null;
   let lastSel: { node: Text; start: number; end: number } | null = null;
   /** In a layout's text: the selection as offsets into the whole of it (it may span
    *  marks), and the text node the caret is in. */
@@ -553,6 +553,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     movedX: boolean;
     movedY: boolean;
     saved: Saved[];
+    /** Dragging an item of a list (`bullets.2`): its list's items in order, the part
+     *  around them, and where it would land when let go inside that part (its place
+     *  counted without it; null: outside, or where it is now, so it moves freely). */
+    order: { index: number; items: HTMLElement[]; around: HTMLElement; to: number | null } | null;
   }
   let press: { x: number; y: number; pointer: number; el: Element } | null = null;
   let gesture: Gesture | null = null;
@@ -667,7 +671,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   guideY.style.cssText = "position:fixed;left:0;right:0;height:0;border-top:1px dashed #e0559b;display:none";
   const label = document.createElement("div");
   label.style.cssText = "position:fixed;display:none;padding:2px 6px;border-radius:4px;background:#10140e;color:#e9e6d7;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap";
-  layer.append(guideX, guideY, label);
+  const dropLine = document.createElement("div");
+  dropLine.style.cssText = "position:fixed;display:none;border-radius:2px;background:#c8a96a;box-shadow:0 0 0 1px #10140e";
+  layer.append(guideX, guideY, label, dropLine);
   const mountLayer = () => {
     if (!layer.isConnected) document.documentElement.appendChild(layer);
   };
@@ -778,7 +784,74 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const [offX, offY] = offsetOf(p.moveEl);
     const saved = [save(p.moveEl)];
     if (p.sizeEl !== p.moveEl) saved.push(save(p.sizeEl));
-    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved };
+    const order = kind === "move" && p.target.kind === "part" && e.pointerId !== -1 ? listOf(p.target.part, p.moveEl as HTMLElement) : null;
+    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved, order };
+  };
+
+  /** A selected item of a list (`bullets.2`, `left.bullets.0`, `stat.1`): the items
+   *  of its list in order and the part around all of them, or null. */
+  const listOf = (name: string, el: HTMLElement): Gesture["order"] => {
+    const m = /^(.+)\.(\d{1,2})$/.exec(name);
+    const root = deckRoot();
+    if (!m || !root) return null;
+    const around = partAround(el.parentElement);
+    if (!around) return null;
+    const items: HTMLElement[] = [];
+    for (let i = 0; i < 100; i++) {
+      const it = partNamed(`${m[1]}.${i}`);
+      if (!it) break;
+      if (!around.contains(it)) return null;
+      items.push(it);
+    }
+    const index = Number(m[2]);
+    return items.length >= 2 && items[index] === el ? { index, items, around, to: null } : null;
+  };
+
+  /** Where a dragged item lands among the others of its list, at the pointer: before
+   *  the nearest one, or after it when the pointer is past its middle (along a row
+   *  when the pointer is beside it, down the list otherwise). */
+  const landing = (o: NonNullable<Gesture["order"]>, x: number, y: number): number | null => {
+    const r = o.around.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    const others = o.items.filter((_, i) => i !== o.index);
+    let best = -1;
+    let dist = Infinity;
+    others.forEach((it, i) => {
+      const b = it.getBoundingClientRect();
+      const d = Math.hypot(x - (b.left + b.width / 2), y - (b.top + b.height / 2));
+      if (d < dist) {
+        dist = d;
+        best = i;
+      }
+    });
+    if (best < 0) return null;
+    const b = others[best]!.getBoundingClientRect();
+    const beside = y >= b.top && y <= b.bottom;
+    const after = beside ? x > b.left + b.width / 2 : y > b.top + b.height / 2;
+    return best + (after ? 1 : 0);
+  };
+
+  /** The line where a dragged item would land (null: none). */
+  const showDrop = (o: Gesture["order"]) => {
+    if (!o || o.to === null) {
+      dropLine.style.display = "none";
+      return;
+    }
+    const others = o.items.filter((_, i) => i !== o.index);
+    const next = others[o.to];
+    const prev = others[o.to - 1];
+    const ref = (next ?? prev)!.getBoundingClientRect();
+    const a = o.around.getBoundingClientRect();
+    // Items side by side (figures in a row): a line between them, down; else across.
+    const row = !!next && !!prev && Math.abs(next.getBoundingClientRect().top - prev.getBoundingClientRect().top) < 4;
+    dropLine.style.display = "block";
+    if (row) {
+      const x = (prev!.getBoundingClientRect().right + next!.getBoundingClientRect().left) / 2;
+      Object.assign(dropLine.style, { left: `${x - 1.5}px`, top: `${ref.top}px`, width: "3px", height: `${ref.height}px` });
+    } else {
+      const y = next ? (prev ? (prev.getBoundingClientRect().bottom + ref.top) / 2 : ref.top - 4) : ref.bottom + 4;
+      Object.assign(dropLine.style, { left: `${a.left}px`, top: `${y - 1.5}px`, width: `${a.width}px`, height: "3px" });
+    }
   };
 
   /** Snap a moving edge set to the canvas's lines and the part's own place. */
@@ -849,7 +922,14 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const sy = snapAxis(g.top, g.height, ry, g.top - g.offY, CANVAS_H, free, g.offY, g.movedY);
       g.dx = sx.d;
       g.dy = sy.d;
-      showGuides(sx.line, sy.line);
+      if (g.order) {
+        // Let go inside the list's own part, an item goes to another place in the list
+        // (Alt: it moves freely, as it does outside the part).
+        const to = free ? null : landing(g.order, ev.clientX, ev.clientY);
+        g.order.to = to === g.order.index ? null : to;
+        showDrop(g.order);
+      }
+      showGuides(g.order?.to != null ? null : sx.line, g.order?.to != null ? null : sy.line);
     } else {
       const west = g.corner.endsWith("w");
       const north = g.corner.startsWith("n");
@@ -870,6 +950,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** Send a finished gesture (or nudge) to the editor; nothing changed: put it back. */
   const send = (g: Gesture) => {
     showGuides(null, null);
+    showDrop(null);
+    if (g.order && g.order.to !== null && g.target.kind === "part") {
+      // A new place in the list: the editor moves the item there, and the slide shows
+      // it once its file says so; the dragged look goes meanwhile.
+      restore(g.saved);
+      const id = ++seq;
+      inflightLayout = { seq: id, saved: [], sizeEl: null, scaleSize: false, until: Date.now() + 8000 };
+      post({ type: "edit-reorder", seq: id, slide: slideIndex(), part: g.target.part, to: g.order.to });
+      draw();
+      return;
+    }
     showLabel(null);
     const wChanged = g.kind === "resize" && g.w !== undefined && g.w !== Math.round(g.sw);
     const hChanged = g.kind === "resize" && g.h !== undefined && g.h !== Math.round(g.sh);
@@ -1018,6 +1109,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     post({ type: "edit-drag", on: false, rect: rectOf((g.scaleSize ? g.sizeEl : g.moveEl).getBoundingClientRect()), vw: vw(), vh: vh() });
     swallowUntil = Date.now() + 400;
     if (cancel) {
+      showDrop(null);
       restore(g.saved);
       showGuides(null, null);
       showLabel(null);
@@ -1801,6 +1893,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       el = deckRoot()?.querySelector(`[${attr}="${CSS.escape(`${p.file}#${p.from}-${p.to}`)}"]`) ?? null;
     }
     if (!el) return;
+    // A new item: the part of that name shows the text it starts with once the slide
+    // is rebuilt; until then it is still the one that had the name before.
+    if (w.expect !== null && (el.textContent ?? "").trim() !== w.expect.trim()) return;
     if (p.kind === "part") {
       if (part?.el !== el) selectPart(el as HTMLElement);
     } else if (p.kind === "sized") {
@@ -1964,7 +2059,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       else if (pick.kind === "sized" && n(pick.width) && n(pick.height) && n(pick.nth) && n(pick.of)) p = { kind: "sized", width: pick.width as number, height: pick.height as number, nth: pick.nth as number, of: pick.of as number };
       if (!p) return;
       const text = t && n(t.from) && n(t.to) && (t.from as number) <= (t.to as number) ? { a: t.from as number, f: t.to as number } : null;
-      want = { slide: w.slide as number, pick: p, text, until: Date.now() + 6000 };
+      const ex = (d as { expect?: unknown }).expect;
+      want = { slide: w.slide as number, pick: p, text, expect: typeof ex === "string" && ex.length <= 2000 ? ex : null, until: Date.now() + 6000 };
       tryWant();
     } else if (d.type === "edit-unselect-block") {
       wantBlock = null;

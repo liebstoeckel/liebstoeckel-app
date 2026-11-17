@@ -22,3 +22,4 @@ export * from "./parts";
 export * from "./place";
 export * from "./figure";
 export * from "./image";
+export * from "./model";

@@ -87,8 +87,8 @@ const NUMBER = /^-?(?:0[xX][0-9a-fA-F]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[
 
 /** The literal at `at` (white space and comments before it are skipped), ending
  *  before `end`; null when the text there is not plain data. */
-export function readLiteral(src: string, at: number, end = src.length): Lit | null {
-  const v = readLiteralAt(src, at, end);
+export function readLiteral(src: string, at: number, end = src.length, opts: { duplicates?: boolean } = {}): Lit | null {
+  const v = readLiteralAt(src, at, end, opts);
   if (!v) return null;
   // Only the literal itself may stand there (comments and space aside).
   const rest = skip(src, v.to, end);
@@ -96,7 +96,7 @@ export function readLiteral(src: string, at: number, end = src.length): Lit | nu
 }
 
 /** The literal starting at `at` and where it ends, whatever follows it. */
-export function readLiteralAt(src: string, at: number, end = src.length): { lit: Lit; to: number } | null {
+export function readLiteralAt(src: string, at: number, end = src.length, opts: { duplicates?: boolean } = {}): { lit: Lit; to: number } | null {
   let nodes = 0;
   const value = (i: number, depth: number): { lit: Lit; to: number } | null => {
     if (++nodes > MAX_NODES || depth > MAX_DEPTH) return null;
@@ -151,7 +151,9 @@ export function readLiteralAt(src: string, at: number, end = src.length): { lit:
         if (j < 0 || src[j] !== ":") return null;
         const v = value(j + 1, depth + 1);
         if (!v) return null;
-        if (entries.some((e) => e.key === key)) return null;
+        // A key written twice is not plain data (JavaScript keeps the last); a reader
+        // that reports it asks for it.
+        if (!opts.duplicates && entries.some((e) => e.key === key)) return null;
         entries.push({ key, keyFrom, keyTo, keyQuote, value: v.lit });
         j = skip(src, v.to, end);
         if (j < 0) return null;

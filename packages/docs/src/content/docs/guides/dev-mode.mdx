@@ -195,6 +195,21 @@ the stage, dimmed, so a click selects it and **Show** brings it back; everywhere
 closes up around it), and **Reset** removes its entry. Each is one step for Undo. Other parts of a
 hand-written TSX slide move through your agent.
 
+A selected bullet or figure (on a bullets slide, in a two-column slide's columns, on a big-number
+slide) also gets **+ Add**, **Up**, **Down**, **Other column** (two columns only) and **Delete** in
+the bar, and the keys **Delete** or **Backspace** and **Alt+Up** or **Alt+Down**; dragging it within
+its list shows a line and moves it there. Each writes the item into the layout's array in your
+file's own style (its quotes, separators and indentation) and renumbers the `parts` entries of the
+list in the same change, so an override stays with its item:
+
+```diff
+-  bullets={["One", "Two"]} parts={{ "bullets.1": { tone: "accent" } }}
++  bullets={["One", "New point", "Two"]} parts={{ "bullets.2": { tone: "accent" } }}
+```
+
+A list your file builds in code (a variable, a `.map`) is refused with the reason, as are changes
+while your agent holds a batch.
+
 A selected part follows its file: when the slide's file changes on disk while it is selected (your
 agent's reply, a save in your editor), the bar shows what the file says now. If the file now builds
 that part in code, the part is let go and the sidebar says why.

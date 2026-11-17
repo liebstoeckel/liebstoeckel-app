@@ -1,4 +1,4 @@
-import { LOOSE_TEXT, barState, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { LOOSE_TEXT, barState, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
@@ -39,6 +39,8 @@ export interface EditView {
     current: { tone?: string; size?: string; align?: string; bold: boolean; italic: boolean; hidden: boolean; moved: boolean };
     /** A big-number slide's figure as the file states it (or why it cannot be typed). */
     figure: PartFigure | null;
+    /** Its place among the slide's lists (a bullet, a figure, the list around them). */
+    list: ListState | null;
   } | null;
   /** The slide's heading where the page shows it, when it is not the selected part. */
   heading: EditBox | null;
@@ -54,6 +56,9 @@ export interface EditHost {
   /** Restyle, hide, reset or type the figure of the selected layout part: null once
    *  saved, else why not (a figure's field shows it, others go to the notice). */
   partChange(change: PartChange): Promise<string | null>;
+  /** Add, delete or move an item of a list: null once saved, else why not (also in
+   *  the notice). What it selects after is selected on the page. */
+  listOp(op: ListOp): Promise<string | null>;
   /** Read the selected layout part from its file again (it may have changed on disk):
    *  false when it is let go (the file builds it in code now, with a notice). */
   refreshPart(): Promise<boolean>;
@@ -283,6 +288,16 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ notice: null });
       saved();
       if (t.kind === "part") void refreshPart(t.part, slide);
+    } else if (m.type === "edit-reorder") {
+      // Only the item the page selected and the server accepted, on this slide, a few a second.
+      const known = selectedPart === m.part && m.slide === slide && v.layoutPart?.name === m.part;
+      const l = v.layoutPart?.list;
+      const now = Date.now();
+      while (reorderTimes.length && now - reorderTimes[0]! >= KEY_WINDOW_MS) reorderTimes.shift();
+      if (!known || !l || l.index === null || reorderTimes.length >= KEY_BURST) return post({ type: "edit-layout-result", seq: m.seq, ok: false });
+      reorderTimes.push(now);
+      const why = await listOp({ op: "move", path: `${l.list}.${l.index}`, to: { list: l.list, index: m.to } });
+      post({ type: "edit-layout-result", seq: m.seq, ok: why === null });
     } else if (m.type === "edit-drag") {
       const box = m.box;
       set({ dragging: m.on, ...(box && v.layoutPart ? { layoutPart: { ...v.layoutPart, box } } : {}) });
@@ -314,7 +329,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const at = box ?? v.layoutPart?.box ?? { x: 0.02, y: 0.02, w: 0, h: 0 };
     const fig = a.figure as { text?: unknown; why?: unknown } | null | undefined;
     const figure: PartFigure | null = fig && typeof fig.text === "string" ? { text: fig.text } : fig && typeof fig.why === "string" ? { why: fig.why } : null;
-    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } };
+    const list = readListState((a as { list?: unknown }).list);
+    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } };
     if (v.part === "moves" && JSON.stringify(layoutPart) === JSON.stringify(v.layoutPart)) return true;
     set({ part: "moves", layoutPart });
     return true;
@@ -347,6 +363,32 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return null;
   }
 
+  /** When the page's last reorders were applied (a page cannot flood the history). */
+  const reorderTimes: number[] = [];
+
+  async function listOp(op: ListOp): Promise<string | null> {
+    const slide = currentSlide();
+    set({ saving: "saving" });
+    const a = (await ask({ action: "ops", slideIndex: slide, op })) as Answer & { selection?: unknown };
+    if (a.ok !== true) {
+      set({ saving: null, notice: { text: words(a) } });
+      return words(a);
+    }
+    const sel = readOpSelection(a.selection);
+    const before = placeNow();
+    const after: Place | null = sel ? { pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : null;
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, before);
+    set({ notice: null });
+    saved();
+    // What the change selects (the new bullet with its text to type in, the one in a
+    // deleted one's place), once the slide shows it.
+    if (sel) {
+      selectedPart = sel.path;
+      post({ type: "edit-selection", slide, pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+    }
+    return null;
+  }
+
   window.addEventListener("message", onMessage);
 
   /** What is selected, in the registry's terms. The shell offers no block actions,
@@ -357,6 +399,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       on: v.on,
       text: v.session?.bar ?? null,
       part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure } : null,
+      list: v.layoutPart?.list ?? null,
       block: v.part === "block" ? { noun: "part", options: null, why: null } : null,
       sized: sized ? { why: null } : null,
       picture: null,
@@ -379,6 +422,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   const actions: EditActions = {
     format: (action) => post({ type: "edit-format", action }),
     partChange: (change) => partChange(change),
+    listOp: (op) => listOp(op),
+    tell: (text) => set({ notice: { text } }),
     blockAction: () => undefined,
     undo: () => void runUndo(false),
     redo: () => void runUndo(true),
@@ -428,6 +473,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     setOn,
     format: (action) => post({ type: "edit-format", action }),
     partChange: (change) => partChange(change),
+    listOp: (op) => listOp(op),
     refreshPart: async () => (selectedPart ? refreshPart(selectedPart, currentSlide()) : false),
     filesChanged,
     undo: () => void runUndo(false),
@@ -447,4 +493,30 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       clearTimeout(followTimer);
     },
   };
+}
+
+/** A list state from the dev server's answer, checked field by field. */
+function readListState(v: unknown): ListState | null {
+  const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  if (!o || typeof o.list !== "string" || typeof o.count !== "number" || typeof o.noun !== "string") return null;
+  const str = (x: unknown) => (typeof x === "string" ? x : null);
+  const other = o.other && typeof o.other === "object" ? (o.other as Record<string, unknown>) : null;
+  return {
+    list: o.list,
+    index: typeof o.index === "number" ? o.index : null,
+    count: o.count,
+    noun: o.noun,
+    full: str(o.full),
+    last: str(o.last),
+    other: other && typeof other.list === "string" && typeof other.words === "string" ? { list: other.list, words: other.words, full: str(other.full) } : null,
+    why: str(o.why),
+  };
+}
+
+/** What a list change selects, from the dev server's answer. */
+function readOpSelection(v: unknown): OpSelection | null {
+  const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  if (!o || typeof o.path !== "string") return null;
+  const t = o.text && typeof o.text === "object" ? (o.text as Record<string, unknown>) : null;
+  return t && typeof t.from === "number" && typeof t.to === "number" && typeof t.expect === "string" ? { path: o.path, text: { from: t.from, to: t.to, expect: t.expect } } : { path: o.path };
 }

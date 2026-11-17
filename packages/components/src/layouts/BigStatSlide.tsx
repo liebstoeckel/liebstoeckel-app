@@ -5,13 +5,16 @@ import { editMarks, figureMark, partAll, partLook, partPlace, RichText, richMark
 import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 export interface Stat {
-  /** Numbers count up on entry; strings (like "24/7") render as-is. */
+  /** Numbers count up on entry; strings (like "24/7") render as-is.
+   *  @role figure */
   value: number | string;
+  /** @part label */
   label: string;
   prefix?: string;
   suffix?: string;
   decimals?: number;
-  /** Optional footnote under the label, muted and small. */
+  /** Optional footnote under the label, muted and small.
+   *  @part note */
   note?: string;
 }
 
@@ -37,10 +40,14 @@ export function BigStatSlide({
   aside,
   parts,
 }: {
+  /** @part kicker @role kicker */
   kicker?: string;
+  /** @part title @role title */
   title?: string;
+  /** @part stat @container stats @min 1 @max 4 @newItem {"value": 0, "label": "New figure"} @role items */
   stats: Stat[];
-  /** Rendered right of a single stat or under the grid, for a sparkline or note. */
+  /** Rendered right of a single stat or under the grid, for a sparkline or note.
+   *  @part aside */
   aside?: ReactNode;
   parts?: Parts<BigStatSlidePart>;
 }) {

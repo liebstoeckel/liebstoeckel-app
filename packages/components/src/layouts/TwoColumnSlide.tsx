@@ -8,6 +8,7 @@ import type { Bullet } from "./BulletsSlide";
 export interface Column {
   heading?: string;
   text?: string;
+  /** @part bullets @min 0 @max 8 @newItem "New point" @role items */
   bullets?: (string | Bullet)[];
   /** Free-form content for hand-authored slides; wins over the structured fields. */
   children?: ReactNode;
@@ -71,9 +72,13 @@ export function TwoColumnSlide({
   right,
   parts,
 }: {
+  /** @part kicker @role kicker */
   kicker?: string;
+  /** @part title @role title */
   title: string;
+  /** @part left */
   left: Column;
+  /** @part right */
   right: Column;
   parts?: Parts<TwoColumnSlidePart>;
 }) {

@@ -71,7 +71,7 @@ const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', 
 
 /** A JSX attribute string's value: what JSX reads from it (HTML entities decoded),
  *  or null when it holds an entity this does not know. */
-function attrValue(raw: string): string | null {
+export function jsxAttrString(raw: string): string | null {
   let unknown = false;
   const out = raw.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z]{2,8});/g, (m, e: string) => {
     if (e.startsWith("#x")) return String.fromCodePoint(parseInt(e.slice(2), 16));
@@ -136,7 +136,7 @@ export function layoutStrings(src: string, found: LayoutElement): RichString[] {
     const q = raw[0];
     if (q === '"' || q === "'") {
       if (shape !== "string") continue;
-      const value = attrValue(raw.slice(1, -1));
+      const value = jsxAttrString(raw.slice(1, -1));
       if (value !== null) out.push({ path: a.name, from: a.value.from, to: a.value.to, form: "attr", quote: q, value });
       continue;
     }

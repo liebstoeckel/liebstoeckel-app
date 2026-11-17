@@ -56,6 +56,11 @@ export type FrameEditMessage =
   | { type: "edit-sized"; seq: number; slide: number; target: Extract<LayoutTarget, { kind: "sized" }>; box: EditBox }
   /** The person moved or resized a part: the selected block, or a picked part. */
   | { type: "edit-layout"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
+  /** The person dragged the selected item of a list (`bullets.2`) within the list's
+   *  own part and let go where it should go: the place in its list, counted without
+   *  it. Only numbers and the name the editor already accepted; the editor checks
+   *  both against its selection and the file, as it does a drag. */
+  | { type: "edit-reorder"; seq: number; slide: number; part: string; to: number }
   /** A part of the slide's layout the person selected (`title`, `bullets.2`), or
    *  none any more. The editor answers edit-part-allow. */
   | { type: "edit-part"; seq: number; slide: number; part: string; box: EditBox }
@@ -102,8 +107,10 @@ export type EditorEditMessage =
   /** Select this part on the slide (as a click would, so the page reports it and the
    *  editor checks it again), and with `text` edit its text with those characters
    *  selected; held until the slide shows it, for a few seconds. After an Undo or
-   *  Redo: the person is put back where the change was made. */
-  | { type: "edit-selection"; slide: number; pick: Pick; text?: { from: number; to: number } }
+   *  Redo: the person is put back where the change was made. `expect`: the text the
+   *  part shows once the slide is rebuilt (a new item's), so the page does not open
+   *  the part that had that name before. */
+  | { type: "edit-selection"; slide: number; pick: Pick; text?: { from: number; to: number }; expect?: string }
   /** Let go of the selected block and part; `all`: the picked chart too (Esc). */
   | { type: "edit-unselect-block"; all?: boolean }
   /** What the picked part allows: moving it, resizing it (nothing: let it go). */
@@ -361,6 +368,13 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const target = readLayoutTarget(d.target);
       const change = readLayoutChange(d.change);
       return seq !== null && slide !== null && target && change ? { type: "edit-layout", seq, slide, target, change } : null;
+    }
+    case "edit-reorder": {
+      const seq = int(d.seq);
+      const slide = int(d.slide, 10_000);
+      const part = readPartName(d.part);
+      const to = int(d.to, 99);
+      return seq !== null && slide !== null && part && to !== null ? { type: "edit-reorder", seq, slide, part, to } : null;
     }
     case "edit-part": {
       const seq = int(d.seq);

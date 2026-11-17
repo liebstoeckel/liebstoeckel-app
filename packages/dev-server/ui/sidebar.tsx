@@ -6,6 +6,8 @@ import { SIZES, TONES } from "../src/edit/plan";
 import { placeBar, type BarPlacement } from "../src/edit/place";
 import { MAX_FIGURE, figureHint } from "../src/edit/figure";
 import type { EditBox } from "../src/edit/messages";
+import { command, commandView, runCommand, type CommandId } from "../src/edit/commands";
+import { isMac, keyLabel } from "../src/edit/keys";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
 import "./sidebar.css";
@@ -824,6 +826,37 @@ function DevPartTools({ host, v, withStyle }: { host: EditHost; v: EditView; wit
       <button type="button" className="lst-btn" disabled={!styled} title={styled ? `Put ${p.noun} back where the slide places it, as it looks there` : `Nothing to reset: ${p.noun} is as the slide places it.`} onClick={() => host.partChange({ kind: "reset" })}>
         Reset
       </button>
+      {p.list && <DevListTools host={host} />}
+    </>
+  );
+}
+
+/** A list's item commands (add after, up, down, the other column, delete), run
+ *  through the command registry as the keys run them. */
+const LIST_TOOLS: ReadonlyArray<{ id: CommandId; label: string }> = [
+  { id: "item.add", label: "+ Add" },
+  { id: "item.up", label: "Up" },
+  { id: "item.down", label: "Down" },
+  { id: "item.otherColumn", label: "Other column" },
+  { id: "item.delete", label: "Delete" },
+];
+
+function DevListTools({ host }: { host: EditHost }) {
+  const s = host.state();
+  const mac = isMac();
+  return (
+    <>
+      {LIST_TOOLS.map((t) => {
+        const c = commandView(t.id, s);
+        // Delete on the part around a list only hides it, which Hide offers already.
+        if (!c.shown || (t.id === "item.delete" && s.list?.index === null)) return null;
+        const key = command(t.id).keys[0];
+        return (
+          <button key={t.id} type="button" className="lst-btn" disabled={!!c.disabled} title={c.disabled ?? (key ? `${c.title} (${keyLabel(key, mac)})` : c.title)} data-command={t.id} onClick={() => void runCommand(t.id, host.state(), host.actions)}>
+            {t.label}
+          </button>
+        );
+      })}
     </>
   );
 }

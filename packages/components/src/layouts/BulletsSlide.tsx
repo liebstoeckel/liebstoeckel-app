@@ -5,7 +5,8 @@ import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 export interface Bullet {
   text: string;
-  /** Optional second line, rendered muted under the main text. */
+  /** Optional second line, rendered muted under the main text.
+   *  @part detail */
   detail?: string;
 }
 
@@ -23,8 +24,11 @@ export function BulletsSlide({
   bullets,
   parts,
 }: {
+  /** @part kicker @role kicker */
   kicker?: string;
+  /** @part title @role title */
   title: string;
+  /** @part bullets @container list @min 1 @max 12 @newItem "New point" @role items */
   bullets: (string | Bullet)[];
   parts?: Parts<BulletsSlidePart>;
 }) {

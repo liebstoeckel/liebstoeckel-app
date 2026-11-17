@@ -15,8 +15,11 @@ export function SectionSlide({
   subtitle,
   parts,
 }: {
+  /** @part index */
   index?: number;
+  /** @part title @role title */
   title: string;
+  /** @part subtitle @role lede */
   subtitle?: string;
   parts?: Parts<SectionSlidePart>;
 }) {

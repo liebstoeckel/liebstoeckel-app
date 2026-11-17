@@ -180,11 +180,42 @@ remove yourself.
 `N` counts from 0 in the layout's own array: `bullets.1` is the second bullet, `stat.0` the first
 figure, `right.bullets.0` the first bullet of the right column. When you add, remove, reorder or
 move items (also from one column to the other), renumber their keys so each override stays with its
-item. `list`, `stats`, `left`, `right`, `chart`, `aside`, `image` and `index` hold other content: they move,
+item; the editors do this themselves when they add, delete or move an item. `list`, `stats`, `left`,
+`right`, `chart`, `aside`, `image` and `index` hold other content: they move,
 resize and hide, and their text is styled through its own parts. A `size` override replaces the
 layout's own sizing for that part. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
-`PartOverride`), and `LAYOUT_PARTS` lists them for tools; with the inline markup's parser, it is
-also exported on its own as `@liebstoeckel/components/markup`, which has no React in it.
+`PartOverride`).
+
+### Layout schema
+
+`LAYOUT_SCHEMA` describes every layout for tools that read or change a slide without rendering
+it, such as an editor or a check: each prop's kind (`text`, `number`, `number-or-text`, `enum`,
+`picture`, `object`, `list`, `slot` for JSX content, `parts`), whether it is required, the part it
+renders as, and a role (`title`, `kicker`, `lede`, `items`, `picture`, `figure`). A list also says
+what its items are called as parts, the part around them, how many items an editor keeps it to by
+hand, and what a new item starts as. It is generated from the layouts' own TypeScript types, so it
+cannot drift from them.
+
+```ts
+import { LAYOUT_SCHEMA, layoutLists } from "@liebstoeckel/components/markup";
+
+LAYOUT_SCHEMA.BulletsSlide.props.title;
+// { kind: "text", required: true, part: "title", role: "title" }
+
+layoutLists("BigStatSlide");
+// [{ part: "stat", path: "stats", container: "stats", min: 1, max: 4,
+//    newItem: { value: 0, label: "New figure" }, pieces: ["label", "note"], ... }]
+```
+
+| List | Items by hand | A new item |
+| --- | --- | --- |
+| `BulletsSlide` `bullets` | 1 to 12 | `"New point"` |
+| `TwoColumnSlide` `left.bullets`, `right.bullets` | 0 to 8 per column | `"New point"` |
+| `BigStatSlide` `stats` | 1 to 4 | `{ value: 0, label: "New figure" }` |
+
+`LAYOUT_PARTS`, the table of part names per layout, is still exported and now derived from the
+schema; new code reads the schema. Both, with the inline markup's parser, are also exported on
+their own as `@liebstoeckel/components/markup`, which has no React in it.
 
 The building blocks are exported too, for custom slides that should match:
 `Kicker` (uppercase eyebrow label), `SlideHeading` (animated heading; size it with

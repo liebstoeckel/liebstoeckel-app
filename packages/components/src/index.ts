@@ -9,6 +9,13 @@ export { RichText } from "./layouts/edit";
 export {
   plainText,
   LAYOUT_PARTS,
+  LAYOUT_SCHEMA,
+  layoutLists,
+  type LayoutSchema,
+  type LayoutField,
+  type LayoutValue,
+  type LayoutRole,
+  type LayoutList,
   type PartOverride,
   type Parts,
   type PartAlign,

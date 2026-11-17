@@ -1,0 +1,478 @@
+// Changes to a slide's document model, planned against a fresh reading of its file
+// and printed as checked splices, so transport, refusal, the live document's
+// transaction and Undo stay what they are. This slice has the list changes of a
+// layout slide: a new item (what the layout's schema says a new one starts as), an
+// item taken out, an item moved within its list or into another list of the same
+// kind (the other column). The `parts` overrides of the lists touched are renumbered
+// in the same change, so a bullet moved or coloured by hand keeps its look when the
+// bullets above it change, and follows its item to the other column. Items are
+// written in the file's own style: its quotes, its separators, a trailing comma, the
+// indentation of the neighbours. A list written as code, a spread, a key written
+// twice, or a list at its bound refuses, with the reason in words. Pure and
+// browser-safe.
+
+import type { LayoutList } from "@liebstoeckel/components/markup";
+import { attrOf } from "../jsx-scan";
+import { literalText, readLiteral, type Lit } from "../literal-value";
+import { orderedSplices, splicesFit, type Splice } from "../splice";
+import { MODEL_WORDS, nodeAt, readSlide, type DocNode, type SlideDoc } from "./read";
+
+/** A list change. Lists and items are named by path: `bullets`, `left.bullets`,
+ *  `stat`; `bullets.2`, `stat.0`. */
+export type ListOp =
+  /** A new item at `index` (0 to the list's length), as the schema's new item. */
+  | { op: "insert"; list: string; index: number }
+  | { op: "remove"; path: string }
+  /** To `index` of `list` (counted without the item itself). */
+  | { op: "move"; path: string; to: { list: string; index: number } };
+
+/** What is selected after a change: the path, and the text to type into, with the
+ *  text the page should find there before it opens it (it may still show the slide
+ *  from before the change for a moment). */
+export interface OpSelection {
+  path: string;
+  text?: { from: number; to: number; expect: string };
+}
+
+export type OpRefusal = "not-layout" | "unknown" | "code" | "bounds" | "invalid";
+
+export type OpPlanned = { ok: true; splices: Splice[]; selection: OpSelection | null } | { ok: false; code: OpRefusal; words: string };
+
+export const OP_WORDS = {
+  notLayout: "Only the slides the assistant writes from a layout take this by hand.",
+  unknown: "This slide does not have that any more. Select it again.",
+  invalid: "That change does not fit this slide.",
+  children: "This column shows content of its own, not bullets. Ask the assistant to change it.",
+} as const;
+
+/** A list's items in words: "bullet", "figure". */
+export function itemNoun(list: string, plural = false): string {
+  const base = /(^|\.)bullets$/.test(list) ? "bullet" : list === "stat" ? "figure" : "item";
+  return plural ? `${base}s` : base;
+}
+
+const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const count = (n: number) => COUNT_WORDS[n] ?? String(n);
+
+/** Why a list takes no more items, in words. */
+export function fullWords(l: LayoutList): string {
+  if (l.part === "stat") return `A big-number slide shows at most ${count(l.max)} figures.`;
+  if (l.part.includes(".")) return `A column takes at most ${count(l.max)} ${itemNoun(l.part, true)}.`;
+  return `This list takes at most ${count(l.max)} ${itemNoun(l.part, true)}.`;
+}
+
+/** Why a list keeps its items, in words. */
+export function lastWords(l: LayoutList): string {
+  if (l.part === "stat") return `A big-number slide keeps at least ${count(l.min)} figure${l.min === 1 ? "" : "s"}. Ask the assistant for another layout.`;
+  return `This list keeps at least ${count(l.min)} ${itemNoun(l.part, l.min !== 1)}. Ask the assistant for another layout.`;
+}
+
+const refuse = (code: OpRefusal, words: string): OpPlanned => ({ ok: false, code, words });
+const ITEM = /^(.+)\.(0|[1-9]\d?)$/;
+
+/** The array behind a list path, as the file writes it: the attribute's literal, or
+ *  an object prop's entry. `missing`: the object prop has no such key yet (a column
+ *  without bullets), with where a new entry goes. */
+type ListAt =
+  | { state: "array"; lit: Extract<Lit, { kind: "array" }> }
+  | { state: "missing"; object: Extract<Lit, { kind: "object" }>; key: string }
+  | { state: "refused"; words: string };
+
+function listAt(doc: SlideDoc, src: string, l: LayoutList): ListAt {
+  const [prop, key] = l.path.split(".") as [string, string | undefined];
+  const a = attrOf(doc.element, prop);
+  if (doc.element.attrs.some((x) => x.name === null)) return { state: "refused", words: MODEL_WORDS.spread };
+  if (!a || !a.value || src[a.value.from] !== "{") return { state: "refused", words: MODEL_WORDS.code };
+  const lit = readLiteral(src, a.value.from + 1, a.value.to - 1);
+  if (!lit) return { state: "refused", words: MODEL_WORDS.code };
+  if (key === undefined) return lit.kind === "array" ? { state: "array", lit } : { state: "refused", words: MODEL_WORDS.code };
+  if (lit.kind !== "object") return { state: "refused", words: MODEL_WORDS.code };
+  if (lit.entries.some((e) => e.key === "children")) return { state: "refused", words: OP_WORDS.children };
+  const e = lit.entries.find((x) => x.key === key);
+  if (!e) return { state: "missing", object: lit, key };
+  return e.value.kind === "array" ? { state: "array", lit: e.value } : { state: "refused", words: MODEL_WORDS.code };
+}
+
+/** The line indentation at a place. */
+function indentAt(src: string, at: number): string {
+  const line = src.lastIndexOf("\n", at - 1) + 1;
+  return /^[ \t]*/.exec(src.slice(line, at))![0];
+}
+
+/** The separator between two items of an array, in the array's own style. */
+function itemGap(src: string, lit: Extract<Lit, { kind: "array" }>): string {
+  const items = lit.items;
+  for (let i = 1; i < items.length; i++) {
+    const g = src.slice(items[i - 1]!.to, items[i]!.from);
+    if (/^\s*,\s*$/.test(g)) return g;
+  }
+  const body = src.slice(lit.from, lit.to);
+  if (body.includes("\n") && items.length > 0) return `,\n${indentAt(src, items[0]!.from)}`;
+  return ", ";
+}
+
+/** The quote the file's strings use around a list, for new strings (never a
+ *  template string: a new item is plain text). */
+function quoteNear(lit: Lit | null): '"' | "'" {
+  const strings = (l: Lit): Array<Extract<Lit, { kind: "string" }>> => (l.kind === "string" ? [l] : l.kind === "array" ? l.items.flatMap(strings) : l.kind === "object" ? l.entries.flatMap((e) => strings(e.value)) : []);
+  const s = lit ? strings(lit).find((x) => x.quote !== "`") : undefined;
+  return s?.quote === "'" ? "'" : '"';
+}
+
+/** Splices that put `text` in as item `index` of the array. */
+function insertSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index: number, text: string): Splice[] {
+  const items = lit.items;
+  if (items.length === 0) {
+    const inner = src.slice(lit.from + 1, lit.to - 1);
+    return [{ from: lit.from + 1, to: lit.to - 1, expect: inner, insert: text }];
+  }
+  const gap = itemGap(src, lit);
+  if (index < items.length) {
+    const at = items[index]!.from;
+    return [{ from: at, to: at, expect: "", insert: text + gap }];
+  }
+  const last = items[items.length - 1]!;
+  const trailing = /^\s*,/.exec(src.slice(last.to, lit.to - 1));
+  if (trailing) {
+    // A trailing comma: the new item goes after it, and keeps one of its own.
+    const at = last.to + trailing[0].length;
+    return [{ from: at, to: at, expect: "", insert: gap.replace(/^\s*,/, "") + text + "," }];
+  }
+  return [{ from: last.to, to: last.to, expect: "", insert: gap + text }];
+}
+
+/** Splices that take item `index` out of the array, with its separator. */
+function removeSplices(src: string, lit: Extract<Lit, { kind: "array" }>, index: number): Splice[] {
+  const items = lit.items;
+  const item = items[index]!;
+  if (items.length === 1) {
+    const inner = src.slice(lit.from + 1, lit.to - 1);
+    return [{ from: lit.from + 1, to: lit.to - 1, expect: inner, insert: "" }];
+  }
+  const next = items[index + 1];
+  if (next) return [{ from: item.from, to: next.from, expect: src.slice(item.from, next.from), insert: "" }];
+  const prev = items[index - 1]!;
+  return [{ from: prev.to, to: item.to, expect: src.slice(prev.to, item.to), insert: "" }];
+}
+
+/** A new item's text, from the schema, in the file's quotes. */
+function newItemText(l: LayoutList, quote: '"' | "'"): string | null {
+  return literalText(l.newItem, quote);
+}
+
+/** Where to type in a new item: its text, all of it selected (typing replaces it). */
+function typeInto(l: LayoutList, path: string): OpSelection {
+  const v = l.newItem;
+  if (typeof v === "string") return { path, text: { from: 0, to: v.length, expect: v } };
+  // An object: the first text field that is a part of its own (a figure's label).
+  if (l.item.kind === "object" && v && typeof v === "object") {
+    for (const [k, f] of Object.entries(l.item.fields)) {
+      const s = (v as Record<string, unknown>)[k];
+      if (f.part && f.kind === "text" && typeof s === "string") return { path: `${path}.${f.part}`, text: { from: 0, to: s.length, expect: s } };
+    }
+  }
+  return { path };
+}
+
+/** The new name of a `parts` key after the lists change, or null when it goes. Keys
+ *  of other parts keep their names. */
+type Rename = (list: string, index: number) => { list: string; index: number } | null;
+
+function renameKey(key: string, lists: readonly LayoutList[], rename: Rename): string | null | undefined {
+  for (const l of lists) {
+    if (!key.startsWith(`${l.part}.`)) continue;
+    const m = /^(0|[1-9]\d?)(?:\.([a-z]{1,20}))?$/.exec(key.slice(l.part.length + 1));
+    if (!m) continue;
+    if (m[2] && !l.pieces.includes(m[2])) continue;
+    const to = rename(l.part, Number(m[1]));
+    if (to === null) return null;
+    return `${to.list}.${to.index}${m[2] ? `.${m[2]}` : ""}`;
+  }
+  return undefined;
+}
+
+/** Splices that rename and drop `parts` keys, each where it is written (the rest of
+ *  the overrides keep their text). */
+function partsSplices(doc: SlideDoc, src: string, lists: readonly LayoutList[], rename: Rename): Splice[] | { words: string } {
+  if (!doc.parts.attr) return [];
+  if ("why" in doc.parts) return { words: doc.parts.why };
+  const a = attrOf(doc.element, "parts")!;
+  const lit = readLiteral(src, a.value!.from + 1, a.value!.to - 1);
+  if (!lit || lit.kind !== "object") return { words: MODEL_WORDS.partsCode };
+  const out: Splice[] = [];
+  const gone = new Set<number>();
+  lit.entries.forEach((e, i) => {
+    const to = renameKey(e.key, lists, rename);
+    if (to === undefined || to === e.key) return;
+    if (to === null) {
+      gone.add(i);
+      return;
+    }
+    const keyText = e.keyQuote ? `${e.keyQuote}${to}${e.keyQuote}` : JSON.stringify(to);
+    out.push({ from: e.keyFrom, to: e.keyTo, expect: src.slice(e.keyFrom, e.keyTo), insert: keyText });
+  });
+  if (gone.size === 0) return out;
+  if (gone.size === lit.entries.length) {
+    // No override left: the prop goes, with the space before it.
+    let from = a.from;
+    while (from > doc.element.nameTo && /[ \t]/.test(src[from - 1]!)) from--;
+    return [{ from, to: a.to, expect: src.slice(from, a.to), insert: "" }];
+  }
+  // Runs of entries that go, each with the separator after it (or before it, at the end).
+  const entries = lit.entries;
+  for (let i = 0; i < entries.length; ) {
+    if (!gone.has(i)) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < entries.length && gone.has(j + 1)) j++;
+    const next = entries[j + 1];
+    const from = next ? entries[i]!.keyFrom : entries[i - 1]!.value.to;
+    const to = next ? next.keyFrom : entries[j]!.value.to;
+    out.push({ from, to, expect: src.slice(from, to), insert: "" });
+    i = j + 1;
+  }
+  return out;
+}
+
+function finish(src: string, splices: Splice[], selection: OpSelection | null): OpPlanned {
+  const sorted = orderedSplices(splices);
+  if (!sorted || !splicesFit(src, sorted)) return refuse("invalid", OP_WORDS.invalid);
+  return { ok: true, splices: sorted, selection };
+}
+
+/** Why the node at a path, or a node around it (a column written as code), cannot
+ *  be changed by hand; null when nothing says so. */
+function whyAt(doc: SlideDoc, path: string): string | null {
+  for (let p = path; p; p = p.includes(".") ? p.slice(0, p.lastIndexOf(".")) : "") {
+    const n = nodeAt(doc, p);
+    if (n?.why) return n.why;
+  }
+  return null;
+}
+
+/** A list of this slide by path, with its node. */
+function listNode(doc: SlideDoc, path: string): { node: DocNode; l: LayoutList & { count: number } } | null {
+  const node = nodeAt(doc, path);
+  return node?.kind === "list" && node.list ? { node, l: node.list } : null;
+}
+
+/** An item of this slide by path: its list and its place. */
+function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { node: DocNode; l: LayoutList & { count: number } }; index: number } | null {
+  if (typeof path !== "string" || path.length > 60) return null;
+  const m = ITEM.exec(path);
+  if (!m) return null;
+  const list = listNode(doc, m[1]!);
+  const node = nodeAt(doc, path);
+  if (!list || !node || node.kind !== "item") return null;
+  return { node, list, index: Number(m[2]) };
+}
+
+const isIndex = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
+
+/** Plan one list change on a slide file. */
+export function planOp(file: string, src: string, op: ListOp): OpPlanned {
+  const doc = readSlide(file, src);
+  if (!doc) return refuse("not-layout", OP_WORDS.notLayout);
+  if (!op || typeof op !== "object") return refuse("invalid", OP_WORDS.invalid);
+  const lists = doc.nodes.flatMap((n) => (n.kind === "list" && n.list ? [n.list] : []));
+
+  if (op.op === "insert") {
+    const ln = typeof op.list === "string" ? listNode(doc, op.list) : null;
+    // A column without bullets yet has a list node with no range.
+    if (!ln) {
+      const why = typeof op.list === "string" ? whyAt(doc, op.list) : null;
+      return why ? refuse("code", why) : refuse("unknown", OP_WORDS.unknown);
+    }
+    if (ln.node.why) return refuse("code", ln.node.why);
+    const { l } = ln;
+    if (!isIndex(op.index, l.count)) return refuse("invalid", OP_WORDS.invalid);
+    if (l.count >= l.max) return refuse("bounds", fullWords(l));
+    const at = listAt(doc, src, l);
+    if (at.state === "refused") return refuse("code", at.words);
+    const splices: Splice[] = [];
+    if (at.state === "missing") {
+      const text = newItemText(l, quoteNear(at.object));
+      if (text === null) return refuse("invalid", OP_WORDS.invalid);
+      splices.push(...entrySplices(src, at.object, at.key, `[${text}]`));
+    } else {
+      const text = newItemText(l, quoteNear(at.lit));
+      if (text === null) return refuse("invalid", OP_WORDS.invalid);
+      splices.push(...insertSplices(src, at.lit, op.index, text));
+    }
+    const parts = partsSplices(doc, src, lists, (list, i) => (list === l.part && i >= op.index ? { list, index: i + 1 } : { list, index: i }));
+    if (!Array.isArray(parts)) return refuse("code", parts.words);
+    return finish(src, [...splices, ...parts], typeInto(l, `${l.part}.${op.index}`));
+  }
+
+  if (op.op === "remove") {
+    const it = itemNode(doc, op.path);
+    if (!it) {
+      const why = typeof op.path === "string" ? whyAt(doc, op.path) : null;
+      return why ? refuse("code", why) : refuse("unknown", OP_WORDS.unknown);
+    }
+    const { l } = it.list;
+    if (it.list.node.why) return refuse("code", it.list.node.why);
+    if (l.count <= l.min) return refuse("bounds", lastWords(l));
+    const at = listAt(doc, src, l);
+    if (at.state !== "array") return refuse("code", at.state === "refused" ? at.words : MODEL_WORDS.code);
+    const parts = partsSplices(doc, src, lists, (list, i) => (list !== l.part ? { list, index: i } : i === it.index ? null : { list, index: i > it.index ? i - 1 : i }));
+    if (!Array.isArray(parts)) return refuse("code", parts.words);
+    // The item that takes its place is selected, so another Delete goes on; at the
+    // end the one before it; with none left, the part around the list.
+    const left = l.count - 1;
+    const selection: OpSelection = left === 0 ? { path: l.container ?? l.part } : { path: `${l.part}.${Math.min(it.index, left - 1)}` };
+    return finish(src, [...removeSplices(src, at.lit, it.index), ...parts], selection);
+  }
+
+  if (op.op === "move") {
+    const it = itemNode(doc, op.path);
+    if (!it || !op.to || typeof op.to !== "object") {
+      const why = typeof op.path === "string" ? whyAt(doc, op.path) : null;
+      return why ? refuse("code", why) : refuse("unknown", OP_WORDS.unknown);
+    }
+    const from = it.list.l;
+    if (it.list.node.why) return refuse("code", it.list.node.why);
+    const target = typeof op.to.list === "string" ? listNode(doc, op.to.list) : null;
+    if (!target) {
+      const why = typeof op.to.list === "string" ? whyAt(doc, op.to.list) : null;
+      return why ? refuse("code", why) : refuse("unknown", OP_WORDS.unknown);
+    }
+    if (target.node.why) return refuse("code", target.node.why);
+    const to = target.l;
+    const at = listAt(doc, src, from);
+    if (at.state !== "array") return refuse("code", at.state === "refused" ? at.words : MODEL_WORDS.code);
+    const items = at.lit.items;
+
+    if (to.part === from.part) {
+      if (!isIndex(op.to.index, from.count - 1)) return refuse("invalid", OP_WORDS.invalid);
+      const a = it.index;
+      const b = op.to.index;
+      if (a === b) return { ok: true, splices: [], selection: { path: op.path } };
+      // The items between the two places change texts; separators stay.
+      const texts = items.map((x) => src.slice(x.from, x.to));
+      const order = texts.slice();
+      const [moved] = order.splice(a, 1);
+      order.splice(b, 0, moved!);
+      const splices: Splice[] = [];
+      for (let k = Math.min(a, b); k <= Math.max(a, b); k++) if (order[k] !== texts[k]) splices.push({ from: items[k]!.from, to: items[k]!.to, expect: texts[k]!, insert: order[k]! });
+      const parts = partsSplices(doc, src, lists, (list, i) => {
+        if (list !== from.part) return { list, index: i };
+        if (i === a) return { list, index: b };
+        if (a < b && i > a && i <= b) return { list, index: i - 1 };
+        if (b < a && i >= b && i < a) return { list, index: i + 1 };
+        return { list, index: i };
+      });
+      if (!Array.isArray(parts)) return refuse("code", parts.words);
+      return finish(src, [...splices, ...parts], { path: `${from.part}.${b}` });
+    }
+
+    // Into another list: only one that takes the same items (the other column).
+    if (JSON.stringify(to.item) !== JSON.stringify(from.item)) return refuse("invalid", OP_WORDS.invalid);
+    if (!isIndex(op.to.index, to.count)) return refuse("invalid", OP_WORDS.invalid);
+    if (from.count <= from.min) return refuse("bounds", lastWords(from));
+    if (to.count >= to.max) return refuse("bounds", fullWords(to));
+    const dest = listAt(doc, src, to);
+    if (dest.state === "refused") return refuse("code", dest.words);
+    const text = src.slice(items[it.index]!.from, items[it.index]!.to);
+    const splices = [...removeSplices(src, at.lit, it.index), ...(dest.state === "missing" ? entrySplices(src, dest.object, dest.key, `[${text}]`) : insertSplices(src, dest.lit, op.to.index, text))];
+    const b = op.to.index;
+    const parts = partsSplices(doc, src, lists, (list, i) => {
+      if (list === from.part) return i === it.index ? { list: to.part, index: b } : { list, index: i > it.index ? i - 1 : i };
+      if (list === to.part) return { list, index: i >= b ? i + 1 : i };
+      return { list, index: i };
+    });
+    if (!Array.isArray(parts)) return refuse("code", parts.words);
+    return finish(src, [...splices, ...parts], { path: `${to.part}.${b}` });
+  }
+  return refuse("invalid", OP_WORDS.invalid);
+}
+
+/** Splices that add `key: value` to an object literal, in its style. */
+function entrySplices(src: string, obj: Extract<Lit, { kind: "object" }>, key: string, value: string): Splice[] {
+  const last = obj.entries[obj.entries.length - 1];
+  if (!last) {
+    const inner = src.slice(obj.from + 1, obj.to - 1);
+    return [{ from: obj.from + 1, to: obj.to - 1, expect: inner, insert: ` ${key}: ${value} ` }];
+  }
+  let gap = ", ";
+  for (let i = 1; i < obj.entries.length; i++) {
+    const g = src.slice(obj.entries[i - 1]!.value.to, obj.entries[i]!.keyFrom);
+    if (/^\s*,\s*$/.test(g)) {
+      gap = g;
+      break;
+    }
+  }
+  const trailing = /^\s*,/.exec(src.slice(last.value.to, obj.to - 1));
+  if (trailing) {
+    const at = last.value.to + trailing[0].length;
+    return [{ from: at, to: at, expect: "", insert: `${gap.replace(/^\s*,/, "")}${key}: ${value},` }];
+  }
+  return [{ from: last.value.to, to: last.value.to, expect: "", insert: `${gap}${key}: ${value}` }];
+}
+
+/** Read a list change from a message: only the shapes above, paths that look like
+ *  part names, small whole numbers. Null for anything else. */
+export function readListOp(raw: unknown): ListOp | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const path = (v: unknown) => typeof v === "string" && /^[a-z]{1,20}(\.[a-z]{1,20})?(\.\d{1,2})?$/.test(v);
+  const index = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 99;
+  if (o.op === "insert" && path(o.list) && index(o.index)) return { op: "insert", list: o.list as string, index: o.index as number };
+  if (o.op === "remove" && path(o.path)) return { op: "remove", path: o.path as string };
+  const to = o.to as Record<string, unknown> | undefined;
+  if (o.op === "move" && path(o.path) && to && typeof to === "object" && path(to.list) && index(to.index)) return { op: "move", path: o.path as string, to: { list: to.list as string, index: to.index as number } };
+  return null;
+}
+
+/** The selected part's place among a slide's lists, for adding, removing and
+ *  reordering items: an item (its list and index) or the part around a list (a
+ *  column, the list of bullets), with the reasons in words the list takes no more,
+ *  or keeps its items. */
+export interface ListState {
+  list: string;
+  /** The selected item; null with the part around the list selected. */
+  index: number | null;
+  count: number;
+  /** "bullet", "figure". */
+  noun: string;
+  /** Why no item can be added, or null. */
+  full: string | null;
+  /** Why no item can be removed, or null. */
+  last: string | null;
+  /** The other list its items can go to (the other column), and what it is called. */
+  other: { list: string; words: string; full: string | null } | null;
+  /** Why the list cannot be changed by hand at all (written as code), or null. */
+  why: string | null;
+}
+
+/** What `path` is among the slide's lists, or null when it is in none. */
+export function listState(doc: SlideDoc, path: string): ListState | null {
+  if (typeof path !== "string") return null;
+  const m = ITEM.exec(path);
+  const lists = doc.nodes.filter((n) => n.kind === "list" && n.list);
+  let node = m ? lists.find((n) => n.path === m[1]) : undefined;
+  let index: number | null = null;
+  if (node && m) {
+    index = Number(m[2]);
+    if (index >= node.list!.count || nodeAt(doc, path)?.kind !== "item") return null;
+  } else {
+    node = lists.find((n) => n.list!.container === path);
+    if (!node) return null;
+  }
+  const l = node.list!;
+  const why = whyAt(doc, l.part) ?? (doc.element.attrs.some((a) => a.name === null) ? MODEL_WORDS.spread : null);
+  const twin = lists.find((n) => n !== node && JSON.stringify(n.list!.item) === JSON.stringify(l.item));
+  const side = (p: string) => (p.startsWith("left.") ? "the left column" : p.startsWith("right.") ? "the right column" : "the other list");
+  return {
+    list: l.part,
+    index,
+    count: l.count,
+    noun: itemNoun(l.part),
+    full: l.count >= l.max ? fullWords(l) : null,
+    last: l.count <= l.min ? lastWords(l) : null,
+    other: twin && !twin.why && !whyAt(doc, twin.path) ? { list: twin.path, words: side(twin.path), full: twin.list!.count >= twin.list!.max ? fullWords(twin.list!) : null } : null,
+    why,
+  };
+}

@@ -1,0 +1,207 @@
+import { describe, expect, test } from "bun:test";
+import { applySplices } from "../splice";
+import corpus from "./fixtures/assistant-slides.json";
+import { planOp, readListOp, type ListOp } from "./ops";
+import { MODEL_WORDS, readSlide } from "./read";
+
+const imp = (layout: string) => `import { ${layout} } from "@liebstoeckel/components";\n\n`;
+
+/** Apply a planned change; its inverse has to give the file back byte for byte. */
+function run(src: string, op: ListOp): { text: string; selection: unknown } {
+  const p = planOp("slides/s.tsx", src, op);
+  if (!p.ok) throw new Error(p.words);
+  const r = applySplices(src, p.splices);
+  if (!r.ok) throw new Error("splices do not fit");
+  const back = applySplices(r.text, r.inverse);
+  expect(back.ok && back.text).toBe(src);
+  // The result is still a slide the model reads, with no problems.
+  expect(readSlide("slides/s.tsx", r.text)?.problems).toEqual([]);
+  return { text: r.text, selection: p.selection };
+}
+
+const refusal = (src: string, op: ListOp) => {
+  const p = planOp("slides/s.tsx", src, op);
+  return p.ok ? null : { code: p.code, words: p.words };
+};
+
+const BULLETS = `${imp("BulletsSlide")}export default function S() {
+  return (
+    <BulletsSlide
+      title="Plan"
+      bullets={[
+        "One",
+        { text: "Two", detail: "More" },
+        "Three",
+      ]}
+      parts={{ "bullets.1": { x: 10 }, "bullets.1.detail": { tone: "accent" }, "bullets.2": { bold: true }, title: { size: "lg" } }}
+    />
+  );
+}
+`;
+
+describe("insert", () => {
+  test("a bullet at the top: written in the list's style, keys below it renumbered, its text ready to type", () => {
+    const r = run(BULLETS, { op: "insert", list: "bullets", index: 0 });
+    expect(r.text).toContain(`bullets={[\n        "New point",\n        "One",`);
+    expect(r.text).toContain(`parts={{ "bullets.2": { x: 10 }, "bullets.2.detail": { tone: "accent" }, "bullets.3": { bold: true }, title: { size: "lg" } }}`);
+    expect(r.selection).toEqual({ path: "bullets.0", text: { from: 0, to: 9, expect: "New point" } });
+  });
+
+  test("a bullet at the end keeps the trailing comma; keys above it stay", () => {
+    const r = run(BULLETS, { op: "insert", list: "bullets", index: 3 });
+    expect(r.text).toContain(`"Three",\n        "New point",\n      ]}`);
+    expect(r.text).toContain(`"bullets.1": { x: 10 }, "bullets.1.detail"`);
+  });
+
+  test("single quotes and one-line lists are kept; a template string is never copied", () => {
+    expect(run(`${imp("BulletsSlide")}export default () => <BulletsSlide title='x' bullets={['a', 'b']} />;\n`, { op: "insert", list: "bullets", index: 1 }).text).toContain(`bullets={['a', 'New point', 'b']}`);
+    expect(run(`${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={[\`a\`]} />;\n`, { op: "insert", list: "bullets", index: 1 }).text).toContain('bullets={[`a`, "New point"]}');
+    expect(run(`${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["a" ,"b"]} />;\n`, { op: "insert", list: "bullets", index: 2 }).text).toContain(`bullets={["a" ,"b" ,"New point"]}`);
+  });
+
+  test("a figure is an object, and its label is what is typed into", () => {
+    const src = `${imp("BigStatSlide")}export default () => <BigStatSlide stats={[{ value: 12, label: 'Up' }]} parts={{ "stat.0.label": { tone: "muted" } }} />;\n`;
+    const r = run(src, { op: "insert", list: "stat", index: 0 });
+    expect(r.text).toContain(`stats={[{ value: 0, label: 'New figure' }, { value: 12, label: 'Up' }]}`);
+    expect(r.text).toContain(`"stat.1.label": { tone: "muted" }`);
+    expect(r.selection).toEqual({ path: "stat.0.label", text: { from: 0, to: 10, expect: "New figure" } });
+  });
+
+  test("a column without bullets gets the key", () => {
+    const src = `${imp("TwoColumnSlide")}export default () => <TwoColumnSlide title="x" left={{ heading: "A", text: "t" }} right={{}} />;\n`;
+    expect(run(src, { op: "insert", list: "left.bullets", index: 0 }).text).toContain(`left={{ heading: "A", text: "t", bullets: ["New point"] }}`);
+    expect(run(src, { op: "insert", list: "right.bullets", index: 0 }).text).toContain(`right={{ bullets: ["New point"] }}`);
+  });
+
+  test("a list at its maximum refuses, in words", () => {
+    const four = `${imp("BigStatSlide")}export default () => <BigStatSlide stats={[{ value: 1, label: "a" }, { value: 2, label: "b" }, { value: 3, label: "c" }, { value: 4, label: "d" }]} />;\n`;
+    expect(refusal(four, { op: "insert", list: "stat", index: 4 })).toEqual({ code: "bounds", words: "A big-number slide shows at most four figures." });
+  });
+});
+
+describe("remove", () => {
+  test("a bullet goes with its separator and its overrides; keys below move up; the next one is selected", () => {
+    const r = run(BULLETS, { op: "remove", path: "bullets.1" });
+    expect(r.text).toContain(`bullets={[\n        "One",\n        "Three",\n      ]}`);
+    expect(r.text).toContain(`parts={{ "bullets.1": { bold: true }, title: { size: "lg" } }}`);
+    expect(r.selection).toEqual({ path: "bullets.1" });
+  });
+
+  test("the last bullet: the one before it is selected; the only override going takes the prop with it", () => {
+    const src = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["a", "b"]} parts={{ "bullets.1": { x: 4 } }} />;\n`;
+    const r = run(src, { op: "remove", path: "bullets.1" });
+    expect(r.text).toContain(`<BulletsSlide title="x" bullets={["a"]} />`);
+    expect(r.selection).toEqual({ path: "bullets.0" });
+  });
+
+  test("a figure takes its label and note overrides with it", () => {
+    const src = `${imp("BigStatSlide")}export default () => <BigStatSlide stats={[{ value: 1, label: "a" }, { value: 2, label: "b", note: "n" }]} parts={{ "stat.0": { bold: true }, "stat.1.label": { tone: "accent" }, "stat.1.note": { size: "sm" } }} />;\n`;
+    expect(run(src, { op: "remove", path: "stat.0" }).text).toContain(`parts={{ "stat.0.label": { tone: "accent" }, "stat.0.note": { size: "sm" } }}`);
+  });
+
+  test("the only bullet of a column leaves an empty list; the column is selected", () => {
+    const src = `${imp("TwoColumnSlide")}export default () => <TwoColumnSlide title="x" left={{ bullets: ["a",] }} right={{ text: "t" }} />;\n`;
+    const r = run(src, { op: "remove", path: "left.bullets.0" });
+    expect(r.text).toContain(`left={{ bullets: [] }}`);
+    expect(r.selection).toEqual({ path: "left" });
+  });
+
+  test("a list at its minimum refuses, in words", () => {
+    const src = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["a"]} />;\n`;
+    expect(refusal(src, { op: "remove", path: "bullets.0" })).toEqual({ code: "bounds", words: "This list keeps at least one bullet. Ask the assistant for another layout." });
+  });
+});
+
+describe("move", () => {
+  test("down and up within a list: the texts change places, overrides follow their items", () => {
+    const down = run(BULLETS, { op: "move", path: "bullets.0", to: { list: "bullets", index: 2 } });
+    expect(down.text).toContain(`bullets={[\n        { text: "Two", detail: "More" },\n        "Three",\n        "One",\n      ]}`);
+    expect(down.text).toContain(`parts={{ "bullets.0": { x: 10 }, "bullets.0.detail": { tone: "accent" }, "bullets.1": { bold: true }, title: { size: "lg" } }}`);
+    expect(down.selection).toEqual({ path: "bullets.2" });
+    const up = run(BULLETS, { op: "move", path: "bullets.2", to: { list: "bullets", index: 1 } });
+    expect(up.text).toContain(`"One",\n        "Three",\n        { text: "Two", detail: "More" },`);
+    expect(up.text).toContain(`"bullets.2": { x: 10 }, "bullets.2.detail": { tone: "accent" }, "bullets.1": { bold: true }`);
+  });
+
+  test("to the other column: the item and its overrides go over, both columns renumber", () => {
+    const src = `${imp("TwoColumnSlide")}export default () => (
+  <TwoColumnSlide
+    title="x"
+    left={{ heading: "L", bullets: ["a", { text: "b", detail: "d" }, "c"] }}
+    right={{ heading: "R", bullets: ["x", "y"] }}
+    parts={{ "left.bullets.1": { tone: "accent" }, "left.bullets.1.detail": { italic: true }, "left.bullets.2": { x: 5 }, "right.bullets.0": { bold: true } }}
+  />
+);
+`;
+    const r = run(src, { op: "move", path: "left.bullets.1", to: { list: "right.bullets", index: 0 } });
+    expect(r.text).toContain(`left={{ heading: "L", bullets: ["a", "c"] }}`);
+    expect(r.text).toContain(`right={{ heading: "R", bullets: [{ text: "b", detail: "d" }, "x", "y"] }}`);
+    expect(r.text).toContain(`parts={{ "right.bullets.0": { tone: "accent" }, "right.bullets.0.detail": { italic: true }, "left.bullets.1": { x: 5 }, "right.bullets.1": { bold: true } }}`);
+    expect(r.selection).toEqual({ path: "right.bullets.0" });
+  });
+
+  test("into a column without bullets, and a column with content of its own refuses", () => {
+    const src = `${imp("TwoColumnSlide")}export default () => <TwoColumnSlide title="x" left={{ bullets: ["a", "b"] }} right={{ text: "t" }} />;\n`;
+    expect(run(src, { op: "move", path: "left.bullets.0", to: { list: "right.bullets", index: 0 } }).text).toContain(`left={{ bullets: ["b"] }} right={{ text: "t", bullets: ["a"] }}`);
+    const kids = `${imp("TwoColumnSlide")}export default () => <TwoColumnSlide title="x" left={{ bullets: ["a"] }} right={{ children: <p>hi</p> }} />;\n`;
+    expect(refusal(kids, { op: "move", path: "left.bullets.0", to: { list: "right.bullets", index: 0 } })?.code).toBe("code");
+  });
+
+  test("not between lists of different items", () => {
+    expect(refusal(BULLETS, { op: "move", path: "bullets.0", to: { list: "stat", index: 0 } })?.code).toBe("unknown");
+  });
+});
+
+describe("refusals", () => {
+  test("a list in code, a spread, keys written twice, overrides in code", () => {
+    const code = `${imp("BulletsSlide")}const items = ["a", "b"];\nexport default () => <BulletsSlide title="x" bullets={items} />;\n`;
+    expect(refusal(code, { op: "insert", list: "bullets", index: 0 })).toEqual({ code: "code", words: MODEL_WORDS.code });
+    const spread = `${imp("BulletsSlide")}export default (p) => <BulletsSlide {...p} bullets={["a", "b"]} />;\n`;
+    expect(refusal(spread, { op: "remove", path: "bullets.0" })?.words).toBe(MODEL_WORDS.spread);
+    const twice = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["a"]} bullets={["b", "c"]} />;\n`;
+    expect(refusal(twice, { op: "insert", list: "bullets", index: 0 })?.words).toBe(MODEL_WORDS.twice);
+    const parts = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["a", "b"]} parts={look} />;\n`;
+    expect(refusal(parts, { op: "remove", path: "bullets.0" })?.words).toBe(MODEL_WORDS.partsCode);
+    // Code inside the list (a call in one item) refuses the whole list.
+    const inner = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["a", t("b")]} />;\n`;
+    expect(refusal(inner, { op: "insert", list: "bullets", index: 0 })?.code).toBe("code");
+  });
+
+  test("an item or a list the slide does not have, an index out of range, a slide that is no layout", () => {
+    expect(refusal(BULLETS, { op: "remove", path: "bullets.9" })?.code).toBe("unknown");
+    expect(refusal(BULLETS, { op: "insert", list: "bullets", index: 9 })?.code).toBe("invalid");
+    expect(refusal(BULLETS, { op: "move", path: "bullets.0", to: { list: "bullets", index: 3 } })?.code).toBe("invalid");
+    expect(refusal(`export default () => <div />;`, { op: "insert", list: "bullets", index: 0 })?.code).toBe("not-layout");
+  });
+
+  test("readListOp keeps only the three shapes, part-like paths and small indices", () => {
+    expect(readListOp({ op: "insert", list: "bullets", index: 2 })).toEqual({ op: "insert", list: "bullets", index: 2 });
+    expect(readListOp({ op: "insert", list: "bullets", index: 2, value: "`${x}`" })).toEqual({ op: "insert", list: "bullets", index: 2 });
+    expect(readListOp({ op: "move", path: "left.bullets.1", to: { list: "right.bullets", index: 0 } })).not.toBeNull();
+    for (const bad of [null, "x", { op: "insert", list: "__proto__", index: 0 }, { op: "insert", list: "bullets", index: -1 }, { op: "insert", list: "bullets", index: 1.5 }, { op: "remove", path: "bullets.2.x.y" }, { op: "move", path: "bullets.0" }, { op: "set", path: "title" }])
+      expect(readListOp(bad)).toBeNull();
+  });
+});
+
+describe("on the slides the assistant wrote", () => {
+  test("every list takes an item at each end and gives one back, byte for byte", () => {
+    let n = 0;
+    for (const [name, src] of Object.entries(corpus as Record<string, string>)) {
+      const doc = readSlide(`slides/${name}`, src)!;
+      for (const list of doc.nodes.filter((x) => x.kind === "list" && x.range && x.list!.count < x.list!.max)) {
+        for (const index of [0, list.list!.count]) {
+          const p = planOp(`slides/${name}`, src, { op: "insert", list: list.path, index });
+          expect(p.ok, `${name} ${list.path}`).toBe(true);
+          if (!p.ok) continue;
+          const r = applySplices(src, p.splices);
+          expect(r.ok && readSlide(`slides/${name}`, r.text)?.problems).toEqual([]);
+          if (!r.ok) continue;
+          const back = planOp(`slides/${name}`, r.text, { op: "remove", path: `${list.path}.${index}` });
+          expect(back.ok && applySplices(r.text, back.splices)).toMatchObject({ ok: true, text: src });
+          n++;
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(20);
+  });
+});

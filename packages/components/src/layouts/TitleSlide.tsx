@@ -21,12 +21,17 @@ export function TitleSlide({
   image,
   parts,
 }: {
+  /** @part kicker @role kicker */
   kicker?: string;
+  /** @part title @role title */
   title: string;
+  /** @part subtitle @role lede */
   subtitle?: string;
+  /** @part byline */
   byline?: string;
   date?: string;
-  /** A picture: `{ src: photo, alt: "...", placement: "beside" | "background", focus? }`. */
+  /** A picture: `{ src: photo, alt: "...", placement: "beside" | "background", focus? }`.
+   *  @part image @role picture */
   image?: SlideImage & { placement?: "beside" | "background" };
   parts?: Parts<TitleSlidePart>;
 }) {

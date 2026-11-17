@@ -7,6 +7,7 @@
 // as they are). Pure and browser-safe.
 
 import type { BlockAction } from "./blocks";
+import type { ListOp, ListState } from "./model";
 import type { SlideAction } from "./entry";
 import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
 import type { BarAction, BarState } from "./messages";
@@ -33,6 +34,9 @@ export interface EditState {
   text: BarState | null;
   /** The selected part of a layout slide (a heading, a bullet), in words. */
   part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null } | null;
+  /** The selected part's place among the slide's lists (a bullet, a figure, or the
+   *  part around a list): what adding, deleting and moving items may do. */
+  list?: ListState | null;
   /** The selected block of an MDX slide, and what can be done with it (null: nothing, `why` says). */
   block: { noun: string; options: { up: boolean; down: boolean; remove: boolean } | null; why: string | null } | null;
   /** A picked chart (a part sized by its props). */
@@ -55,6 +59,11 @@ export interface EditActions {
   /** Null once applied, else why not (also shown by the host). */
   partChange(change: PartChange): string | null | Promise<string | null>;
   blockAction(action: BlockAction): void;
+  /** Add, delete or move an item of a list on the slide: null once applied, else why
+   *  not (also shown by the host). */
+  listOp?(op: ListOp): string | null | Promise<string | null>;
+  /** Say something under the stage. */
+  tell?(text: string): void;
   undo(): void;
   redo(): void;
   nudge(dx: number, dy: number): void;
@@ -91,6 +100,11 @@ export type CommandId =
   | "hide"
   | "reset"
   | "figure"
+  | "item.add"
+  | "item.up"
+  | "item.down"
+  | "item.otherColumn"
+  | "item.delete"
   | "block.up"
   | "block.down"
   | "block.delete"
@@ -122,13 +136,14 @@ export type CommandId =
   | "rail.last"
   | "rail.stage";
 
-export type CommandGroup = "history" | "text" | "part" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
+export type CommandGroup = "history" | "text" | "part" | "list" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
 
 /** The groups in the order the shortcut sheet lists them, with their headings. */
 export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
   { id: "history", title: "Undo and redo" },
   { id: "text", title: "Text" },
   { id: "part", title: "Parts of a layout" },
+  { id: "list", title: "Bullets and figures" },
   { id: "block", title: "Blocks" },
   { id: "picture", title: "Pictures" },
   { id: "move", title: "Moving" },
@@ -352,6 +367,34 @@ function railWalk(id: "rail.prev" | "rail.next" | "rail.first" | "rail.last", ti
   };
 }
 
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Move the selected item up or down in its list (Alt+Up, Alt+Down). */
+function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
+  return {
+    id,
+    title: (s) => `Move ${s.list?.noun ?? "the item"} ${by < 0 ? "up" : "down"}`,
+    group: "list",
+    icon: by < 0 ? "arrow-up" : "arrow-down",
+    keys: [by < 0 ? "Alt+ArrowUp" : "Alt+ArrowDown"],
+    keyWhen: "with a bullet or a figure selected",
+    changes: true,
+    when(s) {
+      const l = s.list;
+      if (!l || l.index === null || s.text) return "hidden";
+      if (l.why) return { disabled: l.why };
+      if (by < 0 && l.index === 0) return { disabled: `This is the first ${l.noun}.` };
+      if (by > 0 && l.index >= l.count - 1) return { disabled: `This is the last ${l.noun}.` };
+      return "shown";
+    },
+    run(s, a) {
+      const l = s.list;
+      if (!l || l.index === null) return null;
+      return after(a.listOp?.({ op: "move", path: `${l.list}.${l.index}`, to: { list: l.list, index: l.index + by } }) ?? null);
+    },
+  };
+}
+
 export const COMMANDS: readonly Command[] = [
   {
     id: "undo",
@@ -461,11 +504,77 @@ export const COMMANDS: readonly Command[] = [
     },
   },
   {
+    id: "item.add",
+    title: (s) => (s.list?.index === null ? `Add a ${s.list.noun}` : `Add a ${s.list?.noun ?? "bullet"} after this one`),
+    group: "list",
+    icon: "list-plus",
+    keys: [],
+    changes: true,
+    when(s) {
+      const l = s.list;
+      if (!l || s.text) return "hidden";
+      return l.why ? { disabled: l.why } : l.full ? { disabled: l.full } : "shown";
+    },
+    run(s, a) {
+      const l = s.list;
+      if (!l) return null;
+      return after(a.listOp?.({ op: "insert", list: l.list, index: l.index === null ? l.count : l.index + 1 }) ?? null);
+    },
+  },
+  itemMove("item.up", -1),
+  itemMove("item.down", 1),
+  {
+    id: "item.otherColumn",
+    title: (s) => `Move to ${s.list?.other?.words ?? "the other column"}`,
+    group: "list",
+    icon: "arrow-left-right",
+    keys: [],
+    changes: true,
+    when(s) {
+      const l = s.list;
+      if (!l || l.index === null || !l.other || s.text) return "hidden";
+      return l.why ? { disabled: l.why } : l.other.full ? { disabled: l.other.full } : l.last ? { disabled: l.last } : "shown";
+    },
+    run(s, a) {
+      const l = s.list;
+      if (!l || l.index === null || !l.other) return null;
+      return after(a.listOp?.({ op: "move", path: `${l.list}.${l.index}`, to: { list: l.other.list, index: 0 } }) ?? null);
+    },
+  },
+  {
+    id: "item.delete",
+    title: (s) => (s.list && s.list.index !== null ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
+    group: "list",
+    icon: "trash-2",
+    keys: ["Delete", "Backspace"],
+    keyWhen: "with a part selected",
+    changes: true,
+    when(s) {
+      if (s.text || !s.part) return "hidden";
+      const l = s.list;
+      if (l && l.index !== null) return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : "shown";
+      // A fixed part is hidden, as Hide does: it stays in the slide.
+      return s.part.current.hidden ? { disabled: `${capital(s.part.noun)} is hidden already. Show brings it back.` } : "shown";
+    },
+    run(s, a) {
+      const l = s.list;
+      if (l && l.index !== null) return after(a.listOp?.({ op: "remove", path: `${l.list}.${l.index}` }) ?? null);
+      if (!s.part) return null;
+      const r = a.partChange({ kind: "hide", hidden: true });
+      const told = (why: string | null) => {
+        if (!why) a.tell?.(`${capital(s.part!.noun)} is hidden, not deleted. Show brings it back.`);
+        return refused(why);
+      };
+      return r instanceof Promise ? r.then(told) : told(r);
+    },
+  },
+  {
     id: "block.up",
     title: (s) => `Move the ${s.block?.noun ?? "part"} up`,
     group: "block",
     icon: "arrow-up",
-    keys: [],
+    keys: ["Alt+ArrowUp"],
+    keyWhen: "with a block selected",
     changes: true,
     when: (s) => (!s.block ? "hidden" : s.block.options?.up ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} is at the top` }),
     run: (_s, a) => (a.blockAction("up"), null),
@@ -475,7 +584,8 @@ export const COMMANDS: readonly Command[] = [
     title: (s) => `Move the ${s.block?.noun ?? "part"} down`,
     group: "block",
     icon: "arrow-down",
-    keys: [],
+    keys: ["Alt+ArrowDown"],
+    keyWhen: "with a block selected",
     changes: true,
     when: (s) => (!s.block ? "hidden" : s.block.options?.down ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} is at the bottom` }),
     run: (_s, a) => (a.blockAction("down"), null),
@@ -485,7 +595,8 @@ export const COMMANDS: readonly Command[] = [
     title: (s) => `Delete the ${s.block?.noun ?? "part"}`,
     group: "block",
     icon: "trash-2",
-    keys: [],
+    keys: ["Delete", "Backspace"],
+    keyWhen: "with a block selected",
     changes: true,
     when: (s) => (!s.block ? "hidden" : s.block.options?.remove ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} cannot be deleted by hand.` }),
     run: (_s, a) => (a.blockAction("delete"), null),

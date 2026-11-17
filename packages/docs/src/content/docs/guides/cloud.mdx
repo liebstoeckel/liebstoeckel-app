@@ -569,10 +569,26 @@ not edit it), or `/decks/<id>/edit`.
   assistant.
   **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
   dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
-  presentation, the pictures of the slides) the slide closes up around it. Deleting such a part
-  for good is a request to the assistant. A selected picture brings its own buttons to the
+  presentation, the pictures of the slides) the slide closes up around it. **Delete** or
+  **Backspace** on a part that is not a bullet or a figure hides it the same way, and says so. A selected picture brings its own buttons to the
   toolbar (see *Pictures by hand* below). Over the slide itself there is only the selected
   part's frame and its handles.
+- **Bullets and figures by hand.** On a bullets slide, a two-column slide's columns and a
+  big-number slide's figures, a selected bullet or figure brings **Add a bullet after this one**
+  (a figure on a big-number slide), **Move up**, **Move down** and **Delete** to the toolbar and to
+  the right-click menu; on a two-column slide also **Move to the right column** (or the left one).
+  A new bullet starts as *New point* with its text selected, so what you type replaces it; a new
+  figure starts at 0 with its label *New figure* selected (set its number in the toolbar). If you
+  leave it without typing, **Undo** takes it out again. With the list itself or a column selected
+  (a click beside the bullets, or on a column's heading), **Add a bullet** adds one at the end,
+  also to a column that has none. The keys: **Delete** or **Backspace** deletes the selected bullet
+  (the one in its place is selected next, so you can go on), **Alt+Up** and **Alt+Down** move it.
+  Dragging a selected bullet or figure within its list shows a line where it will go and moves it
+  there when you let go; dragged out of the list (or with Alt held) it moves freely, as any part
+  does. A bullet you moved or coloured by hand keeps its place and colour when bullets above it are
+  added, deleted or moved, and goes with it to the other column. Each change is one step for
+  **Undo**. A slide keeps at least one bullet (a big-number slide one figure) and takes at most
+  twelve bullets, eight per column or four figures; the button says so when it is off.
 - **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
   its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
   or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the

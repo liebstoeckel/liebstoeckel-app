@@ -18,9 +18,13 @@ export function ImageSlide({
   caption,
   parts,
 }: {
+  /** @part image @role picture */
   image: SlideImage;
+  /** @part kicker @role kicker */
   kicker?: string;
+  /** @part title @role title */
   title?: string;
+  /** @part caption */
   caption?: string;
   parts?: Parts<ImageSlidePart>;
 }) {

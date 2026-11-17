@@ -266,3 +266,20 @@ describe("the page's right click message", () => {
     expect(read({ slide: -1, rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10 })).toBeNull();
   });
 });
+
+describe("list keys", () => {
+  const base = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: true, canUndo: false, canRedo: false, rail: null, host: {} };
+  const item = { ...base, part: { noun: "bullet 2", text: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null }, list: { list: "bullets", index: 1, count: 3, noun: "bullet", full: null, last: null, other: null, why: null } };
+  const block = { ...base, block: { noun: "bullet", options: { up: true, down: true, remove: true }, why: null } };
+  const route = (key: string, s: object, extra: Partial<{ altKey: boolean }> = {}) => routeKey({ key, ...extra }, { from: "page", mac: false, state: s as never });
+  test("Delete and Backspace take out the selected item, or the selected block", () => {
+    expect(route("Delete", item)).toEqual({ command: "item.delete", key: "Delete" });
+    expect(route("Backspace", item)).toEqual({ command: "item.delete", key: "Backspace" });
+    expect(route("Delete", block)).toEqual({ command: "block.delete", key: "Delete" });
+  });
+  test("Alt+Up and Alt+Down reorder; plain arrows still nudge", () => {
+    expect(route("ArrowUp", item, { altKey: true })).toEqual({ command: "item.up", key: "Alt+ArrowUp" });
+    expect(route("ArrowDown", block, { altKey: true })).toEqual({ command: "block.down", key: "Alt+ArrowDown" });
+    expect(route("ArrowUp", item)).toEqual({ command: "nudge.up", key: "ArrowUp" });
+  });
+});

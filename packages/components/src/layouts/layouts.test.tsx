@@ -217,6 +217,9 @@ describe("the markup", () => {
   test("the markup module stays free of React, so an editor can use it alone", () => {
     const src = readFileSync(join(import.meta.dir, "..", "markup.ts"), "utf8");
     const imports = [...src.matchAll(/^import\s.*$/gm)].map((m) => m[0]);
-    expect(imports).toEqual(['import type { TextSize, TextTone } from "./text";']);
+    expect(imports).toEqual(['import { LAYOUT_SCHEMA } from "./layout-schema";', 'import type { TextSize, TextTone } from "./text";']);
+    // The generated schema it reads is data, importing only a type.
+    const schema = readFileSync(join(import.meta.dir, "..", "layout-schema.ts"), "utf8");
+    expect([...schema.matchAll(/^import\s.*$/gm)].map((m) => m[0])).toEqual(['import type { LayoutSchema } from "./markup";']);
   });
 });

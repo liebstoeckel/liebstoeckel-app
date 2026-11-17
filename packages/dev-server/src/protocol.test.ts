@@ -777,6 +777,38 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("list ops: a bullet added, moved and deleted on disk with its override renumbered, each undone through the file; refused while an agent holds a batch", async () => {
+    const TSX = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default () => <BulletsSlide title="Plan" bullets={["One", "Two"]} parts={{ "bullets.1": { tone: "accent" } }} />;\n`;
+    const files: Record<string, string> = { "slides/02.tsx": TSX };
+    const p = createDevProtocol(
+      { ...memoryBackend(), readSource: (rel) => files[rel] ?? null, writeSource: (rel, text) => void (files[rel] = text), slideFiles: (i) => (i === 0 ? { file: "slides/02.tsx", uses: [] } : null) },
+      { leaseMs: 60_000 },
+    );
+    const ops = (op: unknown) => p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, op }));
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "part-options", slideIndex: 0, part: "bullets.0" })))).toMatchObject({ ok: true, list: { list: "bullets", index: 0, count: 2, noun: "bullet" } });
+    const added = await body<{ ok: boolean; file: string; inverse: unknown[]; selection: unknown }>(await ops({ op: "insert", list: "bullets", index: 1 }));
+    expect(added).toMatchObject({ ok: true, file: "slides/02.tsx", selection: { path: "bullets.1", text: { from: 0, to: 9, expect: "New point" } } });
+    expect(files["slides/02.tsx"]).toContain(`bullets={["One", "New point", "Two"]} parts={{ "bullets.2": { tone: "accent" } }}`);
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: added.file, splices: added.inverse })))).toMatchObject({ ok: true });
+    expect(files["slides/02.tsx"]).toBe(TSX);
+    const moved = await body<{ ok: boolean; inverse: unknown[] }>(await ops({ op: "move", path: "bullets.1", to: { list: "bullets", index: 0 } }));
+    expect(files["slides/02.tsx"]).toContain(`bullets={["Two", "One"]} parts={{ "bullets.0": { tone: "accent" } }}`);
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: "slides/02.tsx", splices: moved.inverse })))).toMatchObject({ ok: true });
+    expect(await body(await ops({ op: "remove", path: "bullets.0" }))).toMatchObject({ ok: true, selection: { path: "bullets.0" } });
+    expect(await body(await ops({ op: "remove", path: "bullets.0" }))).toMatchObject({ ok: false, code: "bounds" });
+    // Only the known shapes: a value of its own in a request is never written.
+    expect(await body(await ops({ op: "insert", list: "bullets", index: 0, value: "${x}" }))).toMatchObject({ ok: true });
+    expect(files["slides/02.tsx"]).not.toContain("${x}");
+    expect(await body(await ops({ op: "set", path: "title", value: "x" }))).toMatchObject({ ok: false, code: "invalid" });
+    await p.handleDevRequest(post("/__dev/annotations", { slideIndex: 0, comments: [{ x: 0, y: 0, text: "t" }] }));
+    await p.handleDevRequest(post("/__dev/dispatch", {}));
+    await p.handleDevRequest(get("/__dev/poll?token=tok&timeout=1000"));
+    const before = files["slides/02.tsx"];
+    expect(await body(await ops({ op: "insert", list: "bullets", index: 0 }))).toMatchObject({ ok: false, code: "busy" });
+    expect(files["slides/02.tsx"]).toBe(before);
+    p.stop();
+  });
+
   test("refused while an agent holds a batch", async () => {
     const { files, p } = editable();
     await p.handleDevRequest(post("/__dev/annotations", { slideIndex: 0, comments: [{ x: 0, y: 0, text: "t" }] }));

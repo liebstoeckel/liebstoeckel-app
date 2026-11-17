@@ -15,8 +15,11 @@ export function ClosingSlide({
   url,
   parts,
 }: {
+  /** @part title @role title */
   title: string;
+  /** @part subtitle @role lede */
   subtitle?: string;
+  /** @part contact */
   contact?: string;
   url?: string;
   parts?: Parts<ClosingSlidePart>;
