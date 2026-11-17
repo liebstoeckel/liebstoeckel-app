@@ -47,8 +47,8 @@ beforeEach(async () => {
   went = [];
   const transport = {
     handEdit: async (body: Record<string, unknown>) => {
-      if (body.action === "part-options") asked++;
-      if (body.action === "part-change") changes++;
+      if (body.action === "hit" && (body.what as { kind?: unknown } | undefined)?.kind === "part") asked++;
+      if (body.action === "ops" && (body.request as { kind?: unknown } | undefined)?.kind === "part") changes++;
       sent.push(body);
       return handler ? handler(body) : answer;
     },
@@ -56,7 +56,7 @@ beforeEach(async () => {
   host = createEditHost(iframe, transport, () => 0, { goto: (i) => went.push(i) });
   fromFrame({ type: "edit-ready" });
   host.setOn(true);
-  fromFrame({ type: "edit-part", seq: 1, slide: 0, part: "title", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "part", part: "title" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
   await settle();
   expect(host.view().layoutPart?.current.tone).toBe("accent");
   posted = [];
@@ -86,7 +86,7 @@ test("a part the file now builds in code is let go, with the reason", async () =
   await Bun.sleep(200);
   expect(host.view().layoutPart).toBeNull();
   expect(host.view().notice?.text).toBe("This part comes from the slide's code.");
-  expect(posted.some((m) => m.type === "edit-unselect-block")).toBe(true);
+  expect(posted.some((m) => m.type === "edit-select" && m.pick === null)).toBe(true);
   // Let go: a later change asks nothing.
   const before = asked;
   host.filesChanged();
@@ -129,7 +129,7 @@ for (const [name, press] of [
   test(`Esc from ${name}: the part goes, then Edit mode`, async () => {
     press("Escape");
     await settle();
-    expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-unselect-block", all: true });
+    expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", pick: null, all: true });
     expect(host.view().layoutPart).toBeNull();
     expect(host.view().on).toBe(true);
     press("Escape");
@@ -142,7 +142,7 @@ for (const [name, press] of [
     press("ArrowLeft", { shift: true, shiftKey: true });
     await settle();
     expect(changes).toBe(1);
-    expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-nudge", dx: -10, dy: 0 });
+    expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-preview", nudge: { dx: -10, dy: 0 } });
   });
 }
 
@@ -180,11 +180,11 @@ test("keys from the page that change the source are rate limited", async () => {
 test("a key that is off says why under the bar", async () => {
   // No text is being edited: Ctrl+B has nothing to do on a part without text.
   answer = { ok: true, noun: "the picture", text: false, figure: null, current: { bold: false, italic: false, hidden: false, moved: false } };
-  fromFrame({ type: "edit-part", seq: 2, slide: 0, part: "image", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "image" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
   await settle();
   expect(shellKey("b", { ctrlKey: true })).toBe(false);
   answer = { ok: true, marks: true };
-  fromFrame({ type: "edit-begin", seq: 3, slide: 0, target: { kind: "literal", original: "Hi", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 3, slide: 0, what: { kind: "text", target: { kind: "literal", original: "Hi", nth: 0, of: 1 } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
   // A caret only, no words selected: bold is off, with the reason.
   expect(shellKey("b", { ctrlKey: true })).toBe(true);
@@ -194,12 +194,12 @@ test("a key that is off says why under the bar", async () => {
 test("one selection value: the part, then the words selected in its text", async () => {
   expect(host.view().selection).toEqual({ slide: 0, items: ["title"] });
   answer = { ok: true, marks: true };
-  fromFrame({ type: "edit-begin", seq: 4, slide: 0, target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 4, slide: 0, what: { kind: "text", target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
-  fromFrame({ type: "edit-select", session: 4, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 8, to: 12 });
+  fromFrame({ type: "edit-text", phase: "caret", session: 4, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 8, to: 12 });
   expect(host.view().selection).toEqual({ slide: 0, items: ["title"], text: { path: "title", from: 8, to: 12 } });
   // A place the page claims outside the text's bounds is not kept.
-  fromFrame({ type: "edit-select", session: 4, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 9, to: 3 });
+  fromFrame({ type: "edit-text", phase: "caret", session: 4, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 9, to: 3 });
   expect(host.view().session?.range).toEqual({ from: 8, to: 12 });
 });
 
@@ -211,22 +211,27 @@ test("Undo goes back to the slide of the change and selects its words again", as
   const transport = {
     handEdit: async (body: Record<string, unknown>) => {
       steps.push(body);
-      if (body.action === "check") return { ok: true, marks: true };
-      if (body.action === "commit") return { ok: true, file: "slides/03.tsx", inverse: [{ from: 40, to: 52, expect: "**grew**", insert: "grew" }], shifts: [] };
-      if (body.action === "splices") return { ok: true, inverse: [{ from: 40, to: 44, expect: "grew", insert: "**grew**" }] };
+      if (body.action === "hit" && (body.what as { kind?: unknown }).kind === "text") return { ok: true, marks: true };
+      if (body.action === "ops" && body.request) return { ok: true, file: "slides/03.tsx", inverse: [{ from: 40, to: 52, expect: "**grew**", insert: "grew" }], shifts: [] };
+      if (body.action === "ops" && body.undo) return { ok: true, inverse: [{ from: 40, to: 44, expect: "grew", insert: "**grew**" }] };
       return ok("accent");
     },
   } as unknown as DevTransport;
   const h = createEditHost(iframe, transport, () => slideNow, { goto: (i) => going.push(i) });
   fromFrame({ type: "edit-ready" });
   h.setOn(true);
-  fromFrame({ type: "edit-part", seq: 1, slide: 2, part: "bullets.1", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 2, what: { kind: "part", part: "bullets.1" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
   await settle();
-  fromFrame({ type: "edit-begin", seq: 2, slide: 2, target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 2, what: { kind: "text", target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
-  fromFrame({ type: "edit-select", session: 2, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 8, to: 12 });
-  fromFrame({ type: "edit-commit", seq: 3, session: 2, slide: 2, commit: { changes: [{ target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, now: "Revenue grew" }], op: { op: "wrap", a: 8, b: 12, with: { kind: "format", format: "bold" } } } });
+  fromFrame({ type: "edit-text", phase: "caret", session: 2, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100, marks: {}, range: true, whole: false, from: 8, to: 12 });
+  // Bold: the shell asks the page for its text and selection, and decides the mark itself.
+  h.actions.edit({ mark: { wrap: { kind: "format", format: "bold" } } });
+  const keep = (posted.find((m) => m.type === "edit-stop") as { keep: number }).keep;
+  fromFrame({ type: "edit-text", phase: "save", seq: 3, session: 2, slide: 2, commit: { changes: [{ target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, now: "Revenue grew" }] }, sel: { for: keep, a: 8, b: 12, run: { a: 0, b: 12 } } });
   await settle();
+  expect((steps.find((b) => b.action === "ops" && b.request) as { request: { commit: { op: unknown } } }).request.commit.op).toEqual({ op: "wrap", a: 8, b: 12, with: { kind: "format", format: "bold" } });
+  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-result", seq: 3, ok: true, mark: true }));
   expect(h.view().canUndo).toBe(true);
   // The person went on to another slide.
   slideNow = 5;
@@ -234,16 +239,16 @@ test("Undo goes back to the slide of the change and selects its words again", as
   h.undo();
   // The page saves what is typed and lets the text go first.
   expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-stop" });
-  fromFrame({ type: "edit-end", session: 2 });
+  fromFrame({ type: "edit-text", phase: "end", session: 2 });
   await settle();
   expect(going).toEqual([2]);
-  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
+  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
   // Redo puts the bold back, on the same slide and words.
   slideNow = 2;
   posted = [];
   h.redo();
   await settle();
-  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
+  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
   h.destroy();
 });
 
@@ -254,33 +259,36 @@ test("typing saved at three pauses is one Undo, and one Redo; a mark is a step o
   const transport = {
     handEdit: async (body: Record<string, unknown>) => {
       asked.push(body);
-      if (body.action === "check") return { ok: true, marks: true };
-      if (body.action === "commit") return { ok: true, file: "slides/03.tsx", inverse: [{ from: 10 + n, to: 11 + n++, expect: "x", insert: "" }], shifts: [] };
-      if (body.action === "splices") return { ok: true, inverse: [{ from: 1, to: 1, expect: "", insert: "x" }] };
+      if (body.action === "hit" && (body.what as { kind?: unknown }).kind === "text") return { ok: true, marks: true };
+      if (body.action === "ops" && body.request) return { ok: true, file: "slides/03.tsx", inverse: [{ from: 10 + n, to: 11 + n++, expect: "x", insert: "" }], shifts: [] };
+      if (body.action === "ops" && body.undo) return { ok: true, inverse: [{ from: 1, to: 1, expect: "", insert: "x" }] };
       return ok("accent");
     },
   } as unknown as DevTransport;
   const h = createEditHost(iframe, transport, () => 0, {});
   fromFrame({ type: "edit-ready" });
   h.setOn(true);
-  fromFrame({ type: "edit-part", seq: 1, slide: 0, part: "title", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "part", part: "title" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
   await settle();
-  fromFrame({ type: "edit-begin", seq: 2, slide: 0, target: { kind: "rich", original: "Hi", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "text", target: { kind: "rich", original: "Hi", nth: 0, of: 1 } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
-  const typed = (seq: number, was: string, now: string, op?: Record<string, unknown>) => fromFrame({ type: "edit-commit", seq, session: 2, slide: 0, commit: { changes: [{ target: { kind: "rich", original: was, nth: 0, of: 1 }, now }], ...(op ? { op } : {}) } });
+  const typed = (seq: number, was: string, now: string, sel?: Record<string, unknown>) => fromFrame({ type: "edit-text", phase: "save", seq, session: 2, slide: 0, commit: { changes: [{ target: { kind: "rich", original: was, nth: 0, of: 1 }, now }] }, ...(sel ? { sel } : {}) });
   typed(3, "Hi", "Hi t");
   await settle();
   typed(4, "Hi t", "Hi th");
   await settle();
-  typed(5, "Hi th", "Hi th", { op: "wrap", a: 0, b: 2, with: { kind: "format", format: "bold" } });
+  posted = [];
+  h.actions.edit({ mark: { wrap: { kind: "format", format: "bold" } } });
+  const keep = (posted.find((m) => m.type === "edit-stop") as { keep: number }).keep;
+  typed(5, "Hi th", "Hi th", { for: keep, a: 0, b: 2, run: { a: 0, b: 5 } });
   await settle();
   typed(6, "Hi th", "Hi there");
   await settle();
   typed(7, "Hi there", "Hi there!");
   await settle();
-  fromFrame({ type: "edit-end", session: 2 });
+  fromFrame({ type: "edit-text", phase: "end", session: 2 });
   await settle();
-  const splices = () => asked.filter((b) => b.action === "splices").length;
+  const splices = () => asked.filter((b) => b.action === "ops" && b.undo).length;
   h.undo();
   await settle();
   // The two saves after the mark go together; the mark is next; then the two before it.
@@ -296,8 +304,8 @@ test("typing saved at three pauses is one Undo, and one Redo; a mark is a step o
   await settle();
   expect(splices()).toBe(7);
   // Typing taken back or put back selects its part, never a caret in its text.
-  const sel = posted.filter((m) => m.type === "edit-selection").at(-1);
-  expect(sel).toEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 0, pick: { kind: "part", part: "title" } });
+  const sel = posted.filter((m) => m.type === "edit-select").at(-1);
+  expect(sel).toEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", slide: 0, pick: { kind: "part", part: "title" } });
   h.destroy();
 });
 
@@ -305,50 +313,50 @@ test("typing saved at three pauses is one Undo, and one Redo; a mark is a step o
 test("a block moves with Alt+Down through the dev server, stays selected, and Undo walks it back to its place", async () => {
   const block = { kind: "block", file: "slides/01.mdx", from: 10, to: 16 };
   handler = (b) => {
-    if (b.action === "block-options") return { ok: true, options: { up: true, down: true, remove: true } };
-    if (b.action === "ops") return { ok: true, file: "slides/01.mdx", inverse: [{ from: 10, to: 20, expect: "x", insert: "y" }], select: { file: "slides/01.mdx", from: 18, to: 24, kind: "block" } };
-    if (b.action === "splices") return { ok: true, file: "slides/01.mdx", inverse: [] };
+    if (b.action === "hit") return { ok: true, kind: "block", options: { up: true, down: true, remove: true }, why: null };
+    if (b.action === "ops" && b.request) return { ok: true, file: "slides/01.mdx", inverse: [{ from: 10, to: 20, expect: "x", insert: "y" }], select: { file: "slides/01.mdx", from: 18, to: 24, kind: "block" } };
+    if (b.action === "ops" && b.undo) return { ok: true, file: "slides/01.mdx", inverse: [] };
     return { ok: false };
   };
-  fromFrame({ type: "edit-block", slide: 0, block, tag: "p", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 9, slide: 0, what: { ...block, tag: "p" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
   expect(host.state().block).toEqual({ noun: "paragraph", options: { up: true, down: true, remove: true }, why: null });
   pageKey("ArrowDown", { alt: true });
   await settle();
-  expect(sent.find((b) => b.action === "ops")).toMatchObject({ slideIndex: 0, block, blockAction: "down" });
+  expect(sent.find((b) => b.action === "ops")).toMatchObject({ slideIndex: 0, request: { kind: "block", target: block, action: "down" } });
   // Selected again where it went, so it can move on.
-  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-select-block", file: "slides/01.mdx", from: 18, to: 24, kind: "block" }));
+  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-select", follow: { file: "slides/01.mdx", from: 18, to: 24, kind: "block" } }));
   expect(host.view().canUndo).toBe(true);
   posted = [];
   host.undo();
   await settle();
-  expect(sent.at(-1)).toMatchObject({ action: "splices", file: "slides/01.mdx" });
-  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-selection", slide: 0, pick: block }));
+  expect(sent.at(-1)).toMatchObject({ action: "ops", undo: { file: "slides/01.mdx" } });
+  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-select", slide: 0, pick: block }));
 });
 
 test("Delete takes the block out and says how it comes back", async () => {
-  handler = (b) => (b.action === "block-options" ? { ok: true, options: { up: false, down: true, remove: true } } : { ok: true, file: "slides/01.mdx", inverse: [{ from: 0, to: 0, expect: "", insert: "x" }] });
-  fromFrame({ type: "edit-block", slide: 0, block: { kind: "item", file: "slides/01.mdx", from: 4, to: 9 }, tag: "li", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  handler = (b) => (b.action === "hit" ? { ok: true, kind: "block", options: { up: false, down: true, remove: true }, why: null } : { ok: true, file: "slides/01.mdx", inverse: [{ from: 0, to: 0, expect: "", insert: "x" }] });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 9, slide: 0, what: { ...{ kind: "item", file: "slides/01.mdx", from: 4, to: 9 }, tag: "li" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
   pageKey("Delete");
   await settle();
-  expect(sent.find((b) => b.action === "ops")).toMatchObject({ blockAction: "delete" });
+  expect(sent.find((b) => b.action === "ops")).toMatchObject({ request: { kind: "block", action: "delete" } });
   expect(host.view().notice?.text).toMatch(/^Bullet deleted\. Undo \((Ctrl|Cmd)\+Z\) brings it back\.$/);
   expect(host.view().block).toBeNull();
 });
 
 test("a right click on the slide opens the shell's menu with the commands for what it selected", async () => {
-  handler = (b) => (b.action === "block-options" ? { ok: true, options: { up: true, down: false, remove: true } } : { ok: false });
-  fromFrame({ type: "edit-block", slide: 0, block: { kind: "block", file: "slides/01.mdx", from: 10, to: 16 }, tag: "h2", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  handler = (b) => (b.action === "hit" ? { ok: true, kind: "block", options: { up: true, down: false, remove: true }, why: null } : { ok: false });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 9, slide: 0, what: { ...{ kind: "block", file: "slides/01.mdx", from: 10, to: 16 }, tag: "h2" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
-  fromFrame({ type: "edit-context", slide: 0, rect: { x: 40, y: 20, w: 0, h: 0 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "context", slide: 0, rect: { x: 40, y: 20, w: 0, h: 0 }, vw: 100, vh: 100 });
   expect(host.view().menu).toEqual({ x: 0.4, y: 0.2 });
   const { slideMenu, menuIds } = await import("../src/edit/menu");
   expect(menuIds(slideMenu(host.state()))).toEqual(expect.arrayContaining(["block.up", "block.down", "block.delete"]));
   host.closeMenu();
   expect(host.view().menu).toBeNull();
   // A right click on another slide than the shell's is not this one's.
-  fromFrame({ type: "edit-context", slide: 3, rect: { x: 40, y: 20, w: 0, h: 0 }, vw: 100, vh: 100 });
+  fromFrame({ type: "edit-hit", how: "context", slide: 3, rect: { x: 40, y: 20, w: 0, h: 0 }, vw: 100, vh: 100 });
   expect(host.view().menu).toBeNull();
 });
 

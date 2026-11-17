@@ -15,7 +15,14 @@
 //   slide was only behind, for the slide to catch up) before trying again;
 // - keeps editing after a mark, colour or size, with the same words selected once
 //   the slide is rebuilt with it (the text is read again from its element, the
-//   selection put back by its characters).
+//   selection put back by its characters). A mark is the editor's: asked for it, the
+//   page sends its text and where its selection is, and the editor decides the rest.
+//
+// The page names what the person did in five messages (edit-hit: what a click picked,
+// with the modifier keys; edit-key; edit-text: a caret, a save, an end, a miss;
+// edit-drag; edit-file) and two that only help the editor draw (edit-ready, edit-box);
+// the editor answers with edit-mode, edit-select, edit-result, edit-preview and
+// edit-stop.
 //
 // While Edit mode is on, deck code gets no clicks or keys (they are stopped before
 // it sees them, links do not navigate), so typing never turns a slide. The page keeps
@@ -82,12 +89,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     tracked: Tracked[];
     marks: boolean;
     timer: ReturnType<typeof setTimeout> | null;
-    inflight: { seq: number; sent: Map<Tracked, string>; endAfter: boolean; mark: boolean; list?: boolean } | null;
+    inflight: { seq: number; sent: Map<Tracked, string>; endAfter: boolean; list?: boolean } | null;
     /** A mark was saved and the slide has not shown it yet: the next one waits for it. */
     rebuild: ReturnType<typeof setTimeout> | null;
     /** A refusal or an outside change: wait for the person (or the slide) first. */
     blocked: "refused" | "stale" | "changed" | "broken" | null;
-    /** Run once the pending text is saved (a mark asked for while typing). */
+    /** Run once the pending text is saved, or the slide showed the last mark (the
+     *  editor asked for the text and its selection meanwhile). */
     queued: (() => void) | null;
     endAfter: boolean;
     /** The root held exactly one text node: it is that text, whatever the browser does. */
@@ -126,6 +134,18 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  command key is Cmd here. */
   let bound = new Set<string>();
   const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+  /** The modifier keys held with the person's last press, sent with what it picked. */
+  let mods = { shift: false, alt: false, mod: false };
+  for (const type of ["pointerdown", "contextmenu"]) {
+    window.addEventListener(
+      type,
+      (e) => {
+        const m = e as MouseEvent;
+        if (m.isTrusted) mods = { shift: m.shiftKey, alt: m.altKey, mod: mac ? m.metaKey : m.ctrlKey };
+      },
+      true,
+    );
+  }
   /** The editor offers block actions (it said so with Edit mode): select blocks then. */
   let blocksOn = false;
   let seq = 0;
@@ -476,8 +496,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     draw();
     if (b) keepDrawing();
     if (!tell) return;
-    if (!b) return post({ type: "edit-block", slide: slideIndex(), block: null });
-    post({ type: "edit-block", slide: slideIndex(), block: b.target, tag: tagOf(b), rect: rectOf(b.el.getBoundingClientRect()), vw: vw(), vh: vh() });
+    if (!b) return post({ type: "edit-hit", how: "none", seq: ++seq, slide: slideIndex(), of: "block" });
+    post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { ...b.target, tag: tagOf(b) }, rect: rectOf(b.el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
   };
   /** Select the block the editor asked for once the slide shows it (after a move). */
   const trySelectBlock = () => {
@@ -538,7 +558,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) if (el.getAttribute("data-lst-part") === name && el instanceof HTMLElement) return el;
     return null;
   };
-  /** Select a layout part (null: none); the editor answers edit-part-allow. */
+  /** Select a layout part (null: none); the editor answers edit-select. */
   function selectPart(el: HTMLElement | null, tell = true): void {
     if (el && part?.el === el) return;
     if (el && !layoutOn) return;
@@ -547,7 +567,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     part = null;
     if (!el) {
       draw();
-      if (had && tell) post({ type: "edit-part", seq: ++seq, slide: slideIndex(), part: null });
+      if (had && tell) post({ type: "edit-hit", how: "none", seq: ++seq, slide: slideIndex(), of: "part" });
       return;
     }
     if (block) selectBlock(null, false);
@@ -555,7 +575,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const id = ++seq;
     part = { el, name: el.getAttribute("data-lst-part")!, seq: id, allow: null };
     el.setAttribute("data-lst-block", "");
-    post({ type: "edit-part", seq: id, slide: slideIndex(), part: part.name, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh() });
+    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "part", part: part.name }, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
     draw();
     keepDrawing();
   }
@@ -1006,7 +1026,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       restore(g.saved);
       const id = ++seq;
       inflightLayout = { seq: id, saved: [], sizeEl: null, scaleSize: false, until: Date.now() + 8000 };
-      post({ type: "edit-reorder", seq: id, slide: slideIndex(), part: g.target.part, to: g.order.to });
+      post({ type: "edit-drag", phase: "order", seq: id, slide: slideIndex(), part: g.target.part, to: g.order.to });
       draw();
       return;
     }
@@ -1023,7 +1043,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (hChanged) change.h = g.h!;
     const id = ++seq;
     inflightLayout = { seq: id, saved: g.saved, sizeEl: g.scaleSize ? g.sizeEl : null, scaleSize: g.scaleSize, until: Date.now() + 8000 };
-    post({ type: "edit-layout", seq: id, slide: slideIndex(), target: g.target, change });
+    post({ type: "edit-drag", phase: "drop", seq: id, slide: slideIndex(), target: g.target, change });
     draw();
   };
 
@@ -1091,7 +1111,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const id = ++seq;
     sized = { el, target, seq: id, allow: null };
     el.setAttribute("data-lst-sized", "");
-    post({ type: "edit-sized", seq: id, slide: slideIndex(), target, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh() });
+    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: target, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
     // The same part drawn at another size outside a gesture (an Undo, someone else's
     // change): picked again at that size, so the editor finds it by its size.
     sizedWatch?.disconnect();
@@ -1155,7 +1175,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     gesture = null;
     if (!g) return;
     // Where the part shows now, so the editor's bar comes back beside it.
-    post({ type: "edit-drag", on: false, rect: rectOf((g.scaleSize ? g.sizeEl : g.moveEl).getBoundingClientRect()), vw: vw(), vh: vh() });
+    post({ type: "edit-drag", phase: "end", rect: rectOf((g.scaleSize ? g.sizeEl : g.moveEl).getBoundingClientRect()), vw: vw(), vh: vh() });
     swallowUntil = Date.now() + 400;
     if (cancel) {
       showDrop(null);
@@ -1182,7 +1202,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         if (!g) return;
         gesture = g;
         // The editor's bars over the slide let the pointer through while it drags.
-        post({ type: "edit-drag", on: true });
+        post({ type: "edit-drag", phase: "start" });
         try {
           h.setPointerCapture(e.pointerId);
         } catch {
@@ -1227,7 +1247,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const ng = beginGesture("move", "", { clientX: p.x, clientY: p.y, pointerId: e.pointerId });
       if (!ng) return;
       gesture = ng;
-      post({ type: "edit-drag", on: true });
+      post({ type: "edit-drag", phase: "start" });
       try {
         document.documentElement.setPointerCapture(e.pointerId);
       } catch {
@@ -1270,7 +1290,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const targetOf = (t: Tracked) =>
     t.entry ? { kind: "stamp", file: t.entry.file, from: t.entry.from, to: t.entry.to, exact: t.entry.exact, original: t.original } : { kind: "literal", original: t.original, nth: t.nth ?? 0, of: t.of ?? 1 };
 
-  const sendCommit = (s: Session, list: Tracked[], op?: Record<string, unknown>, endAfter = false, key?: { key: string; at: number }) => {
+  const sendCommit = (s: Session, list: Tracked[], sel?: Record<string, unknown>, endAfter = false, key?: { key: string; at: number }) => {
     if (s.timer) {
       clearTimeout(s.timer);
       s.timer = null;
@@ -1280,12 +1300,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const each = s.kind === "rich" ? s.tracked : list;
     for (const t of each) sent.set(t, typed(t));
     const id = ++seq;
-    s.inflight = { seq: id, sent, endAfter, mark: !!op, ...(key ? { list: true } : {}) };
+    s.inflight = { seq: id, sent, endAfter, ...(key ? { list: true } : {}) };
     const changes =
       s.kind === "rich"
         ? [{ target: { kind: "rich", original: s.tracked.map((t) => t.original).join(""), nth: s.nth ?? 0, of: s.of ?? 1, ...(s.part ? { part: s.part } : {}) }, now: s.tracked.map(typed).join("") }]
         : list.map((t) => ({ target: targetOf(t), now: typed(t) }));
-    post({ type: "edit-commit", seq: id, session: s.id, slide: slideIndex(), commit: { changes, ...(op ? { op } : {}), ...(key ? { list: key } : {}) } });
+    post({ type: "edit-text", phase: "save", seq: id, session: s.id, slide: slideIndex(), commit: { changes, ...(key ? { list: key } : {}) }, ...(sel ? { sel } : {}) });
   };
   /** Where a tracked text starts in its layout text, as typed now. */
   const offsetIn = (s: Session, t: Tracked): number => {
@@ -1346,7 +1366,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     lastSel = null;
     caretMemo = null;
     restoreLater = false;
-    post({ type: "edit-end", session: s.id });
+    post({ type: "edit-text", phase: "end", session: s.id });
     // A text the editor asked to open waited for this one to be saved.
     if (want) setTimeout(tryWant, 0);
   };
@@ -1356,7 +1376,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const finish = (s: Session) => {
     if (changed(s).length === 0 && !s.inflight) return end(s);
     if (s.blocked) {
-      post({ type: "edit-miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
+      post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
       return;
     }
     commit(s, true);
@@ -1545,16 +1565,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     schedule(s);
   };
 
-  /** Ask the editor whether a text can be changed (it answers edit-allow), with where
+  /** Ask the editor whether a text can be changed (it answers edit-select), with where
    *  its caret or selection goes once it can. */
   const ask = (what: Exclude<ReturnType<typeof editable>, { miss: unknown }>, caret: { node: Text; offset: number }, range: Chars, typed = "") => {
     const id = ++seq;
     pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, nth: what.nth, of: what.of, caret, range, typed };
-    post({ type: "edit-begin", seq: id, slide: slideIndex(), target: what.target, rect: rectOf(what.owner.getBoundingClientRect()), vw: vw(), vh: vh() });
+    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "text", target: what.target }, rect: rectOf(what.owner.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
   };
   const missAt = (el: Element | null, why: string) => {
     const r = el?.getBoundingClientRect();
-    if (r) post({ type: "edit-miss", slide: slideIndex(), rect: rectOf(r), vw: vw(), vh: vh(), why });
+    if (r) post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(r), vw: vw(), vh: vh(), why });
   };
   /** Edit the text clicked: the caret where it landed, the word under it, or all of it. */
   const begin = (hit: { node: Text; offset: number }, how: "caret" | "word" | "all" | Chars = "caret") => {
@@ -1780,7 +1800,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         if (!relocate(s, t)) {
           if (!unsaved(s, t)) continue;
           // The text is gone from the page: say what it was, so it is not lost.
-          post({ type: "edit-miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "lost", text: t.latest.slice(0, 4000) });
+          post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "lost", text: t.latest.slice(0, 4000) });
           s.blocked = "broken";
           continue;
         }
@@ -1808,7 +1828,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (!ours) {
         t.original = shown;
         s.blocked = "changed";
-        post({ type: "edit-miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "changed" });
+        post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "changed" });
       }
       t.node.data = t.latest;
     }
@@ -1926,7 +1946,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const ca = charsBefore(s.root, p.an, p.ao);
     const cf = charsBefore(s.root, p.fn, p.fo);
     const at = ca !== null && cf !== null ? { from: Math.min(ca, cf), to: Math.max(ca, cf) } : {};
-    return { type: "edit-select", session: s.id, rect: rectOf(box), vw: vw(), vh: vh(), marks, range: ranged, whole: whole || inMark, ...at };
+    return { type: "edit-text", phase: "caret", session: s.id, rect: rectOf(box), vw: vw(), vh: vh(), marks, range: ranged, whole: whole || inMark, ...at };
   };
   let reportQueued = false;
   const report = () => {
@@ -1940,65 +1960,32 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     });
   };
 
-  /** A mark from the bar (or a shortcut) on the selection. The edit goes on after it:
-   *  the same words stay selected once the slide shows the mark. */
-  const format = (action: { wrap?: Record<string, unknown>; unwrap?: string; restyle?: string; value?: string }) => {
+  /** The editor asked for the text with where its selection is (it puts a mark on
+   *  it): sent as a save, the text with the selection first, the selected characters
+   *  and the run the caret is in. The editor decides the mark and its range; the edit
+   *  goes on after it, with the same words selected once the slide shows the mark.
+   *  Nothing goes while a save is on its way; after a mark the slide has not shown yet,
+   *  this waits for it. */
+  const snapshot = (keep: number) => {
     const s = session;
     if (!s || !s.marks || s.inflight || s.blocked === "broken") return;
     if (s.rebuild) {
-      s.queued = () => format(action);
+      s.queued = () => snapshot(keep);
       return;
     }
     if (s.kind === "rich") {
-      // Offsets into the whole of the layout's text; the editor marks that range.
+      // Offsets into the whole of the layout's text; a run is one text node.
       const r = lastRich;
       const t = r ? s.tracked.find((x) => x.node === r.node) : undefined;
       if (!r || !t) return;
       const at = offsetIn(s, t);
-      const { a, b } = r;
-      if (action.wrap) {
-        if (b <= a) return;
-        sendCommit(s, s.tracked, { op: "wrap", a, b, with: action.wrap });
-        return;
-      }
-      if (s.tracked.some((x) => typed(x) !== x.original)) {
-        s.queued = () => format(action);
-        commit(s);
-        return;
-      }
-      const whole = s.tracked.map(typed).join("").length;
-      if (action.unwrap) {
-        // A caret without a selection: the run it is in (one text node is one run).
-        const range = b > a ? { a, b } : { a: at, b: at + typed(t).length };
-        sendCommit(s, s.tracked, { op: "unwrap", mark: action.unwrap, ...range });
-        return;
-      }
-      const range = b > a ? { a, b } : { a: 0, b: whole };
-      sendCommit(s, s.tracked, { op: "restyle", attr: action.restyle, value: action.value, ...range });
+      sendCommit(s, s.tracked, { for: keep, a: r.a, b: r.b, run: { a: at, b: at + typed(t).length } });
       return;
     }
     const sel = lastSel;
     const t = sel ? s.tracked.find((x) => x.node === sel.node) : undefined;
     if (!sel || !t) return;
-    const others = changed(s).filter((x) => x !== t);
-    if (action.wrap) {
-      if (sel.end <= sel.start) return;
-      sendCommit(s, [t, ...others], { op: "wrap", a: sel.start, b: sel.end, with: action.wrap });
-      return;
-    }
-    // Removing a mark or setting a colour on the whole text: its typing saved first.
-    if (typed(t) !== t.original) {
-      s.queued = () => format(action);
-      commit(s);
-      return;
-    }
-    const partial = sel.end > sel.start && (sel.start > 0 || sel.end < typed(t).length);
-    if (action.restyle && partial) {
-      sendCommit(s, [t, ...others], { op: "wrap", a: sel.start, b: sel.end, with: { kind: "text", attr: action.restyle, value: action.value } });
-      return;
-    }
-    const op = action.unwrap ? { op: "unwrap", mark: action.unwrap } : { op: "restyle", attr: action.restyle, value: action.value };
-    sendCommit(s, [t, ...others], op);
+    sendCommit(s, [t, ...changed(s).filter((x) => x !== t)], { for: keep, a: sel.start, b: sel.end });
   };
 
   /** Select what the editor asked for once the slide shows it: the part as a click
@@ -2097,13 +2084,31 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         selectPart(null, false);
         if (session) finish(session);
       }
-    } else if (d.type === "edit-allow") {
+    } else if (d.type === "edit-select" && typeof d.seq === "number") {
+      // The answer to a hit: a text to type in, a part, a chart.
+      const a = d as { seq?: unknown; ok?: unknown; move?: unknown; resize?: unknown };
+      if (sized && sized.seq === a.seq) {
+        if (a.ok !== true) return unpickSized();
+        sized.allow = { move: a.move === true, resize: a.resize === true };
+        draw();
+        keepDrawing();
+        return;
+      }
+      if (part && part.seq === a.seq) {
+        if (a.ok !== true) return selectPart(null, false);
+        part.allow = { move: a.move === true, resize: a.resize === true };
+        draw();
+        keepDrawing();
+        return;
+      }
       const b = pendingBegin;
       if (!b || b.seq !== d.seq) return;
       pendingBegin = null;
       const lt = (d as { list?: unknown }).list;
       if (d.ok === true && on && !session) start(b, d.marks === true, lt === "item" || lt === "detail" ? lt : undefined);
       else if (d.code === "stale" && on && !session) staleClick = { caret: b.caret, range: b.range, until: Date.now() + 3000 };
+    } else if (d.type === "edit-result" && inflightLayout && inflightLayout.seq === d.seq) {
+      layoutResult(d as Parameters<typeof layoutResult>[0]);
     } else if (d.type === "edit-result") {
       const s = session;
       if (!s || !s.inflight || s.inflight.seq !== d.seq) return;
@@ -2142,7 +2147,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         // next mark waits until the slide shows this one (or a moment has passed).
         if (structureChanged(s) && !s.tracked.some((t) => unsaved(s, t))) {
           if (!rederive(s)) return end(s);
-        } else if (done.mark) s.rebuild = setTimeout(() => settle(s), 1500);
+        } else if ((d as { mark?: unknown }).mark === true) s.rebuild = setTimeout(() => settle(s), 1500);
         const q = s.queued;
         s.queued = null;
         if (done.endAfter || s.endAfter) {
@@ -2158,38 +2163,30 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         s.endAfter = false;
         listWait = null;
       }
-    } else if (d.type === "edit-format" && d.action && typeof d.action === "object") {
-      format(d.action as Parameters<typeof format>[0]);
     } else if (d.type === "edit-stop") {
+      const keep = (d as { keep?: unknown }).keep;
+      if (typeof keep === "number" && Number.isInteger(keep) && keep >= 0) return snapshot(keep);
       pendingBegin = null;
       if (session) finish(session);
-    } else if (d.type === "edit-sized-allow") {
-      const a = d as { seq?: unknown; ok?: unknown; move?: unknown; resize?: unknown };
-      if (!sized || sized.seq !== a.seq) return;
-      if (a.ok !== true) return unpickSized();
-      sized.allow = { move: a.move === true, resize: a.resize === true };
-      draw();
-      keepDrawing();
-    } else if (d.type === "edit-part-allow") {
-      const a = d as { seq?: unknown; ok?: unknown; move?: unknown; resize?: unknown };
-      if (!part || part.seq !== a.seq) return;
-      if (a.ok !== true) return selectPart(null, false);
-      part.allow = { move: a.move === true, resize: a.resize === true };
-      draw();
-      keepDrawing();
-    } else if (d.type === "edit-layout-result") {
-      layoutResult(d as Parameters<typeof layoutResult>[0]);
-    } else if (d.type === "edit-nudge") {
-      const n = d as { dx?: unknown; dy?: unknown };
+    } else if (d.type === "edit-preview") {
+      const n = ((d as { nudge?: unknown }).nudge ?? {}) as { dx?: unknown; dy?: unknown };
       if (on && !session && typeof n.dx === "number" && typeof n.dy === "number" && Math.abs(n.dx) <= 10 && Math.abs(n.dy) <= 10) nudgeBy(Math.round(n.dx), Math.round(n.dy));
-    } else if (d.type === "edit-select-block") {
-      const w = d as { file?: unknown; from?: unknown; to?: unknown; kind?: unknown };
+    } else if (d.type === "edit-select" && (d as { follow?: unknown }).follow) {
+      // The moved block, selected where the slide shows it.
+      const w = (d as { follow: { file?: unknown; from?: unknown; to?: unknown; kind?: unknown } }).follow;
       if (typeof w.file !== "string" || typeof w.from !== "number" || typeof w.to !== "number" || (w.kind !== "block" && w.kind !== "item")) return;
       wantBlock = { file: w.file, from: w.from, to: w.to, kind: w.kind, until: Date.now() + 6000 };
       // The old selection goes; the moved block is selected (and reported) where it lands.
       selectBlock(null, false);
       trySelectBlock();
-    } else if (d.type === "edit-selection") {
+    } else if (d.type === "edit-select" && (d as { pick?: unknown }).pick === null) {
+      wantBlock = null;
+      want = null;
+      selectBlock(null, false);
+      selectPart(null, false);
+      // Esc from the editor: the picked chart is let go too.
+      if ((d as { all?: unknown }).all === true) unpickSized();
+    } else if (d.type === "edit-select") {
       const w = d as { slide?: unknown; pick?: unknown; text?: unknown };
       const pick = w.pick as Record<string, unknown> | null | undefined;
       const n = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e7;
@@ -2204,13 +2201,6 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const ex = (d as { expect?: unknown }).expect;
       want = { slide: w.slide as number, pick: p, text, expect: typeof ex === "string" && ex.length <= 2000 ? ex : null, until: Date.now() + 6000 };
       tryWant();
-    } else if (d.type === "edit-unselect-block") {
-      wantBlock = null;
-      want = null;
-      selectBlock(null, false);
-      selectPart(null, false);
-      // Esc from the editor: the picked chart is let go too.
-      if ((d as { all?: unknown }).all === true) unpickSized();
     }
   });
 
@@ -2290,7 +2280,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const s = session;
       if (!s || !inSession(e.target)) return;
       if (!readTyped(s)) {
-        if (s.blocked !== "broken") post({ type: "edit-miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
+        if (s.blocked !== "broken") post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
         s.blocked = "broken";
         return;
       }
@@ -2394,7 +2384,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (file.size === 0 || file.size > 25 * 1024 * 1024) return;
-      void file.arrayBuffer().then((data) => post({ type: "edit-paste-file", name: file.name, mime: file.type, data }));
+      void file.arrayBuffer().then((data) => post({ type: "edit-file", name: file.name, mime: file.type, data }));
     },
     true,
   );
@@ -2407,7 +2397,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const t = Date.now();
     if (t - fileDragAt < 250) return;
     fileDragAt = t;
-    post({ type: "edit-file-drag", on: true });
+    post({ type: "edit-file", drag: true });
   };
   for (const type of ["dragenter", "dragover", "drop"]) window.addEventListener(type, fileDrag as EventListener, true);
   for (const type of ["keyup", "keypress", "paste", "cut", "copy", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick"]) window.addEventListener(type, stop, true);
@@ -2428,7 +2418,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // The person's own right click: the page has the focus, which the editor asks for
       // before it opens a menu the page asked for.
       window.focus();
-      post({ type: "edit-context", slide: slideIndex(), rect: { x: e.clientX, y: e.clientY, w: 0, h: 0 }, vw: vw(), vh: vh() });
+      post({ type: "edit-hit", how: "context", slide: slideIndex(), rect: { x: e.clientX, y: e.clientY, w: 0, h: 0 }, vw: vw(), vh: vh(), mods });
     },
     true,
   );

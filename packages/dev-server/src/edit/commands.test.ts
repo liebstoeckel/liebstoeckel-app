@@ -1,5 +1,6 @@
 // The command registry: each command applies to the selections it is for, says why
-// when it is off, shows its pressed state, and runs the host's function for it.
+// when it is off, shows its pressed state, and runs the host's function for it (a
+// change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
 import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, TYPING_KEYS, type CommandId, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
@@ -45,10 +46,15 @@ function recorder() {
     calls.push([name, ...args]);
     return null;
   };
+  // A change is recorded by what it asks for: a mark, a part change, a block move, a list
+  // change, a picture change.
+  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange" } as const;
   const a: EditActions = {
-    format: rec("format"),
-    partChange: rec("partChange") as EditActions["partChange"],
-    blockAction: rec("blockAction"),
+    edit: (ask) => {
+      const [k, v] = Object.entries(ask)[0]!;
+      calls.push([NAMES[k as keyof typeof NAMES], v]);
+      return null;
+    },
     undo: rec("undo"),
     redo: rec("redo"),
     nudge: rec("nudge"),
@@ -56,7 +62,7 @@ function recorder() {
     unselect: rec("unselect"),
     leave: rec("leave"),
     ask: rec("ask"),
-    picture: { replace: rec("replace"), change: rec("pictureChange") as never },
+    picture: { replace: rec("replace") },
     slide: rec("slide"),
     askSlide: rec("askSlide"),
     navigate: rec("navigate"),
@@ -64,7 +70,6 @@ function recorder() {
     shortcuts: rec("shortcuts"),
     railGo: rec("railGo"),
     toStage: rec("toStage"),
-    listOp: rec("listOp") as EditActions["listOp"],
     tell: rec("tell"),
   };
   return { a, calls };
@@ -187,7 +192,7 @@ describe("parts, blocks, pictures", () => {
   });
 
   test("a part change's refusal comes back in words, also from an async host", async () => {
-    const a = { ...recorder().a, partChange: async () => "Someone changed it." };
+    const a = { ...recorder().a, edit: async () => "Someone changed it." };
     expect(await runCommand("hide", FIX.part, a)).toEqual({ refused: "Someone changed it." });
   });
 

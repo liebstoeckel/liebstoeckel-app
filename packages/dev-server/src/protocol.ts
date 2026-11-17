@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, listState, partNoun, partOptions, partWords, planBlockAction, planCommit, planDrag, planOp, readBlockTarget, blockOptions, BLOCK_WORDS, partChangeOps, planSlideOps, readCommit, readListOp, readSlide, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, answerHit, applySplices, isSplice, planRequest, readHitWhat, readRequest, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -332,19 +332,24 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
   }
   requeueDispatched();
 
-  /** A hand edit from the shell's Edit mode: check a text before typing, apply a
-   *  commit from the deck's page, or apply an undo's splices. Planned here against
-   *  the file on disk, written only where every splice still finds its text, and
+  /** A hand edit from the shell's Edit mode, in two actions: `hit` answers what a click
+   *  on the slide picked (a text to type in, a part, a block, a chart) from the file on
+   *  disk, and `ops` writes: one request (typed text, a drag, a part change, a list
+   *  change, a block move) planned here against the file, or the splices of an undo
+   *  step the shell keeps. Written only where every splice still finds its text, and
    *  refused while the agent holds a batch (its edits would land on half-applied
    *  work, and its revert snapshot would not know them). */
-  function handEdit(body: { action?: unknown; slideIndex?: unknown; target?: unknown; commit?: unknown; file?: unknown; splices?: unknown; change?: unknown }): unknown {
+  function handEdit(body: { action?: unknown; slideIndex?: unknown; what?: unknown; request?: unknown; undo?: unknown }): unknown {
     const { readSource, writeSource, slideFiles } = backend;
     if (!readSource || !writeSource || !slideFiles) return { ok: false, code: "invalid", words: "Editing by hand is not available here." };
     if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
-    if (body.action === "splices") {
-      const file = typeof body.file === "string" ? body.file : null;
-      const splices = Array.isArray(body.splices) ? (body.splices as unknown[]).filter(isSplice) : [];
-      if (!file || splices.length === 0 || splices.length !== (body.splices as unknown[]).length) return { ok: false, code: "invalid", words: WORDS.invalid };
+    if (body.action !== "hit" && body.action !== "ops") return { ok: false, code: "invalid", words: WORDS.invalid };
+    if (body.action === "ops" && body.undo !== undefined) {
+      // An undo step the shell kept: the inverse splices of its own earlier change.
+      const u = body.undo && typeof body.undo === "object" ? (body.undo as { file?: unknown; splices?: unknown }) : {};
+      const file = typeof u.file === "string" ? u.file : null;
+      const splices = Array.isArray(u.splices) ? (u.splices as unknown[]).filter(isSplice) : [];
+      if (!file || splices.length === 0 || splices.length !== (u.splices as unknown[]).length) return { ok: false, code: "invalid", words: WORDS.invalid };
       const text = readSource(file);
       const r = text === null ? null : applySplices(text, splices);
       if (!r || !r.ok) return { ok: false, code: "stale", words: "That edit cannot be undone: the text changed since." };
@@ -354,106 +359,31 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     const index = typeof body.slideIndex === "number" && Number.isInteger(body.slideIndex) && body.slideIndex >= 0 ? body.slideIndex : -1;
     const slide = index >= 0 ? slideFiles(index) : null;
     if (!slide) return { ok: false, code: "not-on-slide", words: WORDS["not-on-slide"] };
-    const ctx = { read: readSource, slide };
-    if (body.action === "check") {
-      const target = readTarget(body.target);
-      if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const a = checkTarget(ctx, target);
-      return a.ok ? { ok: true, marks: a.marks, ...(a.list ? { list: a.list } : {}) } : { ok: false, code: a.refusal.code, words: a.refusal.words };
+    const ctx = { read: readSource, slide, catalog: CATALOG };
+    if (body.action === "hit") {
+      const what = readHitWhat(body.what);
+      if (!what) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const a = answerHit(ctx, what);
+      return a.ok ? a : { ok: false, code: a.refusal.code, words: a.refusal.words };
     }
-    if (body.action === "part-options" || body.action === "part-change") {
-      // A part of the slide's layout: what it takes, or a whole-part style for it.
-      const part = readPartName((body as { part?: unknown }).part);
-      const file = slide.file;
-      const src = file ? readSource(file) : null;
-      if (!part || !file || src === null) return { ok: false, code: "invalid", words: WORDS.invalid };
-      if (body.action === "part-options") {
-        const o = partOptions(file, src, part);
-        if (!o.ok) return { ok: false, ...partWords(o.why) };
-        const c = o.current;
-        const doc = readSlide(file, src);
-        const list = doc ? listState(doc, part) : null;
-        return { ok: true, move: true, resize: true, text: o.text, noun: partNoun(part), figure: o.figure, list, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined } };
-      }
-      const change = readPartChange(body.change);
-      if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const plan = planSlideOps(ctx, partChangeOps(part, change));
-      if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
-      if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [] };
-      const r = applySplices(readSource(plan.file) ?? "", plan.splices);
-      if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
-      writeSource(plan.file, r.text);
-      return { ok: true, file: plan.file, inverse: r.inverse };
-    }
-    if (body.action === "block-options") {
-      // What a block or list item the page named allows: moving up, down, deleting.
-      const target = readBlockTarget((body as { block?: unknown }).block);
-      if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const options = blockOptions(ctx, target);
-      return options ? { ok: true, options } : { ok: false, code: "stale", words: BLOCK_WORDS.stale };
-    }
-    if (body.action === "ops") {
-      // A list change on the slide's own file: add, delete or move an item, or move or
-      // delete an MDX block or list item the page named by its stamp. Only the shapes
-      // readListOp and readBlockTarget know; a new item is the layout's own, never
-      // text from the request.
-      const b = body as { op?: unknown; block?: unknown; blockAction?: unknown };
-      if (b.block !== undefined) {
-        const target = readBlockTarget(b.block);
-        const act = b.blockAction === "up" || b.blockAction === "down" || b.blockAction === "delete" ? b.blockAction : null;
-        if (!target || !act) return { ok: false, code: "invalid", words: WORDS.invalid };
-        const plan = planBlockAction(ctx, target, act);
-        if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
-        const select = plan.select ? { select: { file: plan.file, ...plan.select, kind: target.kind } } : {};
-        if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...select };
-        const r = applySplices(readSource(plan.file) ?? "", plan.splices);
-        if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
-        writeSource(plan.file, r.text);
-        return { ok: true, file: plan.file, inverse: r.inverse, ...select };
-      }
-      const op = readListOp(b.op);
-      const file = slide.file;
-      const src = file ? readSource(file) : null;
-      if (!op || !file || src === null) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const plan = planOp(file, src, op);
-      if (!plan.ok) return { ok: false, code: plan.code, words: plan.words };
-      if (plan.splices.length === 0) return { ok: true, file, inverse: [], selection: plan.selection };
-      const r = applySplices(src, plan.splices);
-      if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
-      writeSource(file, r.text);
-      return { ok: true, file, inverse: r.inverse, selection: plan.selection };
-    }
-    if (body.action === "layout-options" || body.action === "layout") {
-      // Drag and resize: the part by its stamp or its size, the change as numbers.
-      const target = readLayoutTarget(body.target);
-      if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const lctx = { ...ctx, catalog: CATALOG };
-      if (body.action === "layout-options") {
-        const o = layoutOptions(lctx, target);
-        return "ok" in o ? { ok: false, code: o.refusal.code, words: o.refusal.words } : { ok: true, move: o.move, resize: o.resize, why: o.why };
-      }
-      const change = readLayoutChange(body.change);
-      if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const plan = planDrag(lctx, target, change);
-      if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
-      const extra = { ...(plan.select ? { select: plan.select } : {}), ...(plan.size ? { size: plan.size } : {}) };
-      if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...extra };
-      const r = applySplices(readSource(plan.file) ?? "", plan.splices);
-      if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
-      writeSource(plan.file, r.text);
-      return { ok: true, file: plan.file, inverse: r.inverse, ...extra };
-    }
-    const commit = readCommit(body.commit);
-    if (!commit) return { ok: false, code: "invalid", words: WORDS.invalid };
-    const plan = planCommit(ctx, commit);
+    const req = readRequest(body.request);
+    if (!req) return { ok: false, code: "invalid", words: WORDS.invalid };
+    const plan = planRequest(ctx, req);
     if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
-    // A list key sent with the text: whether it went, what to select next, or why not.
-    const list = plan.list ? { list: plan.list } : {};
-    if (plan.splices.length === 0) return { ok: true, file: plan.file, shifts: [], inverse: [], ...list };
+    // What the change selects afterwards: a list key's next text, a new or moved item,
+    // a moved block (with its file and kind), a resized part's size.
+    const extra = {
+      ...(plan.list ? { list: plan.list } : {}),
+      ...(plan.selection !== undefined ? { selection: plan.selection } : {}),
+      ...(plan.select ? { select: req.kind === "block" ? { file: plan.file, from: plan.select.from, to: plan.select.to, kind: req.target.kind } : plan.select } : {}),
+      ...(plan.size ? { size: plan.size } : {}),
+    };
+    const shifts = req.kind === "text" ? { shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]) } : {};
+    if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...(req.kind === "text" ? { shifts: [] } : {}), ...extra };
     const r = applySplices(readSource(plan.file) ?? "", plan.splices);
     if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
     writeSource(plan.file, r.text);
-    return { ok: true, file: plan.file, shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]), inverse: r.inverse, ...list };
+    return { ok: true, file: plan.file, inverse: r.inverse, ...shifts, ...extra };
   }
 
   async function handleDevRequest(req: Request): Promise<Response | null> {

@@ -1,0 +1,161 @@
+// The messages between a deck's page and its editor: the page sends what the person did
+// (hit, key, text, drag, file) and two announcements; everything else it might send is
+// dropped. A save never carries a mark: the editor decides marks (markCommit) from the
+// text and the selection the page sent for its own request.
+import { describe, expect, test } from "bun:test";
+import { readFrameEdit } from "./messages";
+import { markCommit, readRequest } from "./editor";
+import type { BarAction } from "./messages";
+import type { EditCommit, EditOp } from "./plan";
+
+const S = "page";
+const read = (d: Record<string, unknown>) => readFrameEdit({ source: S, ...d }, S);
+const RECT = { rect: { x: 25, y: 50, w: 50, h: 25 }, vw: 100, vh: 100 };
+const NO_MODS = { shift: false, alt: false, mod: false };
+
+describe("hits", () => {
+  test("a pick of a text, a part, a block and a chart, with the modifier keys", () => {
+    expect(read({ type: "edit-hit", how: "pick", seq: 3, slide: 1, what: { kind: "part", part: "title" }, ...RECT, mods: { shift: true, mod: "yes" } })).toEqual({ type: "edit-hit", how: "pick", seq: 3, slide: 1, what: { kind: "part", part: "title" }, box: { x: 0.25, y: 0.5, w: 0.5, h: 0.25 }, mods: { shift: true, alt: false, mod: false } });
+    expect(read({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "item", file: "slides/a.mdx", from: 4, to: 9, tag: "li" }, ...RECT })).toMatchObject({ what: { kind: "item", file: "slides/a.mdx", from: 4, to: 9, tag: "li" }, mods: NO_MODS });
+    expect(read({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "sized", width: 640, height: 360, nth: 0, of: 1 }, ...RECT })).toMatchObject({ what: { kind: "sized", width: 640, height: 360, nth: 0, of: 1 } });
+    expect(read({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "text", target: { kind: "rich", original: "Hi", nth: 0, of: 1, part: "title" } }, ...RECT })).toMatchObject({ what: { kind: "text", target: { kind: "rich", part: "title" } } });
+  });
+  test("let go and a right click", () => {
+    expect(read({ type: "edit-hit", how: "none", seq: 2, slide: 0, of: "part" })).toEqual({ type: "edit-hit", how: "none", seq: 2, slide: 0, of: "part" });
+    expect(read({ type: "edit-hit", how: "none", seq: 2, slide: 0, of: "chart" })).toBeNull();
+    expect(read({ type: "edit-hit", how: "context", slide: 0, rect: { x: 50, y: 25, w: 0, h: 0 }, vw: 100, vh: 100, mods: { alt: true } })).toEqual({ type: "edit-hit", how: "context", slide: 0, at: { x: 0.5, y: 0.25 }, mods: { shift: false, alt: true, mod: false } });
+  });
+  test("hostile hits are refused", () => {
+    const bad: unknown[] = [
+      { kind: "part", part: "__proto__" },
+      { kind: "block", file: "../etc/passwd", from: 0, to: 4, tag: "p" },
+      { kind: "block", file: "slides/a.mdx", from: 4, to: 4, tag: "p" },
+      { kind: "item", file: "slides/a.mdx", from: 0, to: 4, tag: "<script>" },
+      { kind: "sized", width: -1, height: 3, nth: 0, of: 1 },
+      { kind: "sized", width: 3, height: 3, nth: 2, of: 1 },
+      { kind: "text", target: { kind: "stamp", file: "x.mdx", from: 3, to: 1, exact: true, original: "" } },
+      { kind: "code", src: "alert(1)" },
+      null,
+    ];
+    for (const what of bad) expect(read({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what, ...RECT })).toBeNull();
+    expect(read({ type: "edit-hit", how: "pick", seq: -1, slide: 0, what: { kind: "part", part: "title" }, ...RECT })).toBeNull();
+    expect(read({ type: "edit-hit", how: "steal", seq: 1, slide: 0 })).toBeNull();
+  });
+});
+
+describe("text", () => {
+  const target = { kind: "rich", original: "Hello world", nth: 0, of: 1, part: "title" };
+  test("a caret, an end and a miss", () => {
+    expect(read({ type: "edit-text", phase: "caret", session: 4, ...RECT, marks: { bold: true }, range: true, from: 2, to: 5 })).toMatchObject({ phase: "caret", session: 4, range: true, from: 2, to: 5, marks: { bold: true, italic: false } });
+    expect(read({ type: "edit-text", phase: "end", session: 4 })).toEqual({ type: "edit-text", phase: "end", session: 4 });
+    expect(read({ type: "edit-text", phase: "miss", slide: 0, ...RECT, why: "lost", text: "typed" })).toMatchObject({ phase: "miss", why: "lost", text: "typed" });
+    expect(read({ type: "edit-text", phase: "miss", slide: 0, ...RECT, why: "because" })).toBeNull();
+  });
+  test("a save with the selection for the editor's mark: whole, in order, within the text", () => {
+    const base = { type: "edit-text", phase: "save", seq: 7, session: 4, slide: 0, commit: { changes: [{ target, now: "Hello world" }] } };
+    expect(read({ ...base, sel: { for: 2, a: 0, b: 5, run: { a: 0, b: 11 } } })).toMatchObject({ sel: { for: 2, a: 0, b: 5, run: { a: 0, b: 11 } } });
+    for (const sel of [{ for: 2, a: 5, b: 1 }, { for: 2, a: 0, b: 12 }, { for: -1, a: 0, b: 1 }, { for: 2, a: 0, b: 1, run: { a: 0, b: 99 } }, "all"]) expect(read({ ...base, sel })).toBeNull();
+    // Not with a list key: those go on their own.
+    expect(read({ ...base, commit: { ...base.commit, list: { key: "split", at: 1 } }, sel: { for: 2, a: 0, b: 1 } })).toBeNull();
+    // A mark from the page is refused whatever it says.
+    expect(read({ ...base, commit: { ...base.commit, op: { op: "unwrap", mark: "bold" } } })).toBeNull();
+  });
+});
+
+describe("drags and files", () => {
+  test("a drop and a new place in a list", () => {
+    expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "title" }, change: { dx: 8, dy: -16 } })).toEqual({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "title" }, change: { dx: 8, dy: -16 } });
+    expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "title" }, change: { dx: 0.5, dy: 0 } })).toBeNull();
+    expect(read({ type: "edit-drag", phase: "order", seq: 1, slide: 0, part: "bullets.2", to: 0 })).toEqual({ type: "edit-drag", phase: "order", seq: 1, slide: 0, part: "bullets.2", to: 0 });
+    expect(read({ type: "edit-drag", phase: "order", seq: 1, slide: 0, part: "bullets.2", to: 500 })).toBeNull();
+  });
+  test("the old messages are gone", () => {
+    for (const type of ["edit-begin", "edit-part", "edit-block", "edit-sized", "edit-context", "edit-select", "edit-commit", "edit-end", "edit-miss", "edit-layout", "edit-reorder", "edit-file-drag", "edit-paste-file"])
+      expect(read({ type, seq: 1, slide: 0, session: 1, part: "title", on: true, ...RECT })).toBeNull();
+  });
+});
+
+// The rules a mark followed when the page decided it (before the editor did), written
+// out as they were, from the same inputs: the commit the page sent with the op, for
+// a layout's text (one change of all of it, a run per text node) and an MDX text (the
+// selected text node first, the others it changed after it).
+function oldOp(rich: boolean, now: string, original: string, a: number, b: number, run: { a: number; b: number }, action: BarAction): EditOp | "save-first" | "nothing" {
+  if (rich) {
+    if ("wrap" in action) return b <= a ? "nothing" : { op: "wrap", a, b, with: action.wrap };
+    if (now !== original) return "save-first";
+    if ("unwrap" in action) return { op: "unwrap", mark: action.unwrap, ...(b > a ? { a, b } : { a: run.a, b: run.b }) };
+    return { op: "restyle", attr: action.restyle, value: action.value, ...(b > a ? { a, b } : { a: 0, b: now.length }) };
+  }
+  if ("wrap" in action) return b <= a ? "nothing" : { op: "wrap", a, b, with: action.wrap };
+  if (now !== original) return "save-first";
+  const partial = b > a && (a > 0 || b < now.length);
+  if ("restyle" in action && partial) return { op: "wrap", a, b, with: { kind: "text", attr: action.restyle, value: action.value } };
+  return "unwrap" in action ? { op: "unwrap", mark: action.unwrap } : { op: "restyle", attr: action.restyle, value: action.value };
+}
+
+describe("marks are the editor's: the same op as the page's old rules", () => {
+  const ACTIONS: BarAction[] = [
+    { wrap: { kind: "format", format: "bold" } },
+    { wrap: { kind: "link", href: "https://example.com" } },
+    { wrap: { kind: "text", attr: "tone", value: "accent" } },
+    { unwrap: "italic" },
+    { unwrap: "link" },
+    { restyle: "tone", value: "primary" },
+    { restyle: "size", value: "lg" },
+  ];
+  const RANGES = [
+    [0, 0],
+    [2, 2],
+    [0, 5],
+    [3, 8],
+    [0, 11],
+  ] as const;
+  for (const rich of [true, false])
+    for (const typed of [false, true])
+      test(`${rich ? "a layout's text" : "an MDX text"}, ${typed ? "with typing not saved" : "saved"}`, () => {
+        const original = "Hello world";
+        const now = typed ? "Hello world!" : original;
+        const target = rich ? { kind: "rich" as const, original, nth: 0, of: 1, part: "title" } : { kind: "stamp" as const, file: "slides/a.mdx", from: 10, to: 21, exact: true, original };
+        const other = { target: { kind: "stamp" as const, file: "slides/a.mdx", from: 30, to: 33, exact: true, original: "Two" }, now: "Too" };
+        const commit: EditCommit = { changes: rich ? [{ target, now }] : [{ target, now }, other] };
+        for (const action of ACTIONS)
+          for (const [a, b] of RANGES) {
+            const run = { a: 6, b: now.length };
+            const old = oldOp(rich, now, original, a, b, run, action);
+            const plan = markCommit({ commit, sel: { for: 1, a, b, run } }, action);
+            if (old === "nothing") {
+              expect(plan).toEqual({ commit: rich ? { changes: commit.changes } : typed ? commit : { changes: [other] }, mark: false, again: false });
+            } else if (old === "save-first") {
+              expect(plan).toEqual({ commit: rich ? { changes: commit.changes } : commit, mark: false, again: true });
+            } else expect(plan).toEqual({ commit: { changes: commit.changes, op: old }, mark: true, again: false });
+          }
+      });
+  test("a selection past the text is held at its end", () => {
+    const commit: EditCommit = { changes: [{ target: { kind: "rich", original: "Hi", nth: 0, of: 1 }, now: "Hi" }] };
+    expect(markCommit({ commit, sel: { for: 1, a: 1, b: 40 } }, { wrap: { kind: "format", format: "bold" } }).commit?.op).toEqual({ op: "wrap", a: 1, b: 2, with: { kind: "format", format: "bold" } });
+  });
+});
+
+describe("requests the shell sends the dev server", () => {
+  test("each kind, checked; a mark only from the editor's own request", () => {
+    const commit = { changes: [{ target: { kind: "literal", original: "x", nth: 0, of: 1 }, now: "y" }], op: { op: "unwrap", mark: "bold" } };
+    expect(readRequest({ kind: "text", commit })).toMatchObject({ kind: "text", commit: { op: { op: "unwrap", mark: "bold" } } });
+    expect(readRequest({ kind: "drag", target: { kind: "part", part: "title" }, change: { dx: 1, dy: 2 } })).toEqual({ kind: "drag", target: { kind: "part", part: "title" }, change: { dx: 1, dy: 2 } });
+    expect(readRequest({ kind: "part", part: "title", change: { kind: "hide", hidden: true } })).toEqual({ kind: "part", part: "title", change: { kind: "hide", hidden: true } });
+    expect(readRequest({ kind: "list", op: { op: "remove", path: "bullets.1" } })).toEqual({ kind: "list", op: { op: "remove", path: "bullets.1" } });
+    expect(readRequest({ kind: "block", target: { kind: "block", file: "slides/a.mdx", from: 0, to: 5 }, action: "up" })).toMatchObject({ kind: "block", action: "up" });
+  });
+  test("anything else is refused, and undo splices are not a request", () => {
+    for (const r of [
+      { kind: "splices", file: "slides/a.mdx", splices: [{ from: 0, to: 1, expect: "a", insert: "b" }] },
+      { kind: "undo", file: "slides/a.mdx" },
+      { kind: "block", target: { kind: "block", file: "slides/a.mdx", from: 0, to: 5 }, action: "explode" },
+      { kind: "part", part: "title", change: { kind: "style", tone: { x: 1 } } },
+      null,
+      "text",
+    ])
+      expect(readRequest(r)).toBeNull();
+    // A new item is the layout's own: text in the request is not read.
+    expect(readRequest({ kind: "list", op: { op: "insert", list: "bullets", index: 1, value: "<script>" } })).toEqual({ kind: "list", op: { op: "insert", list: "bullets", index: 1 } });
+  });
+});

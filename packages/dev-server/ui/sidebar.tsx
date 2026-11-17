@@ -1,13 +1,10 @@
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@fontsource-variable/schibsted-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
-import { SIZES, TONES } from "../src/edit/plan";
-import { placeBar, type BarPlacement } from "../src/edit/place";
 import { MAX_FIGURE, figureHint } from "../src/edit/figure";
-import type { EditBox } from "../src/edit/messages";
-import { command, commandView, runCommand, shortcutSheet, type CommandId } from "../src/edit/commands";
-import { slideMenu, type MenuSection } from "../src/edit/menu";
+import { command, shortcutSheet, type CommandId } from "../src/edit/commands";
+import { barMenu, slideMenu, type MenuSection } from "../src/edit/menu";
 import { isMac, keyLabel } from "../src/edit/keys";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
@@ -752,157 +749,128 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
   );
 }
 
-const TONE_LABELS = TONES;
-const SIZE_LABELS = SIZES;
+/** The docked bar's short words for a command (its whole title is the tooltip). */
+const BAR_LABELS: Partial<Record<CommandId, string>> = {
+  bold: "B",
+  italic: "I",
+  strike: "S",
+  link: "Link",
+  "item.add": "+ Add",
+  "item.up": "Up",
+  "item.down": "Down",
+  "item.otherColumn": "Other column",
+  "item.delete": "Delete",
+  reset: "Reset",
+  "block.up": "Up",
+  "block.down": "Down",
+  "block.delete": "Delete",
+};
 
-/** The bar over the text being edited, inside the frame area. */
-const ALIGN_LABELS = [
-  { value: "start", label: "Left" },
-  { value: "center", label: "Centre" },
-  { value: "end", label: "Right" },
-];
-
-/** The whole-part controls for a part of a layout slide: colour and size (only
- *  without a text being edited, where they go on the selected words), alignment,
- *  and Reset. */
-function DevPartTools({ host, v, withStyle }: { host: EditHost; v: EditView; withStyle: boolean }) {
-  const p = v.layoutPart!;
-  const reason = p.text ? undefined : "Colours, sizes and alignment go on its words: click a text inside it.";
-  const c = p.current;
-  const styled = c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
-  const pick = (k: "tone" | "size" | "align") => (e: { target: { value: string } }) => host.partChange({ kind: "style", [k]: e.target.value === "-" ? null : e.target.value });
-  return (
-    <>
-      {withStyle && p.text && (
-        <>
-          <button type="button" className="lst-btn" aria-pressed={c.bold} data-active={String(c.bold)} title={c.bold ? `Bold off for all of ${p.noun}` : `Bold, all of ${p.noun}`} onClick={() => host.partChange({ kind: "style", bold: !c.bold })}>
-            <b>B</b>
-          </button>
-          <button type="button" className="lst-btn" aria-pressed={c.italic} data-active={String(c.italic)} title={c.italic ? `Italic off for all of ${p.noun}` : `Italic, all of ${p.noun}`} onClick={() => host.partChange({ kind: "style", italic: !c.italic })}>
-            <i>I</i>
-          </button>
-        </>
-      )}
-      {withStyle && (
-        <>
-          <select className="lst-btn" aria-label={`Colour of ${p.noun}`} title={reason} disabled={!p.text} value={p.current.tone ?? ""} onChange={pick("tone")}>
-            <option value="">Colour</option>
-            {TONE_LABELS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-            <option value="-">As the slide sets it</option>
-          </select>
-          <select className="lst-btn" aria-label={`Size of ${p.noun}`} title={reason} disabled={!p.text} value={p.current.size ?? ""} onChange={pick("size")}>
-            <option value="">Size</option>
-            {SIZE_LABELS.map((x) => (
-              <option key={x.value} value={x.value}>
-                {x.label}
-              </option>
-            ))}
-            <option value="-">As the slide sets it</option>
-          </select>
-        </>
-      )}
-      <select className="lst-btn" aria-label={`Align ${p.noun}`} title={reason} disabled={!p.text} value={p.current.align ?? ""} onChange={pick("align")}>
-        <option value="">Align</option>
-        {ALIGN_LABELS.map((x) => (
-          <option key={x.value} value={x.value}>
-            {x.label}
-          </option>
-        ))}
-        <option value="-">As the slide sets it</option>
-      </select>
-      <button
-        type="button"
-        className="lst-btn"
-        aria-pressed={c.hidden}
-        data-active={String(c.hidden)}
-        title={c.hidden ? `Show ${p.noun} on the slide again` : `Hide ${p.noun}: it stays in the slide and shows again with Show, here in Edit mode`}
-        onClick={() => host.partChange({ kind: "hide", hidden: !c.hidden })}
-      >
-        {c.hidden ? "Show" : "Hide"}
-      </button>
-      <button type="button" className="lst-btn" disabled={!styled} title={styled ? `Put ${p.noun} back where the slide places it, as it looks there` : `Nothing to reset: ${p.noun} is as the slide places it.`} onClick={() => host.partChange({ kind: "reset" })}>
-        Reset
-      </button>
-      {p.list && <DevListTools host={host} />}
-    </>
-  );
-}
-
-/** A list's item commands (add after, up, down, the other column, delete), run
- *  through the command registry as the keys run them. */
-const LIST_TOOLS: ReadonlyArray<{ id: CommandId; label: string }> = [
-  { id: "item.add", label: "+ Add" },
-  { id: "item.up", label: "Up" },
-  { id: "item.down", label: "Down" },
-  { id: "item.otherColumn", label: "Other column" },
-  { id: "item.delete", label: "Delete" },
-];
-
-function DevListTools({ host }: { host: EditHost }) {
+/** What is selected, in the bar's words. */
+function selectedWords(v: EditView, host: EditHost): string {
   const s = host.state();
-  const mac = isMac();
-  return (
-    <>
-      {LIST_TOOLS.map((t) => {
-        const c = commandView(t.id, s);
-        // Delete on the part around a list only hides it, which Hide offers already.
-        if (!c.shown || (t.id === "item.delete" && (s.list?.index === null || s.list?.piece))) return null;
-        const key = command(t.id).keys[0];
-        return (
-          <button key={t.id} type="button" className="lst-btn" disabled={!!c.disabled} title={c.disabled ?? (key ? `${c.title} (${keyLabel(key, mac)})` : c.title)} data-command={t.id} onClick={() => void runCommand(t.id, host.state(), host.actions)}>
-            {t.label}
-          </button>
-        );
-      })}
-    </>
-  );
+  const noun = s.part?.noun ?? s.block?.noun ?? (s.sized ? "the chart" : null);
+  const cap = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+  if (v.session) return noun ? `Typing in ${noun}` : "Typing";
+  return noun ? cap(noun) : "Click a part of the slide";
 }
 
-/** The bar's place in the frame area, beside `box` and off the slide's heading:
- *  measured before it paints, again when the area or the bar changes size, and on
- *  the side it is on while that side still fits. */
-function usePlacedBar(box: EditBox, heading: EditBox | null): { ref: RefObject<HTMLDivElement | null>; style: CSSProperties } {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const side = useRef<BarPlacement["side"] | null>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  const [, setTick] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const stage = el?.offsetParent;
-    if (!el || !(stage instanceof HTMLElement)) return;
-    const p = placeBar(box, { w: el.offsetWidth, h: el.offsetHeight }, { w: stage.clientWidth, h: stage.clientHeight }, heading, side.current);
-    side.current = p.side;
-    setAt((prev) => (prev && prev.left === p.left && prev.top === p.top ? prev : { left: p.left, top: p.top }));
-  });
-  useEffect(() => {
-    const el = ref.current;
-    const stage = el?.offsetParent;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setTick((t) => t + 1));
-    ro.observe(el);
-    if (stage instanceof HTMLElement) ro.observe(stage);
-    return () => ro.disconnect();
-  }, []);
-  return { ref, style: at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" } };
-}
-
+/** The bar above the slide in Edit mode: Undo, Redo, what is selected, and the
+ *  commands for it from the registry, as the context menu has them. It keeps its
+ *  height whatever is selected, so the slide never moves under it. */
 export function DevEditBar({ host }: { host: EditHost }) {
   const v = useEditView(host);
-  // While a part is dragged on the slide, the bar steps aside so the pointer stays on the page.
-  if (v?.dragging) return null;
-  return <DevEditBarNow host={host} />;
-}
-
-function DevEditBarNow({ host }: { host: EditHost }) {
-  const v = useEditView(host);
+  const [link, setLink] = useState<string | null>(null);
+  const selectedKey = `${v?.session?.id ?? ""}:${v?.layoutPart?.name ?? ""}:${v?.part ?? ""}`;
+  useEffect(() => setLink(null), [selectedKey]);
   if (!v?.on) return null;
-  if (!v.session && v.layoutPart) return <DevPartBar host={host} v={v} />;
-  if (!v.session) return null;
-  return <DevTextBar host={host} v={v} />;
+  const s = host.state();
+  const sections = barMenu(s);
+  const mac = isMac();
+  const run = (id: CommandId, value?: string | null) =>
+    void host.run(id, value === undefined ? undefined : { value }).then((r) => {
+      if (r && "input" in r && r.input === "link") setLink("");
+    });
+  const label = (id: CommandId, title: string) => (id === "hide" ? (s.part?.current.hidden ? "Show" : "Hide") : (BAR_LABELS[id] ?? title));
+  return (
+    <div
+      className="lst-dockbar"
+      role="toolbar"
+      aria-label="Edit the slide"
+      data-testid="dev-edit-bar"
+      onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && !(e.target instanceof HTMLInputElement) && e.preventDefault()}
+    >
+      <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} title={`Undo your last edit (${keyLabel("Mod+Z", mac)})`} aria-label="Undo your last edit">
+        <Icon d={ICONS.undo} />
+      </button>
+      <span className="lst-dockbar-what" aria-live="polite">
+        {selectedWords(v, host)}
+      </span>
+      {sections.map((g) => (
+        <div key={g.id} role="group" className="lst-dockbar-group">
+          {g.items.map((item) => {
+            const key = item.keys[0];
+            const title = item.disabled ?? (key ? `${item.hint ?? item.title} (${keyLabel(key, mac)})` : (item.hint ?? item.title));
+            if (item.id === "ask") return null;
+            if (item.id === "figure" && v.layoutPart?.figure) return <DevFigureTool key={`figure:${v.layoutPart.name}`} host={host} v={v} />;
+            if (item.id === "link" && link !== null)
+              return (
+                <form
+                  key={item.id}
+                  className="lst-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const t = link.trim();
+                    const href = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+                    if (t) run("link", href);
+                    setLink(null);
+                  }}
+                >
+                  <input className="lst-input" autoFocus aria-label="Link address" placeholder="liebstoeckel.app" value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setLink(null))} />
+                </form>
+              );
+            if (item.options)
+              return (
+                <select
+                  key={item.id}
+                  className="lst-btn"
+                  aria-label={item.title}
+                  title={title}
+                  data-command={item.id}
+                  disabled={!!item.disabled}
+                  value={item.value ?? ""}
+                  onChange={(e) => e.target.value && run(item.id, e.target.value === "-" ? null : e.target.value)}
+                >
+                  <option value="">{item.title}</option>
+                  {item.options.map((o) => (
+                    <option key={o.value ?? "-"} value={o.value ?? "-"}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              );
+            const text = label(item.id, item.title);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="lst-btn"
+                data-command={item.id}
+                aria-pressed={item.pressed}
+                data-active={String(item.pressed)}
+                disabled={!!item.disabled}
+                title={title}
+                aria-label={text === item.title ? undefined : (item.hint ?? item.title)}
+                onClick={() => run(item.id)}
+              >
+                {item.id === "bold" ? <b>B</b> : item.id === "italic" ? <i>I</i> : item.id === "strike" ? <s>S</s> : text}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** A big-number slide's figure: shown in the bar as the file states it; a click
@@ -945,8 +913,8 @@ function DevFigureTool({ host, v }: { host: EditHost; v: EditView }) {
         e.preventDefault();
         if (!hint.ok) return;
         if (value.trim() === f.text) return setValue(null);
-        const why = await host.partChange({ kind: "figure", text: value });
-        if (why) setError(why);
+        const r = await host.run("figure", { value });
+        if (r && "refused" in r) setError(r.refused);
         else setValue(null);
       }}
     >
@@ -969,95 +937,6 @@ function DevFigureTool({ host, v }: { host: EditHost; v: EditView }) {
         {error ? `${error}` : hint.words}
       </span>
     </form>
-  );
-}
-
-function DevPartBar({ host, v }: { host: EditHost; v: EditView }) {
-  const placed = usePlacedBar(v.layoutPart!.box, v.heading);
-  return (
-    <div
-      ref={placed.ref}
-      className="lst-editbar"
-      role="toolbar"
-      aria-label={`Change ${v.layoutPart!.noun}`}
-      style={placed.style}
-      onMouseDown={(e) => !(e.target instanceof HTMLSelectElement) && !(e.target instanceof HTMLInputElement) && e.preventDefault()}
-    >
-      {v.layoutPart!.figure && <DevFigureTool key={v.layoutPart!.name} host={host} v={v} />}
-      <DevPartTools host={host} v={v} withStyle />
-      <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
-        <Icon d={ICONS.undo} />
-      </button>
-    </div>
-  );
-}
-
-function DevTextBar({ host, v }: { host: EditHost; v: EditView }) {
-  const [link, setLink] = useState<string | null>(null);
-  const { bar, box } = v.session!;
-  const placed = usePlacedBar(box, v.layoutPart ? v.heading : null);
-  const off = (on: boolean) => !bar.marks || (!bar.range && !on);
-  const mark = (m: "bold" | "italic" | "strike") => host.format(bar.active[m] ? { unwrap: m } : { wrap: { kind: "format", format: m } });
-  return (
-    <div
-      ref={placed.ref}
-      className="lst-editbar"
-      role="toolbar"
-      aria-label="Format the text"
-      style={placed.style}
-      onMouseDown={(e) => {
-        if (!(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLSelectElement)) e.preventDefault();
-      }}
-      title={bar.hint ?? undefined}
-    >
-      <button type="button" className="lst-btn" aria-pressed={bar.active.bold} data-active={String(bar.active.bold)} disabled={off(bar.active.bold)} onClick={() => mark("bold")}>
-        <b>B</b>
-      </button>
-      <button type="button" className="lst-btn" aria-pressed={bar.active.italic} data-active={String(bar.active.italic)} disabled={off(bar.active.italic)} onClick={() => mark("italic")}>
-        <i>I</i>
-      </button>
-      <button type="button" className="lst-btn" aria-pressed={bar.active.strike} data-active={String(bar.active.strike)} disabled={off(bar.active.strike)} onClick={() => mark("strike")}>
-        <s>S</s>
-      </button>
-      {link === null ? (
-        <button type="button" className="lst-btn" aria-pressed={bar.active.link} data-active={String(bar.active.link)} disabled={off(bar.active.link)} onClick={() => (bar.active.link ? host.format({ unwrap: "link" }) : setLink(""))}>
-          Link
-        </button>
-      ) : (
-        <form
-          className="lst-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const t = link.trim();
-            const href = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
-            if (t) host.format({ wrap: { kind: "link", href } });
-            setLink(null);
-          }}
-        >
-          <input className="lst-input" autoFocus aria-label="Link address" placeholder="liebstoeckel.app" value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setLink(null)} />
-        </form>
-      )}
-      <select className="lst-btn" aria-label="Colour" disabled={!bar.marks} value={bar.active.tone ?? ""} onChange={(e) => e.target.value && host.format({ restyle: "tone", value: e.target.value })}>
-        <option value="">Colour</option>
-        {TONE_LABELS.map((t) => (
-          <option key={t.value} value={t.value}>
-            {t.label}
-          </option>
-        ))}
-      </select>
-      <select className="lst-btn" aria-label="Size" disabled={!bar.marks} value={bar.active.size ?? ""} onChange={(e) => e.target.value && host.format({ restyle: "size", value: e.target.value })}>
-        <option value="">Size</option>
-        {SIZE_LABELS.map((x) => (
-          <option key={x.value} value={x.value}>
-            {x.label}
-          </option>
-        ))}
-      </select>
-      {v.layoutPart && <DevPartTools host={host} v={v} withStyle={false} />}
-      <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
-        <Icon d={ICONS.undo} />
-      </button>
-    </div>
   );
 }
 
@@ -1108,7 +987,7 @@ export function DevContextMenu({ host }: { host: EditHost }) {
   const run = (id: CommandId, value?: string | null) => {
     void host.run(id, value === undefined ? undefined : { value }).then((r) => {
       // A field to fill first (a link's address, a figure): asked in the bar's words.
-      if (r && "input" in r) host.actions.tell?.(r.input === "link" ? "Select the words, then add the link from the bar over the text." : "Use the bar over the slide for this.");
+      if (r && "input" in r) host.actions.tell?.(r.input === "link" ? "Select the words, then add the link from the bar above the slide." : "Use the bar above the slide for this.");
     });
   };
   const onKey = (e: ReactKeyboardEvent) => {

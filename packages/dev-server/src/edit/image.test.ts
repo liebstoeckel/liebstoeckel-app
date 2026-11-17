@@ -192,12 +192,12 @@ describe("pictures from the page", () => {
   test("a pasted picture and a file drag are read strictly", async () => {
     const { readFrameEdit, MAX_PASTE_BYTES } = await import("./messages");
     const src = "lst-page";
-    expect(readFrameEdit({ source: src, type: "edit-file-drag", on: true }, src)).toEqual({ type: "edit-file-drag", on: true });
+    expect(readFrameEdit({ source: src, type: "edit-file", drag: true }, src)).toEqual({ type: "edit-file", drag: true });
     const data = new Uint8Array([0xff, 0xd8, 0xff]).buffer;
-    expect(readFrameEdit({ source: src, type: "edit-paste-file", name: "a/../b\u0000.png", mime: "image/png", data }, src)).toEqual({ type: "edit-paste-file", name: "a..b.png", mime: "image/png", data });
-    expect(readFrameEdit({ source: src, type: "edit-paste-file", name: "x", mime: "text/html", data }, src)).toMatchObject({ mime: "" });
-    expect(readFrameEdit({ source: src, type: "edit-paste-file", name: "x", data: "not bytes" }, src)).toBeNull();
-    expect(readFrameEdit({ source: src, type: "edit-paste-file", name: "x", data: new ArrayBuffer(0) }, src)).toBeNull();
+    expect(readFrameEdit({ source: src, type: "edit-file", name: "a/../b\u0000.png", mime: "image/png", data }, src)).toEqual({ type: "edit-file", name: "a..b.png", mime: "image/png", data });
+    expect(readFrameEdit({ source: src, type: "edit-file", name: "x", mime: "text/html", data }, src)).toMatchObject({ mime: "" });
+    expect(readFrameEdit({ source: src, type: "edit-file", name: "x", data: "not bytes" }, src)).toBeNull();
+    expect(readFrameEdit({ source: src, type: "edit-file", name: "x", data: new ArrayBuffer(0) }, src)).toBeNull();
     expect(MAX_PASTE_BYTES).toBe(25 * 1024 * 1024);
   });
 });

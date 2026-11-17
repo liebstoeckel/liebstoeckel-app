@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { httpTransport } from "../drawer/http-transport";
 import { createEditHost, type EditHost } from "./edit-host";
 import { createFrameHost } from "./frame-host";
-import { DevContextMenu, DevEditBar, DevShell, DevShortcutSheet, DevSidebar } from "./sidebar";
+import { DevContextMenu, DevEditBar, DevShell, DevShortcutSheet, DevSidebar, useEditView } from "./sidebar";
 import type { FrameEvents, SlideInfo } from "./types";
 
 // The dev shell document served at /: the sidebar on the left, the deck
@@ -102,6 +102,8 @@ function Shell({ token }: { token: string }) {
   // The deck keeps its own URL hash (e.g. #presenter) through the shell. The
   // bundle is mounted under a token path (/deck only redirects there).
   const src = `${window.__LIEBSTOECKEL_DEV__?.deckRoute ?? "/deck"}${location.hash}`;
+  // In Edit mode the bar is docked above the slide: the deck's frame starts under it.
+  const editOn = !!useEditView(edit)?.on;
 
   return (
     <DevShell
@@ -113,7 +115,7 @@ function Shell({ token }: { token: string }) {
         )
       }
     >
-      <iframe ref={iframeRef} src={src} title="deck" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, background: "#000" }} />
+      <iframe ref={iframeRef} src={src} title="deck" style={{ position: "absolute", left: 0, top: editOn ? "var(--lst-dockbar-h)" : 0, width: "100%", height: editOn ? "calc(100% - var(--lst-dockbar-h))" : "100%", border: 0, background: "#000" }} />
       {edit && <DevEditBar host={edit} />}
       {edit && <DevContextMenu host={edit} />}
       {edit && <DevShortcutSheet host={edit} />}

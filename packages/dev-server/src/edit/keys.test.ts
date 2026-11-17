@@ -252,13 +252,13 @@ describe("the page's key message", () => {
 });
 
 describe("the page's right click message", () => {
-  const read = (d: Record<string, unknown>) => readFrameEdit({ source: "p", type: "edit-context", ...d }, "p");
+  const read = (d: Record<string, unknown>) => readFrameEdit({ source: "p", type: "edit-hit", how: "context", ...d }, "p");
   test("only a slide and a place on the page, as fractions inside it", () => {
-    expect(read({ slide: 2, rect: { x: 480, y: 135, w: 0, h: 0 }, vw: 960, vh: 540 })).toEqual({ type: "edit-context", slide: 2, at: { x: 0.5, y: 0.25 } });
+    expect(read({ slide: 2, rect: { x: 480, y: 135, w: 0, h: 0 }, vw: 960, vh: 540 })).toEqual({ type: "edit-hit", how: "context", slide: 2, at: { x: 0.5, y: 0.25 }, mods: { shift: false, alt: false, mod: false } });
     // Outside the page: held at its edge.
-    expect(read({ slide: 0, rect: { x: -40, y: 900, w: 0, h: 0 }, vw: 960, vh: 540 })).toEqual({ type: "edit-context", slide: 0, at: { x: 0, y: 1 } });
+    expect(read({ slide: 0, rect: { x: -40, y: 900, w: 0, h: 0 }, vw: 960, vh: 540 })).toEqual({ type: "edit-hit", how: "context", slide: 0, at: { x: 0, y: 1 }, mods: { shift: false, alt: false, mod: false } });
     // Whatever else the page sends is not read.
-    expect(read({ slide: 0, rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10, items: ["slide.delete"] })).toEqual({ type: "edit-context", slide: 0, at: { x: 0.1, y: 0.1 } });
+    expect(read({ slide: 0, rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10, items: ["slide.delete"] })).toEqual({ type: "edit-hit", how: "context", slide: 0, at: { x: 0.1, y: 0.1 }, mods: { shift: false, alt: false, mod: false } });
   });
   test("refused: no slide, no place, no page size", () => {
     expect(read({ rect: { x: 1, y: 1, w: 0, h: 0 }, vw: 10, vh: 10 })).toBeNull();

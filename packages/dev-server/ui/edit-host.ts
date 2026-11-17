@@ -1,11 +1,12 @@
-import { LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
-// code) makes a clicked text editable and sends what is typed; this side hands
-// each request to the dev server, which plans it against the file on disk and
-// writes it, and tells the page the answer. Undo walks this tab's own edits back
+// code) makes a clicked text editable and sends what is typed; this side asks the dev
+// server what a click picked (`hit`) and hands each change to it as one request
+// (`ops`), which it plans against the file on disk and writes, and tells the page the
+// answer. A mark is this side's: the page sends its text and selection for it. Undo walks this tab's own edits back
 // through the server, refused where the text changed since, and goes back to the
 // slide of the change with what it changed selected again. Keys, the shell's own
 // and those the page reports, go through the editor's key router (as in the
@@ -60,13 +61,6 @@ export interface EditHost {
   view(): EditView;
   subscribe(listener: (v: EditView) => void): () => void;
   setOn(on: boolean): void;
-  format(action: BarAction): void;
-  /** Restyle, hide, reset or type the figure of the selected layout part: null once
-   *  saved, else why not (a figure's field shows it, others go to the notice). */
-  partChange(change: PartChange): Promise<string | null>;
-  /** Add, delete or move an item of a list: null once saved, else why not (also in
-   *  the notice). What it selects after is selected on the page. */
-  listOp(op: ListOp): Promise<string | null>;
   /** Read the selected layout part from its file again (it may have changed on disk):
    *  false when it is let go (the file builds it in code now, with a notice). */
   refreshPart(): Promise<boolean>;
@@ -223,7 +217,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       const item = stack[stack.length - 1]!;
       if (last && (group === undefined || item.group !== group)) break;
       stack.pop();
-      const a = await ask({ action: "splices", file: item.file, splices: item.splices });
+      const a = await ask({ action: "ops", undo: { file: item.file, splices: item.splices } });
       if (a.ok !== true || !Array.isArray(a.inverse)) {
         set({ notice: { text: fromRedo ? "That edit cannot be redone: the text changed since." : "That edit cannot be undone: the text changed since." } });
         break;
@@ -237,10 +231,21 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     // mark too; typing selects its part); the page holds it until that slide shows.
     if (last.slide !== currentSlide()) opts.goto?.(last.slide);
     const place = fromRedo ? last.after : last.before;
-    if (place) post({ type: "edit-selection", slide: last.slide, pick: place.pick, ...(place.text && last.group === undefined ? { text: place.text } : {}) });
+    if (place) post({ type: "edit-select", slide: last.slide, pick: place.pick, ...(place.text && last.group === undefined ? { text: place.text } : {}) });
     // The selected layout part's bar shows its styles as the file has them now.
     if (selectedPart) void refreshPart(selectedPart, currentSlide());
   };
+
+  /** A mark asked for on the text being edited: it goes once the page sent the text and
+   *  its selection for this `keep` (its answer to edit-stop with keep). */
+  let pendingMark: { keep: number; action: BarAction } | null = null;
+  let keepSeq = 0;
+  const format = (action: BarAction) => {
+    if (!v.session) return;
+    pendingMark = { keep: ++keepSeq, action };
+    post({ type: "edit-stop", keep: pendingMark.keep });
+  };
+  const request = (slideIndex: number, req: EditRequest) => ask({ action: "ops", slideIndex, request: req });
 
   const onMessage = async (e: MessageEvent) => {
     if (e.source !== iframe.contentWindow || e.origin !== location.origin) return;
@@ -253,183 +258,257 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     if (!v.on) return;
     const slide = currentSlide();
-    if (m.type === "edit-begin") {
-      if (m.slide !== slide) return post({ type: "edit-allow", seq: m.seq, ok: false, marks: false, code: "stale" });
-      const a = await ask({ action: "check", slideIndex: slide, target: m.target });
+    if (m.type === "edit-hit") return onHit(m, slide);
+    if (m.type === "edit-text") return onText(m, slide);
+    if (m.type === "edit-drag") return onDrag(m, slide);
+    if (m.type === "edit-key") {
+      // Only while the deck's frame has the focus: a real key in the page means it
+      // has, so a key posted at any other time is deck code's, and dropped.
+      if (document.activeElement !== iframe) return;
+      runKey({ key: m.key, code: m.code, ctrlKey: m.ctrl, metaKey: m.meta, altKey: m.alt, shiftKey: m.shift }, "page", { typing: m.typing, unsaved: m.unsaved });
+    } else if (m.type === "edit-box") {
+      // Only where the bar goes: what is selected stays as the page last asked.
+      // The heading counts even before the selected part's answer is back, which can
+      // come after the page's one report of where things are.
+      if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
+    }
+  };
+
+  /** What a click on the slide picked, asked of the dev server. */
+  async function onHit(m: Extract<FrameEditMessage, { type: "edit-hit" }>, slide: number) {
+    if (m.how === "context") {
+      // A right click on the slide: the page selected what is under the pointer first
+      // and names only the place. The menu is the shell's, drawn from what it has
+      // accepted as selected, and only for the frame that has the focus.
+      if (document.activeElement !== iframe || m.slide !== slide) return;
+      set({ menu: m.at, sheet: false });
+      return;
+    }
+    if (m.how === "none") {
+      if (m.of === "part") {
+        selected = null;
+        picked = null;
+        selectedPart = null;
+        set({ layoutPart: null, part: null });
+      } else {
+        selectedPart = null;
+        picked = null;
+        selected = null;
+        set({ part: null, block: null });
+      }
+      return;
+    }
+    const what = m.what;
+    if (what.kind === "text") {
+      if (m.slide !== slide) return post({ type: "edit-select", seq: m.seq, ok: false, marks: false, code: "stale" });
+      const a = await ask({ action: "hit", slideIndex: slide, what });
       const ok = a.ok === true;
       marks = ok && a.marks === true;
       listText = ok && (a.list === "item" || a.list === "detail") ? a.list : null;
-      post({ type: "edit-allow", seq: m.seq, ok, marks, ...(!ok && a.code === "stale" ? { code: "stale" as const } : {}), ...(listText ? { list: listText } : {}) });
-      if (ok) set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
-      else if (a.code !== "stale") set({ notice: { text: words(a) } });
-    } else if (m.type === "edit-select") {
-      if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m), ...(m.from !== undefined && m.to !== undefined ? { range: { from: m.from, to: m.to } } : v.session.range ? { range: v.session.range } : {}) } });
-    } else if (m.type === "edit-commit") {
-      if (v.session?.id !== m.session || m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
-      // A list key only in a text the editor said takes them, within the page's budget.
-      if (m.commit.list) {
-        const now = Date.now();
-        while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
-        if (!listText || keyTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
-        keyTimes.push(now);
+      post({ type: "edit-select", seq: m.seq, ok, marks, ...(!ok && a.code === "stale" ? { code: "stale" as const } : {}), ...(listText ? { list: listText } : {}) });
+      if (ok) {
+        pendingMark = null;
+        set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
+      } else if (a.code !== "stale") set({ notice: { text: words(a) } });
+      return;
+    }
+    if (what.kind === "part") {
+      selected = null;
+      picked = null;
+      if (m.slide !== slide) {
+        selectedPart = null;
+        return set({ layoutPart: null, part: null });
       }
-      set({ saving: "saving" });
-      const a = await ask({ action: "commit", slideIndex: slide, commit: m.commit });
-      if (a.ok !== true) {
-        post({ type: "edit-result", seq: m.seq, ok: false, code: a.code === "stale" || a.code === "busy" ? "stale" : "invalid" });
-        set({ saving: null, notice: { text: words(a) } });
+      // Known at once, so a drag that ends before the answer is still this part's.
+      selectedPart = what.part;
+      const name = what.part;
+      const ok = await refreshPart(name, slide, m.box);
+      if (!ok) {
+        if (selectedPart === name) selectedPart = null;
+        post({ type: "edit-select", seq: m.seq, ok: false, move: false, resize: false });
         return;
       }
-      const list = readListAnswer(a.list);
-      const sel = list?.done ? list.selection : null;
-      const after: Place | undefined = sel ? { pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : undefined;
-      const shifts = (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]>;
-      post({ type: "edit-result", seq: m.seq, ok: true, shifts, ...(list?.done ? { list: "done" as const } : {}) });
-      // The selected block around the text grew or moved with it: keep its range true,
-      // so a move or delete after the typing names it as the file has it now.
-      if (selected && selected.file === a.file) {
-        const now = rangeAfter(selected, shifts.map(([from, to, len]) => ({ from, to, insert: " ".repeat(len) })));
-        selected = { ...selected, ...now };
+      post({ type: "edit-select", seq: m.seq, ok: true, move: true, resize: true });
+      return;
+    }
+    if (what.kind === "block" || what.kind === "item") {
+      selectedPart = null;
+      picked = null;
+      const target: BlockTarget = { kind: what.kind, file: what.file, from: what.from, to: what.to };
+      selected = m.slide === slide ? target : null;
+      const noun = blockNoun(what.tag);
+      set({ part: selected ? "block" : null, block: selected ? { noun, options: null } : null, ...(selected ? { layoutPart: null } : {}) });
+      // What it allows, from the file on disk: moving up or down, deleting.
+      if (selected) {
+        const a = (await ask({ action: "hit", slideIndex: slide, what })) as Answer & { options?: unknown };
+        if (selected === target && v.block) set({ block: { noun, options: readOptions(a) } });
       }
-      // Typing alone: one step with this session's other saves in the same text.
-      const group = !m.commit.op && !m.commit.list ? `typing:${m.session}:${a.file}` : undefined;
-      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, undefined, group);
-      if (list && !list.done) {
-        const w = list.words;
-        if (w && !(list.once && toldOnce.has(w))) {
-          if (list.once) toldOnce.add(w);
-          set({ notice: { text: w } });
-        } else set({ notice: null });
-      } else set({ notice: null });
-      saved();
-      if (sel) {
-        if (!sel.at) selectedPart = sel.path;
-        post({ type: "edit-selection", slide, pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+      return;
+    }
+    if (what.kind !== "sized") return;
+    selected = null;
+    picked = null;
+    selectedPart = null;
+    const deny = (text: string | null) => {
+      post({ type: "edit-select", seq: m.seq, ok: false, move: false, resize: false });
+      set({ part: null, ...(text ? { notice: { text } } : {}) });
+    };
+    if (m.slide !== slide) return deny(null);
+    const a = (await ask({ action: "hit", slideIndex: slide, what })) as Answer & { options?: { move?: unknown; resize?: unknown } };
+    if (a.ok !== true) return deny(a.code === "stale" ? null : words(a));
+    const move = a.options?.move === true;
+    const resize = a.options?.resize === true;
+    post({ type: "edit-select", seq: m.seq, ok: move || resize, move, resize });
+    picked = what;
+    set({ part: move ? "moves" : resize ? "resizes" : null, layoutPart: null, notice: null });
+  }
+
+  /** The text being edited: its caret, a save (with this side's mark, when it asked for
+   *  the text and its selection), its end, or why it cannot be kept. */
+  async function onText(m: Extract<FrameEditMessage, { type: "edit-text" }>, slide: number) {
+    if (m.phase === "caret") {
+      if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m), ...(m.from !== undefined && m.to !== undefined ? { range: { from: m.from, to: m.to } } : v.session.range ? { range: v.session.range } : {}) } });
+      return;
+    }
+    if (m.phase === "end") {
+      if (v.session?.id === m.session) {
+        pendingMark = null;
+        set({ session: null });
       }
-    } else if (m.type === "edit-end") {
-      if (v.session?.id === m.session) set({ session: null });
       if (afterEnd) {
         const w = afterEnd;
         afterEnd = null;
         clearTimeout(w.timer);
         w.run();
       }
-    } else if (m.type === "edit-key") {
-      // Only while the deck's frame has the focus: a real key in the page means it
-      // has, so a key posted at any other time is deck code's, and dropped.
-      if (document.activeElement !== iframe) return;
-      runKey({ key: m.key, code: m.code, ctrlKey: m.ctrl, metaKey: m.meta, altKey: m.alt, shiftKey: m.shift }, "page", { typing: m.typing, unsaved: m.unsaved });
-    } else if (m.type === "edit-part") {
-      selected = null;
-      picked = null;
-      if (m.part === null || m.slide !== slide) {
-        selectedPart = null;
-        return set({ layoutPart: null, part: null });
-      }
-      // Known at once, so a drag that ends before the answer is still this part's.
-      selectedPart = m.part;
-      const name = m.part;
-      const a = await refreshPart(name, slide, m.box);
-      if (!a) {
-        if (selectedPart === name) selectedPart = null;
-        post({ type: "edit-part-allow", seq: m.seq, ok: false, move: false, resize: false });
-        return;
-      }
-      post({ type: "edit-part-allow", seq: m.seq, ok: true, move: true, resize: true });
-    } else if (m.type === "edit-block") {
-      selectedPart = null;
-      picked = null;
-      selected = m.block && m.slide === slide ? m.block : null;
-      const noun = m.block ? blockNoun(m.tag) : "part";
-      set({ part: selected ? "block" : null, block: selected ? { noun, options: null } : null, ...(selected ? { layoutPart: null } : {}) });
-      // What it allows, from the file on disk: moving up or down, deleting.
-      if (selected) {
-        const target = selected;
-        const a = (await ask({ action: "block-options", slideIndex: slide, block: target })) as Answer & { options?: unknown };
-        const o = a.options as { up?: unknown; down?: unknown; remove?: unknown } | null | undefined;
-        if (selected === target && v.block) set({ block: { noun, options: a.ok === true && o ? { up: o.up === true, down: o.down === true, remove: o.remove === true } : null } });
-      }
-    } else if (m.type === "edit-sized") {
-      selected = null;
-      picked = null;
-      selectedPart = null;
-      const deny = (words: string | null) => {
-        post({ type: "edit-sized-allow", seq: m.seq, ok: false, move: false, resize: false });
-        set({ part: null, ...(words ? { notice: { text: words } } : {}) });
-      };
-      if (m.slide !== slide) return deny(null);
-      const a = await ask({ action: "layout-options", slideIndex: slide, target: m.target });
-      if (a.ok !== true) return deny(a.code === "stale" ? null : words(a));
-      const move = a.move === true;
-      const resize = a.resize === true;
-      post({ type: "edit-sized-allow", seq: m.seq, ok: move || resize, move, resize });
-      picked = m.target;
-      set({ part: move ? "moves" : resize ? "resizes" : null, layoutPart: null, notice: null });
-    } else if (m.type === "edit-layout") {
-      const t = m.target;
-      const known =
-        t.kind === "block"
-          ? !!selected && selected.file === t.file && t.from <= selected.from && selected.to <= t.to
-          : t.kind === "part"
-            ? selectedPart === t.part
-            : !!picked && picked.width === t.width && picked.height === t.height && picked.nth === t.nth && picked.of === t.of;
-      if (!known || m.slide !== slide) return post({ type: "edit-layout-result", seq: m.seq, ok: false });
-      set({ saving: "saving" });
-      const a = await ask({ action: "layout", slideIndex: slide, target: t, change: m.change });
-      if (a.ok !== true) {
-        post({ type: "edit-layout-result", seq: m.seq, ok: false });
-        set({ saving: null, notice: { text: words(a) } });
-        return;
-      }
-      const sel = a.select as { file: string; from: number; to: number } | undefined;
-      const size = a.size as { width: number; height: number } | undefined;
-      const before = placeNow();
-      if (sel && selected) selected = { kind: "block", ...sel };
-      if (size && picked) picked = { ...picked, ...size };
-      post({ type: "edit-layout-result", seq: m.seq, ok: true, ...(sel ? { select: sel } : {}), ...(size ? { size } : {}) });
-      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], placeNow(), before);
-      set({ notice: null });
-      saved();
-      if (t.kind === "part") void refreshPart(t.part, slide);
-    } else if (m.type === "edit-reorder") {
+      return;
+    }
+    if (m.phase === "miss") {
+      set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
+      return;
+    }
+    if (v.session?.id !== m.session || m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
+    // A save with the text's selection answers this side's own request for a mark, once.
+    let commit: EditCommit | null = m.commit;
+    let mark = false;
+    let again: BarAction | null = null;
+    if (m.sel && pendingMark && pendingMark.keep === m.sel.for) {
+      const pm = pendingMark;
+      pendingMark = null;
+      if (!marks) return post({ type: "edit-result", seq: m.seq, ok: false, code: "no-marks" });
+      const decided = markCommit({ commit: m.commit, sel: m.sel }, pm.action);
+      commit = decided.commit;
+      mark = decided.mark;
+      if (decided.again) again = pm.action;
+    }
+    if (!commit) return post({ type: "edit-result", seq: m.seq, ok: true, shifts: [] });
+    // A list key only in a text the editor said takes them, within the page's budget.
+    if (commit.list) {
+      const now = Date.now();
+      while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
+      if (!listText || keyTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
+      keyTimes.push(now);
+    }
+    set({ saving: "saving" });
+    const a = await request(slide, { kind: "text", commit });
+    if (a.ok !== true) {
+      post({ type: "edit-result", seq: m.seq, ok: false, code: a.code === "stale" || a.code === "busy" ? "stale" : "invalid" });
+      set({ saving: null, notice: { text: words(a) } });
+      return;
+    }
+    const list = readListAnswer(a.list);
+    const sel = list?.done ? list.selection : null;
+    const after: Place | undefined = sel ? { pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : undefined;
+    const shifts = (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]>;
+    post({ type: "edit-result", seq: m.seq, ok: true, shifts, ...(list?.done ? { list: "done" as const } : {}), ...(mark ? { mark: true } : {}) });
+    // The mark waits for this typing: the text and its selection are asked for again.
+    if (again && v.session?.id === m.session) {
+      pendingMark = { keep: ++keepSeq, action: again };
+      post({ type: "edit-stop", keep: pendingMark.keep });
+    }
+    // The selected block around the text grew or moved with it: keep its range true,
+    // so a move or delete after the typing names it as the file has it now.
+    if (selected && selected.file === a.file) {
+      const now = rangeAfter(selected, shifts.map(([from, to, len]) => ({ from, to, insert: " ".repeat(len) })));
+      selected = { ...selected, ...now };
+    }
+    // Typing alone: one step with this session's other saves in the same text.
+    const group = !commit.op && !commit.list ? `typing:${m.session}:${a.file}` : undefined;
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, undefined, group);
+    if (list && !list.done) {
+      const w = list.words;
+      if (w && !(list.once && toldOnce.has(w))) {
+        if (list.once) toldOnce.add(w);
+        set({ notice: { text: w } });
+      } else set({ notice: null });
+    } else set({ notice: null });
+    saved();
+    if (sel) {
+      if (!sel.at) selectedPart = sel.path;
+      post({ type: "edit-select", slide, pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+    }
+  }
+
+  /** A drag on the page: its start and end, a part moved or resized, an item dropped at
+   *  a new place in its list. */
+  async function onDrag(m: Extract<FrameEditMessage, { type: "edit-drag" }>, slide: number) {
+    if (m.phase === "start" || m.phase === "end") {
+      const box = m.phase === "end" ? m.box : undefined;
+      set({ dragging: m.phase === "start", ...(box && v.layoutPart ? { layoutPart: { ...v.layoutPart, box } } : {}) });
+      return;
+    }
+    if (m.phase === "order") {
       // Only the item the page selected and the server accepted, on this slide, a few a second.
       const known = selectedPart === m.part && m.slide === slide && v.layoutPart?.name === m.part;
       const l = v.layoutPart?.list;
       const now = Date.now();
       while (reorderTimes.length && now - reorderTimes[0]! >= KEY_WINDOW_MS) reorderTimes.shift();
-      if (!known || !l || l.index === null || reorderTimes.length >= KEY_BURST) return post({ type: "edit-layout-result", seq: m.seq, ok: false });
+      if (!known || !l || l.index === null || reorderTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false });
       reorderTimes.push(now);
       const why = await listOp({ op: "move", path: `${l.list}.${l.index}`, to: { list: l.list, index: m.to } });
-      post({ type: "edit-layout-result", seq: m.seq, ok: why === null });
-    } else if (m.type === "edit-drag") {
-      const box = m.box;
-      set({ dragging: m.on, ...(box && v.layoutPart ? { layoutPart: { ...v.layoutPart, box } } : {}) });
-    } else if (m.type === "edit-box") {
-      // Only where the bar goes: what is selected stays as the page last asked.
-      // The heading counts even before the selected part's answer is back, which can
-      // come after the page's one report of where things are.
-      if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
-    } else if (m.type === "edit-context") {
-      // A right click on the slide: the page selected what is under the pointer first
-      // and names only the place. The menu is the shell's, drawn from what it has
-      // accepted as selected, and only for the frame that has the focus.
-      if (document.activeElement !== iframe || m.slide !== slide) return;
-      set({ menu: m.at, sheet: false });
-    } else if (m.type === "edit-miss") {
-      set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
+      post({ type: "edit-result", seq: m.seq, ok: why === null });
+      return;
     }
-  };
+    const t = m.target;
+    const known =
+      t.kind === "block"
+        ? !!selected && selected.file === t.file && t.from <= selected.from && selected.to <= t.to
+        : t.kind === "part"
+          ? selectedPart === t.part
+          : !!picked && picked.width === t.width && picked.height === t.height && picked.nth === t.nth && picked.of === t.of;
+    if (!known || m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false });
+    set({ saving: "saving" });
+    const a = await request(slide, { kind: "drag", target: t, change: m.change });
+    if (a.ok !== true) {
+      post({ type: "edit-result", seq: m.seq, ok: false });
+      set({ saving: null, notice: { text: words(a) } });
+      return;
+    }
+    const sel = a.select as { file: string; from: number; to: number } | undefined;
+    const size = a.size as { width: number; height: number } | undefined;
+    const before = placeNow();
+    if (sel && selected) selected = { kind: "block", ...sel };
+    if (size && picked) picked = { ...picked, ...size };
+    post({ type: "edit-result", seq: m.seq, ok: true, ...(sel ? { select: sel } : {}), ...(size ? { size } : {}) });
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], placeNow(), before);
+    set({ notice: null });
+    saved();
+    if (t.kind === "part") void refreshPart(t.part, slide);
+  }
+
   /** The selected part as its file states it now; null (and a notice) when it cannot
    *  be changed. Following a change on disk (`follow`), only a part the file now builds
    *  in code is let go: a slide half rewritten may lack the part for a moment. */
   async function refreshPart(name: string, slide: number, box?: EditBox, follow = false): Promise<boolean> {
-    const a = (await ask({ action: "part-options", slideIndex: slide, part: name })) as Answer & { text?: unknown; noun?: unknown; figure?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } };
+    const answer = (await ask({ action: "hit", slideIndex: slide, what: { kind: "part", part: name } })) as Answer & { part?: { text?: unknown; noun?: unknown; figure?: unknown; list?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } } };
+    // The part as the file states it now, in the answer's own fields.
+    const a = { ...answer, ...(answer.part ?? {}) };
     if (selectedPart !== name) return false;
     if (a.ok !== true) {
       if (follow) {
         if (a.code !== "from-code") return false;
         selectedPart = null;
-        post({ type: "edit-unselect-block" });
+        post({ type: "edit-select", pick: null });
       }
       set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: { text: words(a) } } : {}) });
       return false;
@@ -459,7 +538,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const slide = currentSlide();
     if (!name) return "Select the part again.";
     set({ saving: "saving" });
-    const a = await ask({ action: "part-change", slideIndex: slide, part: name, change });
+    const a = await request(slide, { kind: "part", part: name, change });
     if (a.ok !== true) {
       // A figure's field shows why, with the typed text kept in it.
       set({ saving: null, ...(change.kind === "figure" ? {} : { notice: { text: words(a) } }) });
@@ -480,7 +559,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const noun = v.block?.noun ?? "part";
     const slide = currentSlide();
     set({ saving: "saving" });
-    const a = (await ask({ action: "ops", slideIndex: slide, block: target, blockAction: action })) as Answer & { select?: unknown };
+    const a = (await request(slide, { kind: "block", target, action })) as Answer & { select?: unknown };
     if (a.ok !== true) {
       set({ saving: null, notice: { text: words(a) } });
       return;
@@ -492,18 +571,17 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     saved();
     if (action === "delete" || !at) {
       selected = null;
-      post({ type: "edit-unselect-block" });
+      post({ type: "edit-select", pick: null });
       const said = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} deleted. Undo (${mac ? "Cmd" : "Ctrl"}+Z) brings it back.`;
       set({ part: null, block: null, notice: action === "delete" ? { text: said } : null });
       return;
     }
     // It stays selected at its new place, so it can move again.
     selected = at;
-    post({ type: "edit-select-block", file: at.file, from: at.from, to: at.to, kind: at.kind });
+    post({ type: "edit-select", follow: { file: at.file, from: at.from, to: at.to, kind: at.kind } });
     set({ notice: null });
-    const o = (await ask({ action: "block-options", slideIndex: slide, block: at })) as Answer & { options?: unknown };
-    const opts = o.options as { up?: unknown; down?: unknown; remove?: unknown } | null | undefined;
-    if (selected === at) set({ block: { noun, options: o.ok === true && opts ? { up: opts.up === true, down: opts.down === true, remove: opts.remove === true } : null } });
+    const o = (await ask({ action: "hit", slideIndex: slide, what: { ...at, tag: "p" } })) as Answer & { options?: unknown };
+    if (selected === at) set({ block: { noun, options: readOptions(o) } });
   }
 
   /** When the page's last reorders were applied (a page cannot flood the history). */
@@ -512,7 +590,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   async function listOp(op: ListOp): Promise<string | null> {
     const slide = currentSlide();
     set({ saving: "saving" });
-    const a = (await ask({ action: "ops", slideIndex: slide, op })) as Answer & { selection?: unknown };
+    const a = (await request(slide, { kind: "list", op })) as Answer & { selection?: unknown };
     if (a.ok !== true) {
       set({ saving: null, notice: { text: words(a) } });
       return words(a);
@@ -527,7 +605,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     // deleted one's place), once the slide shows it.
     if (sel) {
       if (!sel.at) selectedPart = sel.path;
-      post({ type: "edit-selection", slide, pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+      post({ type: "edit-select", slide, pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
     }
     return null;
   }
@@ -558,19 +636,23 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     selected = null;
     picked = null;
     selectedPart = null;
-    post({ type: "edit-unselect-block", all: true });
+    post({ type: "edit-select", pick: null, all: true });
     set({ part: null, block: null, layoutPart: null });
   }
 
   const actions: EditActions = {
-    format: (action) => post({ type: "edit-format", action }),
-    partChange: (change) => partChange(change),
-    listOp: (op) => listOp(op),
+    edit: (ask: EditAsk) => {
+      if ("mark" in ask) return (format(ask.mark), null);
+      if ("block" in ask) return (void blockAction(ask.block), null);
+      if ("part" in ask) return partChange(ask.part);
+      if ("list" in ask) return listOp(ask.list);
+      // The shell has no picture tools of its own.
+      return null;
+    },
     tell: (text) => set({ notice: { text } }),
-    blockAction: (action) => void blockAction(action),
     undo: () => undoOrRedo(false),
     redo: () => undoOrRedo(true),
-    nudge: (dx, dy) => post({ type: "edit-nudge", dx, dy }),
+    nudge: (dx, dy) => post({ type: "edit-preview", nudge: { dx, dy } }),
     stopText: () => post({ type: "edit-stop" }),
     unselect,
     leave: () => setOn(false),
@@ -615,9 +697,6 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       return () => listeners.delete(l);
     },
     setOn,
-    format: (action) => post({ type: "edit-format", action }),
-    partChange: (change) => partChange(change),
-    listOp: (op) => listOp(op),
     refreshPart: async () => (selectedPart ? refreshPart(selectedPart, currentSlide()) : false),
     filesChanged,
     undo: () => undoOrRedo(false),
@@ -654,6 +733,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       clearTimeout(followTimer);
     },
   };
+}
+
+/** What a block allows, from the dev server's answer to its hit. */
+function readOptions(a: { ok?: unknown; options?: unknown }): { up: boolean; down: boolean; remove: boolean } | null {
+  const o = a.options as { up?: unknown; down?: unknown; remove?: unknown } | null | undefined;
+  return a.ok === true && o ? { up: o.up === true, down: o.down === true, remove: o.remove === true } : null;
 }
 
 /** A list state from the dev server's answer, checked field by field. */

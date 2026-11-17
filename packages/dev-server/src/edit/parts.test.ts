@@ -29,14 +29,14 @@ describe("hostile pages", () => {
   test("the page's message is checked before anything is planned", () => {
     expect(readLayoutTarget({ kind: "part", part: "title" })).toEqual({ kind: "part", part: "title" });
     for (const part of ["__proto__", "Title", "bullets.100", "a.b.c.d", 5, null, "x".repeat(50)]) expect(readLayoutTarget({ kind: "part", part })).toBeNull();
-    const msg = readFrameEdit({ source: "s", type: "edit-part", seq: 1, slide: 0, part: "bullets.1", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 }, "s");
-    expect(msg).toMatchObject({ type: "edit-part", part: "bullets.1" });
-    expect(readFrameEdit({ source: "s", type: "edit-part", seq: 1, slide: 0, part: "constructor()", rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 1, vh: 1 }, "s")).toBeNull();
+    const msg = readFrameEdit({ source: "s", type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "part", part: "bullets.1" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 }, "s");
+    expect(msg).toMatchObject({ type: "edit-hit", what: { kind: "part", part: "bullets.1" } });
+    expect(readFrameEdit({ source: "s", type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "part", part: "constructor()" }, rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 1, vh: 1 }, "s")).toBeNull();
     // A drag on the page: the editor's bars step aside meanwhile.
-    expect(readFrameEdit({ source: "s", type: "edit-drag", on: true }, "s")).toEqual({ type: "edit-drag", on: true });
-    expect(readFrameEdit({ source: "s", type: "edit-drag", on: "yes" }, "s")).toEqual({ type: "edit-drag", on: false });
+    expect(readFrameEdit({ source: "s", type: "edit-drag", phase: "start" }, "s")).toEqual({ type: "edit-drag", phase: "start" });
+    expect(readFrameEdit({ source: "s", type: "edit-drag", phase: "yes" }, "s")).toBeNull();
     // At its end, where the part shows now (clamped fractions of the page).
-    expect(readFrameEdit({ source: "s", type: "edit-drag", on: false, rect: { x: 10, y: 20, w: 50, h: 10 }, vw: 100, vh: 100 }, "s")).toMatchObject({ type: "edit-drag", on: false, box: { x: 0.1, y: 0.2, w: 0.5 } });
+    expect(readFrameEdit({ source: "s", type: "edit-drag", phase: "end", rect: { x: 10, y: 20, w: 50, h: 10 }, vw: 100, vh: 100 }, "s")).toMatchObject({ type: "edit-drag", phase: "end", box: { x: 0.1, y: 0.2, w: 0.5 } });
   });
   test("readParts reads only plain data", () => {
     const el = (src: string) => flatten(scanCode(src)!).find((e) => e.name === "BulletsSlide")!;

@@ -1,0 +1,214 @@
+// The editor's side of what a deck's page reports, once for every host (the dashboard
+// on the live document, the dev server on the file on disk, the browser preview's
+// stand-in in the tests): what a click picked is answered (answerHit), what the person
+// asks for is planned as one request (planRequest), and a mark is decided here from the
+// text and the selection the page sent for it (markCommit). The page runs deck code, so
+// what it names is only a hint: each is checked against the slide's file here, and a
+// mark, its kind and its range are the editor's. Pure and browser-safe.
+
+import { blockOptions, type BlockAction, type BlockTarget } from "./blocks";
+import { layoutOptions, type LayoutContext, type LayoutOptions, type LayoutTarget } from "./layout";
+import { partNoun, partOptions, type PartFigure } from "./parts";
+import { checkTarget, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
+import { listState, partChangeOps, readListOp, readSlide, type ListOp, type ListState, type ListText, type OpSelection, type PartChange } from "./model";
+import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
+import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
+import type { LayoutChange } from "./model/box";
+import type { PartCurrent } from "./commands";
+import type { Splice } from "./splice";
+
+/** A part of the slide's layout as the editor shows it: what it is in words, whether it
+ *  holds text, its hand styles now, a big-number slide's figure, its place in a list. */
+export interface PartView {
+  name: string;
+  noun: string;
+  text: boolean;
+  current: PartCurrent;
+  figure: PartFigure | null;
+  list: ListState | null;
+}
+
+/** The selected part as the slide's file states it now (null: the file does not have it
+ *  as a part it can change by hand). */
+export function partView(file: string, src: string, name: string): PartView | null {
+  const o = partOptions(file, src, name);
+  if (!o.ok) return null;
+  const c = o.current;
+  const doc = readSlide(file, src);
+  return {
+    name,
+    noun: partNoun(name),
+    text: o.text,
+    current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined },
+    figure: o.figure,
+    list: doc ? listState(doc, name) : null,
+  };
+}
+
+/** What the editor makes of a hit: a text that may be typed in, a part or a chart that
+ *  may be moved or resized, an MDX block and what can be done with it; or why not. */
+export type HitAnswer =
+  | { kind: "text"; ok: true; marks: boolean; list?: ListText }
+  | { kind: "part"; ok: true; move: boolean; resize: boolean; part: PartView }
+  | { kind: "block"; ok: true; options: { up: boolean; down: boolean; remove: boolean } | null; why: string | null }
+  | { kind: "sized"; ok: true; options: LayoutOptions }
+  | { kind: HitWhat["kind"]; ok: false; refusal: Refusal };
+
+const BLOCK_STALE = "This part changed since the slide was shown. Click it again in a moment.";
+const BLOCK_CODE = "This part is built in code. Ask the assistant to move or remove it.";
+
+/** Answer what a click on the slide picked, from the slide's files alone. */
+export function answerHit(ctx: LayoutContext, what: HitWhat): HitAnswer {
+  if (what.kind === "text") {
+    const a = checkTarget(ctx, what.target);
+    return a.ok ? { kind: "text", ok: true, marks: a.marks, ...(a.list ? { list: a.list } : {}) } : { kind: "text", ok: false, refusal: a.refusal };
+  }
+  if (what.kind === "block" || what.kind === "item") {
+    const target: BlockTarget = { kind: what.kind, file: what.file, from: what.from, to: what.to };
+    const options = blockOptions(ctx, target);
+    return { kind: "block", ok: true, options, why: options ? null : what.file.endsWith(".mdx") ? BLOCK_STALE : BLOCK_CODE };
+  }
+  if (what.kind === "part") {
+    const options = layoutOptions(ctx, { kind: "part", part: what.part });
+    if ("ok" in options) return { kind: "part", ok: false, refusal: options.refusal };
+    const file = ctx.slide.file;
+    const src = file ? ctx.read(file) : null;
+    const part = file && src !== null ? partView(file, src, what.part) : null;
+    if (!part) return { kind: "part", ok: false, refusal: { code: "stale", words: WORDS.stale } };
+    return { kind: "part", ok: true, move: options.move, resize: options.resize, part };
+  }
+  if (what.kind !== "sized") return { kind: "block", ok: false, refusal: { code: "invalid", words: WORDS.invalid } };
+  const options = layoutOptions(ctx, what);
+  return "ok" in options ? { kind: "sized", ok: false, refusal: options.refusal } : { kind: "sized", ok: true, options };
+}
+
+/** The page's answer to a hit (its seq), from the editor's answer; null for a block,
+ *  whose page does not wait for one. */
+export function selectAnswer(seq: number, a: HitAnswer): EditorEditMessage | null {
+  if (a.kind === "block" || a.kind === "item") return null;
+  if (!a.ok) return a.kind === "text" ? { type: "edit-select", seq, ok: false, marks: false, code: a.refusal.code } : { type: "edit-select", seq, ok: false, move: false, resize: false };
+  if (a.kind === "text") return { type: "edit-select", seq, ok: true, marks: a.marks, ...(a.list ? { list: a.list } : {}) };
+  if (a.kind === "part") return { type: "edit-select", seq, ok: true, move: a.move, resize: a.resize };
+  return { type: "edit-select", seq, ok: a.options.move || a.options.resize, move: a.options.move, resize: a.options.resize };
+}
+
+/** One change the person asks for on the slide on the stage: typed text (with a list
+ *  key, or the editor's mark), a drag of a part, a whole-part change (a style, hiding
+ *  it, its figure), a list change, or a move or removal of an MDX block. */
+export type EditRequest =
+  | { kind: "text"; commit: EditCommit }
+  | { kind: "drag"; target: LayoutTarget; change: LayoutChange }
+  | { kind: "part"; part: string; change: PartChange }
+  | { kind: "list"; op: ListOp }
+  | { kind: "block"; target: BlockTarget; action: BlockAction };
+
+export type RequestPlanned =
+  | {
+      ok: true;
+      file: string;
+      splices: Splice[];
+      /** What a list change or a part change selects afterwards. */
+      selection?: OpSelection | null;
+      /** Where a moved block is afterwards (a drag also names its file). */
+      select?: { file?: string; from: number; to: number };
+      /** A sized part's size after a resize. */
+      size?: { width: number; height: number };
+      /** How a list key sent with typed text went. */
+      list?: ListKeyResult;
+    }
+  | { ok: false; refusal: Refusal };
+
+/** Plan one request against the slide's files: checked splices on one file, or why not. */
+export function planRequest(ctx: LayoutContext, req: EditRequest): RequestPlanned {
+  switch (req.kind) {
+    case "text":
+      return planCommit(ctx, req.commit);
+    case "drag":
+      return planDrag(ctx, req.target, req.change);
+    case "part":
+      return planSlideOps(ctx, partChangeOps(req.part, req.change));
+    case "list":
+      return planSlideOps(ctx, [req.op]);
+    case "block":
+      return planBlockAction(ctx, req.target, req.action);
+  }
+}
+
+/** A request as the dev server takes it from the shell, checked; null for anything else. */
+export function readRequest(v: unknown): EditRequest | null {
+  const r = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  if (!r) return null;
+  if (r.kind === "text") {
+    const commit = readCommit(r.commit, true);
+    return commit ? { kind: "text", commit } : null;
+  }
+  if (r.kind === "drag") {
+    const target = readLayoutTarget(r.target);
+    const change = readLayoutChange(r.change);
+    return target && change ? { kind: "drag", target, change } : null;
+  }
+  if (r.kind === "part") {
+    const part = readPartName(r.part);
+    const change = readPartChange(r.change);
+    return part && change ? { kind: "part", part, change } : null;
+  }
+  if (r.kind === "list") {
+    const op = readListOp(r.op);
+    return op ? { kind: "list", op } : null;
+  }
+  if (r.kind === "block") {
+    const target = readBlockTarget(r.target);
+    const action = r.action === "up" || r.action === "down" || r.action === "delete" ? r.action : null;
+    return target && action ? { kind: "block", target, action } : null;
+  }
+  return null;
+}
+
+/** What the editor does with a save that answers its request for the text and its
+ *  selection: the commit to plan (null: nothing to save), whether it carries the mark,
+ *  and whether to ask for the text again once this is saved (a mark taken off or a colour
+ *  set on the whole text waits for its typing to be saved first). */
+export interface MarkPlan {
+  commit: EditCommit | null;
+  mark: boolean;
+  again: boolean;
+}
+
+/** Decide a mark on the text being edited, from the save the page sent for it: the
+ *  texts as typed, the selected characters of the first, and the run the caret is in. A
+ *  mark goes on the selected words (a colour or size on part of a text the same way);
+ *  with nothing selected, a mark taken off goes from the run the caret is in, a colour
+ *  or size from all of the text. */
+export function markCommit(save: { commit: EditCommit; sel: TextSnapshot }, action: BarAction): MarkPlan {
+  const changes = save.commit.changes;
+  const first = changes[0];
+  if (!first) return { commit: null, mark: false, again: false };
+  const rich = first.target.kind === "rich";
+  const now = typedText(first.target.original, first.now);
+  const len = now.length;
+  const a = Math.min(save.sel.a, len);
+  const b = Math.min(Math.max(save.sel.b, a), len);
+  const unchanged = (c: EditCommit["changes"][number]) => typedText(c.target.original, c.now) === c.target.original;
+  // The typing alone: a layout's text as it is (all of it is one change), an MDX text's
+  // changed texts only.
+  const typing = (): EditCommit | null => {
+    const list = rich ? changes : changes.filter((c) => !unchanged(c));
+    return list.length ? { changes: list.slice() } : null;
+  };
+  const withOp = (op: EditOp): MarkPlan => ({ commit: { changes: changes.slice(), op }, mark: true, again: false });
+  if ("wrap" in action) return b > a ? withOp({ op: "wrap", a, b, with: action.wrap }) : { commit: typing(), mark: false, again: false };
+  // Taking a mark off or setting a colour on the whole text: its typing saved first.
+  if (rich ? !changes.every(unchanged) : !unchanged(first)) return { commit: typing(), mark: false, again: true };
+  if (rich) {
+    if ("unwrap" in action) {
+      const run = save.sel.run ? { a: Math.min(save.sel.run.a, len), b: Math.min(Math.max(save.sel.run.b, save.sel.run.a), len) } : { a: 0, b: len };
+      const range = b > a ? { a, b } : run;
+      return withOp({ op: "unwrap", mark: action.unwrap, ...range });
+    }
+    const range = b > a ? { a, b } : { a: 0, b: len };
+    return withOp({ op: "restyle", attr: action.restyle, value: action.value, ...range });
+  }
+  const partial = b > a && (a > 0 || b < len);
+  if ("restyle" in action && partial) return withOp({ op: "wrap", a, b, with: { kind: "text", attr: action.restyle, value: action.value } });
+  return withOp("unwrap" in action ? { op: "unwrap", mark: action.unwrap } : { op: "restyle", attr: action.restyle, value: action.value });
+}

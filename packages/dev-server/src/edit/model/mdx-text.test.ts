@@ -367,10 +367,12 @@ describe("text matched by value (TSX)", () => {
 describe("messages from the page", () => {
   test("only known shapes pass", () => {
     const src = "liebstoeckel-preview";
-    expect(readFrameEdit({ source: src, type: "edit-begin", seq: 1, slide: 0, target: { kind: "stamp", file: "../x.mdx", from: 0, to: 1, exact: true, original: "x" }, rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 10, vh: 10 }, src)).toBeNull();
-    expect(readFrameEdit({ source: src, type: "edit-begin", seq: 1, slide: 0, target: { kind: "literal", original: "x", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 5, h: 5 }, vw: 10, vh: 10 }, src)).toMatchObject({ type: "edit-begin", box: { x: 0, y: 0, w: 0.5, h: 0.5 } });
+    const hit = (target: unknown) => readFrameEdit({ source: src, type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "text", target }, rect: { x: 0, y: 0, w: 5, h: 5 }, vw: 10, vh: 10 }, src);
+    expect(hit({ kind: "stamp", file: "../x.mdx", from: 0, to: 1, exact: true, original: "x" })).toBeNull();
+    expect(hit({ kind: "literal", original: "x", nth: 0, of: 1 })).toMatchObject({ type: "edit-hit", box: { x: 0, y: 0, w: 0.5, h: 0.5 } });
     expect(readFrameEdit({ source: "other", type: "edit-undo" }, src)).toBeNull();
-    expect(readFrameEdit({ source: src, type: "edit-commit", seq: 1, session: 1, slide: 0, commit: { changes: [{ target: { kind: "literal", original: "x", nth: 0, of: 1 }, now: "y" }], op: { op: "wrap", a: 0, b: 1, with: { kind: "text", attr: "tone", value: "red" } } } }, src)).toBeNull();
+    // A save never carries a mark: marks are the editor's.
+    expect(readFrameEdit({ source: src, type: "edit-text", phase: "save", seq: 1, session: 1, slide: 0, commit: { changes: [{ target: { kind: "literal", original: "x", nth: 0, of: 1 }, now: "y" }], op: { op: "wrap", a: 0, b: 1, with: { kind: "format", format: "bold" } } } }, src)).toBeNull();
     expect(readFrameEdit({ source: src, type: "edit-ready", tones: { accent: "#c8a96a", text: "url(javascript:x)" } }, src)).toEqual({ type: "edit-ready", tones: { accent: "#c8a96a" } });
     expect(readColor("rgb(1 2 3 / 50%)")).toBe("rgb(1 2 3 / 50%)");
   });
@@ -434,9 +436,9 @@ export default function S() {
   });
 
   test("the page's commit is read with its key, its caret and its part, nothing else", () => {
-    const base = { source: "p", type: "edit-commit", seq: 1, session: 1, slide: 0 };
+    const base = { source: "p", type: "edit-text", phase: "save", seq: 1, session: 1, slide: 0 };
     const target = { kind: "rich", original: "One", nth: 0, of: 1, part: "bullets.0" };
-    expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], list: { key: "split", at: 2 } } }, "p")).toEqual({ type: "edit-commit", seq: 1, session: 1, slide: 0, commit: { changes: [{ target: { kind: "rich", original: "One", nth: 0, of: 1, part: "bullets.0" }, now: "One" }], list: { key: "split", at: 2 } } });
+    expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], list: { key: "split", at: 2 } } }, "p")).toEqual({ type: "edit-text", phase: "save", seq: 1, session: 1, slide: 0, commit: { changes: [{ target: { kind: "rich", original: "One", nth: 0, of: 1, part: "bullets.0" }, now: "One" }], list: { key: "split", at: 2 } } });
     for (const list of [{ key: "explode", at: 0 }, { key: "split", at: -1 }, { key: "split", at: 1.5 }, "split"]) expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], list } }, "p")).toBeNull();
     expect(readFrameEdit({ ...base, commit: { changes: [{ target: { ...target, part: "../x" }, now: "One" }] } }, "p")).toBeNull();
     expect(readFrameEdit({ ...base, commit: { changes: [{ target, now: "One" }], op: { op: "unwrap", mark: "bold" }, list: { key: "split", at: 1 } } }, "p")).toBeNull();

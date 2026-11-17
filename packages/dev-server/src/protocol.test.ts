@@ -720,23 +720,27 @@ describe("hand edits (Edit mode)", () => {
   }
   const target = (text: string, source = MDX) => ({ kind: "stamp", file: "slides/01.mdx", from: source.indexOf(text), to: source.indexOf(text) + text.length, exact: true, original: text });
 
-  test("check, commit and undo go through the file on disk; a stale undo is refused", async () => {
+  test("hit, ops and undo go through the file on disk; a stale undo is refused", async () => {
     const { files, p } = editable();
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: target("Hello deck") })))).toEqual({ ok: true, marks: true });
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 3, target: target("Hello deck") })))).toMatchObject({ ok: false, code: "not-on-slide" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "text", target: target("Hello deck") } })))).toEqual({ kind: "text", ok: true, marks: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 3, what: { kind: "text", target: target("Hello deck") } })))).toMatchObject({ ok: false, code: "not-on-slide" });
     const done = await body<{ ok: boolean; file: string; inverse: unknown[] }>(
-      await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: target("Hello deck"), now: "Hello slide" }] } })),
+      await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: target("Hello deck"), now: "Hello slide" }] } } })),
     );
     expect(done).toMatchObject({ ok: true, file: "slides/01.mdx" });
     expect(files["slides/01.mdx"]).toBe("# Hello slide\n\nA code-first deck engine.\n");
     // A second commit worked out against the old text is refused, the file stays.
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: target("Hello deck"), now: "x" }] } })))).toMatchObject({ ok: false, code: "stale" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: target("Hello deck"), now: "x" }] } } })))).toMatchObject({ ok: false, code: "stale" });
     expect(files["slides/01.mdx"]).toContain("Hello slide");
     // Undo: the inverse, checked against the file.
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: done.file, splices: done.inverse })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: done.file, splices: done.inverse } })))).toMatchObject({ ok: true });
     expect(files["slides/01.mdx"]).toBe(MDX);
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: done.file, splices: done.inverse })))).toMatchObject({ ok: false, code: "stale" });
-    expect((await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: target("Hello deck") }, "nope")))!.status).toBe(401);
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: done.file, splices: done.inverse } })))).toMatchObject({ ok: false, code: "stale" });
+    expect((await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "text", target: target("Hello deck") } }, "nope")))!.status).toBe(401);
+    // Two actions only; an undo's splices are never a request.
+    for (const action of ["check", "commit", "splices", "layout", "part-change", "block-options"]) expect(await body(await p.handleDevRequest(post("/__dev/edit", { action, slideIndex: 0, file: "slides/01.mdx", splices: [{ from: 0, to: 1, expect: "#", insert: "x" }] })))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "splices", file: "slides/01.mdx", splices: [{ from: 0, to: 1, expect: "#", insert: "x" }] } })))).toMatchObject({ ok: false, code: "invalid" });
+    expect(files["slides/01.mdx"]).toBe(MDX);
     p.stop();
   });
 
@@ -746,28 +750,28 @@ describe("hand edits (Edit mode)", () => {
     files["slides/01.mdx"] = src;
     const edit = (b: Record<string, unknown>) => p.handleDevRequest(post("/__dev/edit", { slideIndex: 0, ...b }));
     const block = (text: string, kind: "block" | "item" = "block", source = files["slides/01.mdx"]!) => ({ kind, file: "slides/01.mdx", from: source.indexOf(text), to: source.indexOf(text) + text.length });
-    expect(await body(await edit({ action: "block-options", block: block("First.") }))).toEqual({ ok: true, options: { up: true, down: true, remove: true } });
-    const down = await body<{ ok: boolean; file: string; inverse: unknown[]; select: { from: number; to: number; kind: string } }>(await edit({ action: "ops", block: block("First."), blockAction: "down" }));
+    expect(await body(await edit({ action: "hit", what: { ...block("First."), tag: "p" } }))).toEqual({ kind: "block", ok: true, options: { up: true, down: true, remove: true }, why: null });
+    const down = await body<{ ok: boolean; file: string; inverse: unknown[]; select: { from: number; to: number; kind: string } }>(await edit({ action: "ops", request: { kind: "block", target: block("First."), action: "down" } }));
     expect(files["slides/01.mdx"]).toBe("# Hello deck\n\n- One two\n- Three\n\nFirst.\n");
     expect(files["slides/01.mdx"]!.slice(down.select.from, down.select.to)).toBe("First.");
     expect(down.select.kind).toBe("block");
-    expect(await body(await edit({ action: "splices", file: down.file, splices: down.inverse }))).toMatchObject({ ok: true });
+    expect(await body(await edit({ action: "ops", undo: { file: down.file, splices: down.inverse } }))).toMatchObject({ ok: true });
     expect(files["slides/01.mdx"]).toBe(src);
     // A stamp that names no block, an action it does not know: refused, the file stays.
-    expect(await body(await edit({ action: "ops", block: { ...block("First."), to: 3 }, blockAction: "down" }))).toMatchObject({ ok: false });
-    expect(await body(await edit({ action: "ops", block: block("First."), blockAction: "sideways" }))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await edit({ action: "ops", request: { kind: "block", target: { ...block("First."), to: 3 }, action: "down" } }))).toMatchObject({ ok: false });
+    expect(await body(await edit({ action: "ops", request: { kind: "block", target: block("First."), action: "sideways" } }))).toMatchObject({ ok: false, code: "invalid" });
     expect(files["slides/01.mdx"]).toBe(src);
-    const del = await body<{ ok: boolean; file: string; inverse: unknown[] }>(await edit({ action: "ops", block: block("- Three", "item"), blockAction: "delete" }));
+    const del = await body<{ ok: boolean; file: string; inverse: unknown[] }>(await edit({ action: "ops", request: { kind: "block", target: block("- Three", "item"), action: "delete" } }));
     expect(files["slides/01.mdx"]).toBe("# Hello deck\n\nFirst.\n\n- One two\n");
-    await edit({ action: "splices", file: del.file, splices: del.inverse });
+    await edit({ action: "ops", undo: { file: del.file, splices: del.inverse } });
     // Enter in a list item: checked first (it takes the list keys), then the typed words
     // and the key as one change.
     const one = { kind: "stamp", file: "slides/01.mdx", from: src.indexOf("One two"), to: src.indexOf("One two") + 7, exact: true, original: "One two" };
-    expect(await body(await edit({ action: "check", target: one }))).toEqual({ ok: true, marks: true, list: "item" });
-    const split = await body<{ ok: boolean; file: string; inverse: unknown[]; list: { done: boolean; selection: { at: { kind: string } } } }>(await edit({ action: "commit", commit: { changes: [{ target: one, now: "One two" }], list: { key: "split", at: 3 } } }));
+    expect(await body(await edit({ action: "hit", what: { kind: "text", target: one } }))).toEqual({ kind: "text", ok: true, marks: true, list: "item" });
+    const split = await body<{ ok: boolean; file: string; inverse: unknown[]; list: { done: boolean; selection: { at: { kind: string } } } }>(await edit({ action: "ops", request: { kind: "text", commit: { changes: [{ target: one, now: "One two" }], list: { key: "split", at: 3 } } } }));
     expect(files["slides/01.mdx"]).toBe("# Hello deck\n\nFirst.\n\n- One\n- two\n- Three\n");
     expect(split.list).toMatchObject({ done: true, selection: { path: "block.2.item.1", at: { kind: "item" } } });
-    await edit({ action: "splices", file: split.file, splices: split.inverse });
+    await edit({ action: "ops", undo: { file: split.file, splices: split.inverse } });
     expect(files["slides/01.mdx"]).toBe(src);
     p.stop();
   });
@@ -776,17 +780,16 @@ describe("hand edits (Edit mode)", () => {
     const { files, p } = editable();
     const at = MDX.indexOf("A code-first");
     const t = { kind: "block", file: "slides/01.mdx", from: at, to: at + "A code-first deck engine.".length };
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "layout-options", slideIndex: 0, target: t })))).toEqual({ ok: true, move: true, resize: true, why: null });
-    const moved = await body<{ ok: boolean; file: string; inverse: unknown[]; select: { from: number; to: number } }>(await p.handleDevRequest(post("/__dev/edit", { action: "layout", slideIndex: 0, target: t, change: { dx: 40, dy: 0 } })));
+    const moved = await body<{ ok: boolean; file: string; inverse: unknown[]; select: { from: number; to: number } }>(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "drag", target: t, change: { dx: 40, dy: 0 } } })));
     expect(moved).toMatchObject({ ok: true, file: "slides/01.mdx" });
     expect(files["slides/01.mdx"]).toBe("# Hello deck\n\n<Box x={40}>\n\nA code-first deck engine.\n\n</Box>\n");
-    const again = await body(await p.handleDevRequest(post("/__dev/edit", { action: "layout", slideIndex: 0, target: { kind: "block", file: "slides/01.mdx", ...moved.select }, change: { dx: 8, dy: 0, w: 400 } })));
+    const again = await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "drag", target: { kind: "block", file: "slides/01.mdx", ...moved.select }, change: { dx: 8, dy: 0, w: 400 } } })));
     expect(again).toMatchObject({ ok: true });
     expect(files["slides/01.mdx"]).toContain("<Box x={48} w={400}>");
     // Numbers out of bounds never reach the planner.
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "layout", slideIndex: 0, target: t, change: { dx: 0.5, dy: 0 } })))).toMatchObject({ ok: false, code: "invalid" });
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: "slides/01.mdx", splices: (again as { inverse: unknown[] }).inverse })))).toMatchObject({ ok: true });
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: moved.file, splices: moved.inverse })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "drag", target: t, change: { dx: 0.5, dy: 0 } } })))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: "slides/01.mdx", splices: (again as { inverse: unknown[] }).inverse } })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: moved.file, splices: moved.inverse } })))).toMatchObject({ ok: true });
     expect(files["slides/01.mdx"]).toBe(MDX);
     p.stop();
   });
@@ -798,13 +801,13 @@ describe("hand edits (Edit mode)", () => {
       { ...memoryBackend(), readSource: (rel) => files[rel] ?? null, writeSource: (rel, text) => void (files[rel] = text), slideFiles: (i) => (i === 0 ? { file: "slides/02.tsx", uses: [] } : null) },
       { leaseMs: 60_000 },
     );
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "part-options", slideIndex: 0, part: "stat.0" })))).toMatchObject({ ok: true, noun: "figure 1", figure: { text: "40" } });
-    const done = await body<{ ok: boolean; file: string; inverse: unknown[] }>(await p.handleDevRequest(post("/__dev/edit", { action: "part-change", slideIndex: 0, part: "stat.0", change: { kind: "figure", text: "45%" } })));
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "part", part: "stat.0" } })))).toMatchObject({ ok: true, part: { noun: "figure 1", figure: { text: "40" } } });
+    const done = await body<{ ok: boolean; file: string; inverse: unknown[] }>(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "part", part: "stat.0", change: { kind: "figure", text: "45%" } } })));
     expect(done).toMatchObject({ ok: true, file: "slides/02.tsx" });
     expect(files["slides/02.tsx"]).toContain(`{ value: 45, suffix: "%", label: "more orders" }`);
     // Text a bar would never send is refused before it is planned.
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "part-change", slideIndex: 0, part: "stat.0", change: { kind: "figure", text: "4\n5" } })))).toMatchObject({ ok: false, code: "invalid" });
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: done.file, splices: done.inverse })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "part", part: "stat.0", change: { kind: "figure", text: "4\n5" } } })))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: done.file, splices: done.inverse } })))).toMatchObject({ ok: true });
     expect(files["slides/02.tsx"]).toBe(TSX);
     p.stop();
   });
@@ -816,18 +819,18 @@ describe("hand edits (Edit mode)", () => {
       { ...memoryBackend(), readSource: (rel) => files[rel] ?? null, writeSource: (rel, text) => void (files[rel] = text), slideFiles: (i) => (i === 0 ? { file: "slides/02.tsx", uses: [] } : null) },
       { leaseMs: 60_000 },
     );
-    const ops = (op: unknown) => p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, op }));
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "part-options", slideIndex: 0, part: "bullets.0" })))).toMatchObject({ ok: true, list: { list: "bullets", index: 0, count: 2, noun: "bullet" } });
+    const ops = (op: unknown) => p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "list", op } }));
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "part", part: "bullets.0" } })))).toMatchObject({ ok: true, part: { list: { list: "bullets", index: 0, count: 2, noun: "bullet" } } });
     const added = await body<{ ok: boolean; file: string; inverse: unknown[]; selection: unknown }>(await ops({ op: "insert", list: "bullets", index: 1 }));
     expect(added).toMatchObject({ ok: true, file: "slides/02.tsx", selection: { path: "bullets.1", text: { from: 0, to: 9, expect: "New point" } } });
     expect(files["slides/02.tsx"]).toContain(`bullets={["One", "New point", "Two"]} parts={{ "bullets.2": { tone: "accent" } }}`);
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: added.file, splices: added.inverse })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: added.file, splices: added.inverse } })))).toMatchObject({ ok: true });
     expect(files["slides/02.tsx"]).toBe(TSX);
     const moved = await body<{ ok: boolean; inverse: unknown[] }>(await ops({ op: "move", path: "bullets.1", to: { list: "bullets", index: 0 } }));
     expect(files["slides/02.tsx"]).toContain(`bullets={["Two", "One"]} parts={{ "bullets.0": { tone: "accent" } }}`);
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "splices", file: "slides/02.tsx", splices: moved.inverse })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", undo: { file: "slides/02.tsx", splices: moved.inverse } })))).toMatchObject({ ok: true });
     expect(await body(await ops({ op: "remove", path: "bullets.0" }))).toMatchObject({ ok: true, selection: { path: "bullets.0" } });
-    expect(await body(await ops({ op: "remove", path: "bullets.0" }))).toMatchObject({ ok: false, code: "bounds" });
+    expect(await body(await ops({ op: "remove", path: "bullets.0" }))).toMatchObject({ ok: false, code: "invalid" });
     // Only the known shapes: a value of its own in a request is never written.
     expect(await body(await ops({ op: "insert", list: "bullets", index: 0, value: "${x}" }))).toMatchObject({ ok: true });
     expect(files["slides/02.tsx"]).not.toContain("${x}");
@@ -849,19 +852,19 @@ describe("hand edits (Edit mode)", () => {
       { leaseMs: 60_000 },
     );
     const rich = (original: string, part?: string) => ({ kind: "rich", original, nth: 0, of: 1, ...(part ? { part } : {}) });
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: rich("One") })))).toEqual({ ok: true, marks: true, list: "item" });
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "check", slideIndex: 0, target: rich("Plan") })))).toEqual({ ok: true, marks: true });
-    const split = await body<{ ok: boolean; inverse: unknown[]; list: unknown }>(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("One"), now: "One more" }], list: { key: "split", at: 4 } } })));
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "text", target: rich("One") } })))).toEqual({ kind: "text", ok: true, marks: true, list: "item" });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "text", target: rich("Plan") } })))).toEqual({ kind: "text", ok: true, marks: true });
+    const split = await body<{ ok: boolean; inverse: unknown[]; list: unknown }>(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: rich("One"), now: "One more" }], list: { key: "split", at: 4 } } } })));
     expect(split).toMatchObject({ ok: true, list: { done: true, selection: { path: "bullets.1", text: { from: 0, to: 0, expect: "more" } } } });
     expect(split.inverse.length).toBe(1);
     expect(files["slides/02.tsx"]).toContain(`bullets={["One ", "more", "Two"]}`);
     // The new empty bullet's text is found by its part.
-    await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("Two"), now: "Two" }], list: { key: "split", at: 3 } } }));
+    await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: rich("Two"), now: "Two" }], list: { key: "split", at: 3 } } } }));
     expect(files["slides/02.tsx"]).toContain(`bullets={["One ", "more", "Two", ""]}`);
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("", "bullets.3"), now: "Three" }] } })))).toMatchObject({ ok: true });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: rich("", "bullets.3"), now: "Three" }] } } })))).toMatchObject({ ok: true });
     expect(files["slides/02.tsx"]).toContain(`bullets={["One ", "more", "Two", "Three"]}`);
     // Tab on the first bullet: the text is saved, the key says why not.
-    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: rich("One "), now: "One" }], list: { key: "indent", at: 0 } } })))).toMatchObject({ ok: true, list: { done: false, words: "The first bullet has no bullet above it to go under." } });
+    expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: rich("One "), now: "One" }], list: { key: "indent", at: 0 } } } })))).toMatchObject({ ok: true, list: { done: false, words: "The first bullet has no bullet above it to go under." } });
     expect(files["slides/02.tsx"]).toContain(`bullets={["One", "more"`);
     p.stop();
   });
@@ -873,7 +876,7 @@ describe("hand edits (Edit mode)", () => {
     await p.handleDevRequest(get("/__dev/poll?token=tok&timeout=1000"));
     expect(p.agentBusy()).toBe(true);
     const r = await body<{ ok: boolean; code: string; words: string }>(
-      await p.handleDevRequest(post("/__dev/edit", { action: "commit", slideIndex: 0, commit: { changes: [{ target: target("Hello deck"), now: "Hello slide" }] } })),
+      await p.handleDevRequest(post("/__dev/edit", { action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: target("Hello deck"), now: "Hello slide" }] } } })),
     );
     expect(r).toMatchObject({ ok: false, code: "busy" });
     expect(r.words).toContain("agent");

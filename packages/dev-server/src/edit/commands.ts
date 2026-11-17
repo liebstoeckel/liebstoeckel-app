@@ -3,8 +3,11 @@
 // why not, in words), its pressed state or current value, and what it runs. The
 // edit bars, the slide rail's menu, the keys (keys.ts) and the shortcut sheet all
 // take their actions from here, in the dashboard and in the dev shell alike.
-// For now `run` calls the host's existing functions (the planners behind them stay
-// as they are). Pure and browser-safe.
+// A command that changes the slide returns what it asks for (`edit`: a mark on the
+// words being edited, a whole-part change, a list change, a block move, a picture
+// change), which the host plans against its own selection and files with one
+// function; the others call the host's functions (Undo, a nudge, the rail). Pure and
+// browser-safe.
 
 import type { BlockAction } from "./blocks";
 import type { ListOp, ListState } from "./model";
@@ -54,15 +57,18 @@ export interface EditState {
   host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean };
 }
 
+/** A change a command asks for on what is selected now: a mark on the words being
+ *  edited, a change to all of a layout's selected part (a style, hiding it, its
+ *  figure), a change to a list on the slide, a move or removal of the selected MDX
+ *  block, a change to the selected picture. */
+export type EditAsk = { mark: BarAction } | { part: PartChange } | { list: ListOp } | { block: BlockAction } | { picture: PictureChange };
+
 /** The host's own functions, which commands call. */
 export interface EditActions {
-  format(action: BarAction): void;
-  /** Null once applied, else why not (also shown by the host). */
-  partChange(change: PartChange): string | null | Promise<string | null>;
-  blockAction(action: BlockAction): void;
-  /** Add, delete or move an item of a list on the slide: null once applied, else why
-   *  not (also shown by the host). */
-  listOp?(op: ListOp): string | null | Promise<string | null>;
+  /** Plan and apply what a command asks for on the host's selection: null once applied
+   *  (or handed on, a mark or a block move, whose host says itself how it went), else
+   *  why not (also shown by the host). */
+  edit(ask: EditAsk): string | null | Promise<string | null>;
   /** Say something under the stage. */
   tell?(text: string): void;
   undo(): void;
@@ -76,7 +82,7 @@ export interface EditActions {
   leave(): void;
   /** Hand the selection to the assistant as a pointer for the next message. */
   ask?(): void;
-  picture?: { replace(file: File): void; change(c: PictureChange): string | null };
+  picture?: { replace(file: File): void };
   slide?(action: SlideAction): void;
   askSlide?(index: number): void;
   navigate?(dir: "prev" | "next"): void;
@@ -161,6 +167,10 @@ export type When = "shown" | "hidden" | { disabled: string };
  *  was not applied; null when it ran. */
 export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" } | { refused: string };
 
+/** What a run returns: its result, or a change for the host to plan and apply (`done`:
+ *  words to say once it is applied). */
+export type RunOut = RunResult | Promise<RunResult> | { edit: EditAsk; done?: string };
+
 /** The value a run takes: a menu's choice (null: "as the slide sets it"), a typed
  *  field, a file, a point, or the key that started it. */
 export interface RunArg {
@@ -195,7 +205,7 @@ export interface Command {
   /** Its keys work only with the focus on a slide in the rail, and there also
    *  outside Edit mode (the rail's slide actions are there in both). */
   rail?: boolean;
-  run(s: EditState, a: EditActions, arg?: RunArg): RunResult | Promise<RunResult>;
+  run(s: EditState, a: EditActions, arg?: RunArg): RunOut;
 }
 
 /** What a selected block is, in words, from its tag. */
@@ -233,7 +243,7 @@ const NO_TEXT_ALIGN = "Alignment goes on its words: click a text inside it.";
 const SLIDE_IN_CODE = "This slide is built in code in the deck's main file. The assistant can change it.";
 
 const refused = (why: string | null | void): RunResult => (why ? { refused: why } : null);
-const after = (r: string | null | Promise<string | null>): RunResult | Promise<RunResult> => (r instanceof Promise ? r.then(refused) : refused(r));
+const edit = (ask: EditAsk, done?: string): RunOut => ({ edit: ask, ...(done ? { done } : {}) });
 
 /** Bold, italic, strike: on the words of the text being edited (a toggle), and bold
  *  and italic on all of a selected layout part's text. */
@@ -257,11 +267,8 @@ function mark(id: "bold" | "italic" | "strike", title: string, icon: string, key
     },
     state: (s) => ({ pressed: s.text ? s.text.active[id] : id !== "strike" && !!s.part?.current[id as "bold" | "italic"] }),
     run(s, a) {
-      if (s.text) {
-        a.format(s.text.active[id] ? { unwrap: id } : { wrap: { kind: "format", format: id } });
-        return null;
-      }
-      if (s.part && id !== "strike") return after(a.partChange({ kind: "style", [id]: !s.part.current[id] }));
+      if (s.text) return edit({ mark: s.text.active[id] ? { unwrap: id } : { wrap: { kind: "format", format: id } } });
+      if (s.part && id !== "strike") return edit({ part: { kind: "style", [id]: !s.part.current[id] } });
       return null;
     },
   };
@@ -291,10 +298,9 @@ function style(id: "colour" | "size"): Command {
       const v = arg.value;
       if (s.text) {
         if (v === null || !list.some((t) => t.value === v)) return null;
-        a.format({ restyle: attr, value: v });
-        return null;
+        return edit({ mark: { restyle: attr, value: v } });
       }
-      if (s.part) return after(a.partChange({ kind: "style", [attr]: v }));
+      if (s.part) return edit({ part: { kind: "style", [attr]: v } });
       return null;
     },
   };
@@ -391,7 +397,7 @@ function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
     run(s, a) {
       const l = s.list;
       if (!l || l.index === null) return null;
-      return after(a.listOp?.({ op: "move", path: `${l.list}.${l.index}`, to: { list: l.list, index: l.index + by } }) ?? null);
+      return edit({ list: { op: "move", path: `${l.list}.${l.index}`, to: { list: l.list, index: l.index + by } } });
     },
   };
 }
@@ -435,13 +441,9 @@ export const COMMANDS: readonly Command[] = [
     state: (s) => ({ pressed: !!s.text?.active.link && !!s.text.marks }),
     run(s, a, arg) {
       if (!s.text) return null;
-      if (s.text.active.link) {
-        a.format({ unwrap: "link" });
-        return null;
-      }
+      if (s.text.active.link) return edit({ mark: { unwrap: "link" } });
       if (typeof arg?.value !== "string" || !arg.value) return { input: "link" };
-      a.format({ wrap: { kind: "link", href: arg.value } });
-      return null;
+      return edit({ mark: { wrap: { kind: "link", href: arg.value } } });
     },
   },
   style("colour"),
@@ -459,7 +461,7 @@ export const COMMANDS: readonly Command[] = [
     run(s, a, arg) {
       if (!s.part) return null;
       if (!arg || arg.value === undefined) return { input: "align" };
-      return after(a.partChange({ kind: "style", align: arg.value }));
+      return edit({ part: { kind: "style", align: arg.value } });
     },
   },
   {
@@ -471,7 +473,7 @@ export const COMMANDS: readonly Command[] = [
     changes: true,
     when: (s) => (s.part ? "shown" : "hidden"),
     state: (s) => ({ pressed: !!s.part?.current.hidden }),
-    run: (s, a) => (s.part ? after(a.partChange({ kind: "hide", hidden: !s.part.current.hidden })) : null),
+    run: (s) => (s.part ? edit({ part: { kind: "hide", hidden: !s.part.current.hidden } }) : null),
   },
   {
     id: "reset",
@@ -487,7 +489,7 @@ export const COMMANDS: readonly Command[] = [
       const styled = c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
       return styled ? "shown" : { disabled: `Nothing to reset: ${p.noun} is as the slide places it.` };
     },
-    run: (s, a) => (s.part ? after(a.partChange({ kind: "reset" })) : null),
+    run: (s) => (s.part ? edit({ part: { kind: "reset" } }) : null),
   },
   {
     id: "figure",
@@ -501,7 +503,7 @@ export const COMMANDS: readonly Command[] = [
     run(s, a, arg) {
       if (!s.part?.figure) return null;
       if (typeof arg?.value !== "string") return { input: "figure" };
-      return after(a.partChange({ kind: "figure", text: arg.value }));
+      return edit({ part: { kind: "figure", text: arg.value } });
     },
   },
   {
@@ -519,7 +521,7 @@ export const COMMANDS: readonly Command[] = [
     run(s, a) {
       const l = s.list;
       if (!l) return null;
-      return after(a.listOp?.({ op: "insert", list: l.list, index: l.index === null ? l.count : l.index + 1 }) ?? null);
+      return edit({ list: { op: "insert", list: l.list, index: l.index === null ? l.count : l.index + 1 } });
     },
   },
   itemMove("item.up", -1),
@@ -539,7 +541,7 @@ export const COMMANDS: readonly Command[] = [
     run(s, a) {
       const l = s.list;
       if (!l || l.index === null || !l.other) return null;
-      return after(a.listOp?.({ op: "move", path: `${l.list}.${l.index}`, to: { list: l.other.list, index: 0 } }) ?? null);
+      return edit({ list: { op: "move", path: `${l.list}.${l.index}`, to: { list: l.other.list, index: 0 } } });
     },
   },
   {
@@ -557,16 +559,11 @@ export const COMMANDS: readonly Command[] = [
       // A fixed part (or a piece of an item) is hidden, as Hide does: it stays in the slide.
       return s.part.current.hidden ? { disabled: `${capital(s.part.noun)} is hidden already. Show brings it back.` } : "shown";
     },
-    run(s, a) {
+    run(s) {
       const l = s.list;
-      if (l && l.index !== null && !l.piece) return after(a.listOp?.({ op: "remove", path: `${l.list}.${l.index}` }) ?? null);
+      if (l && l.index !== null && !l.piece) return edit({ list: { op: "remove", path: `${l.list}.${l.index}` } });
       if (!s.part) return null;
-      const r = a.partChange({ kind: "hide", hidden: true });
-      const told = (why: string | null) => {
-        if (!why) a.tell?.(`${capital(s.part!.noun)} is hidden, not deleted. Show brings it back.`);
-        return refused(why);
-      };
-      return r instanceof Promise ? r.then(told) : told(r);
+      return edit({ part: { kind: "hide", hidden: true } }, `${capital(s.part.noun)} is hidden, not deleted. Show brings it back.`);
     },
   },
   {
@@ -578,7 +575,7 @@ export const COMMANDS: readonly Command[] = [
     keyWhen: "with a block selected",
     changes: true,
     when: (s) => (!s.block ? "hidden" : s.block.options?.up ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} is at the top` }),
-    run: (_s, a) => (a.blockAction("up"), null),
+    run: () => edit({ block: "up" }),
   },
   {
     id: "block.down",
@@ -589,7 +586,7 @@ export const COMMANDS: readonly Command[] = [
     keyWhen: "with a block selected",
     changes: true,
     when: (s) => (!s.block ? "hidden" : s.block.options?.down ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} is at the bottom` }),
-    run: (_s, a) => (a.blockAction("down"), null),
+    run: () => edit({ block: "down" }),
   },
   {
     id: "block.delete",
@@ -600,7 +597,7 @@ export const COMMANDS: readonly Command[] = [
     keyWhen: "with a block selected",
     changes: true,
     when: (s) => (!s.block ? "hidden" : s.block.options?.remove ? "shown" : { disabled: s.block.why ?? `The ${s.block.noun} cannot be deleted by hand.` }),
-    run: (_s, a) => (a.blockAction("delete"), null),
+    run: () => edit({ block: "delete" }),
   },
   {
     id: "picture.replace",
@@ -626,7 +623,7 @@ export const COMMANDS: readonly Command[] = [
     changes: true,
     when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { disabled: IMAGE_WORDS.plain }),
     state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "cover" }),
-    run: (_s, a) => refused(a.picture?.change({ kind: "fit", fit: "cover" })),
+    run: () => edit({ picture: { kind: "fit", fit: "cover" } }),
   },
   {
     id: "picture.fit",
@@ -637,7 +634,7 @@ export const COMMANDS: readonly Command[] = [
     changes: true,
     when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { disabled: IMAGE_WORDS.plain }),
     state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "contain" }),
-    run: (_s, a) => refused(a.picture?.change({ kind: "fit", fit: "contain" })),
+    run: () => edit({ picture: { kind: "fit", fit: "contain" } }),
   },
   {
     id: "picture.focus",
@@ -647,9 +644,9 @@ export const COMMANDS: readonly Command[] = [
     keys: [],
     changes: true,
     when: (s) => (!s.picture ? "hidden" : !s.picture.fits ? { disabled: IMAGE_WORDS.plain } : s.picture.fit === "contain" ? { disabled: IMAGE_WORDS.focus } : "shown"),
-    run(_s, a, arg) {
+    run(_s, _a, arg) {
       if (!arg?.point) return { input: "focus" };
-      return refused(a.picture?.change({ kind: "focus", x: arg.point.x, y: arg.point.y }));
+      return edit({ picture: { kind: "focus", x: arg.point.x, y: arg.point.y } });
     },
   },
   {
@@ -661,9 +658,9 @@ export const COMMANDS: readonly Command[] = [
     changes: true,
     when: (s) => (s.picture ? "shown" : "hidden"),
     state: (s) => ({ value: s.picture?.alt ?? null }),
-    run(_s, a, arg) {
+    run(_s, _a, arg) {
       if (typeof arg?.value !== "string") return { input: "description" };
-      return refused(a.picture?.change({ kind: "alt", alt: arg.value }));
+      return edit({ picture: { kind: "alt", alt: arg.value } });
     },
   },
   nudge("nudge.left", -1, 0, "ArrowLeft", "left"),
@@ -809,7 +806,14 @@ export function runCommand(id: CommandId, s: EditState, a: EditActions, arg?: Ru
   const w = c.when(s);
   if (w === "hidden") return null;
   if (typeof w === "object") return { refused: w.disabled };
-  return c.run(s, a, arg);
+  const out = c.run(s, a, arg);
+  if (!out || out instanceof Promise || !("edit" in out)) return out;
+  const told = (why: string | null) => {
+    if (!why && out.done) a.tell?.(out.done);
+    return refused(why);
+  };
+  const r = a.edit(out.edit);
+  return r instanceof Promise ? r.then(told) : told(r);
 }
 
 /** The shortcut sheet: every command with keys, by group, with when its keys work. */

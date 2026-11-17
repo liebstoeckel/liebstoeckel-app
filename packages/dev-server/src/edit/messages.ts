@@ -3,12 +3,12 @@
 // page runs deck code, so everything it sends is read here as untrusted input:
 // known types and shapes only, numbers checked, text capped. Pure and browser-safe.
 
-import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
+import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, typedText, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
 import type { BlockTarget } from "./blocks";
+import type { Pick } from "./selection";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
 import { PART_NAME } from "./parts";
 import type { PartChange } from "./model";
-import type { Pick } from "./selection";
 import { figureTextOk } from "./figure";
 import { LIST_KEYS, type ListKey, type ListText } from "./model";
 
@@ -30,67 +30,86 @@ export interface ActiveMarks {
   size: string | null;
 }
 
-/** Page to editor. */
+/** The modifier keys held with a click (Ctrl or Cmd as `mod`). */
+export interface HitMods {
+  shift: boolean;
+  alt: boolean;
+  mod: boolean;
+}
+
+/** What a click on the slide names, in the page's own words: a text to type in (by its
+ *  edit stamp or its value), a part of the slide's layout by its name, an MDX block or
+ *  list item by its stamp (with its tag in lower case, `li` for an item), or a part
+ *  sized by its props (a chart) by its size and its place among the parts of that size.
+ *  The editor turns each into a path where it checks it against the file. */
+export type HitWhat =
+  | { kind: "text"; target: EditTarget }
+  | { kind: "part"; part: string }
+  | (BlockTarget & { tag: string })
+  | Extract<LayoutTarget, { kind: "sized" }>;
+
+/** The selection in the text being edited, sent with a save that answers the
+ *  editor's `edit-stop` with `keep`: the selected characters [a, b) of the text the save
+ *  carries first (a layout's text: all of it), and the run of the text the caret is in. */
+export interface TextSnapshot {
+  /** The `keep` this save answers. */
+  for: number;
+  a: number;
+  b: number;
+  run?: { a: number; b: number };
+}
+
+/** Page to editor: what the person did (`edit-hit`, `edit-key`, `edit-text`,
+ *  `edit-drag`, `edit-file`), and two announcements that only draw (`edit-ready`: the
+ *  brand's colours for the swatches; `edit-box`: where the selection shows now). */
 export type FrameEditMessage =
   | { type: "edit-ready"; tones: Record<string, string> }
-  | { type: "edit-begin"; seq: number; slide: number; target: EditTarget; box: EditBox }
-  /** The caret or the selected words moved in the text being edited: where they show,
-   *  their marks, and (when the page can say) where they are in the text, in
-   *  characters as shown. The editor only keeps that place to select it again. */
-  | { type: "edit-select"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean; from?: number; to?: number }
-  | { type: "edit-commit"; seq: number; session: number; slide: number; commit: EditCommit }
-  | { type: "edit-end"; session: number }
+  /** A click picked something (`pick`; the editor answers edit-select with its seq for a
+   *  text, a part or a chart), let go of what was picked (`none`), or a right click at
+   *  this point after the page picked what is under it as a click would (`context`: the
+   *  editor opens its own menu there, drawn from what it accepted as selected). */
+  | { type: "edit-hit"; how: "pick"; seq: number; slide: number; what: HitWhat; box: EditBox; mods: HitMods }
+  | { type: "edit-hit"; how: "none"; seq: number; slide: number; of: "part" | "block" }
+  | { type: "edit-hit"; how: "context"; slide: number; at: { x: number; y: number }; mods: HitMods }
   /** A key the page did not keep for the text being edited, for the editor's key
    *  router. `typing`: it went to that text; `unsaved`: its typing is not saved yet.
    *  The page is deck code's window, so this can only start what a key of the
    *  editor's own could, and those flags only ever hold a key back as typing. */
   | { type: "edit-key"; key: string; code: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; typing: boolean; unsaved: boolean }
-  /** The block the person selected (around the text they clicked, or a part without
-   *  text), with its tag in lower case (`li` for a list item); null: none any more. */
-  | { type: "edit-block"; slide: number; block: BlockTarget; tag: string; box: EditBox }
-  | { type: "edit-block"; slide: number; block: null }
-  /** Why a text cannot be changed or saved: built by code, typing that crossed
-   *  formatting, someone else's change to it, or the text gone from the slide (with
-   *  what the person had typed, so it is not lost). */
-  | { type: "edit-miss"; slide: number; box: EditBox; why: MissReason; text?: string }
-  /** A part sized by its props (a chart) the person picked: its size and its place
-   *  among the slide's parts of that size. The editor answers edit-sized-allow. */
-  | { type: "edit-sized"; seq: number; slide: number; target: Extract<LayoutTarget, { kind: "sized" }>; box: EditBox }
-  /** The person moved or resized a part: the selected block, or a picked part. */
-  | { type: "edit-layout"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
-  /** The person dragged the selected item of a list (`bullets.2`) within the list's
-   *  own part and let go where it should go: the place in its list, counted without
-   *  it. Only numbers and the name the editor already accepted; the editor checks
-   *  both against its selection and the file, as it does a drag. */
-  | { type: "edit-reorder"; seq: number; slide: number; part: string; to: number }
-  /** A part of the slide's layout the person selected (`title`, `bullets.2`), or
-   *  none any more. The editor answers edit-part-allow. */
-  | { type: "edit-part"; seq: number; slide: number; part: string; box: EditBox }
-  | { type: "edit-part"; seq: number; slide: number; part: null }
-  /** A drag or resize started or ended on the page: the editor's bars over the
-   *  slide let the pointer through meanwhile. */
-  | { type: "edit-drag"; on: boolean; box?: EditBox }
+  /** The text being edited: where its caret or selected words are now, their marks and
+   *  (when the page can say) where they are in the text, in characters as shown, only
+   *  for the editor to select them again (`caret`); what is typed, to be saved
+   *  (`save`, never with a mark: marks are the editor's); it is let go (`end`); or why it
+   *  cannot be changed or saved (`miss`: built by code, typing that crossed formatting,
+   *  someone else's change to it, or the text gone from the slide, with what the person
+   *  had typed, so it is not lost). */
+  | { type: "edit-text"; phase: "caret"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean; from?: number; to?: number }
+  | { type: "edit-text"; phase: "save"; seq: number; session: number; slide: number; commit: EditCommit; sel?: TextSnapshot }
+  | { type: "edit-text"; phase: "end"; session: number }
+  | { type: "edit-text"; phase: "miss"; slide: number; box: EditBox; why: MissReason; text?: string }
+  /** A drag or resize started (`start`: the editor's bars let the pointer through) or
+   *  ended (`end`, where the part shows now); the person moved or resized the selected
+   *  part (`drop`: only numbers); or dragged the selected item of a list within its own
+   *  part and let go where it should go (`order`: its place in its list, counted
+   *  without it). The editor checks the part against its selection and the file. */
+  | { type: "edit-drag"; phase: "start" }
+  | { type: "edit-drag"; phase: "end"; box?: EditBox }
+  | { type: "edit-drag"; phase: "drop"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
+  | { type: "edit-drag"; phase: "order"; seq: number; slide: number; part: string; to: number }
+  /** Files are dragged over the page (the editor raises its own drop zone over the stage,
+   *  so the drop lands outside deck code's window), or a picture was pasted on it while no
+   *  text was being edited: only an offer, the editor asks the person before it adds it. */
+  | { type: "edit-file"; drag: true }
+  | { type: "edit-file"; name: string; mime: string; data: ArrayBuffer }
   /** Where the selected part (or picked chart, or block) shows now, and the slide's
    *  heading when it is another part: only for placing the editor's bar beside it.
    *  It never selects anything. */
-  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null }
-  /** Files are being dragged over the page (Edit mode): the editor raises its own
-   *  drop zone over the stage, so the drop lands outside deck code's window. */
-  | { type: "edit-file-drag"; on: boolean }
-  /** A picture was pasted on the page while no text was being edited. The page is
-   *  deck code's window, so this is only an offer: the editor asks the person before
-   *  it adds anything. */
-  | { type: "edit-paste-file"; name: string; mime: string; data: ArrayBuffer }
-  /** A right click on the slide (Edit mode), at this point (fractions of the page),
-   *  after the page selected what is under it as a click would. The editor opens its
-   *  own menu there, drawn from what it has accepted as selected: the page names only
-   *  the place. */
-  | { type: "edit-context"; slide: number; at: { x: number; y: number } };
+  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null };
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
 
-/** What the bar asks the page to do with the selection. */
+/** A mark the editor puts on the selection in the text being edited. */
 export type BarAction = { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: "tone" | "size"; value: string };
 
 /** Editor to page. */
@@ -99,35 +118,34 @@ export type EditorEditMessage =
    *  `layout`: the editor takes drags and resizes, so the page offers them.
    *  `keys`: the key names its commands take, which the page holds back from the browser. */
   | { type: "edit-mode"; on: boolean; blocks?: boolean; layout?: boolean; keys?: readonly string[] }
-  /** `code` "stale": the slide is behind its file; the page asks again once it caught up. */
-  /** `list`: the text is a bullet's text or its second line, so the page sends the list
-   *  keys pressed in it (Enter, Backspace at its start, Tab, Shift+Tab). */
-  | { type: "edit-allow"; seq: number; ok: boolean; marks: boolean; code?: RefusalCode; list?: ListText }
-  /** `list` "done": the list key sent with the text was applied, the text is done; the
-   *  editor selects what comes next with edit-selection. */
-  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]>; list?: "done" }
-  | { type: "edit-format"; action: BarAction }
-  | { type: "edit-stop" }
+  /** The answer to a hit (its seq): a text may be typed in (`marks`: it takes marks;
+   *  `list`: it is a bullet's text or its second line, so the page sends the list keys
+   *  pressed in it; `code` "stale": the slide is behind its file, the page asks again
+   *  once it caught up), a part or a chart may be moved or resized (nothing: let go). */
+  | { type: "edit-select"; seq: number; ok: boolean; marks?: boolean; code?: RefusalCode; list?: ListText; move?: boolean; resize?: boolean }
+  /** Select this on the slide (as a click would, so the page reports it and the editor
+   *  checks it again), and with `text` edit its text with those characters selected;
+   *  held until the slide shows it, for a few seconds. `expect`: the text the part shows
+   *  once the slide is rebuilt (a new item's), so the page does not open the part that
+   *  had that name before. */
+  | { type: "edit-select"; slide: number; pick: Pick; text?: { from: number; to: number }; expect?: string }
   /** Select the block at [from, to) once the slide shows it (after a move). */
-  | { type: "edit-select-block"; file: string; from: number; to: number; kind: "block" | "item" }
-  /** Select this part on the slide (as a click would, so the page reports it and the
-   *  editor checks it again), and with `text` edit its text with those characters
-   *  selected; held until the slide shows it, for a few seconds. After an Undo or
-   *  Redo: the person is put back where the change was made. `expect`: the text the
-   *  part shows once the slide is rebuilt (a new item's), so the page does not open
-   *  the part that had that name before. */
-  | { type: "edit-selection"; slide: number; pick: Pick; text?: { from: number; to: number }; expect?: string }
+  | { type: "edit-select"; follow: { file: string; from: number; to: number; kind: "block" | "item" } }
   /** Let go of the selected block and part; `all`: the picked chart too (Esc). */
-  | { type: "edit-unselect-block"; all?: boolean }
-  /** What the picked part allows: moving it, resizing it (nothing: let it go). */
-  | { type: "edit-sized-allow"; seq: number; ok: boolean; move: boolean; resize: boolean }
-  /** The answer to edit-layout; on success the part to select again (a block by its
-   *  new range, a sized part by its new size). */
-  | { type: "edit-layout-result"; seq: number; ok: boolean; select?: { file: string; from: number; to: number }; size?: { width: number; height: number } }
-  /** Arrow keys pressed outside the page: nudge the selected part. */
-  | { type: "edit-nudge"; dx: number; dy: number }
-  /** What the selected layout part allows (nothing: let it go). */
-  | { type: "edit-part-allow"; seq: number; ok: boolean; move: boolean; resize: boolean };
+  | { type: "edit-select"; pick: null; all?: boolean }
+  /** The answer to a save or a drag (its seq). A save: `shifts` move what follows in the
+   *  file, `list` "done": the list key sent with it was applied and the text is done
+   *  (the editor selects what comes next), `mark`: it carried the editor's mark, so the
+   *  slide is rebuilt with it. A drag: the part to select again (a block by its new
+   *  range, a sized part by its new size). */
+  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]>; list?: "done"; mark?: boolean; select?: { file: string; from: number; to: number }; size?: { width: number; height: number } }
+  /** Show a change at once while it is made: a nudge of the selected part (arrow keys
+   *  pressed outside the page). */
+  | { type: "edit-preview"; nudge: { dx: number; dy: number } }
+  /** Stop editing the text (its typing saved first). `keep`: save it now with where its
+   *  selection is (a save with `sel.for` = this number) and go on editing: the editor
+   *  puts a mark on it. */
+  | { type: "edit-stop"; keep?: number };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const int = (v: unknown, max = 1e9): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
@@ -267,7 +285,9 @@ function readOp(v: unknown): EditOp | null | undefined {
   return null;
 }
 
-export function readCommit(v: unknown): EditCommit | null {
+/** A commit's texts and list key, checked. `marks`: a mark may come with it, which only
+ *  the editor's own requests carry (a page's save never does: marks are the editor's). */
+export function readCommit(v: unknown, marks = false): EditCommit | null {
   const c = obj(v);
   if (!c || !Array.isArray(c.changes) || c.changes.length === 0 || c.changes.length > MAX_CHANGES) return null;
   const changes: TextChange[] = [];
@@ -279,7 +299,7 @@ export function readCommit(v: unknown): EditCommit | null {
     changes.push({ target, now });
   }
   const op = readOp(c.op);
-  if (op === null) return null;
+  if (op === null || (op && !marks)) return null;
   let list: EditCommit["list"];
   if (c.list !== undefined) {
     const l = obj(c.list);
@@ -309,6 +329,58 @@ function readMarks(v: unknown): ActiveMarks {
   };
 }
 
+const MOD_KEYS = (v: unknown): HitMods => {
+  const m = obj(v) ?? {};
+  return { shift: m.shift === true, alt: m.alt === true, mod: m.mod === true };
+};
+
+/** What a hit names, checked (also as the shell sends it on to the dev server). */
+export function readHitWhat(v: unknown): HitWhat | null {
+  const w = obj(v);
+  if (!w) return null;
+  if (w.kind === "text") {
+    const target = readTarget(w.target);
+    return target ? { kind: "text", target } : null;
+  }
+  if (w.kind === "part") {
+    const part = readPartName(w.part);
+    return part ? { kind: "part", part } : null;
+  }
+  if (w.kind === "block" || w.kind === "item") {
+    const block = readBlockTarget(w);
+    const tag = typeof w.tag === "string" && /^[a-z][a-z0-9-]{0,40}$/.test(w.tag) ? w.tag : null;
+    return block && tag ? { ...block, tag } : null;
+  }
+  if (w.kind === "sized") {
+    const t = readLayoutTarget(w);
+    return t?.kind === "sized" ? t : null;
+  }
+  return null;
+}
+
+/** The selection a save carries for the editor's mark: whole, in order, within the
+ *  text it names (the editor checks it against its own `keep` and the text again). */
+function readSnapshot(v: unknown, commit: EditCommit): TextSnapshot | null | undefined {
+  if (v === undefined) return undefined;
+  const t = obj(v);
+  const first = commit.changes[0];
+  if (!t || !first) return null;
+  const len = typedText(first.target.original, first.now).length;
+  const at = int(t.for);
+  const a = int(t.a, len);
+  const b = int(t.b, len);
+  if (at === null || a === null || b === null || a > b) return null;
+  let run: TextSnapshot["run"];
+  if (t.run !== undefined) {
+    const r = obj(t.run);
+    const ra = int(r?.a, len);
+    const rb = int(r?.b, len);
+    if (ra === null || rb === null || ra > rb) return null;
+    run = { a: ra, b: rb };
+  }
+  return { for: at, a, b, ...(run ? { run } : {}) };
+}
+
 /** An edit message from the page, checked; null for anything else (and for the
  *  page's other messages). `source` is the page's message source name. */
 export function readFrameEdit(data: unknown, source: string): FrameEditMessage | null {
@@ -324,38 +396,20 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       }
       return { type: "edit-ready", tones };
     }
-    case "edit-begin": {
+    case "edit-hit": {
+      const slide = int(d.slide, 10_000);
+      if (slide === null) return null;
+      if (d.how === "context") {
+        const box = readBox(d.rect, d.vw, d.vh);
+        return box ? { type: "edit-hit", how: "context", slide, at: { x: box.x, y: box.y }, mods: MOD_KEYS(d.mods) } : null;
+      }
       const seq = int(d.seq);
-      const slide = int(d.slide, 10_000);
-      const target = readTarget(d.target);
+      if (seq === null) return null;
+      if (d.how === "none") return d.of === "part" || d.of === "block" ? { type: "edit-hit", how: "none", seq, slide, of: d.of } : null;
+      if (d.how !== "pick") return null;
+      const what = readHitWhat(d.what);
       const box = readBox(d.rect, d.vw, d.vh);
-      return seq !== null && slide !== null && target && box ? { type: "edit-begin", seq, slide, target, box } : null;
-    }
-    case "edit-select": {
-      const session = int(d.session);
-      const box = readBox(d.rect, d.vw, d.vh);
-      if (session === null || !box) return null;
-      // Where the selection is, only as a place to select again: whole, in order, capped.
-      const from = int(d.from, MAX_TEXT);
-      const to = int(d.to, MAX_TEXT);
-      const at = from !== null && to !== null && from <= to ? { from, to } : {};
-      return { type: "edit-select", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true, ...at };
-    }
-    case "edit-commit": {
-      const seq = int(d.seq);
-      const session = int(d.session);
-      const slide = int(d.slide, 10_000);
-      const commit = readCommit(d.commit);
-      return seq !== null && session !== null && slide !== null && commit ? { type: "edit-commit", seq, session, slide, commit } : null;
-    }
-    case "edit-end": {
-      const session = int(d.session);
-      return session !== null ? { type: "edit-end", session } : null;
-    }
-    case "edit-context": {
-      const slide = int(d.slide, 10_000);
-      const box = readBox(d.rect, d.vw, d.vh);
-      return slide !== null && box ? { type: "edit-context", slide, at: { x: box.x, y: box.y } } : null;
+      return what && box ? { type: "edit-hit", how: "pick", seq, slide, what, box, mods: MOD_KEYS(d.mods) } : null;
     }
     case "edit-key": {
       // A key as the browser names it (a character, or a name such as ArrowLeft).
@@ -364,48 +418,68 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       if (key === null || code === null) return null;
       return { type: "edit-key", key, code, ctrl: d.ctrl === true, meta: d.meta === true, alt: d.alt === true, shift: d.shift === true, typing: d.typing === true, unsaved: d.unsaved === true };
     }
-    case "edit-block": {
-      const slide = int(d.slide, 10_000);
-      if (slide === null) return null;
-      if (d.block === null) return { type: "edit-block", slide, block: null };
-      const block = readBlockTarget(d.block);
-      const box = readBox(d.rect, d.vw, d.vh);
-      const tag = typeof d.tag === "string" && /^[a-z][a-z0-9-]{0,40}$/.test(d.tag) ? d.tag : null;
-      return block && box && tag ? { type: "edit-block", slide, block, tag, box } : null;
+    case "edit-text": {
+      if (d.phase === "caret") {
+        const session = int(d.session);
+        const box = readBox(d.rect, d.vw, d.vh);
+        if (session === null || !box) return null;
+        // Where the selection is, only as a place to select again: whole, in order, capped.
+        const from = int(d.from, MAX_TEXT);
+        const to = int(d.to, MAX_TEXT);
+        const at = from !== null && to !== null && from <= to ? { from, to } : {};
+        return { type: "edit-text", phase: "caret", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true, ...at };
+      }
+      if (d.phase === "save") {
+        const seq = int(d.seq);
+        const session = int(d.session);
+        const slide = int(d.slide, 10_000);
+        const commit = readCommit(d.commit);
+        if (seq === null || session === null || slide === null || !commit) return null;
+        const sel = readSnapshot(d.sel, commit);
+        if (sel === null || (sel && commit.list)) return null;
+        return { type: "edit-text", phase: "save", seq, session, slide, commit, ...(sel ? { sel } : {}) };
+      }
+      if (d.phase === "end") {
+        const session = int(d.session);
+        return session !== null ? { type: "edit-text", phase: "end", session } : null;
+      }
+      if (d.phase === "miss") {
+        const slide = int(d.slide, 10_000);
+        const box = readBox(d.rect, d.vw, d.vh);
+        if (slide === null || !box || typeof d.why !== "string" || !MISS.has(d.why)) return null;
+        const t = typeof d.text === "string" ? d.text.slice(0, MAX_TEXT) : undefined;
+        return { type: "edit-text", phase: "miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}) };
+      }
+      return null;
     }
-    case "edit-sized": {
-      const seq = int(d.seq);
-      const slide = int(d.slide, 10_000);
-      const target = readLayoutTarget(d.target);
-      const box = readBox(d.rect, d.vw, d.vh);
-      return seq !== null && slide !== null && target?.kind === "sized" && box ? { type: "edit-sized", seq, slide, target, box } : null;
-    }
-    case "edit-layout": {
-      const seq = int(d.seq);
-      const slide = int(d.slide, 10_000);
-      const target = readLayoutTarget(d.target);
-      const change = readLayoutChange(d.change);
-      return seq !== null && slide !== null && target && change ? { type: "edit-layout", seq, slide, target, change } : null;
-    }
-    case "edit-reorder": {
-      const seq = int(d.seq);
-      const slide = int(d.slide, 10_000);
-      const part = readPartName(d.part);
-      const to = int(d.to, 99);
-      return seq !== null && slide !== null && part && to !== null ? { type: "edit-reorder", seq, slide, part, to } : null;
-    }
-    case "edit-part": {
+    case "edit-drag": {
+      if (d.phase === "start") return { type: "edit-drag", phase: "start" };
+      if (d.phase === "end") {
+        const box = readBox(d.rect, d.vw, d.vh);
+        return { type: "edit-drag", phase: "end", ...(box ? { box } : {}) };
+      }
       const seq = int(d.seq);
       const slide = int(d.slide, 10_000);
       if (seq === null || slide === null) return null;
-      if (d.part === null) return { type: "edit-part", seq, slide, part: null };
-      const part = readPartName(d.part);
-      const box = readBox(d.rect, d.vw, d.vh);
-      return part && box ? { type: "edit-part", seq, slide, part, box } : null;
+      if (d.phase === "drop") {
+        const target = readLayoutTarget(d.target);
+        const change = readLayoutChange(d.change);
+        return target && change ? { type: "edit-drag", phase: "drop", seq, slide, target, change } : null;
+      }
+      if (d.phase === "order") {
+        const part = readPartName(d.part);
+        const to = int(d.to, 99);
+        return part && to !== null ? { type: "edit-drag", phase: "order", seq, slide, part, to } : null;
+      }
+      return null;
     }
-    case "edit-drag": {
-      const box = d.on === true ? null : readBox(d.rect, d.vw, d.vh);
-      return { type: "edit-drag", on: d.on === true, ...(box ? { box } : {}) };
+    case "edit-file": {
+      if (d.drag === true) return { type: "edit-file", drag: true };
+      const data = d.data;
+      if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > MAX_PASTE_BYTES) return null;
+      const name = typeof d.name === "string" ? d.name.replace(/[\u0000-\u001f/\\]/g, "").slice(0, 120) : "";
+      const mime = typeof d.mime === "string" && /^image\/[a-z0-9.+-]{1,40}$/.test(d.mime) ? d.mime : "";
+      return { type: "edit-file", name: name || "pasted picture", mime, data };
     }
     case "edit-box": {
       const slide = int(d.slide, 10_000);
@@ -413,22 +487,6 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       if (slide === null || !box) return null;
       const heading = d.heading === undefined ? null : readBox(d.heading, d.vw, d.vh);
       return { type: "edit-box", slide, box, heading };
-    }
-    case "edit-miss": {
-      const slide = int(d.slide, 10_000);
-      const box = readBox(d.rect, d.vw, d.vh);
-      if (slide === null || !box || typeof d.why !== "string" || !MISS.has(d.why)) return null;
-      const t = typeof d.text === "string" ? d.text.slice(0, MAX_TEXT) : undefined;
-      return { type: "edit-miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}) };
-    }
-    case "edit-file-drag":
-      return { type: "edit-file-drag", on: d.on === true };
-    case "edit-paste-file": {
-      const data = d.data;
-      if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > MAX_PASTE_BYTES) return null;
-      const name = typeof d.name === "string" ? d.name.replace(/[\u0000-\u001f/\\]/g, "").slice(0, 120) : "";
-      const mime = typeof d.mime === "string" && /^image\/[a-z0-9.+-]{1,40}$/.test(d.mime) ? d.mime : "";
-      return { type: "edit-paste-file", name: name || "pasted picture", mime, data };
     }
     default:
       return null;

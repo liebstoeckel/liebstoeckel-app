@@ -2,7 +2,8 @@
 // the slide (what is selected there, or the slide itself when nothing is) and on a
 // slide in the rail. Each entry is a command with its title, keys, whether it is off
 // (and why, in words), its pressed state or current value, and its choices;
-// the dashboard (EditContextMenu.tsx) and the dev shell draw them. Pure and
+// the dashboard (EditContextMenu.tsx) and the dev shell (its context menu and its
+// docked bar) draw them. Pure and
 // browser-safe.
 
 import { command, commandView, selectionLevel, type CommandId, type CommandOption, type EditState } from "./commands";
@@ -93,6 +94,12 @@ export function slideMenu(s: EditState): MenuSection[] {
  *  slide in `s.rail`. */
 export function railMenu(s: EditState): MenuSection[] {
   return sections(s, SLIDE, "rail");
+}
+
+/** What a docked bar offers for the selection, in the toolbar's order: the selection's
+ *  commands, as its context menu has them; nothing with nothing selected. */
+export function barMenu(s: EditState): MenuSection[] {
+  return selectionLevel(s) !== "none" ? sections(s, SELECTION, "slide") : [];
 }
 
 /** The ids of a menu in order. */
