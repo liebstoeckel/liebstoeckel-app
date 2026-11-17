@@ -11,7 +11,7 @@
 import { plainText, type LayoutList } from "@liebstoeckel/components/markup";
 import type { Lit } from "../literal-value";
 import { quoteString } from "../literal-value";
-import { joinRich, splitRich } from "../rich";
+import { joinRich, splitRich } from "./text";
 import type { Splice } from "../splice";
 import { entrySplices, finish, fullWords, insertSplices, lastWords, listAt, listNode, partsSplices, quoteNear, removeSplices, type OpPlanned, type Rename } from "./ops";
 import { nodeAt, readSlide, type SlideDoc } from "./read";

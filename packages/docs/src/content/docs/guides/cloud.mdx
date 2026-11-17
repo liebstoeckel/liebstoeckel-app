@@ -528,7 +528,11 @@ not edit it), or `/decks/<id>/edit`.
   buttons show the current one. On a narrow stage, what does not fit goes under **...** (More
   tools). The line under the slide says why something was not done, or *Saved*, and is
   otherwise empty. **Undo** (or Ctrl+Z, Cmd+Z on a Mac) takes back your own last edit, and
-  says so when someone changed that text since. Slides the assistant writes and slides written in MDX take every mark on every
+  says so when someone changed that text since. What you type into one text until you leave it
+  is one edit for Undo, however often it was saved in between, also while the last words are not
+  saved yet: Undo takes all of it back at once and selects the part, and Redo puts it back. A
+  mark, a list key (Enter, Backspace, Tab), Esc, a click elsewhere or someone else's change to
+  that slide's file starts a new one. Slides the assistant writes and slides written in MDX take every mark on every
   visible text; on the assistant's
   slides the marks land in the slide's own text, so `title="**Eighteen** owners"` is what a bold
   word writes. Text a slide builds from data (a chart's labels, numbers it calculates) cannot

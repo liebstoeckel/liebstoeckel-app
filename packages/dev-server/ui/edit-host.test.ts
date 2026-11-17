@@ -225,6 +225,9 @@ test("Undo goes back to the slide of the change and selects its words again", as
   slideNow = 5;
   posted = [];
   h.undo();
+  // The page saves what is typed and lets the text go first.
+  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-stop" });
+  fromFrame({ type: "edit-end", session: 2 });
   await settle();
   expect(going).toEqual([2]);
   expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
@@ -234,5 +237,59 @@ test("Undo goes back to the slide of the change and selects its words again", as
   h.redo();
   await settle();
   expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 2, pick: { kind: "part", part: "bullets.1" }, text: { from: 8, to: 12 } });
+  h.destroy();
+});
+
+test("typing saved at three pauses is one Undo, and one Redo; a mark is a step of its own", async () => {
+  posted = [];
+  const asked: Array<Record<string, unknown>> = [];
+  let n = 0;
+  const transport = {
+    handEdit: async (body: Record<string, unknown>) => {
+      asked.push(body);
+      if (body.action === "check") return { ok: true, marks: true };
+      if (body.action === "commit") return { ok: true, file: "slides/03.tsx", inverse: [{ from: 10 + n, to: 11 + n++, expect: "x", insert: "" }], shifts: [] };
+      if (body.action === "splices") return { ok: true, inverse: [{ from: 1, to: 1, expect: "", insert: "x" }] };
+      return ok("accent");
+    },
+  } as unknown as DevTransport;
+  const h = createEditHost(iframe, transport, () => 0, {});
+  fromFrame({ type: "edit-ready" });
+  h.setOn(true);
+  fromFrame({ type: "edit-part", seq: 1, slide: 0, part: "title", rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  await settle();
+  fromFrame({ type: "edit-begin", seq: 2, slide: 0, target: { kind: "rich", original: "Hi", nth: 0, of: 1 }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  const typed = (seq: number, was: string, now: string, op?: Record<string, unknown>) => fromFrame({ type: "edit-commit", seq, session: 2, slide: 0, commit: { changes: [{ target: { kind: "rich", original: was, nth: 0, of: 1 }, now }], ...(op ? { op } : {}) } });
+  typed(3, "Hi", "Hi t");
+  await settle();
+  typed(4, "Hi t", "Hi th");
+  await settle();
+  typed(5, "Hi th", "Hi th", { op: "wrap", a: 0, b: 2, with: { kind: "format", format: "bold" } });
+  await settle();
+  typed(6, "Hi th", "Hi there");
+  await settle();
+  typed(7, "Hi there", "Hi there!");
+  await settle();
+  fromFrame({ type: "edit-end", session: 2 });
+  await settle();
+  const splices = () => asked.filter((b) => b.action === "splices").length;
+  h.undo();
+  await settle();
+  // The two saves after the mark go together; the mark is next; then the two before it.
+  expect(splices()).toBe(2);
+  h.undo();
+  await settle();
+  expect(splices()).toBe(3);
+  h.undo();
+  await settle();
+  expect(splices()).toBe(5);
+  expect(h.view().canUndo).toBe(false);
+  h.redo();
+  await settle();
+  expect(splices()).toBe(7);
+  // Typing taken back or put back selects its part, never a caret in its text.
+  const sel = posted.filter((m) => m.type === "edit-selection").at(-1);
+  expect(sel).toEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 0, pick: { kind: "part", part: "title" } });
   h.destroy();
 });

@@ -1,20 +1,18 @@
-// The figure of a big-number slide, changed by hand. `BigStatSlide` draws each
+// The figure of a big-number slide, as typed by hand. `BigStatSlide` draws each
 // stat's number with a counting animation, so the number on the stage is never the
 // text in the file and cannot be typed into. Instead the editor shows the figure as
 // the file states it (prefix, value with its decimals, suffix) in a small field,
 // and what the person types there is what the slide shows afterwards: one number
 // (with an optional sign and decimals) between text that holds no digits counts up
 // as `value` with `prefix`, `suffix` and `decimals`; anything else (`24/7`, `1,200`,
-// a word) becomes a string `value` that shows as typed. The page only says which
-// figure was clicked; the stat, its keys and their values come from the slide's own
-// file: the one layout element, its `stats` prop read only as plain data (code, a
-// spread or a computed value is refused), the one stat object the part names. The
-// change is one splice inside that object. Pure and browser-safe.
+// a word) becomes a string `value` that shows as typed. Here: what a typed figure
+// means, and the stat a part name means in the slide's own file (its `stats` prop
+// read only as plain data; code, a spread or a computed value is refused). The
+// change itself is the `set` op on `stat.N.figure`. Pure and browser-safe.
 
-import { readLiteral, numberText, quoteOf, quoteString, type Lit, type LitEntry } from "./literal-value";
+import { readLiteral, type Lit, type LitEntry } from "./literal-value";
 import { layoutElement } from "./rich";
 import { attrOf } from "./jsx-scan";
-import { minimalSplice, type Splice } from "./splice";
 
 /** The longest figure typed by hand. */
 export const MAX_FIGURE = 40;
@@ -77,8 +75,6 @@ export function parseFigure(typed: unknown): Figure | null {
 }
 
 const STAT = /^stat\.(0|[1-9]\d?)$/;
-const KEYS = ["value", "prefix", "suffix", "decimals"] as const;
-
 type Found = { obj: Extract<Lit, { kind: "object" }>; figure: Figure };
 
 /** The stat object a part name (`stat.2`) means in the slide's file, and its figure. */
@@ -127,75 +123,6 @@ export function statFigure(file: string, src: string, name: unknown): { ok: true
   const f = findStat(file, src, name);
   if ("ok" in f) return f;
   return { ok: true, figure: f.figure, text: figureText(f.figure) };
-}
-
-const GAP = /^\s*,\s*$/;
-
-/** One key of the object at the start of `text` set to `lit` (source text), or
- *  removed (null). New keys go after the key before them in value, prefix, suffix,
- *  decimals, in the object's own separator. Null when it cannot be written cleanly. */
-function setKey(text: string, key: (typeof KEYS)[number], lit: string | null): string | null {
-  const o = readLiteral(text, 0);
-  if (!o || o.kind !== "object") return null;
-  const i = o.entries.findIndex((e) => e.key === key);
-  if (lit === null) {
-    if (i < 0) return text;
-    const e = o.entries[i]!;
-    const next = o.entries[i + 1];
-    const prev = o.entries[i - 1];
-    // Only a comma and spaces between the keys: a comment there is not removed with it.
-    if (next) return GAP.test(text.slice(e.value.to, next.keyFrom)) ? text.slice(0, e.keyFrom) + text.slice(next.keyFrom) : null;
-    if (prev) return GAP.test(text.slice(prev.value.to, e.keyFrom)) ? text.slice(0, prev.value.to) + text.slice(e.value.to) : null;
-    return null;
-  }
-  if (i >= 0) {
-    const e = o.entries[i]!;
-    return text.slice(0, e.value.from) + lit + text.slice(e.value.to);
-  }
-  let after: LitEntry | undefined;
-  for (const k of KEYS.slice(0, KEYS.indexOf(key)).reverse()) {
-    after = o.entries.find((e) => e.key === k);
-    if (after) break;
-  }
-  if (!after) return null;
-  const at = o.entries.indexOf(after);
-  const next = o.entries[at + 1];
-  const prev = o.entries[at - 1];
-  const style = next ? text.slice(after.value.to, next.keyFrom) : prev ? text.slice(prev.value.to, after.keyFrom) : ", ";
-  const sep = GAP.test(style) ? style : ", ";
-  return text.slice(0, after.value.to) + sep + `${key}: ${lit}` + text.slice(after.value.to);
-}
-
-export type FigurePlanned = { ok: true; splices: Splice[]; figure: Figure; text: string } | { ok: false; why: FigureRefusal };
-
-/** Plan a typed figure for part `name` (`stat.0`): one splice inside its stat
- *  object, none when the slide shows that text already. */
-export function planFigure(file: string, src: string, name: unknown, typed: unknown): FigurePlanned {
-  const next = parseFigure(typed);
-  if (!next) return { ok: false, why: "invalid" };
-  const f = findStat(file, src, name);
-  if ("ok" in f) return f;
-  const { obj, figure } = f;
-  const shown = figureText(next);
-  if (shown === figureText(figure)) return { ok: true, splices: [], figure, text: shown };
-  const quote = quoteOf(obj);
-  const before = src.slice(obj.from, obj.to);
-  let text: string | null = before;
-  const value = typeof next.value === "number" ? numberText(next.value) : quoteString(next.value, quote);
-  if (value === null) return { ok: false, why: "invalid" };
-  text = setKey(text, "value", value);
-  const str = (s: string) => (s ? quoteString(s, quote) : null);
-  if (text !== null) text = setKey(text, "prefix", str(next.prefix));
-  if (text !== null) text = setKey(text, "suffix", str(next.suffix));
-  // A string shows as it is: its decimals stay as they were.
-  if (text !== null && typeof next.value === "number") text = setKey(text, "decimals", next.decimals ? String(next.decimals) : null);
-  if (text === null) return { ok: false, why: "cannot-write" };
-  // What is written must show what was typed: read it back.
-  const back = readLiteral(text, 0);
-  const got = back && back.kind === "object" ? figureOf(back) : null;
-  if (!got || figureText(got) !== shown || typeof got.value !== typeof next.value) return { ok: false, why: "cannot-write" };
-  const splice = minimalSplice(obj.from, before, text);
-  return { ok: true, splices: splice ? [splice] : [], figure: next, text: shown };
 }
 
 /** What a typed figure will do on the slide, in words for the field's live line,

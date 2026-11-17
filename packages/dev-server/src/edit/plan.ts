@@ -9,8 +9,8 @@
 
 import { scanOpeningTag, setAttrSplice } from "./jsx-tag";
 import { findLiterals, literalSplices, matchableText } from "./literals";
-import { keyFits, listTextAt, planListKey, readSlide, type ListKey, type ListText, type OpSelection } from "./model";
-import { findRich, pickRich, planRich, type RichChange, type RichString } from "./rich";
+import { keyFits, listTextAt, planListKey, planOps, readSlide, stringPath, type ListKey, type ListText, type Op, type OpPlanned, type OpSelection } from "./model";
+import { findRich, pickRich, type RichString } from "./rich";
 import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
 
 /** Brand colours text can take, with the words the bar shows. */
@@ -276,24 +276,26 @@ function listTextOf(file: string, source: string, s: RichString): ListText | nul
   return doc ? listTextAt(doc, s.path) : null;
 }
 
-/** The changes a commit makes to a layout text: the typed text, then its mark. */
-function richChanges(original: string, now: string, op: EditOp | undefined): RichChange[] | null {
-  const out: RichChange[] = [];
-  if (now !== original) out.push({ op: "text", now });
+/** The ops a commit makes on a layout text at `path`: the typed text (checked
+ *  against the text the page showed), then its mark. Null when the mark does not fit
+ *  with the typing (a mark taken off while typing). */
+function typedOps(path: string, original: string, now: string, op: EditOp | undefined): Op[] | null {
+  const out: Op[] = [];
+  if (now !== original) out.push({ op: "text", path, value: now, was: original });
   if (!op) return out;
   const len = now.length;
-  const range = (a: number | undefined, b: number | undefined) => (a === undefined && b === undefined ? { a: 0, b: len } : { a: a ?? -1, b: b ?? -1 });
   if (op.op === "wrap") {
     const w = op.with;
-    if (w.kind === "format") out.push({ op: "mark", a: op.a, b: op.b, mark: w.format, on: true });
-    else if (w.kind === "link") out.push({ op: "link", a: op.a, b: op.b, href: w.href });
-    else out.push({ op: "style", a: op.a, b: op.b, ...(w.attr === "tone" ? { tone: w.value } : { size: w.value }) });
+    const r = { path, from: op.a, to: op.b };
+    if (w.kind === "format") out.push({ op: "mark", ...r, mark: w.format, value: true });
+    else if (w.kind === "link") out.push({ op: "mark", ...r, mark: "link", value: w.href });
+    else out.push({ op: "mark", ...r, mark: w.attr, value: w.value });
     return out;
   }
   if (now !== original) return null;
-  const r = range(op.a, op.b);
-  if (op.op === "unwrap") out.push(op.mark === "link" ? { op: "link", ...r, href: null } : { op: "mark", ...r, mark: op.mark, on: false });
-  else out.push({ op: "style", ...r, ...(op.attr === "tone" ? { tone: op.value } : { size: op.value }) });
+  const r = op.a === undefined && op.b === undefined ? { path, from: 0, to: len } : { path, from: op.a ?? -1, to: op.b ?? -1 };
+  if (op.op === "unwrap") out.push(op.mark === "link" ? { op: "mark", ...r, mark: "link", value: null } : { op: "mark", ...r, mark: op.mark, value: false });
+  else out.push({ op: "mark", ...r, mark: op.attr, value: op.value });
   return out;
 }
 
@@ -470,6 +472,22 @@ function planWithKey(file: string, source: string, s: RichString, textSplices: S
   return { ok: true, file, splices: one ? [one] : [], list: { done: true, selection: k.selection } };
 }
 
+/** An op's refusal as the page and the bars take it: a part written as code is the
+ *  assistant's, a part the slide does not have (yet) is a slide behind its file. */
+export function opRefusal(p: Extract<OpPlanned, { ok: false }>): Refusal {
+  const code: RefusalCode = p.code === "code" ? "from-code" : p.code === "unknown" || p.code === "not-layout" || p.code === "stale" ? "stale" : "invalid";
+  return { code, words: p.words };
+}
+
+/** Plan ops on the slide's own file (one change, one undo step). */
+export function planSlideOps(ctx: PlanContext, ops: readonly Op[]): { ok: true; file: string; splices: Splice[]; selection: OpSelection | null } | { ok: false; refusal: Refusal } {
+  const file = ctx.slide.file;
+  const src = file ? ctx.read(file) : null;
+  if (!file || src === null) return refuse("not-on-slide");
+  const plan = planOps(file, src, ops);
+  return plan.ok ? { ok: true, file, splices: plan.splices, selection: plan.selection } : { ok: false, refusal: opRefusal(plan) };
+}
+
 /** Plan one commit from the frame: all its changes on one file, or a refusal. */
 export function planEdit(ctx: PlanContext, commit: EditCommit): Planned {
   const changes = commit.changes;
@@ -511,13 +529,13 @@ export function planEdit(ctx: PlanContext, commit: EditCommit): Planned {
       if (rich) {
         // A layout text is one change of its own: the whole text as it shows.
         if (changes.length !== 1) return refuse("invalid");
-        const list = richChanges(t.original, now, op);
-        if (!list) return refuse("invalid");
-        const plan = planRich(rich.file, rich.source, { shown: t.original, nth: t.nth, of: t.of, ...(t.part !== undefined ? { part: t.part } : {}) }, list);
-        if (!plan.ok) return plan.why === "not-found" ? refuse("stale") : plan.why === "ambiguous" ? refuse("ambiguous") : refuse("invalid");
+        const ops = typedOps(stringPath(rich.string.path), t.original, now, op);
+        if (!ops) return refuse("invalid");
+        const plan: OpPlanned = ops.length ? planOps(rich.file, rich.source, ops) : { ok: true, splices: [], selection: null };
+        if (!plan.ok) return plan.code === "stale" || plan.code === "unknown" || plan.code === "not-layout" ? refuse("stale") : plan.code === "code" ? refuse("from-code", plan.words) : refuse("invalid");
         if (!commit.list) return { ok: true, file: rich.file, splices: plan.splices };
         if (op) return refuse("invalid");
-        return planWithKey(rich.file, rich.source, plan.string, plan.splices, now, commit.list);
+        return planWithKey(rich.file, rich.source, rich.string, plan.splices, now, commit.list);
       }
     }
     if (t.kind !== "literal" && t.kind !== "rich") return refuse("invalid");

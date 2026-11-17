@@ -112,6 +112,14 @@ export function planPictureChange(file: string, src: string, target: PictureTarg
 }
 
 
+/** A change to a layout's picture as the `set` op on its setting. */
+export function pictureSetOp(c: PictureChange): SetOp {
+  if (c.kind === "alt") return { op: "set", path: "image.alt", value: c.alt };
+  if (c.kind === "fit") return { op: "set", path: "image.fit", value: c.fit };
+  if (c.kind === "focus") return { op: "set", path: "image.focus", value: { x: c.x, y: c.y } };
+  return { op: "set", path: "image.src", value: c.to };
+}
+
 /** Plan a `set` op on a layout picture's settings. */
 export function planPictureSet(file: string, src: string, path: string, value: unknown): OpPlanned {
   const m = typeof path === "string" ? PICTURE_PATH.exec(path) : null;

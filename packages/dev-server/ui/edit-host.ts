@@ -133,7 +133,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** Words said once in this tab (a list key the slide does not take, pressed again). */
   const toldOnce = new Set<string>();
   /** A step: its inverse, the slide it was made on, what was selected before and after. */
-  type Step = { file: string; splices: Splice[]; slide: number; before: Place | null; after: Place | null };
+  type Step = { file: string; splices: Splice[]; slide: number; before: Place | null; after: Place | null; group?: string };
   const undo: Step[] = [];
   const redo: Step[] = [];
   /** What is selected now, as the page can select it again. */
@@ -142,10 +142,29 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (!pick) return null;
     return v.session?.range ? { pick, text: v.session.range } : { pick };
   };
-  const pushStep = (file: string, inverse: Splice[], after?: Place | null, before: Place | null = placeNow()) => {
-    undo.push({ file, splices: inverse, slide: currentSlide(), before, after: after === undefined ? before : after });
-    if (undo.length > 50) undo.shift();
+  const pushStep = (file: string, inverse: Splice[], after?: Place | null, before: Place | null = placeNow(), group?: string) => {
+    undo.push({ file, splices: inverse, slide: currentSlide(), before, after: after === undefined ? before : after, ...(group !== undefined ? { group } : {}) });
+    if (undo.length > 200) undo.shift();
     redo.length = 0;
+  };
+  /** Run once the text being edited is saved and let go (or after a moment). */
+  let afterEnd: { run: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  const afterSave = (run: () => void) => {
+    if (afterEnd) clearTimeout(afterEnd.timer);
+    afterEnd = {
+      run,
+      timer: setTimeout(() => {
+        afterEnd = null;
+        run();
+      }, 800),
+    };
+    post({ type: "edit-stop" });
+  };
+  /** Undo and redo: typing not saved yet is saved first, then the step goes (a typing
+   *  session's saves in one text are one step). */
+  const undoOrRedo = (fromRedo: boolean) => {
+    if (v.session) afterSave(() => void runUndo(fromRedo));
+    else void runUndo(fromRedo);
   };
   /** The one selection value, from what the page picked and the server accepted. */
   const selectionNow = (): Selection | null => {
@@ -184,20 +203,28 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
 
   const runUndo = async (fromRedo: boolean) => {
     const stack = fromRedo ? redo : undo;
-    const item = stack.pop();
-    if (!item) return;
-    const a = await ask({ action: "splices", file: item.file, splices: item.splices });
-    if (a.ok !== true || !Array.isArray(a.inverse)) {
-      set({ notice: { text: fromRedo ? "That edit cannot be redone: the text changed since." : "That edit cannot be undone: the text changed since." } });
-      return;
+    const group = stack[stack.length - 1]?.group;
+    let last: Step | null = null;
+    // The step on top, and the steps under it of its group, newest first.
+    while (stack.length > 0) {
+      const item = stack[stack.length - 1]!;
+      if (last && (group === undefined || item.group !== group)) break;
+      stack.pop();
+      const a = await ask({ action: "splices", file: item.file, splices: item.splices });
+      if (a.ok !== true || !Array.isArray(a.inverse)) {
+        set({ notice: { text: fromRedo ? "That edit cannot be redone: the text changed since." : "That edit cannot be undone: the text changed since." } });
+        break;
+      }
+      (fromRedo ? undo : redo).push({ ...item, splices: a.inverse as Splice[] });
+      last = item;
     }
-    (fromRedo ? undo : redo).push({ ...item, splices: a.inverse as Splice[] });
+    if (!last) return set({});
     saved();
     // Back on the slide of the change, with what it changed selected (the words of a
-    // mark too); the page holds it until that slide shows.
-    if (item.slide !== currentSlide()) opts.goto?.(item.slide);
-    const place = fromRedo ? item.after : item.before;
-    if (place) post({ type: "edit-selection", slide: item.slide, pick: place.pick, ...(place.text ? { text: place.text } : {}) });
+    // mark too; typing selects its part); the page holds it until that slide shows.
+    if (last.slide !== currentSlide()) opts.goto?.(last.slide);
+    const place = fromRedo ? last.after : last.before;
+    if (place) post({ type: "edit-selection", slide: last.slide, pick: place.pick, ...(place.text && last.group === undefined ? { text: place.text } : {}) });
     // The selected layout part's bar shows its styles as the file has them now.
     if (selectedPart) void refreshPart(selectedPart, currentSlide());
   };
@@ -244,7 +271,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       const sel = list?.done ? list.selection : null;
       const after: Place | undefined = sel ? { pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : undefined;
       post({ type: "edit-result", seq: m.seq, ok: true, shifts: (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]>, ...(list?.done ? { list: "done" as const } : {}) });
-      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after);
+      // Typing alone: one step with this session's other saves in the same text.
+      const group = !m.commit.op && !m.commit.list ? `typing:${m.session}:${a.file}` : undefined;
+      if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, undefined, group);
       if (list && !list.done) {
         const w = list.words;
         if (w && !(list.once && toldOnce.has(w))) {
@@ -259,6 +288,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       }
     } else if (m.type === "edit-end") {
       if (v.session?.id === m.session) set({ session: null });
+      if (afterEnd) {
+        const w = afterEnd;
+        afterEnd = null;
+        clearTimeout(w.timer);
+        w.run();
+      }
     } else if (m.type === "edit-key") {
       // Only while the deck's frame has the focus: a real key in the page means it
       // has, so a key posted at any other time is deck code's, and dropped.
@@ -465,8 +500,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     listOp: (op) => listOp(op),
     tell: (text) => set({ notice: { text } }),
     blockAction: () => undefined,
-    undo: () => void runUndo(false),
-    redo: () => void runUndo(true),
+    undo: () => undoOrRedo(false),
+    redo: () => undoOrRedo(true),
     nudge: (dx, dy) => post({ type: "edit-nudge", dx, dy }),
     stopText: () => post({ type: "edit-stop" }),
     unselect,
@@ -516,8 +551,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     listOp: (op) => listOp(op),
     refreshPart: async () => (selectedPart ? refreshPart(selectedPart, currentSlide()) : false),
     filesChanged,
-    undo: () => void runUndo(false),
-    redo: () => void runUndo(true),
+    undo: () => undoOrRedo(false),
+    redo: () => undoOrRedo(true),
     dismiss: () => set({ notice: null }),
     state,
     actions,

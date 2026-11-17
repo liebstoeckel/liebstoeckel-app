@@ -1,18 +1,15 @@
-// Moving, sizing and styling a whole part of a layout slide: the layouts of
-// @liebstoeckel/components take a `parts` prop of per-part overrides keyed by the
-// part names each layout documents (`title`, `bullets.2`, `stat.1.label`). The page
-// names a part and a change in numbers or from a closed set; the editor finds the
-// one layout element of the slide's own file, checks the name against that
-// layout's names and the file's own array lengths (`bullets.3` only with four
-// bullets), reads the `parts` literal only when it is plain data (code or a spread
-// is refused), and writes the whole object back with the change. The first change
-// adds the prop; taking the last override away removes it. Pure and browser-safe.
+// The parts of a layout slide: the layouts of @liebstoeckel/components take a
+// `parts` prop of per-part overrides keyed by the part names each layout documents
+// (`title`, `bullets.2`, `stat.1.label`). Here: whether a name is a part of a
+// layout, a part's name in words, the overrides a slide states, and the part a name
+// means on a slide (checked against the layout and the file's own array lengths).
+// The changes themselves are the `override` op of the document model. Pure and
+// browser-safe.
 
-import { LAYOUT_PARTS, TEXT_SIZES, TEXT_TONES, type PartOverride } from "@liebstoeckel/components/markup";
+import { LAYOUT_PARTS, type PartOverride } from "@liebstoeckel/components/markup";
 import { attrOf, type JsxElement } from "./jsx-scan";
 import { readLiteral, valueOf } from "./literal-value";
 import { layoutElement, type LayoutElement } from "./rich";
-import type { Splice } from "./splice";
 import { statFigure, FIGURE_WORDS } from "./figure";
 
 /** What a part name is: its name without the index, the index, the array the index
@@ -70,23 +67,7 @@ const NOUNS: Record<string, string> = {
   contact: "the contact line",
 };
 
-/** A change to a whole part. Offsets and sizes in canvas pixels, whole numbers. */
-export type PartChange =
-  | { kind: "move"; dx: number; dy: number; w?: number; h?: number }
-  | { kind: "style"; tone?: string | null; size?: string | null; align?: string | null; bold?: boolean; italic?: boolean }
-  | { kind: "hide"; hidden: boolean }
-  | { kind: "reset" }
-  /** A big-number slide's figure, typed as it should show (`45%`, `24/7`). */
-  | { kind: "figure"; text: string };
-
 export type PartRefusal = "no-layout" | "unknown-part" | "not-literal" | "not-text" | "invalid";
-
-export type PartsPlanned = { ok: true; splices: Splice[]; parts: Record<string, PartOverride>; layout: string } | { ok: false; why: PartRefusal };
-
-const CANVAS_W = 1280;
-const CANVAS_H = 720;
-const MIN = 8;
-const ALIGNS = ["start", "center", "end"] as const;
 
 /** The array an index counts in, as the element states it: a prop (`stats`) or a
  *  key of a prop's literal object (`left.bullets`). `none` when it is not there;
@@ -150,111 +131,6 @@ export function findPart(file: string, src: string, name: unknown): { found: Lay
   const current = readParts(src, found.el);
   if (!current) return { ok: false, why: "not-literal" };
   return { found, info, current };
-}
-
-const whole = (n: unknown, lo: number, hi: number) => (typeof n === "number" && Number.isInteger(n) && n >= lo && n <= hi ? n : null);
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-
-/** Plan one change to a named part of the slide's layout. */
-export function planPart(file: string, src: string, name: unknown, change: PartChange): PartsPlanned {
-  const f = findPart(file, src, name);
-  if ("ok" in f) return f;
-  const { found, info, current } = f;
-  const key = name as string;
-  const prev: PartOverride = Object.hasOwn(current, key) ? { ...current[key] } : {};
-  const next: PartOverride = { ...prev };
-  if (change.kind === "move") {
-    const dx = whole(change.dx, -2 * CANVAS_W, 2 * CANVAS_W);
-    const dy = whole(change.dy, -2 * CANVAS_W, 2 * CANVAS_W);
-    if (dx === null || dy === null) return { ok: false, why: "invalid" };
-    const at = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-    const x = clamp(Math.round(at(prev.x) + dx), -CANVAS_W, CANVAS_W);
-    const y = clamp(Math.round(at(prev.y) + dy), -CANVAS_H, CANVAS_H);
-    if (x) next.x = x;
-    else delete next.x;
-    if (y) next.y = y;
-    else delete next.y;
-    if (change.w !== undefined) {
-      const w = whole(change.w, MIN, CANVAS_W);
-      if (w === null) return { ok: false, why: "invalid" };
-      next.w = w;
-    }
-    if (change.h !== undefined) {
-      const h = whole(change.h, MIN, CANVAS_H);
-      if (h === null) return { ok: false, why: "invalid" };
-      next.h = h;
-    }
-  } else if (change.kind === "style") {
-    if (!info.text) return { ok: false, why: "not-text" };
-    const pick = (v: string | null | undefined, set: readonly string[], k: "tone" | "size" | "align") => {
-      if (v === undefined) return true;
-      if (v === null) {
-        delete next[k];
-        return true;
-      }
-      if (typeof v !== "string" || !set.includes(v)) return false;
-      (next as Record<string, unknown>)[k] = v;
-      return true;
-    };
-    if (!pick(change.tone, TEXT_TONES, "tone") || !pick(change.size, TEXT_SIZES, "size") || !pick(change.align, ALIGNS, "align")) return { ok: false, why: "invalid" };
-    for (const k of ["bold", "italic"] as const) {
-      const v = change[k];
-      if (v === true) next[k] = true;
-      else if (v === false) delete next[k];
-      else if (v !== undefined) return { ok: false, why: "invalid" };
-    }
-  } else if (change.kind === "hide") {
-    if (change.hidden === true) next.hidden = true;
-    else if (change.hidden === false) delete next.hidden;
-    else return { ok: false, why: "invalid" };
-  } else if (change.kind === "reset") {
-    for (const k of Object.keys(next)) delete (next as Record<string, unknown>)[k];
-  } else return { ok: false, why: "invalid" };
-
-  const parts: Record<string, PartOverride> = {};
-  for (const [k, v] of Object.entries(current)) if (k !== key) parts[k] = v;
-  if (Object.keys(next).length) parts[key] = next;
-  // In the order the file had them, a new one last.
-  const order = [...Object.keys(current).filter((k) => Object.hasOwn(parts, k)), ...(Object.hasOwn(current, key) ? [] : Object.hasOwn(parts, key) ? [key] : [])];
-  const ordered: Record<string, PartOverride> = {};
-  for (const k of order) ordered[k] = parts[k]!;
-  return { ok: true, layout: found.layout, parts: ordered, splices: partsSplices(src, found.el, ordered) };
-}
-
-const KEY_ORDER = ["x", "y", "w", "h", "tone", "size", "align", "bold", "italic", "hidden"] as const;
-
-/** `{ title: { x: 40, y: -12 }, "bullets.2": { tone: "accent" } }`, or null when empty. */
-export function writeParts(parts: Record<string, PartOverride>): string | null {
-  const entries = Object.entries(parts).filter(([, o]) => o && Object.keys(o).length);
-  if (!entries.length) return null;
-  const obj = (o: PartOverride) => {
-    const known = KEY_ORDER.filter((k) => o[k] !== undefined).map((k) => `${k}: ${JSON.stringify(o[k])}`);
-    // Keys this editor does not know (written by someone else) stay as they were.
-    const other = Object.keys(o)
-      .filter((k) => !(KEY_ORDER as readonly string[]).includes(k))
-      .map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${JSON.stringify((o as Record<string, unknown>)[k])}`);
-    return `{ ${[...known, ...other].join(", ")} }`;
-  };
-  return `{ ${entries.map(([k, o]) => `${/^[a-z]+$/.test(k) ? k : JSON.stringify(k)}: ${obj(o)}`).join(", ")} }`;
-}
-
-function partsSplices(src: string, el: JsxElement, parts: Record<string, PartOverride>): Splice[] {
-  const a = attrOf(el, "parts");
-  const text = writeParts(parts);
-  if (a) {
-    if (text === null) {
-      // The attribute and the space before it go.
-      let from = a.from;
-      while (from > el.nameTo && /[ \t]/.test(src[from - 1]!)) from--;
-      return [{ from, to: a.to, expect: src.slice(from, a.to), insert: "" }];
-    }
-    const now = `parts={${text}}`;
-    return src.slice(a.from, a.to) === now ? [] : [{ from: a.from, to: a.to, expect: src.slice(a.from, a.to), insert: now }];
-  }
-  if (text === null) return [];
-  // A new attribute after the element's last one.
-  const at = el.attrs.length ? el.attrs[el.attrs.length - 1]!.to : el.nameTo;
-  return [{ from: at, to: at, expect: "", insert: ` parts={${text}}` }];
 }
 
 /** A big-number figure as the bar shows it: its text as the file states it, or why

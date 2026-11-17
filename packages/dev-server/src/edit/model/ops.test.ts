@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
 import corpus from "./fixtures/assistant-slides.json";
-import { planOp, readListOp, type ListOp } from "./ops";
+import { partChangeOps, planOp, planOps, readListOp, type ListOp, type Op } from "./ops";
 import { MODEL_WORDS, readSlide } from "./read";
 
 const imp = (layout: string) => `import { ${layout} } from "@liebstoeckel/components";\n\n`;
@@ -222,5 +222,47 @@ describe("on the slides the assistant wrote", () => {
       }
     }
     expect(n).toBeGreaterThan(20);
+  });
+});
+
+describe("one entry for every op: refusals in words", () => {
+  const SLIDE = `${imp("BigStatSlide")}export default () => <BigStatSlide title="Reach" stats={[{ value: 14, label: "of 18" }, { value: "24/7", label: "Support" }]} />;\n`;
+  const no = (op: Op) => {
+    const p = planOp("slides/s.tsx", SLIDE, op);
+    expect(p.ok).toBe(false);
+    if (!p.ok) {
+      expect(p.words.length).toBeGreaterThan(10);
+      expect(p.words).toMatch(/^[A-Z]/);
+    }
+    return p.ok ? null : p.code;
+  };
+  test("each op refuses what does not fit, with words", () => {
+    expect(no({ op: "text", path: "stat.5.label", value: "x" })).toBe("unknown");
+    expect(no({ op: "text", path: "stat.0.value", value: "x" })).toBe("invalid");
+    expect(no({ op: "mark", path: "title", from: 0, to: 5, mark: "tone", value: "red" })).toBe("invalid");
+    expect(no({ op: "set", path: "stat.0.figure", value: "" })).toBe("invalid");
+    expect(no({ op: "set", path: "stat.7.figure", value: "1" })).toBe("unknown");
+    expect(no({ op: "set", path: "title", value: "x" })).toBe("unknown");
+    expect(no({ op: "set", path: "image.alt", value: "x" })).toBe("unknown");
+    expect(no({ op: "override", path: "stats", patch: { kind: "style", tone: "accent" } })).toBe("invalid");
+    expect(no({ op: "override", path: "stat.9", patch: { kind: "hide", hidden: true } })).toBe("unknown");
+    expect(no({ op: "override", path: "title", patch: { kind: "move", dx: 1e9, dy: 0 } })).toBe("invalid");
+    expect(no({ op: "spin", path: "title" } as never)).toBe("invalid");
+    expect(no(null as never)).toBe("invalid");
+  });
+  test("several ops are one change, planned in order", () => {
+    const p = planOps("slides/s.tsx", SLIDE, [
+      { op: "text", path: "stat.1.label", value: "Support line", was: "Support" },
+      { op: "mark", path: "stat.1.label", from: 8, to: 12, mark: "bold", value: true },
+    ]);
+    expect(p.ok && p.splices.length).toBe(1);
+    const r = p.ok ? applySplices(SLIDE, p.splices) : null;
+    expect(r?.ok && r.text).toContain(`label: "Support **line**"`);
+    // One refusal stops all of them.
+    expect(planOps("slides/s.tsx", SLIDE, [{ op: "text", path: "stat.1.label", value: "x" }, { op: "text", path: "stat.9.label", value: "y" }]).ok).toBe(false);
+  });
+  test("a part change from the bar: an override, or the figure as a set", () => {
+    expect(partChangeOps("stat.0", { kind: "figure", text: "45%" })).toEqual([{ op: "set", path: "stat.0.figure", value: "45%" }]);
+    expect(partChangeOps("title", { kind: "hide", hidden: true })).toEqual([{ op: "override", path: "title", patch: { kind: "hide", hidden: true } }]);
   });
 });

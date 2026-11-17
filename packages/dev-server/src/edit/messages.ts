@@ -6,7 +6,8 @@
 import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
 import type { BlockTarget } from "./blocks";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
-import { PART_NAME, type PartChange } from "./parts";
+import { PART_NAME } from "./parts";
+import type { PartChange } from "./model";
 import type { Pick } from "./selection";
 import { figureTextOk } from "./figure";
 import { LIST_KEYS, type ListKey, type ListText } from "./model";

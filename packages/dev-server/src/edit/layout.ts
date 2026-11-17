@@ -23,10 +23,10 @@ import { mdxBlocks, type Block } from "./blocks";
 import { attrOf, scanElementAt, type JsxAttr, type JsxElement } from "./jsx-scan";
 import { elementsOf, findComponents, namedImports, planComponentEdit, type CatalogEntry, type ComponentRef } from "./components";
 import { orderedSplices, splicesFit, type Splice } from "./splice";
-import type { PlanContext, Refusal, RefusalCode } from "./plan";
-import { partName, partOptions, planPart, type PartChange, type PartRefusal } from "./parts";
+import { opRefusal, type PlanContext, type Refusal, type RefusalCode } from "./plan";
+import { partName, partOptions, type PartRefusal } from "./parts";
 import { layoutElement } from "./rich";
-import { FIGURE_WORDS, planFigure } from "./figure";
+import { planOp } from "./model";
 
 /** The slide canvas, in pixels. */
 export const CANVAS_W = 1280;
@@ -463,11 +463,8 @@ export function planLayout(ctx: LayoutContext, target: LayoutTarget, change: Lay
     const file = ctx.slide.file;
     const src = file ? ctx.read(file) : null;
     if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
-    const plan = planPart(file, src, target.part, { kind: "move", dx: change.dx, dy: change.dy, ...(change.w !== undefined ? { w: change.w } : {}), ...(change.h !== undefined ? { h: change.h } : {}) });
-    if (!plan.ok) {
-      const w = partWords(plan.why);
-      return refuse(w.code, w.words);
-    }
+    const plan = planOp(file, src, { op: "override", path: target.part, patch: { kind: "move", dx: change.dx, dy: change.dy, ...(change.w !== undefined ? { w: change.w } : {}), ...(change.h !== undefined ? { h: change.h } : {}) } });
+    if (!plan.ok) return { ok: false, refusal: opRefusal(plan) };
     return finish(file, src, plan.splices, null);
   }
   if (target.kind === "block") {
@@ -495,11 +492,8 @@ export function planLayout(ctx: LayoutContext, target: LayoutTarget, change: Lay
     if (!name) return refuse("invalid", LAYOUT_WORDS.layout);
     const sizeSplices = resizeSized(ctx, file, src, part, change.w, change.h);
     if (!Array.isArray(sizeSplices)) return sizeSplices;
-    const plan = planPart(file, src, name, { kind: "move", dx: change.dx, dy: change.dy });
-    if (!plan.ok) {
-      const w = partWords(plan.why);
-      return refuse(w.code, w.words);
-    }
+    const plan = planOp(file, src, { op: "override", path: name, patch: { kind: "move", dx: change.dx, dy: change.dy } });
+    if (!plan.ok) return { ok: false, refusal: opRefusal(plan) };
     const size = { width: change.w !== undefined ? clampW(change.w) : part.width!, height: change.h !== undefined ? clampH(change.h) : part.height! };
     return finish(file, src, [...plan.splices, ...sizeSplices], null, size);
   }
@@ -508,25 +502,4 @@ export function planLayout(ctx: LayoutContext, target: LayoutTarget, change: Lay
   const el = scanElementAt(src, block.from);
   if (!el) return refuse("invalid", LAYOUT_WORDS.invalid);
   return planBlockLayout(ctx, { file, src, block, el }, change, part);
-}
-
-/** Restyle, hide, show or reset a whole part of the slide's layout (the editor's
- *  bar asks; the page only said which part is selected). */
-export function planPartChange(ctx: PlanContext, name: string, change: PartChange): LayoutPlanned {
-  const file = ctx.slide.file;
-  const src = file ? ctx.read(file) : null;
-  if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
-  if (change.kind === "move") return refuse("invalid", LAYOUT_WORDS.invalid);
-  if (change.kind === "figure") {
-    // The figure lives in the stat itself, not in `parts`.
-    const fig = planFigure(file, src, name, change.text);
-    if (!fig.ok) return refuse(fig.why === "invalid" ? "invalid" : fig.why === "no-layout" || fig.why === "unknown-part" ? "stale" : "from-code", FIGURE_WORDS[fig.why]);
-    return finish(file, src, fig.splices, null);
-  }
-  const plan = planPart(file, src, name, change);
-  if (!plan.ok) {
-    const w = partWords(plan.why);
-    return refuse(w.code, w.words);
-  }
-  return finish(file, src, plan.splices, null);
 }

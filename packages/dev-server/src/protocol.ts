@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, listState, partNoun, partOptions, partWords, planEdit, planLayout, planOp, planPartChange, readCommit, readListOp, readSlide, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, listState, partNoun, partOptions, partWords, planEdit, planLayout, planOp, partChangeOps, planSlideOps, readCommit, readListOp, readSlide, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -377,7 +377,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       }
       const change = readPartChange(body.change);
       if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const plan = planPartChange(ctx, part, change);
+      const plan = planSlideOps(ctx, partChangeOps(part, change));
       if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
       if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [] };
       const r = applySplices(readSource(plan.file) ?? "", plan.splices);

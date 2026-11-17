@@ -1,20 +1,16 @@
-// Marks on the text of a layout slide: the layouts of @liebstoeckel/components
-// render their text props with a small inline markup (`**bold**`,
-// `[word]{tone=accent}`, `[text](https://...)`), so a mark from the formatting bar
-// is a change inside one string of the slide's own file. The page names the text as
-// it shows (the nth of as many equal texts on the slide) and the change: new text,
-// or a mark over a range of it. The editor finds the strings of the slide's one
-// layout element, in the text props that layout documents, that render as that
-// text, applies the change to the marks per character and writes the string back
-// inside its quotes, escaped for JavaScript and for the markup. Nothing else of the
-// file is read as slide text: a forged page can at most mark text the slide shows
-// in a layout's text prop. Pure and browser-safe.
+// The texts of a layout slide as the file writes them: the one layout element of a
+// slide file, the strings in the text props that layout documents (with their path,
+// where they are and how they are quoted), and which of them a page means when it
+// names a text by how it shows (the nth of as many equal texts on the slide). The
+// editor turns such a page's hint into a path here; the changes themselves are the
+// text and mark ops of the document model. Nothing else of the file is read as slide
+// text: a forged page can at most name text the slide shows in a layout's text prop.
+// Pure and browser-safe.
 
-import { LAYOUT_PARTS, parseRich, plainText, serialiseRich, TEXT_SIZES, TEXT_TONES, type CharMarks, type Mark, type RichRun } from "@liebstoeckel/components/markup";
+import { LAYOUT_PARTS, plainText } from "@liebstoeckel/components/markup";
 import { elementsOf, namedImports } from "./components";
 import { attrOf, type JsxElement } from "./jsx-scan";
-import { quoteString, readLiteral, type Lit } from "./literal-value";
-import { minimalSplice, type Splice } from "./splice";
+import { readLiteral, type Lit } from "./literal-value";
 
 /** The package whose layouts read the markup. */
 export const LAYOUT_PACKAGE = "@liebstoeckel/components";
@@ -165,148 +161,10 @@ export function findRich(file: string, src: string, shown: string, part?: string
   if (!found) return [];
   const want = shown.replace(/\u00a0/g, " ");
   const all = layoutStrings(src, found).filter((s) => s.value.length <= MAX_RICH && plainText(s.value).replace(/\u00a0/g, " ") === want);
-  const at = typeof part === "string" ? all.filter((s) => s.path === part) : [];
+  // A big-number slide's part names say `stat` where the prop is `stats`.
+  const at = typeof part === "string" ? all.filter((s) => s.path.replace(/^stats\./, "stat.") === part) : [];
   return at.length === 1 || empty ? at : all;
 }
-
-/** A change to a layout text: new text, or a mark, a link or a colour/size over
- *  [a, b) of it (`on` false and `href` null take one off). */
-export type RichChange =
-  | { op: "text"; now: string }
-  | { op: "mark"; a: number; b: number; mark: Mark; on: boolean }
-  | { op: "link"; a: number; b: number; href: string | null }
-  | { op: "style"; a: number; b: number; tone?: string; size?: string };
-
-type Chars = { ch: string; marks: CharMarks }[];
-
-const charsOf = (runs: readonly RichRun[]): Chars => runs.flatMap((r) => Array.from(r.text, (ch) => ({ ch, marks: r.marks })));
-function runsOf(chars: Chars): RichRun[] {
-  const runs: RichRun[] = [];
-  for (const c of chars) {
-    const last = runs[runs.length - 1];
-    if (last && JSON.stringify(last.marks) === JSON.stringify(c.marks)) last.text += c.ch;
-    else runs.push({ text: c.ch, marks: c.marks });
-  }
-  return runs;
-}
-
-const KEYS = ["bold", "italic", "strike", "href", "tone", "size"] as const;
-function clean(m: CharMarks): CharMarks {
-  const out: CharMarks = {};
-  for (const k of KEYS) if (m[k] !== undefined && m[k] !== false) (out as Record<string, unknown>)[k] = m[k];
-  return out;
-}
-
-/** A change applied to a string's value: the new value, or why it cannot be made. */
-export function applyRich(value: string, change: RichChange): { ok: true; value: string } | { ok: false; why: "invalid" | "cannot-write" } {
-  const chars = charsOf(parseRich(value)).map((c) => ({ ch: c.ch, marks: clean(c.marks) }));
-  // Offsets count UTF-16 units as the page does; a mark must not split a character.
-  const units: number[] = [];
-  let u = 0;
-  for (const c of chars) {
-    units.push(u);
-    u += c.ch.length;
-  }
-  units.push(u);
-  const plain = chars.map((c) => c.ch).join("");
-  let next: Chars;
-  if (change.op === "text") {
-    const now = typeof change.now === "string" ? change.now.replace(/\u00a0/g, " ") : null;
-    if (now === null || now.length > MAX_RICH || /[\n\r\u2028\u2029]/.test(now)) return { ok: false, why: "invalid" };
-    const after = Array.from(now);
-    const before = chars.map((c) => c.ch);
-    let pre = 0;
-    while (pre < before.length && pre < after.length && before[pre] === after[pre]) pre++;
-    let suf = 0;
-    while (suf < before.length - pre && suf < after.length - pre && before[before.length - 1 - suf] === after[after.length - 1 - suf]) suf++;
-    // Typed characters take the marks of the character before them (after them at
-    // the start), never its link.
-    const inherit = { ...(chars[pre - 1]?.marks ?? chars[pre]?.marks ?? {}) };
-    delete inherit.href;
-    const typed = after.slice(pre, after.length - suf).map((ch) => ({ ch, marks: inherit }));
-    next = [...chars.slice(0, pre), ...typed, ...chars.slice(chars.length - suf)];
-  } else {
-    const { a, b } = change;
-    const ai = units.indexOf(a);
-    const bi = units.indexOf(b);
-    if (!Number.isInteger(a) || !Number.isInteger(b) || ai < 0 || bi < 0 || bi <= ai) return { ok: false, why: "invalid" };
-    // A mark holds text, not only the spaces at its edges.
-    const inner = plain.slice(a, b);
-    if (!inner.trim()) return { ok: false, why: "invalid" };
-    if (change.op === "mark" && change.mark !== "bold" && change.mark !== "italic" && change.mark !== "strike") return { ok: false, why: "invalid" };
-    if (change.op === "link" && change.href !== null && (typeof change.href !== "string" || change.href.length > 2000 || !SAFE_HREF.test(change.href))) return { ok: false, why: "invalid" };
-    if (change.op === "style") {
-      if (change.tone !== undefined && !(TEXT_TONES as readonly string[]).includes(change.tone)) return { ok: false, why: "invalid" };
-      if (change.size !== undefined && !(TEXT_SIZES as readonly string[]).includes(change.size)) return { ok: false, why: "invalid" };
-      if (change.tone === undefined && change.size === undefined) return { ok: false, why: "invalid" };
-    }
-    next = chars.map((c, i) => {
-      if (i < ai || i >= bi) return c;
-      const m: CharMarks = { ...c.marks };
-      if (change.op === "mark") {
-        if (change.on) m[change.mark] = true;
-        else delete m[change.mark];
-      } else if (change.op === "link") {
-        if (change.href === null) delete m.href;
-        else m.href = change.href;
-      } else {
-        if (change.tone !== undefined) m.tone = change.tone as CharMarks["tone"];
-        if (change.size !== undefined) m.size = change.size as CharMarks["size"];
-      }
-      return { ch: c.ch, marks: m };
-    });
-  }
-  const written = serialiseRich(runsOf(next));
-  // What is written must render as what was meant: read it back and compare.
-  const back = charsOf(parseRich(written)).map((c) => ({ ch: c.ch, marks: clean(c.marks) }));
-  if (back.length !== next.length || back.some((c, i) => c.ch !== next[i]!.ch || JSON.stringify(c.marks) !== JSON.stringify(clean(next[i]!.marks)))) return { ok: false, why: "cannot-write" };
-  return { ok: true, value: written };
-}
-
-/** A text's characters with their marks, and the value written from them, checked
- *  by reading it back (null when the markup cannot say it). */
-function marksOf(value: string): Chars {
-  return charsOf(parseRich(value)).map((c) => ({ ch: c.ch, marks: clean(c.marks) }));
-}
-function written(chars: Chars): string | null {
-  const out = serialiseRich(runsOf(chars));
-  const back = marksOf(out);
-  if (back.length !== chars.length || back.some((c, i) => c.ch !== chars[i]!.ch || JSON.stringify(c.marks) !== JSON.stringify(clean(chars[i]!.marks)))) return null;
-  return out;
-}
-
-/** A text cut in two at `at` (UTF-16 units of the text as it shows), each half
- *  keeping its marks; null when `at` is not between two characters of it, or a half
- *  cannot be written. */
-export function splitRich(value: string, at: number): [string, string] | null {
-  const chars = marksOf(value);
-  let u = 0;
-  let i = 0;
-  while (i < chars.length && u < at) u += chars[i++]!.ch.length;
-  if (!Number.isInteger(at) || at < 0 || u !== at) return null;
-  const a = written(chars.slice(0, i));
-  const b = written(chars.slice(i));
-  return a === null || b === null ? null : [a, b];
-}
-
-/** Two texts as one, each keeping its marks (null when the markup cannot say it). */
-export function joinRich(a: string, b: string): string | null {
-  return written([...marksOf(a), ...marksOf(b)]);
-}
-
-/** A string literal written back with a new value, in the form it had: a JSX
- *  attribute stays one while the value allows (no quote of its own, no `&`, one
- *  line), else it becomes an expression; a JavaScript string keeps its quote. */
-export function writeRichString(s: RichString, value: string): string {
-  if (s.form === "attr") {
-    const q = s.quote === "'" ? "'" : '"';
-    if (!value.includes(q) && !/[&\n\r\u2028\u2029\u00a0]/.test(value)) return q + value + q;
-    return `{${quoteString(value, '"')}}`;
-  }
-  return quoteString(value, s.quote === "'" ? "'" : '"');
-}
-
-export type RichPlanned = { ok: true; string: RichString; value: string; splices: Splice[] } | { ok: false; why: "not-found" | "ambiguous" | "invalid" | "cannot-write" };
 
 /** Pick the string a page target means: the only one that renders as its text, or
  *  the nth when the slide shows as many of them as the file has. */
@@ -315,20 +173,4 @@ export function pickRich(found: RichString[], nth: number, of: number): RichStri
   if (found.length === 1) return found[0]!;
   if (Number.isInteger(nth) && of === found.length && nth >= 0 && nth < found.length) return found[nth]!;
   return "ambiguous";
-}
-
-/** Plan changes, applied in order, on the nth of `of` texts that show `shown`. */
-export function planRich(file: string, src: string, target: { shown: string; nth: number; of: number; part?: string }, changes: readonly RichChange[]): RichPlanned {
-  const s = pickRich(findRich(file, src, target.shown, target.part), target.nth, target.of);
-  if (typeof s === "string") return { ok: false, why: s };
-  let value = s.value;
-  for (const c of changes) {
-    const r = applyRich(value, c);
-    if (!r.ok) return r;
-    value = r.value;
-  }
-  if (value === s.value) return { ok: true, string: s, value, splices: [] };
-  const before = src.slice(s.from, s.to);
-  const splice = minimalSplice(s.from, before, writeRichString(s, value));
-  return { ok: true, string: s, value, splices: splice ? [splice] : [] };
 }

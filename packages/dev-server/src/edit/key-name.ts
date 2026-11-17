@@ -42,9 +42,11 @@ export function keyName(e: KeyLike, mac: boolean): string {
  *  went to it) instead of reporting it: characters and the input method's keys,
  *  moving the caret and selecting (with any modifier), Backspace and Delete, Enter
  *  and Esc (they end the edit there, its text saved first), Tab (held there, so the
- *  focus stays in the text), the clipboard and select-all, and undo while typing is
- *  not saved yet (the browser's own undo). Self-contained: the page runs it. */
-export function pageKeeps(e: KeyLike, typing: boolean, unsaved: boolean, mac: boolean): boolean {
+ *  focus stays in the text), the clipboard and select-all. Undo and redo are the
+ *  editor's also while typing is not saved yet: it saves the typing first and takes
+ *  back the whole typing session in that text at once (`_unsaved` is the page's
+ *  report of that, kept for the editor's key router). Self-contained: the page runs it. */
+export function pageKeeps(e: KeyLike, typing: boolean, _unsaved: boolean, mac: boolean): boolean {
   if (!typing) return false;
   const k = typeof e.key === "string" ? e.key : "";
   if (e.isComposing || k === "Process" || k === "Dead" || k === "Unidentified" || k === "Compose" || k === "") return true;
@@ -59,7 +61,6 @@ export function pageKeeps(e: KeyLike, typing: boolean, unsaved: boolean, mac: bo
   if (!mod || altGr) return true;
   const c = k.toLowerCase();
   if (!e.altKey && (c === "a" || c === "c" || c === "x" || c === "v")) return true;
-  if (!e.altKey && (c === "z" || c === "y")) return unsaved;
   return false;
 }
 

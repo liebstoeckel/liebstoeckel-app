@@ -24,6 +24,10 @@ export type OverridePatch =
 
 export type OverrideOp = { op: "override"; path: string; patch: OverridePatch };
 
+/** What the editor's bar asks of a selected part: an override, or a big-number
+ *  slide's figure typed in its field. */
+export type PartChange = OverridePatch | { kind: "figure"; text: string };
+
 /** Why a part's override cannot be changed, in words. */
 export const OVERRIDE_WORDS = {
   code: "This part is set in code, so it cannot be changed by hand. Ask the assistant to change it.",

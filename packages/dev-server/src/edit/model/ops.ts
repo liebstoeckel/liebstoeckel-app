@@ -1,7 +1,9 @@
 // Changes to a slide's document model, planned against a fresh reading of its file
 // and printed as checked splices, so transport, refusal, the live document's
-// transaction and Undo stay what they are. This slice has the list changes of a
-// layout slide: a new item (what the layout's schema says a new one starts as), an
+// transaction and Undo stay what they are. One entry, `planOp` (and `planOps` for
+// several as one change), for every change by hand on a layout slide: `text` and
+// `mark` (text.ts), `set` on a figure or a picture's setting (figure.ts,
+// picture.ts), `override` of a part (override.ts), and here the list changes: a new item (what the layout's schema says a new one starts as), an
 // item taken out, an item moved within its list or into another list of the same
 // kind (the other column). The `parts` overrides of the lists touched are renumbered
 // in the same change, so a bullet moved or coloured by hand keeps its look when the
@@ -17,7 +19,7 @@ import { literalText, readLiteral, type Lit } from "../literal-value";
 import type { Splice } from "../splice";
 import { MODEL_WORDS, nodeAt, readSlide, type DocNode, type SlideDoc } from "./read";
 import { planFigureSet, FIGURE_PATH } from "./figure";
-import { planOverride, type OverrideOp } from "./override";
+import { planOverride, type OverrideOp, type PartChange } from "./override";
 import { planPictureSet, PICTURE_PATH, type SetOp } from "./picture";
 import { finish, OP_WORDS, refuse, type OpPlanned, type OpSelection } from "./result";
 import { chainOps, planTextOp, type MarkOp, type TextOp } from "./text";
@@ -283,6 +285,13 @@ export function planOps(file: string, src: string, ops: readonly Op[]): OpPlanne
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > 16) return refuse("invalid", OP_WORDS.invalid);
   if (ops.length === 1) return planOp(file, src, ops[0]!);
   return chainOps(src, ops.map((op) => (text: string) => planOp(file, text, op)));
+}
+
+/** The ops a change from the editor's bar to a selected part makes: the figure is a
+ *  `set` on the stat, everything else an override. */
+export function partChangeOps(path: string, change: PartChange): Op[] {
+  if (change && change.kind === "figure") return [{ op: "set", path: `${path}.figure`, value: change.text }];
+  return [{ op: "override", path, patch: change }];
 }
 
 function planListOp(file: string, src: string, op: ListOp): OpPlanned {

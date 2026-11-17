@@ -60,11 +60,12 @@ describe("what the page keeps while typing", () => {
     expect(pageKeeps(k("a"), false, false, false)).toBe(false);
   });
 
-  test("undo is the browser's while typing is not saved, the editor's after", () => {
-    expect(keeps(ctrl("z"), true)).toBe(true);
+  test("undo is the editor's, also while typing is not saved (it saves the typing first)", () => {
+    expect(keeps(ctrl("z"), true)).toBe(false);
     expect(keeps(ctrl("z"), false)).toBe(false);
-    expect(keeps(ctrl("Z", { shiftKey: true }), true)).toBe(true);
-    expect(keeps(cmd("z"), true, true)).toBe(true);
+    expect(keeps(ctrl("Z", { shiftKey: true }), true)).toBe(false);
+    expect(keeps(ctrl("y"), true)).toBe(false);
+    expect(keeps(cmd("z"), true, true)).toBe(false);
   });
 
   test("marks and other shortcuts go to the editor", () => {
@@ -98,7 +99,7 @@ describe("routeKey: the table per state", () => {
     expect(route(ctrl("b"), TYPING, page)).toBe("bold");
     expect(route(ctrl("i"), TYPING, page)).toBe("italic");
     expect(route(ctrl("z"), TYPING, page)).toBe("undo");
-    expect(route(ctrl("z"), TYPING, { ...page, unsaved: true })).toBe("typing");
+    expect(route(ctrl("z"), TYPING, { ...page, unsaved: true })).toBe("undo");
     expect(route(ctrl("Z", { shiftKey: true }), TYPING, page)).toBe("redo");
   });
 

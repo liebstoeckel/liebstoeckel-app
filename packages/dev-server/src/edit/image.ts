@@ -1,19 +1,18 @@
-// Pictures by hand: naming a picture added to a deck, and changing one on a slide
+// Pictures by hand: naming a picture added to a deck, and reading one on a slide
 // (what it shows in words, how it fills its frame, the point a crop keeps, the file
 // it imports). A slide imports a picture by its path, as any deck does
 // (`import counter from "../assets/counter.webp"`), and shows it with `<Image>`, a
 // plain `<img>` or a layout's image place (`image={{ src: counter, alt: "..." }}`).
 // The page names the picture by its size (an `<Image>` that states its width and
 // height) or by the layout's part (`image`); where it is and what it says now come
-// from the slide's file, and every change is splices that carry the text they
-// replace. Pure and browser-safe.
+// from the slide's file. Changes are planned by the document model's picture ops.
+// Pure and browser-safe.
 
 import { attrOf, type JsxElement } from "./jsx-scan";
 import { mdxBlocks } from "./blocks";
 import { elementsOf, resolveSpec, specFor } from "./components";
 import { readLiteralAt, quoteString, type Lit } from "./literal-value";
 import { layoutElement } from "./rich";
-import { orderedSplices, splicesFit, type Splice } from "./splice";
 import type { PlanContext, Refusal, RefusalCode } from "./plan";
 
 // ---- naming a picture in the deck ----
@@ -345,8 +344,6 @@ export type PictureChange =
   | { kind: "focus"; x: number; y: number }
   | { kind: "path"; to: string };
 
-export type PicturePlanned = { ok: true; file: string; splices: Splice[] } | { ok: false; refusal: Refusal };
-
 /** The most text a description takes by hand. */
 export const MAX_ALT = 300;
 
@@ -365,90 +362,6 @@ export function focusPoint(focus: string): { x: number; y: number } {
   if (parts.length === 1 && (parts[0] === "top" || parts[0] === "bottom")) return { x: 50, y: read(parts[0]) };
   if (parts.length === 2 && (parts[0] === "top" || parts[0] === "bottom" || parts[1] === "left" || parts[1] === "right")) return { x: read(parts[1]), y: read(parts[0]) };
   return { x: read(parts[0]), y: read(parts[1]) };
-}
-
-/** The splice that sets a string prop of an element, as a JSX attribute. */
-function setElementString(src: string, el: JsxElement, name: string, value: string): Splice {
-  const a = attrOf(el, name);
-  const text = attrString(value);
-  if (a?.value) return { from: a.value.from, to: a.value.to, expect: src.slice(a.value.from, a.value.to), insert: text };
-  if (a) return { from: a.from, to: a.to, expect: src.slice(a.from, a.to), insert: `${name}=${text}` };
-  // After the last attribute (or the name), on its line.
-  const last = el.attrs[el.attrs.length - 1];
-  const at = last ? last.to : el.nameTo;
-  return { from: at, to: at, expect: "", insert: ` ${name}=${text}` };
-}
-
-/** The splice that sets a string entry of a layout's image object. */
-function setObjectString(src: string, obj: { open: number; close: number; entries: ObjEntry[] }, key: string, value: string): Splice {
-  const e = obj.entries.find((x) => x.key === key);
-  const text = quoteString(value);
-  if (e) return { from: e.value.from, to: e.value.to, expect: src.slice(e.value.from, e.value.to), insert: text };
-  const last = obj.entries[obj.entries.length - 1];
-  if (!last) return { from: obj.open + 1, to: obj.close, expect: src.slice(obj.open + 1, obj.close), insert: ` ${key}: ${text} ` };
-  // After the last entry: a trailing comma stays where it was.
-  const between = src.slice(last.to, obj.close);
-  const comma = between.indexOf(",");
-  if (comma >= 0) {
-    const at = last.to + comma + 1;
-    const multiline = between.includes("\n");
-    const indent = multiline ? /^[ \t]*/.exec(src.slice(src.lastIndexOf("\n", last.from - 1) + 1))![0] : "";
-    return { from: at, to: at, expect: "", insert: multiline ? `\n${indent}${key}: ${text},` : ` ${key}: ${text},` };
-  }
-  return { from: last.to, to: last.to, expect: "", insert: `, ${key}: ${text}` };
-}
-
-/** Plan a change to the picture a target names, from the file alone. */
-export function planPicture(ctx: PlanContext, target: PictureTarget, change: PictureChange): PicturePlanned {
-  const l = locate(ctx, target);
-  if ("ok" in l) return l;
-  const { file, src } = l;
-  const state = stateOf(l);
-  const splices: Splice[] = [];
-  const set = (key: string, value: string) => {
-    splices.push(l.form === "element" ? setElementString(src, l.el, key, value) : setObjectString(src, l.obj!, key, value));
-  };
-  switch (change.kind) {
-    case "alt": {
-      if (typeof change.alt !== "string") return refuse("invalid", IMAGE_WORDS.invalid);
-      const alt = change.alt.replace(/\s+/g, " ").trim();
-      if (alt.length > MAX_ALT) return refuse("invalid", `A description takes up to ${MAX_ALT} characters.`);
-      if (state.alt === alt) return { ok: true, file, splices: [] };
-      // Only a description the file states as a string (or none) is rewritten.
-      if (state.alt === null && (l.form === "element" ? attrText(src, l.el, "alt") === null : l.obj!.entries.some((e) => e.key === "alt"))) return refuse("from-code", IMAGE_WORDS.code);
-      set("alt", alt);
-      break;
-    }
-    case "fit": {
-      if (!state.fits) return refuse("invalid", IMAGE_WORDS.plain);
-      if (change.fit !== "cover" && change.fit !== "contain") return refuse("invalid", IMAGE_WORDS.invalid);
-      if (state.fit === change.fit) return { ok: true, file, splices: [] };
-      set("fit", change.fit);
-      break;
-    }
-    case "focus": {
-      if (!state.fits) return refuse("invalid", IMAGE_WORDS.plain);
-      if (state.fit === "contain") return refuse("invalid", IMAGE_WORDS.focus);
-      const text = focusText(change.x, change.y);
-      if (state.focus === text) return { ok: true, file, splices: [] };
-      set("focus", text);
-      break;
-    }
-    case "path": {
-      const binding = srcBinding(l);
-      const imp = binding ? imageImports(file, src).find((i) => i.local === binding) : undefined;
-      if (!imp) return refuse("from-code", IMAGE_WORDS.notOurs);
-      if (!IMAGE_SPEC.test(change.to) || change.to.includes("..") || change.to.startsWith("/")) return refuse("invalid", IMAGE_WORDS.invalid);
-      if (imp.path === change.to) return { ok: true, file, splices: [] };
-      splices.push({ from: imp.specFrom, to: imp.specTo, expect: src.slice(imp.specFrom, imp.specTo), insert: JSON.stringify(specFor(file, change.to)) });
-      break;
-    }
-    default:
-      return refuse("invalid", IMAGE_WORDS.invalid);
-  }
-  const sorted = orderedSplices(splices);
-  if (!sorted || !splicesFit(src, sorted)) return refuse("stale", IMAGE_WORDS.stale);
-  return { ok: true, file, splices: sorted };
 }
 
 /** Whether any file but `except` imports the picture at `path`. */

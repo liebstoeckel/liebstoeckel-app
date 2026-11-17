@@ -11,7 +11,8 @@ import type { ListOp, ListState } from "./model";
 import type { SlideAction } from "./entry";
 import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
 import type { BarAction, BarState } from "./messages";
-import type { PartChange, PartFigure } from "./parts";
+import type { PartFigure } from "./parts";
+import type { PartChange } from "./model";
 import { SIZES, TONES } from "./plan";
 
 /** The hand styles a selected layout part has now. */

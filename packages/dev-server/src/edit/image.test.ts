@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { applySplices } from "./splice";
 import { mdxBlocks } from "./blocks";
 import { planInsert, insertWhere, type InsertContext, type InsertPart } from "./insert";
-import { attrString, fittedSize, focusPoint, focusText, imagePath, imageSlug, importName, otherImporters, pictureAt, type PictureTarget } from "./image";
-import { planPicture } from "./parity";
+import { attrString, fittedSize, focusPoint, focusText, imagePath, imageSlug, importName, otherImporters } from "./image";
 import { deckTextFiles, slideFilesAt } from "./slides";
 import type { PlanContext } from "./plan";
 
@@ -38,16 +37,7 @@ function deck(extra: Record<string, string> = {}) {
     }
     return p;
   };
-  const change = (slide: number, target: PictureTarget, ch: Parameters<typeof planPicture>[2]) => {
-    const p = planPicture(plan(slide), target, ch);
-    if (!p.ok) return p;
-    const file = FILES[slide]!;
-    const r = applySplices(files[file]!, p.splices);
-    if (!r.ok) throw new Error("did not apply");
-    files[file] = r.text;
-    return p;
-  };
-  return { files, ctx, plan, apply, change };
+  return { files, ctx, plan, apply };
 }
 
 const photo: InsertPart = { kind: "image", path: "assets/counter.webp", width: 2560, height: 1707 };
@@ -171,67 +161,6 @@ describe("inserting a picture", () => {
 });
 
 describe("changing a picture", () => {
-  const sized: PictureTarget = { kind: "sized", width: 630, height: 420, nth: 0, of: 1 };
-  const part: PictureTarget = { kind: "part", part: "image" };
-
-  test("an Image: description, fill or fit, focus, each one splice, read back", () => {
-    const d = deck();
-    d.apply(2, photo);
-    expect(pictureAt(d.plan(2), sized)).toEqual({ ok: true, state: { file: "slides/03-notes.mdx", form: "element", fits: true, path: "assets/counter.webp", alt: "", fit: "cover", focus: "50% 50%" } });
-    expect(d.change(2, sized, { kind: "alt", alt: '  Loaves on   the "counter" ' }).ok).toBe(true);
-    expect(d.files["slides/03-notes.mdx"]).toContain('alt={"Loaves on the \\"counter\\""}');
-    d.change(2, sized, { kind: "focus", x: 30.4, y: 71.6 });
-    d.change(2, sized, { kind: "alt", alt: "Loaves" });
-    expect(d.files["slides/03-notes.mdx"]).toContain('<Image src={counter} alt="Loaves" width={630} height={420} focus="30% 72%" />');
-    d.change(2, sized, { kind: "fit", fit: "contain" });
-    const st = pictureAt(d.plan(2), sized);
-    expect(st.ok && st.state).toMatchObject({ alt: "Loaves", fit: "contain", focus: "30% 72%" });
-    // Focus means nothing while the whole picture shows.
-    const f = planPicture(d.plan(2), sized, { kind: "focus", x: 10, y: 10 });
-    expect(!f.ok && f.refusal.words).toBe("Focus applies when the picture fills its frame.");
-    // Nothing to change: no splices.
-    const same = planPicture(d.plan(2), sized, { kind: "fit", fit: "contain" });
-    expect(same.ok && same.splices).toEqual([]);
-  });
-
-  test("a layout's image place: entries added and rewritten in the object", () => {
-    const d = deck();
-    d.apply(1, photo);
-    expect(d.change(1, part, { kind: "alt", alt: "The shop" }).ok).toBe(true);
-    d.change(1, part, { kind: "fit", fit: "contain" });
-    d.change(1, part, { kind: "fit", fit: "cover" });
-    d.change(1, part, { kind: "focus", x: 50, y: 20 });
-    expect(d.files["slides/02-title.tsx"]).toContain('image={{ src: counter, alt: "The shop", fit: "cover", focus: "50% 20%" }}');
-    const st = pictureAt(d.plan(1), part);
-    expect(st.ok && st.state).toMatchObject({ form: "layout", path: "assets/counter.webp", alt: "The shop", focus: "50% 20%" });
-  });
-
-  test("a multi-line image object with a trailing comma keeps its shape", () => {
-    const d = deck({ "slides/02-title.tsx": `import { TitleSlide } from "@liebstoeckel/components";\nimport shop from "../assets/shop.png";\n\nexport default function Slide02() {\n  return (\n    <TitleSlide\n      title="Bakery"\n      image={{\n        src: shop,\n        alt: "",\n      }}\n    />\n  );\n}\n` });
-    d.change(1, part, { kind: "focus", x: 0, y: 100 });
-    expect(d.files["slides/02-title.tsx"]).toContain('        alt: "",\n        focus: "0% 100%",\n      }}');
-  });
-
-  test("a replacement of another type: the import's path changes, nothing else", () => {
-    const d = deck();
-    d.apply(2, photo);
-    const before = d.files["slides/03-notes.mdx"]!;
-    expect(d.change(2, sized, { kind: "path", to: "assets/counter.png" }).ok).toBe(true);
-    expect(d.files["slides/03-notes.mdx"]).toBe(before.replace('"../assets/counter.webp"', '"../assets/counter.png"'));
-    expect(planPicture(d.plan(2), sized, { kind: "path", to: "../../x.png" }).ok).toBe(false);
-  });
-
-  test("code is refused, a plain img takes only its description", () => {
-    const d = deck({ "slides/03-notes.mdx": `import shop from "../assets/shop.png";\n\n<img src={shop} alt={label} width={400} height={300} />\n` });
-    const t: PictureTarget = { kind: "sized", width: 400, height: 300, nth: 0, of: 1 };
-    const a = planPicture(d.plan(2), t, { kind: "alt", alt: "x" });
-    expect(!a.ok && a.refusal.code).toBe("from-code");
-    const f = planPicture(d.plan(2), t, { kind: "fit", fit: "contain" });
-    expect(!f.ok && f.refusal.words).toContain("Image");
-    const spread = deck({ "slides/02-title.tsx": TITLE.replace('subtitle="Since 1990"', "image={{ ...pic }}") });
-    expect(planPicture(spread.plan(1), part, { kind: "alt", alt: "x" }).ok).toBe(false);
-  });
-
   test("who else imports a picture", () => {
     const d = deck();
     d.apply(2, photo);
