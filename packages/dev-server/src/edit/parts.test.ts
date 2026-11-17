@@ -5,7 +5,7 @@ import { partChangeOps } from "./model";
 import { planSlideOps } from "./page-ops";
 import { editFrame } from "./frame";
 import { layoutOptions, type LayoutContext } from "./layout";
-import { planLayout } from "./parity";
+import { planDrag } from "./page-ops";
 import { readFrameEdit, readLayoutTarget } from "./messages";
 import { scanCode, flatten } from "./jsx-scan";
 
@@ -49,7 +49,7 @@ describe("through the layout planner", () => {
   const ctx = (src: string): LayoutContext => ({ read: (f) => (f === FILE ? src : null), slide: { file: FILE, uses: [] }, catalog: [] });
   test("a part target moves and resizes; restyling is an override op", () => {
     expect(layoutOptions(ctx(BULLETS), { kind: "part", part: "title" })).toEqual({ move: true, resize: true, why: null, component: null });
-    const moved = planLayout(ctx(BULLETS), { kind: "part", part: "title" }, { dx: 24, dy: 0 });
+    const moved = planDrag(ctx(BULLETS), { kind: "part", part: "title" }, { dx: 24, dy: 0 });
     expect(moved.ok && apply(BULLETS, moved.splices)).toContain(`parts={{ title: { x: 24 } }}`);
     const styled = planSlideOps(ctx(BULLETS), partChangeOps("bullets.0", { kind: "style", tone: "primary" }));
     expect(styled.ok && apply(BULLETS, styled.splices)).toContain(`parts={{ "bullets.0": { tone: "primary" } }}`);
@@ -60,7 +60,7 @@ describe("through the layout planner", () => {
     const src = `import { ChartSlide } from "@liebstoeckel/components";\nimport { Bar } from "../charts/Bar";\nexport default () => <ChartSlide title="Phone">\n  <svg width={620} height={420} />\n</ChartSlide>;\n`;
     const t = { kind: "sized" as const, width: 620, height: 420, nth: 0, of: 1 };
     expect(layoutOptions(ctx(src), t)).toMatchObject({ move: true, resize: true });
-    const r = planLayout(ctx(src), t, { dx: -40, dy: 8, w: 660 });
+    const r = planDrag(ctx(src), t, { dx: -40, dy: 8, w: 660 });
     const out = r.ok ? apply(src, r.splices) : "";
     expect(out).toContain(`<ChartSlide title="Phone" parts={{ chart: { x: -40, y: 8 } }}>`);
     expect(out).toContain(`<svg width={660} height={420} />`);

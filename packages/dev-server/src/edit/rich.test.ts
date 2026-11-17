@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
 import { findRich, layoutElement, layoutStrings, pickRich } from "./rich";
 import { checkTarget, type EditTarget, type PlanContext } from "./plan";
-import { planEdit } from "./parity";
+import { planCommit } from "./page-ops";
 
 const FILE = "slides/02-plan.tsx";
 const BULLETS = `import { BulletsSlide } from "@liebstoeckel/components";
@@ -59,26 +59,26 @@ describe("hostile pages", () => {
   });
 });
 
-describe("through planEdit", () => {
+describe("through planCommit", () => {
   const ctx = (src: string): PlanContext => ({ read: (f) => (f === FILE ? src : null), slide: { file: FILE, uses: [] } });
   const rich = (original: string): EditTarget => ({ kind: "rich", original, nth: 0, of: 1 });
   test("a layout text takes marks; text the slide's code states takes words only", () => {
     expect(checkTarget(ctx(BULLETS), rich("The plan"))).toEqual({ ok: true, file: FILE, marks: true });
     const custom = `export default () => <div><p>Hello there</p></div>;\n`;
     expect(checkTarget(ctx(custom), rich("Hello there"))).toEqual({ ok: true, file: FILE, marks: false });
-    const r = planEdit(ctx(custom), { changes: [{ target: rich("Hello there"), now: "Hello" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "format", format: "bold" } } });
+    const r = planCommit(ctx(custom), { changes: [{ target: rich("Hello there"), now: "Hello" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "format", format: "bold" } } });
     expect(r.ok).toBe(false);
   });
   test("typing with a mark, removing a mark over a range, a colour on the whole text", () => {
-    const one = planEdit(ctx(BULLETS), { changes: [{ target: rich("Two more depots"), now: "Two more depots soon" }], op: { op: "wrap", a: 16, b: 20, with: { kind: "format", format: "italic" } } });
+    const one = planCommit(ctx(BULLETS), { changes: [{ target: rich("Two more depots"), now: "Two more depots soon" }], op: { op: "wrap", a: 16, b: 20, with: { kind: "format", format: "italic" } } });
     expect(one.ok).toBe(true);
     const a = one.ok ? apply(BULLETS, one.splices) : "";
     expect(a).toContain(`text: "Two more depots *soon*"`);
-    const two = planEdit(ctx(a), { changes: [{ target: rich("Two more depots soon"), now: "Two more depots soon" }], op: { op: "unwrap", mark: "italic", a: 16, b: 20 } });
+    const two = planCommit(ctx(a), { changes: [{ target: rich("Two more depots soon"), now: "Two more depots soon" }], op: { op: "unwrap", mark: "italic", a: 16, b: 20 } });
     expect(two.ok && apply(a, two.splices)).toContain(`text: "Two more depots soon"`);
-    const three = planEdit(ctx(BULLETS), { changes: [{ target: rich("The plan"), now: "The plan" }], op: { op: "restyle", attr: "tone", value: "accent" } });
+    const three = planCommit(ctx(BULLETS), { changes: [{ target: rich("The plan"), now: "The plan" }], op: { op: "restyle", attr: "tone", value: "accent" } });
     expect(three.ok && apply(BULLETS, three.splices)).toContain(`kicker="[The plan]{tone=accent}"`);
     // Removing a mark while typing is refused (the page saves the typing first).
-    expect(planEdit(ctx(BULLETS), { changes: [{ target: rich("The plan"), now: "The plans" }], op: { op: "unwrap", mark: "bold" } }).ok).toBe(false);
+    expect(planCommit(ctx(BULLETS), { changes: [{ target: rich("The plan"), now: "The plans" }], op: { op: "unwrap", mark: "bold" } }).ok).toBe(false);
   });
 });

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
-import { WORDS, checkTarget, type EditTarget, type PlanContext } from "./plan";
-import { planEdit } from "./parity";
-import { findLiterals } from "./literals";
-import { applySplices, minimalSplice } from "./splice";
-import { barState, readFrameEdit, readColor } from "./messages";
+import { WORDS, checkTarget, type EditTarget, type PlanContext } from "../plan";
+import { planCommit } from "../page-ops";
+import { findLiterals } from "../literals";
+import { applySplices, minimalSplice } from "../splice";
+import { barState, readFrameEdit, readColor } from "../messages";
 
 const MDX = "# Hello deck\n\nA code-first deck engine.\n\nBuilt with **Bun** and <Text tone=\"accent\">MDX</Text>.\n";
 const TSX = `import { BulletsSlide } from "@liebstoeckel/components";
@@ -19,8 +19,8 @@ function ctx(files: Record<string, string>, slide = { file: "slides/a.mdx", uses
 }
 
 /** Apply a planned commit to the context's file. */
-function run(c: ReturnType<typeof ctx>, commit: Parameters<typeof planEdit>[1]) {
-  const p = planEdit(c, commit);
+function run(c: ReturnType<typeof ctx>, commit: Parameters<typeof planCommit>[1]) {
+  const p = planCommit(c, commit);
   if (!p.ok) return p;
   const r = applySplices(c.files[p.file]!, p.splices);
   if (!r.ok) throw new Error("planned splices did not apply");
@@ -67,24 +67,24 @@ describe("MDX text by stamp", () => {
 
   test("a stale stamp is refused, the file is untouched", () => {
     const c = ctx({ "slides/a.mdx": MDX.replace("deck engine", "slide engine") });
-    const p = planEdit(c, { changes: [{ target: stamp(MDX, "A code-first deck engine."), now: "x" }] });
+    const p = planCommit(c, { changes: [{ target: stamp(MDX, "A code-first deck engine."), now: "x" }] });
     expect(p).toMatchObject({ ok: false, refusal: { code: "stale" } });
   });
 
   test("a stamp outside the slide's files, or not MDX, is refused", () => {
     const c = ctx({ "slides/a.mdx": MDX, "slides/b.mdx": MDX });
-    expect(planEdit(c, { changes: [{ target: stamp(MDX, "Hello deck", "slides/b.mdx"), now: "x" }] })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
+    expect(planCommit(c, { changes: [{ target: stamp(MDX, "Hello deck", "slides/b.mdx"), now: "x" }] })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
     const uses = ctx({ "slides/a.mdx": MDX, "parts/b.mdx": MDX }, { file: "slides/a.mdx", uses: ["parts/b.mdx"] });
-    expect(planEdit(uses, { changes: [{ target: stamp(MDX, "Hello deck", "parts/b.mdx"), now: "x" }] }).ok).toBe(true);
+    expect(planCommit(uses, { changes: [{ target: stamp(MDX, "Hello deck", "parts/b.mdx"), now: "x" }] }).ok).toBe(true);
   });
 
   test("a forged stamp over code or JSX is refused, whatever it claims", () => {
     const c = ctx({ "slides/a.mdx": MDX });
     const jsx = '<Text tone="accent">MDX</Text>';
-    expect(planEdit(c, { changes: [{ target: stamp(MDX, jsx), now: "x" }] })).toMatchObject({ ok: false, refusal: { code: "stale" } });
+    expect(planCommit(c, { changes: [{ target: stamp(MDX, jsx), now: "x" }] })).toMatchObject({ ok: false, refusal: { code: "stale" } });
     const esm = "import x from './y'\n\n# T\n";
     const c2 = ctx({ "slides/a.mdx": esm });
-    expect(planEdit(c2, { changes: [{ target: stamp(esm, "import x from './y'"), now: "x" }] }).ok).toBe(false);
+    expect(planCommit(c2, { changes: [{ target: stamp(esm, "import x from './y'"), now: "x" }] }).ok).toBe(false);
   });
 
   test("a non-verbatim node is matched by what it renders and rewritten whole", () => {
@@ -118,8 +118,8 @@ describe("MDX text by stamp", () => {
     expect(c.files["slides/a.mdx"]).toContain('**deck** <Text tone="accent">engine</Text>.');
     // A free colour or an unsafe link is refused.
     const s3 = c.files["slides/a.mdx"]!;
-    expect(planEdit(c, { changes: [{ target: stamp(s3, "Hello deck"), now: "Hello deck" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "link", href: "javascript:alert(1)" } } }).ok).toBe(false);
-    expect(planEdit(c, { changes: [{ target: stamp(s3, "Hello deck"), now: "Hello deck" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "text", attr: "tone", value: "#ff0000" } } }).ok).toBe(false);
+    expect(planCommit(c, { changes: [{ target: stamp(s3, "Hello deck"), now: "Hello deck" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "link", href: "javascript:alert(1)" } } }).ok).toBe(false);
+    expect(planCommit(c, { changes: [{ target: stamp(s3, "Hello deck"), now: "Hello deck" }], op: { op: "wrap", a: 0, b: 5, with: { kind: "text", attr: "tone", value: "#ff0000" } } }).ok).toBe(false);
   });
 
   test("typing and a mark in one commit", () => {
@@ -175,7 +175,7 @@ async function firstBlock(source: string): Promise<{ tag: string; text: string; 
 
 describe("text typed at the start of an MDX paragraph", () => {
   /** Type `now` over the paragraph's one text node, as the page would. */
-  async function typeOver(c: ReturnType<typeof ctx>, now: string, op?: Parameters<typeof planEdit>[1]["op"]) {
+  async function typeOver(c: ReturnType<typeof ctx>, now: string, op?: Parameters<typeof planCommit>[1]["op"]) {
     const before = await firstBlock(c.files["slides/a.mdx"]!);
     expect(before.tag).toBe("p");
     expect(before.stamps).toHaveLength(1);
@@ -242,7 +242,7 @@ describe("text typed at the start of an MDX paragraph", () => {
 
 describe("text typed on a paragraph's second line", () => {
   /** Type `now` over the first block's one text node and compile the result. */
-  async function typeOver(c: ReturnType<typeof ctx>, now: string, op?: Parameters<typeof planEdit>[1]["op"]) {
+  async function typeOver(c: ReturnType<typeof ctx>, now: string, op?: Parameters<typeof planCommit>[1]["op"]) {
     const before = await firstBlock(c.files["slides/a.mdx"]!);
     expect(before.stamps).toHaveLength(1);
     const r = run(c, { changes: [{ target: before.stamps[0]!, now }], op });
@@ -341,7 +341,7 @@ describe("text matched by value (TSX)", () => {
     const c = tsx();
     run(c, { changes: [{ target: { kind: "literal", original: "No", nth: 0, of: 1 }, now: "Don't" }] });
     expect(c.files["slides/a.tsx"]).toContain('"Don\'t"');
-    const p = planEdit(c, { changes: [{ target: { kind: "literal", original: "Don't", nth: 0, of: 1 }, now: `"Don't"` }] });
+    const p = planCommit(c, { changes: [{ target: { kind: "literal", original: "Don't", nth: 0, of: 1 }, now: `"Don't"` }] });
     expect(p.ok).toBe(false);
   });
 
@@ -351,7 +351,7 @@ describe("text matched by value (TSX)", () => {
     const tpl = ctx({ "slides/a.tsx": "export default () => <p>{`Hi there`}</p>;\n" }, { file: "slides/a.tsx", uses: [] });
     expect(checkTarget(tpl, { kind: "literal", original: "Hi there", nth: 0, of: 1 }).ok).toBe(false);
     expect(checkTarget(c, { kind: "literal", original: "Not in the file", nth: 0, of: 1 })).toMatchObject({ ok: false, refusal: { code: "from-code" } });
-    expect(planEdit(c, { changes: [{ target: { kind: "literal", original: "No", nth: 0, of: 1 }, now: "No" }], op: { op: "wrap", a: 0, b: 1, with: { kind: "format", format: "bold" } } })).toMatchObject({ ok: false, refusal: { code: "no-marks" } });
+    expect(planCommit(c, { changes: [{ target: { kind: "literal", original: "No", nth: 0, of: 1 }, now: "No" }], op: { op: "wrap", a: 0, b: 1, with: { kind: "format", format: "bold" } } })).toMatchObject({ ok: false, refusal: { code: "no-marks" } });
   });
 
   test("JSX text: plain when it can be, a quoted expression when it holds code characters", () => {
@@ -415,11 +415,11 @@ export default function S() {
     const r = run(c, { changes: [{ target: rich("One"), now: "One!" }], list: { key: "indent", at: 4 } });
     expect(r.ok && r.text).toContain(`bullets={["One!", "Two"`);
     expect(r.ok && r.list).toEqual({ done: false, words: "The first bullet has no bullet above it to go under." });
-    expect(planEdit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("Two"), now: "Two" }], list: { key: "outdent", at: 0 } })).toEqual({ ok: false, refusal: { code: "invalid", words: WORDS.invalid } });
-    expect(planEdit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("Plan"), now: "Plan" }], list: { key: "split", at: 2 } }).ok).toBe(false);
-    expect(planEdit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("One"), now: "One" }], list: { key: "split", at: 9 } }).ok).toBe(false);
+    expect(planCommit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("Two"), now: "Two" }], list: { key: "outdent", at: 0 } })).toEqual({ ok: false, refusal: { code: "invalid", words: WORDS.invalid } });
+    expect(planCommit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("Plan"), now: "Plan" }], list: { key: "split", at: 2 } }).ok).toBe(false);
+    expect(planCommit(ctx({ "slides/list.tsx": LIST }, at), { changes: [{ target: rich("One"), now: "One" }], list: { key: "split", at: 9 } }).ok).toBe(false);
     // Text the slide's code states plainly takes no list keys.
-    expect(planEdit(ctx({ "slides/a.mdx": MDX }), { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello" }], list: { key: "split", at: 2 } }).ok).toBe(false);
+    expect(planCommit(ctx({ "slides/a.mdx": MDX }), { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello" }], list: { key: "split", at: 2 } }).ok).toBe(false);
   });
 
   test("an empty bullet is found by its part, never by its text alone; a part breaks a tie of equal texts", () => {

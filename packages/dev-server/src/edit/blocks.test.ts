@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
 import { applySplices } from "./splice";
 import { mdxBlocks, type Block, type BlockTarget } from "./blocks";
-import { planBlock } from "./parity";
+import { planBlockAction } from "./page-ops";
 import type { PlanContext } from "./plan";
 
 /** The ranges the compiler stamps, by the stamp rules: top-level elements (not
@@ -73,7 +73,7 @@ function ctx(files: Record<string, string>, file = "slides/a.mdx"): PlanContext 
 }
 
 function run(source: string, target: BlockTarget, action: "up" | "down" | "delete") {
-  const plan = planBlock(ctx({ "slides/a.mdx": source }), target, action);
+  const plan = planBlockAction(ctx({ "slides/a.mdx": source }), target, action);
   if (!plan.ok) return { refused: plan.refusal.code } as const;
   const r = applySplices(source, plan.splices);
   if (!r.ok) throw new Error("did not apply");
@@ -149,9 +149,9 @@ describe("moving and removing blocks", () => {
   });
 
   test("only the slide's own MDX files", () => {
-    const plan = planBlock(ctx({ "slides/b.mdx": src }), { kind: "block", file: "slides/b.mdx", from: 0, to: 7 }, "delete");
+    const plan = planBlockAction(ctx({ "slides/b.mdx": src }), { kind: "block", file: "slides/b.mdx", from: 0, to: 7 }, "delete");
     expect(plan.ok ? null : plan.refusal.code).toBe("not-on-slide");
-    const tsx = planBlock(ctx({ "slides/a.tsx": src }, "slides/a.tsx"), { kind: "block", file: "slides/a.tsx", from: 0, to: 7 }, "delete");
+    const tsx = planBlockAction(ctx({ "slides/a.tsx": src }, "slides/a.tsx"), { kind: "block", file: "slides/a.tsx", from: 0, to: 7 }, "delete");
     expect(tsx.ok ? null : tsx.refusal.code).toBe("not-on-slide");
   });
 });

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { mdxBlocks } from "./blocks";
-import type { CatalogEntry } from "./components";
-import { layoutOptions, LAYOUT_WORDS, type LayoutChange, type LayoutContext, type LayoutTarget } from "./layout";
-import { planLayout } from "./parity";
-import { applySplices } from "./splice";
+import { mdxBlocks } from "../blocks";
+import type { CatalogEntry } from "../components";
+import { layoutOptions, LAYOUT_WORDS, type LayoutChange, type LayoutContext, type LayoutTarget } from "../layout";
+import { planDrag } from "../page-ops";
+import { applySplices } from "../splice";
 
 const catalog = catalogJson as unknown as CatalogEntry[];
 
@@ -49,7 +49,7 @@ function blockOf(src: string, file: string, start: string): LayoutTarget {
 
 /** Plan and apply; the file's new text. */
 function run(c: ReturnType<typeof ctxOf>, target: LayoutTarget, change: LayoutChange) {
-  const p = planLayout(c, target, change);
+  const p = planDrag(c, target, change);
   if (!p.ok) return p;
   const r = applySplices(c.files[p.file]!, p.splices);
   if (!r.ok) throw new Error("planned splices did not apply");
@@ -116,17 +116,17 @@ describe("moving and resizing a block of an MDX slide", () => {
   test("refused: a range that is not a block, another slide's file, a Box the file brings, a Box set in code", () => {
     const c = ctxOf({ [FILE]: MDX, "slides/other.mdx": MDX }, FILE);
     const t = blockOf(MDX, FILE, "## Where") as Extract<LayoutTarget, { kind: "block" }>;
-    expect(planLayout(c, { ...t, to: t.to - 2 }, { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "stale" } });
-    expect(planLayout(c, { ...t, file: "slides/other.mdx" }, { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
-    expect(planLayout(c, { ...t, file: "slides/02-regions.tsx" }, { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
+    expect(planDrag(c, { ...t, to: t.to - 2 }, { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "stale" } });
+    expect(planDrag(c, { ...t, file: "slides/other.mdx" }, { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
+    expect(planDrag(c, { ...t, file: "slides/02-regions.tsx" }, { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "not-on-slide" } });
     const own = `import { Box } from "../elements/Box";\n\n## Title\n`;
     const c2 = ctxOf({ [FILE]: own }, FILE);
-    expect(planLayout(c2, blockOf(own, FILE, "## Title"), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.ownBox } });
+    expect(planDrag(c2, blockOf(own, FILE, "## Title"), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.ownBox } });
     const coded = `## Title\n\n<Box x={offset}>\n\nText\n\n</Box>\n`;
     const c3 = ctxOf({ [FILE]: coded }, FILE);
-    expect(planLayout(c3, blockOf(coded, FILE, "<Box"), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.placeInCode } });
+    expect(planDrag(c3, blockOf(coded, FILE, "<Box"), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.placeInCode } });
     // ESM is not a part on the slide.
-    expect(planLayout(c, blockOf(MDX, FILE, "import"), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "invalid" } });
+    expect(planDrag(c, blockOf(MDX, FILE, "import"), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { code: "invalid" } });
   });
 });
 
@@ -180,7 +180,7 @@ describe("parts sized by their props", () => {
   test("two charts of one size: by their order on the page; a count that differs is refused", () => {
     const src = `${MDX}\n<BarChart width={600} height={320} />\n`;
     const c = ctxOf({ [FILE]: src }, FILE);
-    expect(planLayout(c, chart(1, 0), { dx: 0, dy: 0, w: 640 })).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
+    expect(planDrag(c, chart(1, 0), { dx: 0, dy: 0, w: 640 })).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
     const p = run(c, chart(2, 1), { dx: 0, dy: 0, w: 640 });
     expect(p.ok).toBe(true);
     expect(c.files[FILE]).toContain("<BarChart width={600} height={320} />\n\n<BarChart width={640} height={320} />");
@@ -190,7 +190,7 @@ describe("parts sized by their props", () => {
     const file = "slides/03-chart.tsx";
     const coded = TSX.replace("width={620}", "width={wide ? 900 : 620}");
     const c = ctxOf({ [file]: coded + `\nexport const Other = () => <img src="a.png" width={300} height={200} />;\n` }, file);
-    expect(planLayout(c, chart(1, 0, 300, 200), { dx: 0, dy: 0, w: 320 })).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
+    expect(planDrag(c, chart(1, 0, 300, 200), { dx: 0, dy: 0, w: 320 })).toMatchObject({ ok: false, refusal: { code: "ambiguous" } });
   });
 
   test("any element that states its width and height, without the registry", () => {
@@ -219,13 +219,13 @@ describe("parts sized by their props", () => {
     const src = `## Chart\n\n<div className="grid">\n  <BarChart width={600} height={320} />\n</div>\n`.replace("## Chart", `import { BarChart } from "../charts/BarChart";\n\n## Chart`);
     const c = ctxOf({ [FILE]: src }, FILE);
     expect(layoutOptions(c, chart())).toMatchObject({ move: false, resize: true, why: LAYOUT_WORDS.markup });
-    expect(planLayout(c, chart(), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.markup } });
+    expect(planDrag(c, chart(), { dx: 8, dy: 0 })).toMatchObject({ ok: false, refusal: { words: LAYOUT_WORDS.markup } });
   });
 });
 
 describe("layout messages from the page", () => {
   test("whole canvas pixels within bounds; anything else is dropped", async () => {
-    const { readLayoutChange, readLayoutTarget } = await import("./messages");
+    const { readLayoutChange, readLayoutTarget } = await import("../messages");
     expect(readLayoutChange({ dx: 40, dy: -8, w: 300 })).toEqual({ dx: 40, dy: -8, w: 300 });
     for (const bad of [{ dx: 0.5, dy: 0 }, { dx: 1e9, dy: 0 }, { dx: 0, dy: 0, w: 2 }, { dx: 0, dy: 0, h: 99_999 }, { dx: "1", dy: 0 }, null]) expect(readLayoutChange(bad)).toBeNull();
     expect(readLayoutTarget({ kind: "sized", width: 620, height: 440, nth: 0, of: 1 })).toEqual({ kind: "sized", width: 620, height: 440, nth: 0, of: 1 });
