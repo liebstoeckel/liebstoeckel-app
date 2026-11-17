@@ -3,7 +3,7 @@ import { applySplices, type Splice } from "./splice";
 import { figureHint, figureText, parseFigure, statFigure } from "./figure";
 import { partOptions } from "./parts";
 import { partChangeOps } from "./model";
-import { planSlideOps } from "./plan";
+import { planSlideOps } from "./page-ops";
 import { readPartChange } from "./messages";
 
 const FILE = "slides/03-numbers.tsx";

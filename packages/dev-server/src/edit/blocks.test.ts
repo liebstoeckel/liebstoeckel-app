@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
 import { applySplices } from "./splice";
-import { mdxBlocks, planBlock, type Block, type BlockTarget } from "./blocks";
+import { mdxBlocks, type Block, type BlockTarget } from "./blocks";
+import { planBlock } from "./parity";
 import type { PlanContext } from "./plan";
 
 /** The ranges the compiler stamps, by the stamp rules: top-level elements (not

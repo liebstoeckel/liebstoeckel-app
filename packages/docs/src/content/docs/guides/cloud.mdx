@@ -606,7 +606,11 @@ not edit it), or `/decks/<id>/edit`.
   **Undo**, together with what you typed just before it. Where it cannot be done the line under
   the stage says why: the list is full, the bullet above already has a second line, both bullets
   have one. A text that is not a bullet (a title, a quote) takes no line break: Enter ends it as
-  before. Empty bullets show a dashed outline in Edit mode, so you can find them again.
+  before. Empty bullets show a dashed outline in Edit mode, so you can find them again. On a slide
+  written in MDX, **Enter** and **Backspace** work the same in a bullet of one line (a numbered list
+  that counts up is numbered again); a bullet over several lines, or the caret inside bold words or
+  a link, keeps Enter for itself and the line under the stage says why. Tab nests bullets only on
+  the slides the assistant writes.
 - **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
   its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
   or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the

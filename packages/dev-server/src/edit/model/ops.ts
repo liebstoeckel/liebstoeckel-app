@@ -23,6 +23,9 @@ import { planOverride, type OverrideOp, type PartChange } from "./override";
 import { planPictureSet, PICTURE_PATH, type SetOp } from "./picture";
 import { finish, OP_WORDS, refuse, type OpPlanned, type OpSelection } from "./result";
 import { chainOps, planTextOp, type MarkOp, type TextOp } from "./text";
+import { planAtOps } from "./mdx-text";
+import { planMdxMove, planMdxRemove } from "./mdx-blocks";
+import { planBoxOverride, type BoxOptions } from "./box";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
@@ -265,9 +268,25 @@ const isIndex = (n: unknown, max: number): n is number => typeof n === "number" 
 /** A change to a layout slide's document model, named by path. */
 export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp;
 
+/** An MDX slide's path: a block or an item of a list (`block.3`, `block.3.item.1`). */
+const MDX_PATH = /^block\.\d{1,3}(?:\.item\.\d{1,3}){0,4}$/;
+
+/** What planning may need beyond the slide's file (a chart's default size, a constant
+ *  in another file). */
+export type OpOptions = BoxOptions;
+
 /** Plan one change on a slide file. */
-export function planOp(file: string, src: string, op: Op): OpPlanned {
+export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}): OpPlanned {
   if (!op || typeof op !== "object") return refuse("invalid", OP_WORDS.invalid);
+  // A text the page found by a hint of its own (an MDX text's stamp, a string the
+  // code states plainly): planned where it is written.
+  if ((op.op === "text" || op.op === "mark") && op.at) return planAtOps(src, [op]);
+  if (file.endsWith(".mdx") && "path" in op && typeof op.path === "string" && MDX_PATH.test(op.path)) {
+    if (op.op === "move") return planMdxMove(file, src, op.path, op.to);
+    if (op.op === "remove") return planMdxRemove(file, src, op.path);
+    if (op.op === "override" && op.patch && op.patch.kind === "move") return planBoxOverride(file, src, op.path, op.patch, opts);
+    return refuse("invalid", OP_WORDS.invalid);
+  }
   if (op.op === "text" || op.op === "mark") return planTextOp(file, src, op);
   if (op.op === "override") return planOverride(file, src, op);
   if (op.op === "set") {
@@ -280,11 +299,16 @@ export function planOp(file: string, src: string, op: Op): OpPlanned {
 }
 
 /** Plan changes on a slide file, each on the text the ones before leave, as one
- *  change (one undo step); the selection the last one leaves. */
-export function planOps(file: string, src: string, ops: readonly Op[]): OpPlanned {
-  if (!Array.isArray(ops) || ops.length === 0 || ops.length > 16) return refuse("invalid", OP_WORDS.invalid);
-  if (ops.length === 1) return planOp(file, src, ops[0]!);
-  return chainOps(src, ops.map((op) => (text: string) => planOp(file, text, op)));
+ *  change (one undo step); the selection the last one leaves. Texts found by the
+ *  page's hints are all planned on the same text instead (their places are the
+ *  page's, in the file as it is). */
+export function planOps(file: string, src: string, ops: readonly Op[], opts: OpOptions = {}): OpPlanned {
+  if (!Array.isArray(ops) || ops.length === 0 || ops.length > 32) return refuse("invalid", OP_WORDS.invalid);
+  const found = ops.filter((o) => (o.op === "text" || o.op === "mark") && o.at).length;
+  if (found > 0) return found === ops.length ? planAtOps(src, ops as ReadonlyArray<TextOp | MarkOp>) : refuse("invalid", OP_WORDS.invalid);
+  if (ops.length > 16) return refuse("invalid", OP_WORDS.invalid);
+  if (ops.length === 1) return planOp(file, src, ops[0]!, opts);
+  return chainOps(src, ops.map((op) => (text: string) => planOp(file, text, op, opts)));
 }
 
 /** The ops a change from the editor's bar to a selected part makes: the figure is a

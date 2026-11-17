@@ -68,7 +68,9 @@ export function rehypeEditStamps(opts: { source: string; file: string }) {
         const r = range(node);
         if (r) setAttr(node, STAMP_ITEM, `${file}#${r[0]}-${r[1]}`);
       }
-      if (STAMPABLE.has(node.type) && kids.some((k) => k.type === "text" && k.value?.trim())) {
+      // A text of no-break spaces counts: it is an empty list item an editor wrote to
+      // be typed into.
+      if (STAMPABLE.has(node.type) && kids.some((k) => k.type === "text" && !!k.value && /[^ \t\n\r]/.test(k.value))) {
         const entries = kids
           .filter((k) => k.type === "text")
           .map((k) => {

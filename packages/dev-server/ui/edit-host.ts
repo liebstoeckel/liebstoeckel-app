@@ -1,4 +1,5 @@
-import { LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditBox, type EditorEditMessage, type EditState, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
 // Edit mode in the dev shell: the deck's page (the drawer runs the shared edit
@@ -29,6 +30,9 @@ export interface EditView {
   /** A part selected on the slide to drag and resize: a block, or a chart (and
    *  whether it moves or only resizes). */
   part: "block" | "moves" | "resizes" | null;
+  /** The selected MDX block or list item: what it is in words, and whether it can move
+   *  up, move down or go (null: not known yet). */
+  block: { noun: string; options: { up: boolean; down: boolean; remove: boolean } | null } | null;
   /** A part of the slide's layout selected (a heading, a bullet), in words, with
    *  what it takes and its hand styles now. */
   layoutPart: {
@@ -46,6 +50,10 @@ export interface EditView {
   heading: EditBox | null;
   /** A drag is going on the page: the bar lets the pointer through. */
   dragging: boolean;
+  /** The context menu, open where the right click was (fractions of the frame). */
+  menu: { x: number; y: number } | null;
+  /** The shortcut sheet is open. */
+  sheet: boolean;
 }
 
 export interface EditHost {
@@ -72,6 +80,11 @@ export interface EditHost {
   state(): EditState;
   /** The host's functions the commands call. */
   actions: EditActions;
+  /** Close the context menu (focus goes back to the slide) or the shortcut sheet. */
+  closeMenu(): void;
+  closeSheet(): void;
+  /** Run a command of the registry from the shell's menu, on what is selected now. */
+  run(id: CommandId, arg?: RunArg): Promise<RunResult>;
   /** A key pressed in the shell (not the deck's frame): true when it was the editor's
    *  (a command ran or was off), so the shell's other key handling leaves it. */
   key(e: KeyLike & { preventDefault?: () => void }, from?: KeyFrom, field?: boolean): boolean;
@@ -106,22 +119,22 @@ const MISS: Record<string, string> = {
 
 /** A list key's answer from the dev server: applied, with what to select next, or not,
  *  with why in words (`once`: said the first time only). */
-function readListAnswer(v: unknown): { done: true; selection: { path: string; text?: { from: number; to: number; expect: string } } | null } | { done: false; words: string | null; once: boolean } | null {
+function readListAnswer(v: unknown): { done: true; selection: OpSelection | null } | { done: false; words: string | null; once: boolean } | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  if (o.done === true) {
-    const s = o.selection as Record<string, unknown> | null | undefined;
-    const t = s?.text as Record<string, unknown> | undefined;
-    const path = s && typeof s.path === "string" ? s.path : null;
-    const text = t && typeof t.from === "number" && typeof t.to === "number" && typeof t.expect === "string" ? { from: t.from, to: t.to, expect: t.expect } : undefined;
-    return { done: true, selection: path ? { path, ...(text ? { text } : {}) } : null };
-  }
+  if (o.done === true) return { done: true, selection: readOpSelection(o.selection) };
   return { done: false, words: typeof o.words === "string" ? o.words : null, once: o.once === true };
+}
+
+/** What the page selects for a selection the dev server planned: an MDX block or item
+ *  by its place in the file, else a layout's part by its name. */
+function pickOf(sel: OpSelection, file: unknown): Pick {
+  return sel.at && typeof file === "string" ? { kind: sel.at.kind, file, from: sel.at.from, to: sel.at.to } : { kind: "part", part: sel.path };
 }
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number, opts: EditHostOptions = {}): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, selection: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, layoutPart: null, heading: null, dragging: false };
+  let v: EditView = { on: false, ready: false, session: null, selection: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, block: null, layoutPart: null, heading: null, dragging: false, menu: null, sheet: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
   let selectedPart: string | null = null;
   /** What the page selected or picked: the only parts a drag from it may change. */
@@ -235,7 +248,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (!m) return;
     if (m.type === "edit-ready") {
       set({ ready: true });
-      if (v.on) post({ type: "edit-mode", on: true, layout: true, keys: boundKeys() });
+      if (v.on) post({ type: "edit-mode", on: true, blocks: true, layout: true, keys: boundKeys() });
       return;
     }
     if (!v.on) return;
@@ -269,8 +282,15 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       }
       const list = readListAnswer(a.list);
       const sel = list?.done ? list.selection : null;
-      const after: Place | undefined = sel ? { pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : undefined;
-      post({ type: "edit-result", seq: m.seq, ok: true, shifts: (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]>, ...(list?.done ? { list: "done" as const } : {}) });
+      const after: Place | undefined = sel ? { pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : undefined;
+      const shifts = (Array.isArray(a.shifts) ? a.shifts : []) as Array<[number, number, number]>;
+      post({ type: "edit-result", seq: m.seq, ok: true, shifts, ...(list?.done ? { list: "done" as const } : {}) });
+      // The selected block around the text grew or moved with it: keep its range true,
+      // so a move or delete after the typing names it as the file has it now.
+      if (selected && selected.file === a.file) {
+        const now = rangeAfter(selected, shifts.map(([from, to, len]) => ({ from, to, insert: " ".repeat(len) })));
+        selected = { ...selected, ...now };
+      }
       // Typing alone: one step with this session's other saves in the same text.
       const group = !m.commit.op && !m.commit.list ? `typing:${m.session}:${a.file}` : undefined;
       if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, undefined, group);
@@ -283,8 +303,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       } else set({ notice: null });
       saved();
       if (sel) {
-        selectedPart = sel.path;
-        post({ type: "edit-selection", slide, pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+        if (!sel.at) selectedPart = sel.path;
+        post({ type: "edit-selection", slide, pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
       }
     } else if (m.type === "edit-end") {
       if (v.session?.id === m.session) set({ session: null });
@@ -320,7 +340,15 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       selectedPart = null;
       picked = null;
       selected = m.block && m.slide === slide ? m.block : null;
-      set({ part: selected ? "block" : null, ...(selected ? { layoutPart: null } : {}) });
+      const noun = m.block ? blockNoun(m.tag) : "part";
+      set({ part: selected ? "block" : null, block: selected ? { noun, options: null } : null, ...(selected ? { layoutPart: null } : {}) });
+      // What it allows, from the file on disk: moving up or down, deleting.
+      if (selected) {
+        const target = selected;
+        const a = (await ask({ action: "block-options", slideIndex: slide, block: target })) as Answer & { options?: unknown };
+        const o = a.options as { up?: unknown; down?: unknown; remove?: unknown } | null | undefined;
+        if (selected === target && v.block) set({ block: { noun, options: a.ok === true && o ? { up: o.up === true, down: o.down === true, remove: o.remove === true } : null } });
+      }
     } else if (m.type === "edit-sized") {
       selected = null;
       picked = null;
@@ -381,6 +409,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       // The heading counts even before the selected part's answer is back, which can
       // come after the page's one report of where things are.
       if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
+    } else if (m.type === "edit-context") {
+      // A right click on the slide: the page selected what is under the pointer first
+      // and names only the place. The menu is the shell's, drawn from what it has
+      // accepted as selected, and only for the frame that has the focus.
+      if (document.activeElement !== iframe || m.slide !== slide) return;
+      set({ menu: m.at, sheet: false });
     } else if (m.type === "edit-miss") {
       set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
     }
@@ -438,6 +472,40 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return null;
   }
 
+  /** Move the selected MDX block or list item up or down, or delete it: one undo
+   *  step, the moved one selected again at its new place. */
+  async function blockAction(action: BlockAction) {
+    const target = selected;
+    if (!target || !v.on) return;
+    const noun = v.block?.noun ?? "part";
+    const slide = currentSlide();
+    set({ saving: "saving" });
+    const a = (await ask({ action: "ops", slideIndex: slide, block: target, blockAction: action })) as Answer & { select?: unknown };
+    if (a.ok !== true) {
+      set({ saving: null, notice: { text: words(a) } });
+      return;
+    }
+    const sel = a.select as { file?: unknown; from?: unknown; to?: unknown; kind?: unknown } | undefined;
+    const at: BlockTarget | null = sel && typeof sel.file === "string" && typeof sel.from === "number" && typeof sel.to === "number" && (sel.kind === "block" || sel.kind === "item") ? { kind: sel.kind, file: sel.file, from: sel.from, to: sel.to } : null;
+    const before = placeNow();
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], at ? { pick: at } : null, before);
+    saved();
+    if (action === "delete" || !at) {
+      selected = null;
+      post({ type: "edit-unselect-block" });
+      const said = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} deleted. Undo (${mac ? "Cmd" : "Ctrl"}+Z) brings it back.`;
+      set({ part: null, block: null, notice: action === "delete" ? { text: said } : null });
+      return;
+    }
+    // It stays selected at its new place, so it can move again.
+    selected = at;
+    post({ type: "edit-select-block", file: at.file, from: at.from, to: at.to, kind: at.kind });
+    set({ notice: null });
+    const o = (await ask({ action: "block-options", slideIndex: slide, block: at })) as Answer & { options?: unknown };
+    const opts = o.options as { up?: unknown; down?: unknown; remove?: unknown } | null | undefined;
+    if (selected === at) set({ block: { noun, options: o.ok === true && opts ? { up: opts.up === true, down: opts.down === true, remove: opts.remove === true } : null } });
+  }
+
   /** When the page's last reorders were applied (a page cannot flood the history). */
   const reorderTimes: number[] = [];
 
@@ -451,15 +519,15 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     const sel = readOpSelection(a.selection);
     const before = placeNow();
-    const after: Place | null = sel ? { pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : null;
+    const after: Place | null = sel ? { pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : null;
     if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, before);
     set({ notice: null });
     saved();
     // What the change selects (the new bullet with its text to type in, the one in a
     // deleted one's place), once the slide shows it.
     if (sel) {
-      selectedPart = sel.path;
-      post({ type: "edit-selection", slide, pick: { kind: "part", part: sel.path }, ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
+      if (!sel.at) selectedPart = sel.path;
+      post({ type: "edit-selection", slide, pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to }, expect: sel.text.expect } : {}) });
     }
     return null;
   }
@@ -475,14 +543,14 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       text: v.session?.bar ?? null,
       part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure } : null,
       list: v.layoutPart?.list ?? null,
-      block: v.part === "block" ? { noun: "part", options: null, why: null } : null,
+      block: v.part === "block" ? { noun: v.block?.noun ?? "part", options: v.block?.options ?? null, why: v.block?.options ? null : "This part changed since the slide was shown. Click it again in a moment." } : null,
       sized: sized ? { why: null } : null,
       picture: null,
       movable: v.part === "block" || v.part === "moves" || !!v.layoutPart,
       canUndo: v.canUndo,
       canRedo: v.canRedo,
       rail: null,
-      host: { nav: !!opts.goto },
+      host: { nav: !!opts.goto, shortcuts: true },
     };
   }
 
@@ -491,7 +559,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     picked = null;
     selectedPart = null;
     post({ type: "edit-unselect-block", all: true });
-    set({ part: null, layoutPart: null });
+    set({ part: null, block: null, layoutPart: null });
   }
 
   const actions: EditActions = {
@@ -499,7 +567,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     partChange: (change) => partChange(change),
     listOp: (op) => listOp(op),
     tell: (text) => set({ notice: { text } }),
-    blockAction: () => undefined,
+    blockAction: (action) => void blockAction(action),
     undo: () => undoOrRedo(false),
     redo: () => undoOrRedo(true),
     nudge: (dx, dy) => post({ type: "edit-nudge", dx, dy }),
@@ -507,6 +575,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     unselect,
     leave: () => setOn(false),
     navigate: (dir) => opts.goto?.(Math.max(0, currentSlide() + (dir === "next" ? 1 : -1))),
+    shortcuts: () => set({ sheet: !v.sheet, menu: null }),
   };
 
   /** Run a key through the router: true when it was the editor's. */
@@ -530,13 +599,13 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
 
   function setOn(on: boolean) {
     if (on === v.on) return;
-    post({ type: "edit-mode", on, layout: true, ...(on ? { keys: boundKeys() } : {}) });
+    post({ type: "edit-mode", on, blocks: true, layout: true, ...(on ? { keys: boundKeys() } : {}) });
     if (!on) {
       selected = null;
       picked = null;
       selectedPart = null;
     }
-    set({ on, session: on ? v.session : null, notice: null, part: on ? v.part : null, layoutPart: on ? v.layoutPart : null });
+    set({ menu: null, sheet: false, on, session: on ? v.session : null, notice: null, part: on ? v.part : null, block: on ? v.block : null, layoutPart: on ? v.layoutPart : null });
   }
 
   return {
@@ -554,6 +623,23 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     undo: () => undoOrRedo(false),
     redo: () => undoOrRedo(true),
     dismiss: () => set({ notice: null }),
+    closeMenu: () => {
+      if (!v.menu) return;
+      set({ menu: null });
+      iframe.focus();
+    },
+    closeSheet: () => {
+      if (!v.sheet) return;
+      set({ sheet: false });
+      iframe.focus();
+    },
+    run: async (id, arg) => {
+      if (v.menu) iframe.focus();
+      set({ menu: null });
+      const r = await runCommand(id, state(), actions, arg);
+      if (r && "refused" in r) set({ notice: { text: r.refused } });
+      return r;
+    },
     state,
     actions,
     key(e, from = "editor", field = false) {
@@ -589,10 +675,16 @@ function readListState(v: unknown): ListState | null {
   };
 }
 
-/** What a list change selects, from the dev server's answer. */
+/** What a change selects, from the dev server's answer. */
 function readOpSelection(v: unknown): OpSelection | null {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
   if (!o || typeof o.path !== "string") return null;
   const t = o.text && typeof o.text === "object" ? (o.text as Record<string, unknown>) : null;
-  return t && typeof t.from === "number" && typeof t.to === "number" && typeof t.expect === "string" ? { path: o.path, text: { from: t.from, to: t.to, expect: t.expect } } : { path: o.path };
+  const at = o.at && typeof o.at === "object" ? (o.at as Record<string, unknown>) : null;
+  const n = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0;
+  return {
+    path: o.path,
+    ...(t && n(t.from) && n(t.to) && typeof t.expect === "string" ? { text: { from: t.from, to: t.to, expect: t.expect } } : {}),
+    ...(at && (at.kind === "block" || at.kind === "item") && n(at.from) && n(at.to) ? { at: { kind: at.kind, from: at.from, to: at.to } } : {}),
+  };
 }

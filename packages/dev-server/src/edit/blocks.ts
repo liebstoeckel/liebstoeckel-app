@@ -1,9 +1,9 @@
-// Blocks of an MDX slide, read from the file itself, and moving or removing one of
-// them by hand. The page names a block by its edit stamp (`data-lst-b` for a block
-// at the top of the file, `data-lst-i` for a list item); the planner accepts the
-// request only when the stamp's range is exactly one of the blocks it finds in the
-// file, and works out the neighbour and the change from the file alone. A page that
-// lies about a range gets a refusal, never a cut through the middle of something.
+// Blocks of an MDX slide, read from the file itself. The page names a block by its
+// edit stamp (`data-lst-b` for a block at the top of the file, `data-lst-i` for a
+// list item); an editor accepts it only when the stamp's range is exactly one of the
+// blocks found here, and moves or removes it as an op of the document model
+// (`model/mdx-blocks.ts`). A page that lies about a range gets a refusal, never a cut
+// through the middle of something.
 //
 // The scan follows the MDX compiler's block rules closely enough for the ranges it
 // stamps (tests compare the two): blank lines separate blocks, fenced code, ESM,
@@ -11,7 +11,7 @@
 // included), quotes and paragraphs. Anything it cannot read the same way is simply
 // not a block here, so it is refused. Pure, linear and browser-safe.
 
-import { orderedSplices, splicesFit, type Splice } from "./splice";
+import type { Splice } from "./splice";
 import type { PlanContext, Refusal } from "./plan";
 
 export type BlockKind = "paragraph" | "heading" | "list" | "item" | "quote" | "code" | "esm" | "jsx" | "rule" | "other";
@@ -349,8 +349,6 @@ export const BLOCK_WORDS = {
   invalid: "This part cannot be changed by hand. Ask the assistant.",
 } as const;
 
-const no = (code: Refusal["code"], words: string): BlockPlanned => ({ ok: false, refusal: { code, words } });
-
 /** Find a target among the blocks: its siblings and its place among them. */
 function locate(blocks: Block[], t: BlockTarget): { siblings: Block[]; at: number; parent: Block | null } | null {
   if (t.kind === "block") {
@@ -369,81 +367,6 @@ function locate(blocks: Block[], t: BlockTarget): { siblings: Block[]; at: numbe
     return null;
   };
   return walk(blocks);
-}
-
-/** The offset where the line holding `at` starts. */
-const lineStart = (src: string, at: number) => src.lastIndexOf("\n", at - 1) + 1;
-
-/** Plan moving a block one place up or down, or removing it, on the slide's MDX file. */
-export function planBlock(ctx: PlanContext, target: BlockTarget, action: BlockAction): BlockPlanned {
-  const file = target.file;
-  if (!file.endsWith(".mdx") || (file !== ctx.slide.file && !ctx.slide.uses.includes(file))) return no("not-on-slide", BLOCK_WORDS["not-on-slide"]);
-  const src = ctx.read(file);
-  if (src === null) return no("not-on-slide", BLOCK_WORDS["not-on-slide"]);
-  const found = locate(mdxBlocks(src), target);
-  if (!found) return no("stale", BLOCK_WORDS.stale);
-  const { siblings, at } = found;
-  const self = siblings[at]!;
-  const splices: Splice[] = [];
-  let select: { from: number; to: number } | undefined;
-
-  if (action === "up" || action === "down") {
-    const other = siblings[action === "up" ? at - 1 : at + 1];
-    if (!other) return no("invalid", BLOCK_WORDS.edge);
-    if (other.kind === "esm" || other.kind === "code" || other.kind === "other") return no("invalid", BLOCK_WORDS["next-to-code"]);
-    const [a, b] = action === "up" ? [other, self] : [self, other];
-    if (self.kind === "item") {
-      // Items keep their markers where they are (a numbered list keeps counting);
-      // only what follows the marker changes places. Content that runs over several
-      // lines is indented for its marker, so the markers must be as wide.
-      if (a.content === undefined || b.content === undefined) return no("invalid", BLOCK_WORDS.invalid);
-      const multi = src.slice(a.content, a.to).includes("\n") || src.slice(b.content, b.to).includes("\n");
-      if (multi && a.content - a.from !== b.content - b.from) return no("invalid", BLOCK_WORDS.invalid);
-      const aText = src.slice(a.content, a.to);
-      const bText = src.slice(b.content, b.to);
-      const mid = src.slice(a.to, b.content);
-      splices.push({ from: a.content, to: b.to, expect: src.slice(a.content, b.to), insert: bText + mid + aText });
-      // The moved item now sits behind the other slot's marker.
-      const slot = action === "up" ? a : b;
-      const at = action === "up" ? a.from : a.content + bText.length + mid.length - (b.content - b.from);
-      select = { from: at, to: at + (slot.content! - slot.from) + src.slice(self.content!, self.to).length };
-    } else {
-      const aText = src.slice(a.from, a.to);
-      const bText = src.slice(b.from, b.to);
-      const mid = src.slice(a.to, b.from);
-      if (mid.trim() !== "") return no("invalid", BLOCK_WORDS.invalid);
-      splices.push({ from: a.from, to: b.to, expect: src.slice(a.from, b.to), insert: bText + mid + aText });
-      const at = action === "up" ? a.from : a.from + bText.length + mid.length;
-      select = { from: at, to: at + (self.to - self.from) };
-    }
-  } else {
-    const next = siblings[at + 1];
-    const prev = siblings[at - 1];
-    let from: number;
-    let to: number;
-    if (next) {
-      // Up to the next sibling: it moves into this one's place, indentation included.
-      from = self.from;
-      to = next.from;
-    } else if (prev) {
-      from = prev.to;
-      to = self.to;
-    } else {
-      // The only one: its whole line(s) go.
-      from = lineStart(src, self.from);
-      to = src[self.to] === "\n" ? self.to + 1 : self.to;
-    }
-    splices.push({ from, to, expect: src.slice(from, to), insert: "" });
-    // A numbered list that loses its first item keeps its first number.
-    if (self.kind === "item" && next && at === 0 && /^\d/.test(self.marker ?? "") && next.marker !== self.marker) {
-      const num = self.marker!.slice(0, -1);
-      const nextNum = next.marker!.slice(0, -1);
-      splices.push({ from: next.from, to: next.from + nextNum.length, expect: nextNum, insert: num });
-    }
-  }
-  const sorted = orderedSplices(splices);
-  if (!sorted || !splicesFit(src, sorted)) return no("invalid", BLOCK_WORDS.invalid);
-  return { ok: true, file, splices: sorted, ...(select !== undefined ? { select } : {}) };
 }
 
 /** What can be done with a block before the person asks: whether it can move up,

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
-import { WORDS, checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
+import { WORDS, checkTarget, type EditTarget, type PlanContext } from "./plan";
+import { planEdit } from "./parity";
 import { findLiterals } from "./literals";
 import { applySplices, minimalSplice } from "./splice";
 import { barState, readFrameEdit, readColor } from "./messages";

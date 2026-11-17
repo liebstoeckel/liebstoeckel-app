@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
 import { findRich, layoutElement, layoutStrings, pickRich } from "./rich";
-import { checkTarget, planEdit, type EditTarget, type PlanContext } from "./plan";
+import { checkTarget, type EditTarget, type PlanContext } from "./plan";
+import { planEdit } from "./parity";
 
 const FILE = "slides/02-plan.tsx";
 const BULLETS = `import { BulletsSlide } from "@liebstoeckel/components";

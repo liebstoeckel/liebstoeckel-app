@@ -740,6 +740,38 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("ops on an MDX file on disk: a block moved and deleted by its stamp, a list item cut in two by Enter, each undone", async () => {
+    const { files, p } = editable();
+    const src = "# Hello deck\n\nFirst.\n\n- One two\n- Three\n";
+    files["slides/01.mdx"] = src;
+    const edit = (b: Record<string, unknown>) => p.handleDevRequest(post("/__dev/edit", { slideIndex: 0, ...b }));
+    const block = (text: string, kind: "block" | "item" = "block", source = files["slides/01.mdx"]!) => ({ kind, file: "slides/01.mdx", from: source.indexOf(text), to: source.indexOf(text) + text.length });
+    expect(await body(await edit({ action: "block-options", block: block("First.") }))).toEqual({ ok: true, options: { up: true, down: true, remove: true } });
+    const down = await body<{ ok: boolean; file: string; inverse: unknown[]; select: { from: number; to: number; kind: string } }>(await edit({ action: "ops", block: block("First."), blockAction: "down" }));
+    expect(files["slides/01.mdx"]).toBe("# Hello deck\n\n- One two\n- Three\n\nFirst.\n");
+    expect(files["slides/01.mdx"]!.slice(down.select.from, down.select.to)).toBe("First.");
+    expect(down.select.kind).toBe("block");
+    expect(await body(await edit({ action: "splices", file: down.file, splices: down.inverse }))).toMatchObject({ ok: true });
+    expect(files["slides/01.mdx"]).toBe(src);
+    // A stamp that names no block, an action it does not know: refused, the file stays.
+    expect(await body(await edit({ action: "ops", block: { ...block("First."), to: 3 }, blockAction: "down" }))).toMatchObject({ ok: false });
+    expect(await body(await edit({ action: "ops", block: block("First."), blockAction: "sideways" }))).toMatchObject({ ok: false, code: "invalid" });
+    expect(files["slides/01.mdx"]).toBe(src);
+    const del = await body<{ ok: boolean; file: string; inverse: unknown[] }>(await edit({ action: "ops", block: block("- Three", "item"), blockAction: "delete" }));
+    expect(files["slides/01.mdx"]).toBe("# Hello deck\n\nFirst.\n\n- One two\n");
+    await edit({ action: "splices", file: del.file, splices: del.inverse });
+    // Enter in a list item: checked first (it takes the list keys), then the typed words
+    // and the key as one change.
+    const one = { kind: "stamp", file: "slides/01.mdx", from: src.indexOf("One two"), to: src.indexOf("One two") + 7, exact: true, original: "One two" };
+    expect(await body(await edit({ action: "check", target: one }))).toEqual({ ok: true, marks: true, list: "item" });
+    const split = await body<{ ok: boolean; file: string; inverse: unknown[]; list: { done: boolean; selection: { at: { kind: string } } } }>(await edit({ action: "commit", commit: { changes: [{ target: one, now: "One two" }], list: { key: "split", at: 3 } } }));
+    expect(files["slides/01.mdx"]).toBe("# Hello deck\n\nFirst.\n\n- One\n- two\n- Three\n");
+    expect(split.list).toMatchObject({ done: true, selection: { path: "block.2.item.1", at: { kind: "item" } } });
+    await edit({ action: "splices", file: split.file, splices: split.inverse });
+    expect(files["slides/01.mdx"]).toBe(src);
+    p.stop();
+  });
+
   test("drag and resize: a block is wrapped in a Box, moved again by its numbers, and undone through the file", async () => {
     const { files, p } = editable();
     const at = MDX.indexOf("A code-first");

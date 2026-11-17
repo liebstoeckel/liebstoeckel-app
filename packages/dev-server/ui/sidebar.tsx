@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@fontsource-variable/schibsted-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
@@ -6,7 +6,8 @@ import { SIZES, TONES } from "../src/edit/plan";
 import { placeBar, type BarPlacement } from "../src/edit/place";
 import { MAX_FIGURE, figureHint } from "../src/edit/figure";
 import type { EditBox } from "../src/edit/messages";
-import { command, commandView, runCommand, type CommandId } from "../src/edit/commands";
+import { command, commandView, runCommand, shortcutSheet, type CommandId } from "../src/edit/commands";
+import { slideMenu, type MenuSection } from "../src/edit/menu";
 import { isMac, keyLabel } from "../src/edit/keys";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
@@ -697,7 +698,7 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
           ? v.session
             ? v.layoutPart
               ? `Enter to finish. Select words for bold, a link, a colour or a size. Drag the handle under the frame to move ${v.layoutPart.noun}; Esc to style all of it.`
-              : "Enter to finish, Esc to stop."
+              : "Enter to finish (in a bullet: a new bullet), Esc to stop."
             : v.layoutPart
               ? v.layoutPart.current.hidden
                 ? `${v.layoutPart.noun.charAt(0).toUpperCase()}${v.layoutPart.noun.slice(1)} is hidden: it shows here, dimmed, only in Edit mode, and the slide closes up around it everywhere else. Show puts it back.`
@@ -1056,6 +1057,181 @@ function DevTextBar({ host, v }: { host: EditHost; v: EditView }) {
       <button type="button" className="lst-btn" disabled={!v.canUndo} onClick={() => host.undo()} aria-label="Undo your last edit">
         <Icon d={ICONS.undo} />
       </button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- menu and shortcuts
+
+/** The one reason several entries are off for (a slide built in code, the agent at
+ *  work): said once over the menu instead of under each. */
+function sharedReason(sections: MenuSection[]): string | null {
+  const reasons = sections.flatMap((g) => g.items.map((i) => i.disabled).filter((d): d is string => d !== null));
+  return reasons.length >= 2 && reasons.every((r) => r === reasons[0]) ? reasons[0]! : null;
+}
+
+/** The context menu of a right click on the slide in Edit mode: the commands for what
+ *  the right click selected (or the slide's own when nothing is), from the registry, as
+ *  the dashboard's menu has them. The page only said where the click was. */
+export function DevContextMenu({ host }: { host: EditHost }) {
+  const v = useEditView(host);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [asking, setAsking] = useState<{ id: CommandId; value: string } | null>(null);
+  const [open, setOpen] = useState<CommandId | null>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const menu = v?.menu ?? null;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const stage = el?.offsetParent;
+    if (!el || !menu || !(stage instanceof HTMLElement)) return;
+    // At the pointer, kept inside the frame area.
+    const left = Math.max(4, Math.min(menu.x * stage.clientWidth, stage.clientWidth - el.offsetWidth - 4));
+    const top = Math.max(4, Math.min(menu.y * stage.clientHeight, stage.clientHeight - el.offsetHeight - 4));
+    setAt((p) => (p && p.left === left && p.top === top ? p : { left, top }));
+  });
+  useEffect(() => {
+    if (!menu) {
+      setAsking(null);
+      setOpen(null);
+      setAt(null);
+      return;
+    }
+    ref.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && host.closeMenu();
+    window.addEventListener("pointerdown", away, true);
+    return () => window.removeEventListener("pointerdown", away, true);
+  }, [menu, host]);
+  if (!v?.on || !menu) return null;
+  const sections = slideMenu(host.state());
+  const shared = sharedReason(sections);
+  const mac = isMac();
+  const run = (id: CommandId, value?: string | null) => {
+    void host.run(id, value === undefined ? undefined : { value }).then((r) => {
+      // A field to fill first (a link's address, a figure): asked in the bar's words.
+      if (r && "input" in r) host.actions.tell?.(r.input === "link" ? "Select the words, then add the link from the bar over the text." : "Use the bar over the slide for this.");
+    });
+  };
+  const onKey = (e: ReactKeyboardEvent) => {
+    // The menu's keys are its own, never the editor's or the deck's.
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      return host.closeMenu();
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  };
+  return (
+    <div ref={ref} className="lst-menu" role="menu" aria-label="Edit" data-testid="dev-context-menu" style={at ?? { left: 0, top: 0, visibility: "hidden" }} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}>
+      {shared && <p className="lst-menu-note">{shared}</p>}
+      {sections.map((g, n) => (
+        <div key={g.id} role="group" className="lst-menu-group" data-first={n === 0 || undefined}>
+          {g.items.map((item) => {
+            const key = item.keys[0];
+            if (asking?.id === item.id)
+              return (
+                <form key={item.id} className="lst-menu-field" onSubmit={(e) => (e.preventDefault(), run(item.id, asking.value))}>
+                  <input className="lst-input" autoFocus aria-label={item.title} value={asking.value} onChange={(e) => setAsking({ id: item.id, value: e.target.value })} />
+                </form>
+              );
+            return (
+              <div key={item.id}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="lst-menu-item"
+                  data-command={item.id}
+                  data-pressed={item.pressed || undefined}
+                  disabled={!!item.disabled}
+                  title={item.disabled ?? item.hint ?? item.title}
+                  aria-haspopup={item.options ? "menu" : undefined}
+                  aria-expanded={item.options ? open === item.id : undefined}
+                  onClick={() => (item.options ? setOpen(open === item.id ? null : item.id) : run(item.id))}
+                >
+                  <span className="lst-menu-title">
+                    {item.title}
+                    {item.value && <span className="lst-menu-value"> {item.options?.find((o) => o.value === item.value)?.label ?? item.value}</span>}
+                    {item.disabled && !shared && <span className="lst-menu-why">{item.disabled}</span>}
+                  </span>
+                  {key && !item.disabled && <kbd className="lst-menu-key">{keyLabel(key, mac)}</kbd>}
+                </button>
+                {item.options && open === item.id && (
+                  <div role="menu" className="lst-menu-sub" aria-label={item.title}>
+                    {item.options.map((o) => (
+                      <button key={o.value ?? "none"} type="button" role="menuitemradio" aria-checked={o.value === item.value} className="lst-menu-item" onClick={() => run(item.id, o.value)}>
+                        <span className="lst-menu-title">{o.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The keys of Edit mode, from the registry: `?` opens it (when nothing is being
+ *  typed), Esc closes it. The slide rail's keys are the dashboard's only. */
+export function DevShortcutSheet({ host }: { host: EditHost }) {
+  const v = useEditView(host);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (v?.sheet) ref.current?.focus();
+  }, [v?.sheet]);
+  if (!v?.on || !v.sheet) return null;
+  const mac = isMac();
+  const groups = shortcutSheet()
+    .map((g) => ({ ...g, entries: g.entries.filter((e) => !e.id.startsWith("typing.") ? !command(e.id as CommandId).rail && !command(e.id as CommandId).editorOnly : true) }))
+    .filter((g) => g.entries.length > 0);
+  return (
+    <div
+      ref={ref}
+      className="lst-sheet"
+      role="dialog"
+      aria-label="Keyboard shortcuts"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape" || e.key === "?") {
+          e.preventDefault();
+          host.closeSheet();
+        }
+      }}
+    >
+      <header className="lst-sheet-hdr">
+        <h2>Keyboard shortcuts</h2>
+        <button type="button" className="lst-btn" onClick={() => host.closeSheet()} aria-label="Close the shortcuts">
+          Close
+        </button>
+      </header>
+      <div className="lst-sheet-body">
+        {groups.map((g) => (
+          <section key={g.group}>
+            <h3>{g.group}</h3>
+            <dl>
+              {g.entries.map((e) => (
+                <div key={e.id} className="lst-sheet-row">
+                  <dt>
+                    {e.title}
+                    {e.when && <span className="lst-sheet-when"> ({e.when})</span>}
+                  </dt>
+                  <dd>
+                    {e.keys.map((k) => (
+                      <kbd key={k}>{keyLabel(k, mac)}</kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }

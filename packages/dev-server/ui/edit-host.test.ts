@@ -15,7 +15,11 @@ let host: EditHost;
 let changes = 0;
 let went: number[] = [];
 const frameWindow = { postMessage: (m: Record<string, unknown>) => posted.push(m) };
-const iframe = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+let focused = 0;
+const iframe = { contentWindow: frameWindow, focus: () => focused++ } as unknown as HTMLIFrameElement;
+/** Answers by request, for a test that needs more than one kind. */
+let handler: ((body: Record<string, unknown>) => unknown) | null = null;
+const sent: Array<Record<string, unknown>> = [];
 const saved = { window: (globalThis as { window?: unknown }).window, location: (globalThis as { location?: unknown }).location, document: (globalThis as { document?: unknown }).document };
 
 const fromFrame = (data: Record<string, unknown>) => {
@@ -28,6 +32,8 @@ beforeEach(async () => {
   listeners = [];
   posted = [];
   asked = 0;
+  handler = null;
+  sent.length = 0;
   answer = ok("accent");
   const g = globalThis as unknown as { window: unknown; location: unknown };
   g.window = {
@@ -43,7 +49,8 @@ beforeEach(async () => {
     handEdit: async (body: Record<string, unknown>) => {
       if (body.action === "part-options") asked++;
       if (body.action === "part-change") changes++;
-      return answer;
+      sent.push(body);
+      return handler ? handler(body) : answer;
     },
   } as unknown as DevTransport;
   host = createEditHost(iframe, transport, () => 0, { goto: (i) => went.push(i) });
@@ -292,4 +299,62 @@ test("typing saved at three pauses is one Undo, and one Redo; a mark is a step o
   const sel = posted.filter((m) => m.type === "edit-selection").at(-1);
   expect(sel).toEqual({ source: "liebstoeckel-dev-shell", type: "edit-selection", slide: 0, pick: { kind: "part", part: "title" } });
   h.destroy();
+});
+
+
+test("a block moves with Alt+Down through the dev server, stays selected, and Undo walks it back to its place", async () => {
+  const block = { kind: "block", file: "slides/01.mdx", from: 10, to: 16 };
+  handler = (b) => {
+    if (b.action === "block-options") return { ok: true, options: { up: true, down: true, remove: true } };
+    if (b.action === "ops") return { ok: true, file: "slides/01.mdx", inverse: [{ from: 10, to: 20, expect: "x", insert: "y" }], select: { file: "slides/01.mdx", from: 18, to: 24, kind: "block" } };
+    if (b.action === "splices") return { ok: true, file: "slides/01.mdx", inverse: [] };
+    return { ok: false };
+  };
+  fromFrame({ type: "edit-block", slide: 0, block, tag: "p", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  expect(host.state().block).toEqual({ noun: "paragraph", options: { up: true, down: true, remove: true }, why: null });
+  pageKey("ArrowDown", { alt: true });
+  await settle();
+  expect(sent.find((b) => b.action === "ops")).toMatchObject({ slideIndex: 0, block, blockAction: "down" });
+  // Selected again where it went, so it can move on.
+  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-select-block", file: "slides/01.mdx", from: 18, to: 24, kind: "block" }));
+  expect(host.view().canUndo).toBe(true);
+  posted = [];
+  host.undo();
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ action: "splices", file: "slides/01.mdx" });
+  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-selection", slide: 0, pick: block }));
+});
+
+test("Delete takes the block out and says how it comes back", async () => {
+  handler = (b) => (b.action === "block-options" ? { ok: true, options: { up: false, down: true, remove: true } } : { ok: true, file: "slides/01.mdx", inverse: [{ from: 0, to: 0, expect: "", insert: "x" }] });
+  fromFrame({ type: "edit-block", slide: 0, block: { kind: "item", file: "slides/01.mdx", from: 4, to: 9 }, tag: "li", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  pageKey("Delete");
+  await settle();
+  expect(sent.find((b) => b.action === "ops")).toMatchObject({ blockAction: "delete" });
+  expect(host.view().notice?.text).toMatch(/^Bullet deleted\. Undo \((Ctrl|Cmd)\+Z\) brings it back\.$/);
+  expect(host.view().block).toBeNull();
+});
+
+test("a right click on the slide opens the shell's menu with the commands for what it selected", async () => {
+  handler = (b) => (b.action === "block-options" ? { ok: true, options: { up: true, down: false, remove: true } } : { ok: false });
+  fromFrame({ type: "edit-block", slide: 0, block: { kind: "block", file: "slides/01.mdx", from: 10, to: 16 }, tag: "h2", rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  fromFrame({ type: "edit-context", slide: 0, rect: { x: 40, y: 20, w: 0, h: 0 }, vw: 100, vh: 100 });
+  expect(host.view().menu).toEqual({ x: 0.4, y: 0.2 });
+  const { slideMenu, menuIds } = await import("../src/edit/menu");
+  expect(menuIds(slideMenu(host.state()))).toEqual(expect.arrayContaining(["block.up", "block.down", "block.delete"]));
+  host.closeMenu();
+  expect(host.view().menu).toBeNull();
+  // A right click on another slide than the shell's is not this one's.
+  fromFrame({ type: "edit-context", slide: 3, rect: { x: 40, y: 20, w: 0, h: 0 }, vw: 100, vh: 100 });
+  expect(host.view().menu).toBeNull();
+});
+
+test("? opens the shortcut sheet and closes it again; Esc closes it", () => {
+  pageKey("?", { shift: true });
+  expect(host.view().sheet).toBe(true);
+  host.closeSheet();
+  expect(host.view().sheet).toBe(false);
 });

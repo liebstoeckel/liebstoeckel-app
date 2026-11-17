@@ -14,6 +14,7 @@ import { layoutElement, layoutStrings, MAX_RICH, SAFE_HREF, type RichString } fr
 import { applySplices, minimalSplice } from "../splice";
 import { nodeAt, readSlide, type SlideDoc } from "./read";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
+import type { TextAt } from "./mdx-text";
 
 /** A change to a layout text: new text, or a mark, a link or a colour/size over
  *  [a, b) of it (`on` false and `href` null take one off). */
@@ -157,12 +158,14 @@ export function writeRichString(s: RichString, value: string): string {
 export type TextMark = "bold" | "italic" | "strike" | "link" | "tone" | "size";
 
 /** The whole text of a part as typed. `was`: the text the page showed before (the
- *  change is refused when the file does not show it any more). */
-export type TextOp = { op: "text"; path: string; value: string; was?: string };
+ *  change is refused when the file does not show it any more). `at`: where the text is
+ *  written when the page found it by a hint of its own (an MDX text's stamp, a string
+ *  of the code by its value), as the editor's boundary resolved it. */
+export type TextOp = { op: "text"; path: string; value: string; was?: string; at?: TextAt };
 /** A mark over [from, to) of a part's text, in characters as shown: bold, italic and
  *  strike on (true) or off (false); a link's address (null takes it off); a brand
  *  colour or size by name. */
-export type MarkOp = { op: "mark"; path: string; from: number; to: number; mark: TextMark; value: boolean | string | null };
+export type MarkOp = { op: "mark"; path: string; from: number; to: number; mark: TextMark; value: boolean | string | null; at?: TextAt };
 
 export const TEXT_WORDS = {
   notText: "Only the words of a text take this. Click a text on the slide.",

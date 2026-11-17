@@ -3,7 +3,8 @@ import { compile } from "@mdx-js/mdx";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
 import { mdxBlocks } from "./blocks";
 import type { CatalogEntry } from "./components";
-import { layoutOptions, planLayout, LAYOUT_WORDS, type LayoutChange, type LayoutContext, type LayoutTarget } from "./layout";
+import { layoutOptions, LAYOUT_WORDS, type LayoutChange, type LayoutContext, type LayoutTarget } from "./layout";
+import { planLayout } from "./parity";
 import { applySplices } from "./splice";
 
 const catalog = catalogJson as unknown as CatalogEntry[];

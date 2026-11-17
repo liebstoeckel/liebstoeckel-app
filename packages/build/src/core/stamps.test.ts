@@ -34,6 +34,13 @@ describe("edit stamps", () => {
     expect(js).not.toContain(`${SOURCE.indexOf("const")},`);
   });
 
+  test("an empty list item an editor wrote (a no-break space) is stamped, so it can be typed into", async () => {
+    const src = "- One\n- &nbsp;\n";
+    const text = stamps(await compileMdx(src, { file: "slides/a.mdx" }), "data-lst-t");
+    const at = src.indexOf("&nbsp;");
+    expect(text).toContain(`slides/a.mdx|${at},${at + 6},0`);
+  });
+
   test("no stamps unless asked", async () => {
     expect(hasStamps(await compileMdx(SOURCE))).toBe(false);
   });

@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
 import { PART_NAME, partName, partNoun, readParts } from "./parts";
 import { partChangeOps } from "./model";
-import { planSlideOps } from "./plan";
+import { planSlideOps } from "./page-ops";
 import { editFrame } from "./frame";
-import { layoutOptions, planLayout, type LayoutContext } from "./layout";
+import { layoutOptions, type LayoutContext } from "./layout";
+import { planLayout } from "./parity";
 import { readFrameEdit, readLayoutTarget } from "./messages";
 import { scanCode, flatten } from "./jsx-scan";
 

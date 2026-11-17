@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, listState, partNoun, partOptions, partWords, planEdit, planLayout, planOp, partChangeOps, planSlideOps, readCommit, readListOp, readSlide, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, applySplices, checkTarget, isSplice, layoutOptions, listState, partNoun, partOptions, partWords, planBlockAction, planCommit, planDrag, planOp, readBlockTarget, blockOptions, BLOCK_WORDS, partChangeOps, planSlideOps, readCommit, readListOp, readSlide, readLayoutChange, readLayoutTarget, readPartChange, readPartName, readTarget, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -385,11 +385,33 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       writeSource(plan.file, r.text);
       return { ok: true, file: plan.file, inverse: r.inverse };
     }
+    if (body.action === "block-options") {
+      // What a block or list item the page named allows: moving up, down, deleting.
+      const target = readBlockTarget((body as { block?: unknown }).block);
+      if (!target) return { ok: false, code: "invalid", words: WORDS.invalid };
+      const options = blockOptions(ctx, target);
+      return options ? { ok: true, options } : { ok: false, code: "stale", words: BLOCK_WORDS.stale };
+    }
     if (body.action === "ops") {
-      // A list change on the slide's own file: add, delete or move an item. Only the
-      // shapes readListOp knows; the new item is the layout's own, never text from
-      // the request.
-      const op = readListOp((body as { op?: unknown }).op);
+      // A list change on the slide's own file: add, delete or move an item, or move or
+      // delete an MDX block or list item the page named by its stamp. Only the shapes
+      // readListOp and readBlockTarget know; a new item is the layout's own, never
+      // text from the request.
+      const b = body as { op?: unknown; block?: unknown; blockAction?: unknown };
+      if (b.block !== undefined) {
+        const target = readBlockTarget(b.block);
+        const act = b.blockAction === "up" || b.blockAction === "down" || b.blockAction === "delete" ? b.blockAction : null;
+        if (!target || !act) return { ok: false, code: "invalid", words: WORDS.invalid };
+        const plan = planBlockAction(ctx, target, act);
+        if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
+        const select = plan.select ? { select: { file: plan.file, ...plan.select, kind: target.kind } } : {};
+        if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...select };
+        const r = applySplices(readSource(plan.file) ?? "", plan.splices);
+        if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
+        writeSource(plan.file, r.text);
+        return { ok: true, file: plan.file, inverse: r.inverse, ...select };
+      }
+      const op = readListOp(b.op);
       const file = slide.file;
       const src = file ? readSource(file) : null;
       if (!op || !file || src === null) return { ok: false, code: "invalid", words: WORDS.invalid };
@@ -412,7 +434,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       }
       const change = readLayoutChange(body.change);
       if (!change) return { ok: false, code: "invalid", words: WORDS.invalid };
-      const plan = planLayout(lctx, target, change);
+      const plan = planDrag(lctx, target, change);
       if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
       const extra = { ...(plan.select ? { select: plan.select } : {}), ...(plan.size ? { size: plan.size } : {}) };
       if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...extra };
@@ -423,7 +445,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     }
     const commit = readCommit(body.commit);
     if (!commit) return { ok: false, code: "invalid", words: WORDS.invalid };
-    const plan = planEdit(ctx, commit);
+    const plan = planCommit(ctx, commit);
     if (!plan.ok) return { ok: false, code: plan.refusal.code, words: plan.refusal.words };
     // A list key sent with the text: whether it went, what to select next, or why not.
     const list = plan.list ? { list: plan.list } : {};

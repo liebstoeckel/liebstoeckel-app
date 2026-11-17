@@ -265,7 +265,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         offset = r.startOffset;
       }
     }
-    if (!node || node.nodeType !== 3 || !(node as Text).data.trim()) return null;
+    // A text of no-break spaces counts (an empty list item to type into).
+    if (!node || node.nodeType !== 3 || !/[^ \t\n\r]/.test((node as Text).data)) return null;
     // The caret can land on a text next to the point: the text must hold the point.
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -283,7 +284,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const owner = el.closest("[data-lst-t]");
     const host = owner && root.contains(owner) ? owner : el.childNodes.length === 1 && el.firstChild?.nodeType === 3 ? el : null;
     if (!host) return null;
-    const texts = textChildren(host).filter((t) => t.data.trim());
+    const texts = textChildren(host).filter((t) => /[^ \t\n\r]/.test(t.data));
     const last = texts[texts.length - 1];
     return last ? { node: last, offset: last.data.replace(/\s+$/, "").length } : null;
   };
@@ -390,8 +391,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  part's text, an MDX block's, or a code slide's leaf. */
   const textRootIn = (el: Element): HTMLElement | null => {
     const isPart = el.hasAttribute("data-lst-part");
-    // A layout's text may be empty (a new bullet): it is still the one to type in.
-    const own = (c: Element, empty = false) => (isPart ? c.closest("[data-lst-part]") === el : c.closest("[data-lst-i],[data-lst-b]") === el) && !inCode(c) && (!!c.textContent?.trim() || (empty && c.textContent === ""));
+    // A layout's text may be empty (a new bullet): it is still the one to type in. So
+    // is an MDX list item holding only a no-break space (an empty one an editor wrote).
+    const own = (c: Element, empty = false) => (isPart ? c.closest("[data-lst-part]") === el : c.closest("[data-lst-i],[data-lst-b]") === el) && !inCode(c) && (/[^ \t\n\r]/.test(c.textContent ?? "") || (empty && c.textContent === ""));
     for (const sel of ["[data-lst-rich]", "[data-lst-t]"]) {
       const empty = sel === "[data-lst-rich]";
       if (el.matches(sel) && own(el, empty)) return el as HTMLElement;
@@ -1503,7 +1505,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** A list key in a bullet's text: sent with the text as one change (after a change
    *  still on its way), the keys typed after it kept for the text that opens next. */
   const listKey = (s: Session, key: "split" | "join" | "indent" | "outdent", at: number, rest = ""): boolean => {
-    if (!s.list || s.blocked === "broken" || s.kind !== "rich") return false;
+    if (!s.list || s.blocked === "broken" || s.kind === "literal") return false;
     listWait = { typed: rest, until: Date.now() + 6000 };
     const go = () => {
       if (session !== s) return;

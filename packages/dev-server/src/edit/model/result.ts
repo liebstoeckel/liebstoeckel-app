@@ -10,10 +10,13 @@ import { orderedSplices, splicesFit, type Splice } from "../splice";
 export interface OpSelection {
   path: string;
   text?: { from: number; to: number; expect: string };
+  /** Where an MDX block or list item is afterwards (its range in the changed file), so
+   *  the page, which names them by their stamps, can select it. */
+  at?: { kind: "block" | "item"; from: number; to: number };
 }
 
 /** `stale`: the text is not what the page showed any more (someone else changed it). */
-export type OpRefusal = "not-layout" | "unknown" | "code" | "bounds" | "invalid" | "stale";
+export type OpRefusal = "not-layout" | "unknown" | "code" | "bounds" | "invalid" | "stale" | "no-marks";
 
 /** `once`: words worth saying the first time only (a key that does nothing on this
  *  slide, pressed again). */

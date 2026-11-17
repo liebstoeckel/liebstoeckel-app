@@ -39,7 +39,9 @@ stretched. No import in MDX (from TSX: `import { Box } from "@liebstoeckel/compo
 Keep the blank lines inside the Box: they let the Markdown in it stay Markdown. Dragging and
 resizing by hand writes exactly this, so it is safe to change the numbers yourself, or to remove
 the Box to put the part back where the layout has it. A chart from the registry is not put in a
-Box to resize it: its own `width` and `height` change instead, so it stays sharp.
+Box to resize it: its own `width` and `height` change instead, so it stays sharp. Only the Box of
+this package is changed by hand: an MDX file that imports or defines a `Box` of its own keeps its
+places as they are written.
 
 ## Image
 

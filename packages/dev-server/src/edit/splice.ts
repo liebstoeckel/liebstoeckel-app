@@ -82,3 +82,17 @@ export function minimalSplice(offset: number, before: string, after: string): Sp
   while (suf < before.length - pre && suf < after.length - pre && before[before.length - 1 - suf] === after[after.length - 1 - suf]) suf++;
   return { from: offset + pre, to: offset + before.length - suf, expect: before.slice(pre, before.length - suf), insert: after.slice(pre, after.length - suf) };
 }
+
+/** Where a range of a file is after splices on it (each given as on the text before
+ *  them): moved by what changed before it, grown or shrunk by what changed inside. */
+export function rangeAfter(range: { from: number; to: number }, splices: ReadonlyArray<{ from: number; to: number; insert: string }>): { from: number; to: number } {
+  let { from, to } = range;
+  for (const s of [...splices].sort((a, b) => b.from - a.from)) {
+    const d = s.insert.length - (s.to - s.from);
+    if (s.to <= range.from) {
+      from += d;
+      to += d;
+    } else if (s.from >= range.from && s.to <= range.to) to += d;
+  }
+  return { from, to };
+}

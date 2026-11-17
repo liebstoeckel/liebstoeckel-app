@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { httpTransport } from "../drawer/http-transport";
 import { createEditHost, type EditHost } from "./edit-host";
 import { createFrameHost } from "./frame-host";
-import { DevEditBar, DevShell, DevSidebar } from "./sidebar";
+import { DevContextMenu, DevEditBar, DevShell, DevShortcutSheet, DevSidebar } from "./sidebar";
 import type { FrameEvents, SlideInfo } from "./types";
 
 // The dev shell document served at /: the sidebar on the left, the deck
@@ -115,6 +115,8 @@ function Shell({ token }: { token: string }) {
     >
       <iframe ref={iframeRef} src={src} title="deck" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, background: "#000" }} />
       {edit && <DevEditBar host={edit} />}
+      {edit && <DevContextMenu host={edit} />}
+      {edit && <DevShortcutSheet host={edit} />}
     </DevShell>
   );
 }
