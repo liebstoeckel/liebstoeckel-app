@@ -1204,6 +1204,21 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const t = setTimeout(done, 10_000);
   };
 
+  const settleLayer = (el: HTMLElement | SVGElement, translate: string) => {
+    const was = [el.style.left, el.style.top, el.style.width, el.getAttribute("width")].join("|");
+    const done = () => {
+      mo.disconnect();
+      clearTimeout(t);
+      el.style.translate = translate;
+      draw();
+    };
+    const mo = new MutationObserver(() => {
+      if (!el.isConnected || [el.style.left, el.style.top, el.style.width, el.getAttribute("width")].join("|") !== was) done();
+    });
+    mo.observe(el, { attributes: true, attributeFilter: ["style", "width", "height", "viewBox"] });
+    const t = setTimeout(done, 10_000);
+  };
+
   const layoutResult = (d: { seq?: unknown; ok?: unknown; select?: unknown; size?: unknown }) => {
     const f = inflightLayout;
     if (!f || f.seq !== d.seq) return;
@@ -1214,6 +1229,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       return;
     }
     if (f.scaleSize && f.sizeEl) settleScale(f.sizeEl, f.saved);
+    // An item of the free layer is drawn by its own numbers (left, top, width), not by
+    // an offset: the drag's offset goes once the slide draws it at its new place.
+    for (const s of f.saved) if (s.el.hasAttribute("data-lst-part") && s.el.closest("[data-lst-layer]")) settleLayer(s.el, s.translate);
     const sel = d.select as { file?: unknown; from?: unknown; to?: unknown } | undefined;
     const size = d.size as { width?: unknown; height?: unknown } | undefined;
     if (sized && size && typeof size.width === "number" && typeof size.height === "number") {

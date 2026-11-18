@@ -271,15 +271,20 @@ export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
   const read = readItems(items);
   if (read.length === 0) return null;
   const marks = editMarks();
+  const seen = new Set<string>();
   return (
     <div data-lst-layer="" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       {read.map(({ item, marker }, i) => {
+        // Keyed by the item's id, so its element follows it when the order changes.
+        // A repeated id (the editor never writes one) falls back to the place.
+        const key = item.id && !seen.has(item.id) ? `id:${item.id}` : `at:${i}`;
+        seen.add(item.id);
         const place: Record<string, string | undefined> = marks && marker ? { "data-lst-part": marker } : {};
-        if (item.kind === "shape" && (item.shape === "line" || item.shape === "arrow")) return <LineItem key={i} item={item} place={place} />;
+        if (item.kind === "shape" && (item.shape === "line" || item.shape === "arrow")) return <LineItem key={key} item={item} place={place} />;
         const style: CSSProperties = { position: "absolute", left: item.x, top: item.y, width: item.w, pointerEvents: "auto" };
         if (item.kind === "image" && item.h !== undefined) style.height = item.h;
         return (
-          <motion.div key={i} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
+          <motion.div key={key} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
             <ItemBody item={item} editable={!!place["data-lst-part"]} />
           </motion.div>
         );
