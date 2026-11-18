@@ -38,9 +38,28 @@ export interface KeyContext {
 export type KeyRoute = { command: CommandId; key: string; disabled?: string } | "typing" | "deck" | null;
 
 /** Commands that also work outside Edit mode, from the editor's side. */
-const OUTSIDE = new Set<CommandId>(["undo", "redo"]);
+const OUTSIDE = new Set<CommandId>(["undo", "redo", "slide.new"]);
 /** Commands of the slide a key on the rail also starts (besides the rail's own). */
-const ON_RAIL = new Set<CommandId>(["undo", "redo", "escape", "shortcuts"]);
+const ON_RAIL = new Set<CommandId>(["undo", "redo", "escape", "shortcuts", "slide.new"]);
+
+/** Keys a Mac keeps for itself before a page sees them (Cmd+M minimizes the window). */
+const MAC_TAKEN = new Set(["Mod+M", "Mod+H", "Mod+Q"]);
+
+/** A command's keys as a host shows them on this platform: without the ones the
+ *  system keeps for itself, each label once (`Ctrl+M` and `Mod+M` read the same
+ *  outside a Mac). The first is the one a menu or a tooltip names. */
+export function shownKeys(keys: readonly string[], mac: boolean): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const k of keys) {
+    if (mac && MAC_TAKEN.has(k)) continue;
+    const label = keyLabel(k, mac);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    out.push(k);
+  }
+  return out;
+}
 
 let byKey: Map<string, Command[]> | null = null;
 function commandsFor(name: string): Command[] {

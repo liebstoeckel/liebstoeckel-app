@@ -8,6 +8,9 @@ import { SlideHeading, headingSize, layoutEase } from "./primitives";
  * ClosingSlide: the sign-off. A large thanks or call to action with optional
  * contact and link lines on an accent rule. Text props take the inline markup;
  * `parts` moves, sizes and styles a part by hand.
+ *
+ * @name Closing
+ * @summary The last slide: a thank you or what to do next.
  */
 export function ClosingSlide({
   title,
@@ -17,9 +20,9 @@ export function ClosingSlide({
   parts,
   layer,
 }: {
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Thank you" */
   title: string;
-  /** @part subtitle @role lede */
+  /** @part subtitle @role lede @placeholder "Questions, and where to find us" */
   subtitle?: string;
   /** @part contact */
   contact?: string;

@@ -290,16 +290,20 @@ change of the item's line.
 `LAYOUT_SCHEMA` describes every layout for tools that read or change a slide without rendering
 it, such as an editor or a check: each prop's kind (`text`, `number`, `number-or-text`, `enum`,
 `picture`, `object`, `list`, `slot` for JSX content, `parts`, `layer`), whether it is required, the part it
-renders as, and a role (`title`, `kicker`, `lede`, `items`, `picture`, `figure`). A list also says
+renders as, a role (`title`, `kicker`, `lede`, `items`, `picture`, `figure`), and a `placeholder`:
+what a new slide made from the layout writes for it (words a person replaces). A list also says
 what its items are called as parts, the part around them, how many items an editor keeps it to by
-hand, and what a new item starts as. It is generated from the layouts' own TypeScript types, so it
-cannot drift from them.
+hand, and what a new item starts as. Each layout has a `name` and a one-line `summary` of what it
+is for, as a gallery of layouts shows them. It is generated from the layouts' own TypeScript types
+and doc comments, so it cannot drift from them.
 
 ```ts
 import { LAYOUT_SCHEMA, layoutLists } from "@liebstoeckel/components/markup";
 
+LAYOUT_SCHEMA.TwoColumnSlide.name;
+// "Two columns"
 LAYOUT_SCHEMA.BulletsSlide.props.title;
-// { kind: "text", required: true, part: "title", role: "title" }
+// { kind: "text", required: true, part: "title", role: "title", placeholder: "Title" }
 
 layoutLists("BigStatSlide");
 // [{ part: "stat", path: "stats", container: "stats", min: 1, max: 4,

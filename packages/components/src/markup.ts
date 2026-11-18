@@ -417,11 +417,15 @@ export const LAYER_ITEM_FIELDS = {
 export type LayerKind = "text" | "image" | "shape";
 
 /** A prop of a layout, or a field of an object or an item: its value, whether it must
- *  be there, the part it renders as (relative to what holds it) and its role. */
-export type LayoutField = LayoutValue & { required: boolean; part?: string; role?: LayoutRole };
+ *  be there, the part it renders as (relative to what holds it), its role, and what a
+ *  new slide made from the layout writes for it (`placeholder`: words a person replaces). */
+export type LayoutField = LayoutValue & { required: boolean; part?: string; role?: LayoutRole; placeholder?: unknown };
 
-/** One layout as an editor reads it: its props, by name. */
+/** One layout as an editor reads it: its name and what it is for (a gallery of
+ *  layouts shows them), and its props, by name. */
 export interface LayoutSchema {
+  name: string;
+  summary: string;
   props: Readonly<Record<string, LayoutField>>;
 }
 

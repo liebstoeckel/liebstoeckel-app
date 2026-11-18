@@ -17,6 +17,9 @@ function quoteSize(text: string): string {
  * QuoteSlide: an oversized accent quotation mark, the quote in the display
  * face, and an attribution row. Type scale adapts to the quote length. Text
  * props take the inline markup; `parts` moves, sizes and styles a part by hand.
+ *
+ * @name Quote
+ * @summary One quote in large type, with who said it.
  */
 export function QuoteSlide({
   quote,
@@ -25,9 +28,9 @@ export function QuoteSlide({
   parts,
   layer,
 }: {
-  /** @part quote @role title */
+  /** @part quote @role title @placeholder "The words you quote" */
   quote: string;
-  /** @part attribution */
+  /** @part attribution @placeholder "Who said it" */
   attribution?: string;
   role?: string;
   parts?: Parts<QuoteSlidePart>;

@@ -33,6 +33,9 @@ function gridClass(count: number): string {
  * solo-stat variant. Labels, notes and the heading take the inline markup;
  * `parts` moves, sizes and styles a part by hand (`stat.0` is the first figure,
  * its text styles on its number).
+ *
+ * @name Big figures
+ * @summary One to four key figures that count up as the slide shows.
  */
 export function BigStatSlide({
   kicker,
@@ -44,9 +47,9 @@ export function BigStatSlide({
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Title" */
   title?: string;
-  /** @part stat @container stats @min 1 @max 4 @newItem {"value": 0, "label": "New figure"} @role items */
+  /** @part stat @container stats @min 1 @max 4 @newItem {"value": 0, "label": "New figure"} @role items @placeholder [{"value": 100, "label": "What the figure counts"}] */
   stats: Stat[];
   /** Rendered right of a single stat or under the grid, for a sparkline or note.
    *  @part aside */

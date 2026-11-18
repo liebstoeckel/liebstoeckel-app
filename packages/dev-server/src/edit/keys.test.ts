@@ -300,3 +300,45 @@ describe("list keys", () => {
     expect(route("ArrowUp", item)).toEqual({ command: "nudge.up", key: "ArrowUp" });
   });
 });
+
+describe("New slide's keys", () => {
+  const RAIL = { index: 2, count: 5, skipped: false, actionable: true, off: null };
+  const HOSTED: EditState = { ...NONE, host: { ...NONE.host, newSlide: { off: null } } };
+  test("Ctrl+M (Cmd+M outside a Mac) opens the gallery from a slide of the rail, also outside Edit mode", () => {
+    expect(route(ctrl("m"), { ...HOSTED, rail: RAIL }, { from: "rail" })).toBe("slide.new");
+    expect(route(ctrl("m"), { ...HOSTED, on: false, rail: RAIL }, { from: "rail" })).toBe("slide.new");
+    expect(route(ctrl("m"), { ...HOSTED, rail: RAIL }, { from: "rail", mac: true })).toBe("slide.new");
+    expect(route(ctrl("m"), { ...HOSTED, rail: { ...RAIL, off: "The assistant is working." } }, { from: "rail" })).toBe("slide.new (off)");
+    expect(route(ctrl("m"), { ...HOSTED, rail: { ...RAIL, actionable: false } }, { from: "rail" })).toBe("slide.new (off)");
+  });
+
+  test("and from the editor with nothing selected, never from the deck's page or with a part selected", () => {
+    expect(route(ctrl("m"), HOSTED)).toBe("slide.new");
+    expect(route(ctrl("m"), { ...HOSTED, host: { ...HOSTED.host, newSlide: { off: "Wait." } } })).toBe("slide.new (off)");
+    expect(route(ctrl("m"), { ...HOSTED, part: OBJECT.part })).toBeNull();
+    expect(route(ctrl("m"), HOSTED, { from: "page" })).toBeNull();
+    expect(route(ctrl("m"), { ...HOSTED, on: false })).toBeNull();
+    // A host without slide actions (the dev server) has no New slide.
+    expect(route(ctrl("m"), NONE)).toBeNull();
+    expect(route(ctrl("m"), { ...NONE, rail: RAIL }, { from: "rail" })).toBeNull();
+  });
+
+  test("a Mac shows Control+M only (Cmd+M minimizes the window there); elsewhere one Ctrl+M", async () => {
+    const { shownKeys } = await import("./keys");
+    expect(shownKeys(["Ctrl+M", "Mod+M"], true).map((x) => keyLabel(x, true))).toEqual(["⌃M"]);
+    expect(shownKeys(["Ctrl+M", "Mod+M"], false).map((x) => keyLabel(x, false))).toEqual(["Ctrl+M"]);
+    expect(shownKeys(["Mod+Z", "Mod+Shift+Z"], true)).toEqual(["Mod+Z", "Mod+Shift+Z"]);
+  });
+});
+
+describe("New slide in the menus", () => {
+  test("first among a slide's actions, in the rail's menu and the slide's own", async () => {
+    const { railMenu, slideMenu } = await import("./menu");
+    const s: EditState = { ...NONE, host: { ...NONE.host, newSlide: { off: null } }, rail: { index: 1, count: 3, skipped: false, actionable: true, off: null } };
+    const rail = railMenu(s).find((g) => g.id === "slide")!;
+    expect(rail.items[0]).toMatchObject({ id: "slide.new", title: "New slide after this one...", disabled: null });
+    expect(slideMenu(s).find((g) => g.id === "slide")!.items[0]!.id).toBe("slide.new");
+    // Not where the host offers no slide actions.
+    expect(railMenu({ ...s, host: { ...s.host, slides: false } }).flatMap((g) => g.items.map((i) => i.id))).not.toContain("slide.new");
+  });
+});

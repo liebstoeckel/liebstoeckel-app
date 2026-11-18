@@ -8,6 +8,8 @@ import type { LayoutSchema } from "./markup";
  *  and the role of each prop. */
 export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
   "BigStatSlide": {
+    "name": "Big figures",
+    "summary": "One to four key figures that count up as the slide shows.",
     "props": {
       "kicker": {
         "kind": "text",
@@ -19,7 +21,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": false,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Title"
       },
       "stats": {
         "kind": "list",
@@ -64,7 +67,13 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
           "label": "New figure"
         },
         "required": true,
-        "role": "items"
+        "role": "items",
+        "placeholder": [
+          {
+            "value": 100,
+            "label": "What the figure counts"
+          }
+        ]
       },
       "aside": {
         "kind": "slot",
@@ -82,6 +91,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "BulletsSlide": {
+    "name": "Bullets",
+    "summary": "A heading and a list of points.",
     "props": {
       "kicker": {
         "kind": "text",
@@ -93,7 +104,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": true,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Title"
       },
       "bullets": {
         "kind": "list",
@@ -118,7 +130,12 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "newItem": "New point",
         "shorthand": "text",
         "required": true,
-        "role": "items"
+        "role": "items",
+        "placeholder": [
+          "First point",
+          "Second point",
+          "Third point"
+        ]
       },
       "parts": {
         "kind": "parts",
@@ -131,6 +148,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "ChartSlide": {
+    "name": "Chart",
+    "summary": "One chart with a heading and the sentence it proves.",
     "props": {
       "kicker": {
         "kind": "text",
@@ -142,13 +161,15 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": true,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Title"
       },
       "insight": {
         "kind": "text",
         "required": false,
         "part": "insight",
-        "role": "lede"
+        "role": "lede",
+        "placeholder": "The one thing the chart shows"
       },
       "aside": {
         "kind": "slot",
@@ -172,18 +193,22 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "ClosingSlide": {
+    "name": "Closing",
+    "summary": "The last slide: a thank you or what to do next.",
     "props": {
       "title": {
         "kind": "text",
         "required": true,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Thank you"
       },
       "subtitle": {
         "kind": "text",
         "required": false,
         "part": "subtitle",
-        "role": "lede"
+        "role": "lede",
+        "placeholder": "Questions, and where to find us"
       },
       "contact": {
         "kind": "text",
@@ -205,6 +230,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "ImageSlide": {
+    "name": "Picture",
+    "summary": "One picture as the slide, with a heading and a caption.",
     "props": {
       "image": {
         "kind": "picture",
@@ -222,12 +249,14 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": false,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Title"
       },
       "caption": {
         "kind": "text",
         "required": false,
-        "part": "caption"
+        "part": "caption",
+        "placeholder": "A caption for the picture"
       },
       "parts": {
         "kind": "parts",
@@ -240,17 +269,21 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "QuoteSlide": {
+    "name": "Quote",
+    "summary": "One quote in large type, with who said it.",
     "props": {
       "quote": {
         "kind": "text",
         "required": true,
         "part": "quote",
-        "role": "title"
+        "role": "title",
+        "placeholder": "The words you quote"
       },
       "attribution": {
         "kind": "text",
         "required": false,
-        "part": "attribution"
+        "part": "attribution",
+        "placeholder": "Who said it"
       },
       "role": {
         "kind": "text",
@@ -267,6 +300,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "SectionSlide": {
+    "name": "Section",
+    "summary": "Opens a new part of the talk with a large title.",
     "props": {
       "index": {
         "kind": "number",
@@ -277,13 +312,15 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": true,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Section title"
       },
       "subtitle": {
         "kind": "text",
         "required": false,
         "part": "subtitle",
-        "role": "lede"
+        "role": "lede",
+        "placeholder": "What this part covers"
       },
       "parts": {
         "kind": "parts",
@@ -296,6 +333,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "TitleSlide": {
+    "name": "Title",
+    "summary": "The opening slide: the talk's title, a line under it, and room for a picture.",
     "props": {
       "kicker": {
         "kind": "text",
@@ -307,13 +346,15 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": true,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Title of your talk"
       },
       "subtitle": {
         "kind": "text",
         "required": false,
         "part": "subtitle",
-        "role": "lede"
+        "role": "lede",
+        "placeholder": "What it is about, in one line"
       },
       "byline": {
         "kind": "text",
@@ -345,6 +386,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
     }
   },
   "TwoColumnSlide": {
+    "name": "Two columns",
+    "summary": "Two sides next to each other: before and after, problem and approach.",
     "props": {
       "kicker": {
         "kind": "text",
@@ -356,7 +399,8 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": true,
         "part": "title",
-        "role": "title"
+        "role": "title",
+        "placeholder": "Title"
       },
       "left": {
         "kind": "object",
@@ -399,7 +443,14 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
           }
         },
         "required": true,
-        "part": "left"
+        "part": "left",
+        "placeholder": {
+          "heading": "One side",
+          "bullets": [
+            "A point",
+            "Another point"
+          ]
+        }
       },
       "right": {
         "kind": "object",
@@ -442,7 +493,14 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
           }
         },
         "required": true,
-        "part": "right"
+        "part": "right",
+        "placeholder": {
+          "heading": "The other side",
+          "bullets": [
+            "A point",
+            "Another point"
+          ]
+        }
       },
       "parts": {
         "kind": "parts",

@@ -11,7 +11,7 @@ export { editFrame, editFrameSource, EDIT_FRAME_KEYS, type EditFrameNames, type 
 export { COMMANDS, GROUPS, ALIGNS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, TYPING_KEYS, type Command, type CommandId, type CommandGroup, type CommandOption, type EditActions, type EditAsk, type EditState, type LayerHost, type PartCurrent, type RunArg, type RunOut, type RunResult, type When } from "./commands";
 export { barMenu, menuIds, railMenu, slideMenu, type MenuItem, type MenuSection } from "./menu";
 export { LOOSE_TEXT, SELECT_LAYER, SELECT_MAX, SELECT_PART, selectable, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Path, type Pick, type RailSelection, type Selection, type SelectionEvent, type TextRange } from "./selection";
-export { PAGE_BURST, PAGE_WINDOW_MS, boundKeys, isMac, keyLabel, keyName, routeKey, type KeyContext, type KeyFrom, type KeyLike, type KeyRoute } from "./keys";
+export { PAGE_BURST, PAGE_WINDOW_MS, boundKeys, isMac, keyLabel, keyName, routeKey, shownKeys, type KeyContext, type KeyFrom, type KeyLike, type KeyRoute } from "./keys";
 export * from "./blocks";
 export { canAddSlideAfter, newSlideFile, skippedInEntry, slideActionable, type EntryContext, type FileChange, type SlideAction } from "./entry";
 export { COMPONENT_WORDS, MAX_FIELD, MAX_ROWS, checkValue, elementsOf, findComponents, inspectComponent, missingTargets, namedImports, parseNumber, resolveSpec, sameShape, specFor, type CatalogEntry, type ComponentEdit, type ComponentRef, type FieldKind, type FoundComponent, type ImportBinding, type Inspected, type PropSchema, type PropState, type PropView, type PropsSchema } from "./components";

@@ -21,6 +21,7 @@ import { specFor, type CatalogEntry } from "./components";
 import { attrString, fittedSize, freeBinding, imageSlug } from "./image";
 import { layoutElement } from "./rich";
 import { attrOf } from "./jsx-scan";
+import { galleryLayouts, layoutHint, layoutSlideText, layoutSuffix } from "./model/new-slide";
 
 export type InsertPart =
   | { kind: "text" }
@@ -28,7 +29,10 @@ export type InsertPart =
   | { kind: "chart"; item: CatalogEntry; size?: { width: number; height: number } }
   | { kind: "poll"; question: string; options: string[] }
   /** A picture stored with the deck: its deck path (`assets/counter.webp`) and pixel size. */
-  | { kind: "image"; path: string; width: number; height: number; alt?: string };
+  | { kind: "image"; path: string; width: number; height: number; alt?: string }
+  /** A new slide made from a layout of the components (always on a new slide), with the
+   *  chart a chart layout holds. */
+  | { kind: "layout"; layout: string; chart?: CatalogEntry; size?: { width: number; height: number } };
 
 export interface InsertContext extends EntryContext {
   /** The slide on the stage, by index. */
@@ -48,6 +52,8 @@ export const INSERT_WORDS = {
   stale: "The slide changed since this was shown. Try again in a moment.",
   invalid: "This part cannot be inserted by hand. Ask the assistant.",
   image: "This is not a picture of the deck. Add the file again.",
+  after: "This slide is built in code in the deck's main file, so a new slide cannot go after it by hand. Choose another slide, or ask the assistant.",
+  layout: "This layout cannot be added by hand. Ask the assistant.",
 } as const;
 
 /** Layouts with an image place a picture can go into while it is empty. */
@@ -84,6 +90,8 @@ export function rootElement(src: string): JsxElement | null {
 
 /** Where a part would go on slide `ctx.slide` (a picture may take a layout's image place). */
 export function insertWhere(ctx: InsertContext, kind?: InsertPart["kind"]): InsertWhere {
+  // A layout is a slide of its own, after this one.
+  if (kind === "layout") return canAddSlideAfter(ctx, ctx.slide) ? { where: "new-slide" } : { where: null, why: INSERT_WORDS.after };
   const file = ctx.files[ctx.slide];
   const src = file ? ctx.read(file) : null;
   if (file && src !== null) {
@@ -107,7 +115,7 @@ function formatData(value: unknown, indent: string): string | null {
   return literalText(value);
 }
 
-function chartElement(item: CatalogEntry, indent: string, size?: { width: number; height: number }): string | null {
+export function chartElement(item: CatalogEntry, indent: string, size?: { width: number; height: number }): string | null {
   const name = exportOf(item);
   const schema = item.propsSchema;
   const dp = item.dataProp;
@@ -161,12 +169,23 @@ export function partText(part: InsertPart, mdx: boolean, indent: string, instanc
       if (!mdx) imports.push({ name: "Image", spec: COMPONENTS });
       return { text, imports, needs: { items: [], packages: mdx ? [] : [COMPONENTS] } };
     }
+    case "layout":
+      return null;
   }
 }
 
 /** The new slide's file for a part, with `__NAME__` for its component's name. */
 export function slideText(part: InsertPart, instance: string | null): { text: string; suffix: string; hint: string; needs: { items: string[]; packages: string[] } } | null {
   switch (part.kind) {
+    case "layout": {
+      const item = part.chart;
+      const target = item?.targets[0];
+      const element = item ? chartElement(item, "      ", part.size) : null;
+      if (item && (!element || !target)) return null;
+      const text = layoutSlideText(part.layout, item && element ? { element, name: exportOf(item) } : null);
+      if (!text) return null;
+      return { suffix: layoutSuffix(part.layout), hint: layoutHint(part.layout), needs: { items: item ? [item.name] : [], packages: [COMPONENTS] }, text };
+    }
     case "text":
       return {
         suffix: "text",
@@ -217,6 +236,10 @@ function importNameFor(path: string): string {
 }
 
 export function checkPart(part: InsertPart): boolean {
+  if (part.kind === "layout") {
+    const g = galleryLayouts().find((l) => l.layout === part.layout);
+    return !!g && g.chart === !!part.chart && (!part.chart || (!!part.chart.propsSchema && part.chart.targets.length > 0));
+  }
   if (part.kind === "image") {
     return IMAGE_PATH.test(part.path) && Number.isSafeInteger(part.width) && Number.isSafeInteger(part.height) && part.width > 0 && part.height > 0 && (part.alt === undefined || (typeof part.alt === "string" && part.alt.length <= 300));
   }

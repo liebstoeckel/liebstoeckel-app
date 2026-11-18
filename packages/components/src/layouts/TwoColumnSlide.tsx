@@ -65,6 +65,9 @@ function ColumnBody({ column, side, parts, delay, marks }: { column: Column; sid
  * pairings ("problem / approach"). Text props take the inline markup; `parts`
  * moves, sizes and styles a part by hand: a column as a whole (`left`, `right`)
  * or one of its bullets (`left.bullets.0` is the left column's first bullet).
+ *
+ * @name Two columns
+ * @summary Two sides next to each other: before and after, problem and approach.
  */
 export function TwoColumnSlide({
   kicker,
@@ -76,11 +79,11 @@ export function TwoColumnSlide({
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Title" */
   title: string;
-  /** @part left */
+  /** @part left @placeholder {"heading": "One side", "bullets": ["A point", "Another point"]} */
   left: Column;
-  /** @part right */
+  /** @part right @placeholder {"heading": "The other side", "bullets": ["A point", "Another point"]} */
   right: Column;
   parts?: Parts<TwoColumnSlidePart>;
   /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */

@@ -52,7 +52,7 @@ const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[
 const SLIDE: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[] }> = [
   // On the slide itself (not a thumbnail): add here, where the menu was opened.
   { id: "insert", ids: ["insert.text", "insert.picture", "insert.rect", "insert.ellipse", "insert.line", "insert.arrow", "paste"] },
-  { id: "slide", ids: ["slide.duplicate", "slide.copy", "slide.paste", "slide.skip", "slide.moveUp", "slide.moveDown"] },
+  { id: "slide", ids: ["slide.new", "slide.duplicate", "slide.copy", "slide.paste", "slide.skip", "slide.moveUp", "slide.moveDown"] },
   { id: "delete", ids: ["slide.delete"] },
   { id: "assistant", ids: ["slide.ask"] },
 ];

@@ -80,7 +80,7 @@ export interface EditState {
   /** The editor holds a copied slide, for Paste on the rail. */
   slideCopied?: boolean;
   /** What the host offers at all. */
-  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost };
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost; newSlide?: { off: string | null } };
 }
 
 /** Whether the slide on the stage takes text boxes, pictures and shapes on itself:
@@ -139,6 +139,9 @@ export interface EditActions {
   lastClip?(): Clip | null;
   /** The rail: copy this slide (kept by the editor), or paste the copied one after it. */
   slideClip?(what: "copy" | "paste", index: number): void;
+  /** Open the gallery of layouts for a new slide after slide `after` (the one on the
+   *  stage when null). */
+  newSlide?(after: number | null): void;
   askSlide?(index: number): void;
   navigate?(dir: "prev" | "next"): void;
   /** The rail: put the focus on this slide's thumbnail and show the slide. */
@@ -212,6 +215,7 @@ export type CommandId =
   | "mode.leave"
   | "shortcuts"
   | "ask"
+  | "slide.new"
   | "slide.duplicate"
   | "slide.copy"
   | "slide.paste"
@@ -717,6 +721,7 @@ function nudge(id: "nudge.left" | "nudge.right" | "nudge.up" | "nudge.down", dx:
 }
 
 const ON_RAIL = "with a slide in the rail focused";
+const NEW_AFTER_CODE = "This slide is built in code in the deck's main file, so a new slide cannot go after it by hand. Choose another slide, or ask the assistant.";
 
 function railCommand(id: "slide.duplicate" | "slide.skip" | "slide.moveUp" | "slide.moveDown" | "slide.delete", title: (s: EditState) => string, icon: string, keys: readonly string[], act: (index: number, s: EditState) => SlideAction, edge?: (r: NonNullable<EditState["rail"]>) => string | null): Command {
   return {
@@ -1412,6 +1417,33 @@ export const COMMANDS: readonly Command[] = [
     editorOnly: true,
     when: (s) => (s.host.assistant && !s.many && selectionLevel(s) !== "none" ? "shown" : "hidden"),
     run: (_s, a) => (a.ask?.(), null),
+  },
+  {
+    // From a slide in the rail (its menu, its key) or the editor with nothing selected
+    // on the slide: the gallery of layouts opens for a new slide after that one. Never
+    // from a key of the deck's page, and only where the host offers slide actions.
+    id: "slide.new",
+    title: (s) => (s.rail ? "New slide after this one..." : "New slide..."),
+    group: "slides",
+    icon: "plus",
+    // Ctrl+M everywhere; Cmd+M too, except on a Mac, which keeps it for minimizing.
+    keys: ["Ctrl+M", "Mod+M"],
+    keyWhen: "with a slide in the rail focused, or nothing selected on the slide",
+    editorOnly: true,
+    when(s) {
+      if (!s.host.slides || !s.host.newSlide) return "hidden";
+      const r = s.rail;
+      if (r) {
+        if (r.off) return { disabled: r.off };
+        return r.actionable ? "shown" : { disabled: NEW_AFTER_CODE };
+      }
+      if (!s.on || selectionLevel(s) !== "none") return "hidden";
+      return s.host.newSlide.off ? { disabled: s.host.newSlide.off } : "shown";
+    },
+    run(s, a) {
+      a.newSlide?.(s.rail ? s.rail.index : null);
+      return null;
+    },
   },
   railCommand("slide.duplicate", () => "Duplicate", "copy", ["Mod+D"], (index) => ({ kind: "duplicate", index })),
   {

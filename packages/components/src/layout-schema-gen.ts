@@ -11,6 +11,12 @@
  *   @min <n> @max <n>   for a list: how many items it may have when edited by hand
  *   @newItem <json>     for a list: what a new item starts as
  *   @role <role>        title, kicker, lede, items, picture or figure
+ *   @placeholder <json> what a new slide made from the layout writes for the prop
+ *
+ * and in the layout function's own doc comment:
+ *
+ *   @name <words>       its name in a gallery of layouts ("Two columns")
+ *   @summary <words>    one line on what it is for
  *
  * Syntactic only (no type checker): a prop's type must be a keyword, a string literal
  * union, an array, a union of string and one object type, an interface of a layout
@@ -139,13 +145,21 @@ export function deriveLayoutSchema(dir = LAYOUTS_DIR): Record<string, LayoutSche
     if (role !== undefined && !(ROLES as readonly string[]).includes(role)) throw new Unsupported(`${where(m)}: unknown role ${role}`);
     const part = tags.part;
     if (part !== undefined && !/^[a-z]{1,20}$/.test(part)) throw new Unsupported(`${where(m)}: a part is one lower-case word`);
-    const extra = { required, ...(part ? { part } : {}), ...(role ? { role: role as LayoutRole } : {}) };
+    let placeholder: unknown;
+    if (tags.placeholder !== undefined) {
+      try {
+        placeholder = JSON.parse(tags.placeholder);
+      } catch {
+        throw new Unsupported(`${where(m)}: @placeholder is not JSON`);
+      }
+    }
+    const extra = { required, ...(part ? { part } : {}), ...(role ? { role: role as LayoutRole } : {}), ...(placeholder !== undefined ? { placeholder } : {}) };
     let inner = t;
     while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
     const isArray = ts.isArrayTypeNode(inner);
     // The free layer: a list of items placed by numbers, read by its own closed rules.
     if (isArray && refName((inner as ts.ArrayTypeNode).elementType) === "LayerItem") {
-      if (part || role || Object.keys(tags).length) throw new Unsupported(`${where(m)}: the layer takes no tags`);
+      if (Object.keys(tags).length) throw new Unsupported(`${where(m)}: the layer takes no tags`);
       return { kind: "layer", required };
     }
     if (!isArray) {
@@ -166,7 +180,7 @@ export function deriveLayoutSchema(dir = LAYOUTS_DIR): Record<string, LayoutSche
     const { item, shorthand } = itemOf((inner as ts.ArrayTypeNode).elementType);
     const container = tags.container;
     if (container !== undefined && !/^[a-z]{1,20}$/.test(container)) throw new Unsupported(`${where(m)}: a container is one lower-case word`);
-    return { kind: "list", item, part, ...(container ? { container } : {}), min, max, newItem, ...(shorthand ? { shorthand } : {}), required, ...(role ? { role: role as LayoutRole } : {}) } as LayoutField;
+    return { kind: "list", item, part, ...(container ? { container } : {}), min, max, newItem, ...(shorthand ? { shorthand } : {}), required, ...(role ? { role: role as LayoutRole } : {}), ...(placeholder !== undefined ? { placeholder } : {}) } as LayoutField;
   }
 
   const out: Record<string, LayoutSchema> = {};
@@ -175,7 +189,9 @@ export function deriveLayoutSchema(dir = LAYOUTS_DIR): Record<string, LayoutSche
     if (!fn) throw new Unsupported(`${sf.fileName}: no exported function ${name}`);
     const param = fn.parameters[0];
     if (!param?.type || !ts.isTypeLiteralNode(param.type)) throw new Unsupported(`${sf.fileName}: ${name}'s props are not written as a type literal`);
-    out[name] = { props: fieldsOf(param.type.members) };
+    const tags = tagsOf(fn);
+    if (!tags.name || !tags.summary) throw new Unsupported(`${sf.fileName}: ${name}'s doc comment needs @name and @summary (the gallery shows them)`);
+    out[name] = { name: tags.name, summary: tags.summary, props: fieldsOf(param.type.members) };
   }
   return out;
 }

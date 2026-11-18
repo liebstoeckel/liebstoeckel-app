@@ -9,6 +9,9 @@ import { SlideHeading, headingSize, layoutEase } from "./primitives";
  * large title. `index` is 1-based and optional; without it the divider is just
  * the title on the accent rule. Text props take the inline markup; `parts`
  * moves, sizes and styles a part by hand.
+ *
+ * @name Section
+ * @summary Opens a new part of the talk with a large title.
  */
 export function SectionSlide({
   index,
@@ -19,9 +22,9 @@ export function SectionSlide({
 }: {
   /** @part index */
   index?: number;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Section title" */
   title: string;
-  /** @part subtitle @role lede */
+  /** @part subtitle @role lede @placeholder "What this part covers" */
   subtitle?: string;
   parts?: Parts<SectionSlidePart>;
   /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */

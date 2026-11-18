@@ -12,6 +12,9 @@ import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./pr
  * default) or behind it, filling the slide under a shade of the brand's
  * background so the title stays legible. Text props take the inline markup
  * (`**bold**`, `[word]{tone=accent}`); `parts` moves, sizes and styles a part by hand.
+ *
+ * @name Title
+ * @summary The opening slide: the talk's title, a line under it, and room for a picture.
  */
 export function TitleSlide({
   kicker,
@@ -25,9 +28,9 @@ export function TitleSlide({
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Title of your talk" */
   title: string;
-  /** @part subtitle @role lede */
+  /** @part subtitle @role lede @placeholder "What it is about, in one line" */
   subtitle?: string;
   /** @part byline */
   byline?: string;

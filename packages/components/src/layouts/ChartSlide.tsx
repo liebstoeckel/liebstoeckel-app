@@ -10,6 +10,9 @@ import { Caption, Kicker, SlideHeading, layoutEase, KICKER_SIZE } from "./primit
  * framed visual on the right. The chart (usually a vendored registry chart)
  * is passed as children; `insight` renders as the caption takeaway. Text props
  * take the inline markup; `parts` moves, sizes and styles a part by hand.
+ *
+ * @name Chart
+ * @summary One chart with a heading and the sentence it proves.
  */
 export function ChartSlide({
   kicker,
@@ -22,10 +25,10 @@ export function ChartSlide({
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Title" */
   title: string;
   /** The one-sentence takeaway the audience should leave with.
-   *  @part insight @role lede */
+   *  @part insight @role lede @placeholder "The one thing the chart shows" */
   insight?: string;
   /** Extra left-column content under the insight, like a legend.
    *  @part aside */

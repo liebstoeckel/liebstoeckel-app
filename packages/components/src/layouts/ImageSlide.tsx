@@ -11,6 +11,9 @@ import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./pr
  * shop, the product). The picture fills the room the text leaves and is cropped
  * around `image.focus`. Text props take the inline markup; `parts` moves, sizes and
  * styles a part by hand.
+ *
+ * @name Picture
+ * @summary One picture as the slide, with a heading and a caption.
  */
 export function ImageSlide({
   image,
@@ -24,9 +27,9 @@ export function ImageSlide({
   image: SlideImage;
   /** @part kicker @role kicker */
   kicker?: string;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Title" */
   title?: string;
-  /** @part caption */
+  /** @part caption @placeholder "A caption for the picture" */
   caption?: string;
   parts?: Parts<ImageSlidePart>;
   /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */

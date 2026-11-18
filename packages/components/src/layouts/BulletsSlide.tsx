@@ -18,6 +18,9 @@ export interface Bullet {
  * into two columns so the slide never overflows vertically. Text props take the
  * inline markup; `parts` moves, sizes and styles a part by hand (`bullets.0` is
  * the first bullet).
+ *
+ * @name Bullets
+ * @summary A heading and a list of points.
  */
 export function BulletsSlide({
   kicker,
@@ -28,9 +31,9 @@ export function BulletsSlide({
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
-  /** @part title @role title */
+  /** @part title @role title @placeholder "Title" */
   title: string;
-  /** @part bullets @container list @min 1 @max 12 @newItem "New point" @role items */
+  /** @part bullets @container list @min 1 @max 12 @newItem "New point" @role items @placeholder ["First point", "Second point", "Third point"] */
   bullets: (string | Bullet)[];
   parts?: Parts<BulletsSlidePart>;
   /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */

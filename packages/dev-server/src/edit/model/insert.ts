@@ -34,6 +34,8 @@ export type InsertPlanned =
       changes: FileChange[];
       /** The slide to show afterwards. */
       focus: number;
+      /** A new slide's file. */
+      file?: string;
       /** Registry items and packages the deck needs for it (added when missing). */
       needs: { items: string[]; packages: string[] };
     }
@@ -150,7 +152,7 @@ export function planInsertOp(ctx: SlideContext, op: InsertOp): InsertPlanned {
   if (!op || op.op !== "insert" || op.list !== "slide" || !op.value || typeof op.value !== "object") return refuse("invalid", INSERT_WORDS.invalid);
   if (op.after != null && (typeof op.after !== "string" || !BLOCK.test(op.after))) return refuse("invalid", INSERT_WORDS.invalid);
   let part = op.value;
-  if (!checkPart(part)) return refuse("invalid", part.kind === "image" ? INSERT_WORDS.image : INSERT_WORDS.poll);
+  if (!checkPart(part)) return refuse("invalid", part.kind === "image" ? INSERT_WORDS.image : part.kind === "layout" ? INSERT_WORDS.layout : INSERT_WORDS.poll);
   if (part.kind === "poll") part = { ...part, question: part.question.trim(), options: part.options.map((o) => o.trim()).filter(Boolean) };
   const where = insertWhere(ctx, part.kind);
   if (where.where === null) return refuse("code", where.why);
@@ -173,13 +175,14 @@ export function planInsertOp(ctx: SlideContext, op: InsertOp): InsertPlanned {
     const changes = planned.changes.map((c) => {
       if (!("create" in c)) return c;
       if (part.kind === "chart") return { file: c.file, create: c.create.replace("__CHART__", specFor(c.file, part.item.targets[0]!)) };
+      if (part.kind === "layout" && part.chart) return { file: c.file, create: c.create.replace("__CHART__", specFor(c.file, part.chart.targets[0]!)) };
       if (part.kind === "image") return { file: c.file, create: c.create.replace("__IMAGE__", specFor(c.file, part.path)) };
       return c;
     });
     for (const p of t.needs.packages) packages.add(p);
     const all = mergeEntry(changes, ctx.entry, entryChanges, ctx);
     if (!all) return refuse("invalid", INSERT_WORDS.invalid);
-    return { ok: true, changes: all, focus: planned.selection.slides[0]!, needs: { items: t.needs.items, packages: [...packages] } };
+    return { ok: true, changes: all, focus: planned.selection.slides[0]!, ...(planned.file ? { file: planned.file } : {}), needs: { items: t.needs.items, packages: [...packages] } };
   }
 
   const file = ctx.files[ctx.slide]!;
