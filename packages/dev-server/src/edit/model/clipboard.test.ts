@@ -227,3 +227,57 @@ describe("paste while typing", () => {
     expect(apply(BULLETS, p)).toContain(`title="Plana b"`);
   });
 });
+
+describe("layer items", () => {
+  const LAYERED = `${imp("QuoteSlide")}export default function S() {
+  return (
+    <QuoteSlide
+      quote="Less"
+      layer={[
+        { id: "t1", kind: "text", x: 120, y: 130, w: 160, text: "**Hi** there", tone: "accent", align: "center" },
+      ]}
+    />
+  );
+}
+`;
+  const OTHER = `${imp("QuoteSlide")}export default function S() {\n  return <QuoteSlide quote="More" />;\n}\n`;
+
+  test("a layer item round-trips through the clipboard to another slide: same place, same look", () => {
+    const clip = copyClip(FILE, LAYERED, "layer.t1") as Clip;
+    expect(clip).toEqual({ kind: "item", noun: "layer", value: { kind: "text", x: 120, y: 130, w: 160, text: "**Hi** there", tone: "accent", align: "center" } });
+    const f = clipFormats(clip);
+    expect(f.plain).toBe("Hi there");
+    const back = readClip({ json: f.json, plain: f.plain })!;
+    expect(back).toEqual(clip);
+    const p = planPaste(FILE, OTHER, "", back);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(OTHER, p.splices);
+    expect(r.ok && r.text).toContain(`{ id: "t1", kind: "text", x: 120, y: 130, w: 160, text: "**Hi** there", tone: "accent", align: "center" },`);
+  });
+
+  test("duplicated on its own slide: beside the original, with a new name", () => {
+    const p = planDuplicate(FILE, LAYERED, "layer.t1");
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(LAYERED, p.splices);
+    expect(r.ok && r.text).toContain(`{ id: "t2", kind: "text", x: 136, y: 146, w: 160,`);
+  });
+
+  test("a hostile layer item is refused", () => {
+    for (const value of [
+      { kind: "image", src: "../../etc/passwd.png", x: 0, y: 0, w: 10 },
+      { kind: "image", src: "https://tracker.example/p.png", x: 0, y: 0, w: 10 },
+      { kind: "shape", shape: "rect", x: 0, y: 0, w: 10, fill: "url(javascript:alert(1))" },
+      { kind: "embed", x: 0, y: 0 },
+    ]) {
+      const clip = readClipJson({ liebstoeckel: 1, kind: "item", noun: "layer", value });
+      if (!clip) continue;
+      const p = planPaste(FILE, OTHER, "", clip);
+      // The fill outside the tones is dropped, never written; the rest are refused.
+      if (p.ok) {
+        const r = applySplices(OTHER, p.splices);
+        expect(r.ok && r.text).not.toContain("javascript");
+      } else expect(p.ok).toBe(false);
+    }
+    expect(readClipJson({ liebstoeckel: 1, kind: "item", noun: "layer", value: { kind: "text", text: "x", constructor: { prototype: 1 }, __proto__: 1 } })).not.toBeNull();
+  });
+});

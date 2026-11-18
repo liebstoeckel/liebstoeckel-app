@@ -8,6 +8,7 @@ import type { BlockTarget } from "./blocks";
 import type { Pick } from "./selection";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
 import { PART_NAME } from "./parts";
+import { LAYER_PATH, type LayerHandles } from "./model/layer";
 import type { PartChange } from "./model";
 import { figureTextOk } from "./figure";
 import { CLIP_LIMITS, LIST_KEYS, cleanMarkup, type ClipStrings, type ListKey, type ListText } from "./model";
@@ -71,7 +72,7 @@ export type FrameEditMessage =
    *  editor opens its own menu there, drawn from what it accepted as selected). */
   | { type: "edit-hit"; how: "pick"; seq: number; slide: number; what: HitWhat; box: EditBox; mods: HitMods }
   | { type: "edit-hit"; how: "none"; seq: number; slide: number; of: "part" | "block" }
-  | { type: "edit-hit"; how: "context"; slide: number; at: { x: number; y: number }; mods: HitMods }
+  | { type: "edit-hit"; how: "context"; slide: number; at: { x: number; y: number }; mods: HitMods; canvas?: { x: number; y: number } }
   /** A box drawn over the slide from empty slide (or the page's answer to Select all,
    *  over all of it): where it is, and the names of the layout's parts it touches. The
    *  editor decides what of it is selected (marqueeItems) and checks each against the
@@ -134,7 +135,7 @@ export type EditorEditMessage =
    *  `list`: it is a bullet's text or its second line, so the page sends the list keys
    *  pressed in it; `code` "stale": the slide is behind its file, the page asks again
    *  once it caught up), a part or a chart may be moved or resized (nothing: let go). */
-  | { type: "edit-select"; seq: number; ok: boolean; marks?: boolean; code?: RefusalCode; list?: ListText; move?: boolean; resize?: boolean }
+  | { type: "edit-select"; seq: number; ok: boolean; marks?: boolean; code?: RefusalCode; list?: ListText; move?: boolean; resize?: boolean; handles?: LayerHandles }
   /** Select this on the slide (as a click would, so the page reports it and the editor
    *  checks it again), and with `text` edit its text with those characters selected;
    *  held until the slide shows it, for a few seconds. `expect`: the text the part shows
@@ -218,7 +219,7 @@ export function readTarget(v: unknown): EditTarget | null {
 
 /** A part name as a page may send it (`bullets.2.detail`, `left.bullets.1`).
  *  Whether the slide's layout has it is the editor's to check. */
-export const readPartName = (v: unknown): string | null => (typeof v === "string" && v.length <= 40 && PART_NAME.test(v) ? v : null);
+export const readPartName = (v: unknown): string | null => (typeof v === "string" && v.length <= 40 && (PART_NAME.test(v) || LAYER_PATH.test(v)) ? v : null);
 
 export function readBlockTarget(v: unknown): BlockTarget | null {
   const t = obj(v);
@@ -269,6 +270,8 @@ export function readLayoutChange(v: unknown): LayoutChange | null {
   const w = c.w === undefined ? undefined : whole(c.w, MIN_SIZE, CANVAS_W);
   const h = c.h === undefined ? undefined : whole(c.h, MIN_SIZE, CANVAS_H);
   if (w === null || h === null) return null;
+  // One end of a line or an arrow moved (its other end stays): numbers only, no size.
+  if (c.end !== undefined) return (c.end === "start" || c.end === "end") && w === undefined && h === undefined ? { dx, dy, end: c.end } : null;
   return { dx, dy, ...(w !== undefined ? { w } : {}), ...(h !== undefined ? { h } : {}) };
 }
 
@@ -426,7 +429,11 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       if (slide === null) return null;
       if (d.how === "context") {
         const box = readBox(d.rect, d.vw, d.vh);
-        return box ? { type: "edit-hit", how: "context", slide, at: { x: box.x, y: box.y }, mods: MOD_KEYS(d.mods) } : null;
+        // Where on the canvas (whole pixels on the slide's reach): where "Add here" places.
+        const c = obj(d.canvas);
+        const cx = c ? whole(c.x, -CANVAS_W, 2 * CANVAS_W) : null;
+        const cy = c ? whole(c.y, -CANVAS_H, 2 * CANVAS_H) : null;
+        return box ? { type: "edit-hit", how: "context", slide, at: { x: box.x, y: box.y }, mods: MOD_KEYS(d.mods), ...(cx !== null && cy !== null ? { canvas: { x: cx, y: cy } } : {}) } : null;
       }
       const seq = int(d.seq);
       if (seq === null) return null;

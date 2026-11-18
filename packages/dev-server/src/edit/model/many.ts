@@ -14,7 +14,8 @@ import { nodeAt, readSlide, type SlideDoc } from "./read";
 import { refuse, OP_WORDS, type OpRefusal } from "./result";
 import { chainOps } from "./text";
 import { SELECT_MAX } from "../selection";
-import type { Splice } from "../splice";
+import { applySplices, diffSplices, type Splice } from "../splice";
+import { LAYER_PATH, layerItem, readLayer } from "./layer";
 
 /** What a command asks of every selected part. */
 export type ManyChange =
@@ -87,10 +88,53 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
   if (!doc) return refuse("not-layout", OP_WORDS.notLayout) as ManyPlanned;
   if (!Array.isArray(paths) || paths.length === 0 || paths.length > SELECT_MAX || !change || typeof change !== "object") return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
   // Each path once, only part names the slide has now.
-  const named = [...new Set(paths)].filter((p) => typeof p === "string" && PART_NAME.test(p));
-  const known = named.filter((p) => !!nodeAt(doc, p));
+  const named = [...new Set(paths)].filter((p) => typeof p === "string" && (PART_NAME.test(p) || LAYER_PATH.test(p)));
+  // The free layer's items by their own numbers and settings (layer.ts).
+  const layer = readLayer(file, src);
+  const items = layer && !("why" in layer) ? layer : null;
+  const isItem = (p: string) => LAYER_PATH.test(p);
+  const known = named.filter((p) => (isItem(p) ? !!items && !!layerItem(items, p) : !!nodeAt(doc, p)));
   if (known.length === 0) return refuse("unknown", OP_WORDS.unknown) as ManyPlanned;
   const gone = named.length - known.length;
+
+  const own = known.filter(isItem);
+  if (own.length) {
+    const rest = known.filter((p) => !isItem(p));
+    // Items of the free layer with or without parts of the layout: each op as one change.
+    const layerOps: Op[] = [];
+    for (const p of own) {
+      const it = layerItem(items!, p)!;
+      if (change.kind === "delete") layerOps.push({ op: "remove", path: p });
+      else if (change.kind === "move") layerOps.push({ op: "set", path: p, value: { x: Number(it.value.x ?? 0) + change.dx, y: Number(it.value.y ?? 0) + change.dy } });
+      else if (change.kind === "style" && it.kind === "text" && change.size === undefined) {
+        const v: Record<string, unknown> = {};
+        for (const k of ["tone", "align", "bold", "italic"] as const) if (change[k] !== undefined) v[k] = change[k];
+        if (Object.keys(v).length) layerOps.push({ op: "set", path: p, value: v });
+      }
+    }
+    if (change.kind === "duplicate") {
+      const plans = own.map((p) => (text: string) => planDuplicate(file, text, p));
+      const restPlan = rest.length ? planMany(file, src, rest, change) : null;
+      const plan = chainOps(src, [...plans, ...(restPlan && restPlan.ok ? [() => ({ ok: true as const, splices: restPlan.splices, selection: null })] : [])]);
+      if (!plan.ok) return plan as ManyPlanned;
+      return { ok: true, splices: plan.splices, selection: restPlan && restPlan.ok ? restPlan.selection : [], applied: own.length + (restPlan && restPlan.ok ? restPlan.applied : 0), skipped: gone, words: "Duplicated." };
+    }
+    if (rest.length === 0) {
+      const plan = chainSkipping(file, src, layerOps);
+      if (!plan.ok) return plan;
+      return { ok: true, splices: plan.splices, selection: change.kind === "delete" ? [] : own, applied: plan.applied, skipped: known.length - plan.applied + gone, ...(change.kind === "delete" ? { words: `${capital(count(own.length))} deleted. Undo brings ${own.length === 1 ? "it" : "them"} back.` } : {}) };
+    }
+    // Both: the layout's parts first (as planned alone), then the items on the text they leave.
+    const first = planMany(file, src, rest, change);
+    const after = first.ok ? applySplices(src, first.splices) : null;
+    const base = after && after.ok ? after.text : src;
+    const second = layerOps.length ? chainSkipping(file, base, layerOps) : { ok: true as const, splices: [], applied: 0 };
+    if (!first.ok && !second.ok) return first;
+    const text = second.ok && second.splices.length ? applySplices(base, second.splices) : { ok: true as const, text: base };
+    if (!text.ok) return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
+    const applied = (first.ok ? first.applied : 0) + (second.ok ? second.applied : 0);
+    return { ok: true, splices: diffSplices(src, text.text), selection: change.kind === "delete" ? [] : known, applied, skipped: known.length - applied + gone, ...(first.ok && first.words ? { words: first.words } : {}) };
+  }
 
   if (change.kind === "duplicate") return duplicate(file, src, doc, known, gone);
   if (change.kind === "delete") return remove(file, src, doc, known, gone);

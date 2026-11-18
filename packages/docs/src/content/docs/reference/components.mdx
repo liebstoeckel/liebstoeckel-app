@@ -254,6 +254,10 @@ picture's `src` must be what an import gives (a path on the deck's own server, a
 the built deck works offline and tells no other server who is watching. Text in an item takes
 links like other layout text (`http`, `https` and `mailto`). There is no rotation, opacity or free
 colour. TypeScript knows the item types (`LayerItem`, `LayerText`, `LayerImage`, `LayerShape`).
+In the dashboard's Edit mode and in `liebstoeckel dev` the items are added, moved, sized,
+ordered and styled by hand (see [The deck workspace](/guides/cloud/#the-deck-workspace) and
+[Text boxes and shapes](/guides/dev-mode/#text-boxes-and-shapes)); each change by hand is one
+change of the item's line.
 
 ### Layout schema
 
@@ -281,6 +285,17 @@ layoutLists("BigStatSlide");
 | `BulletsSlide` `bullets` | 1 to 12 | `"New point"` |
 | `TwoColumnSlide` `left.bullets`, `right.bullets` | 0 to 8 per column | `"New point"` |
 | `BigStatSlide` `stats` | 1 to 4 | `{ value: 0, label: "New figure" }` |
+
+The free layer's items are described beside it in `LAYER_ITEM_FIELDS`: the fields every item
+has (`common`) and those of each kind (`text`, `image`, `shape`), with the closed sets their
+values come from, the same the renderer draws from.
+
+```ts
+import { LAYER_ITEM_FIELDS } from "@liebstoeckel/components/markup";
+
+LAYER_ITEM_FIELDS.shape.fill;
+// { kind: "enum", values: ["text", "muted", "primary", "accent", "accent2", "none"] }
+```
 
 `LAYOUT_PARTS`, the table of part names per layout, is still exported and now derived from the
 schema; new code reads the schema. Both, with the inline markup's parser, are also exported on

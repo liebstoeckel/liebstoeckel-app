@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PART_NAME } from "./parts";
-import { LOOSE_TEXT, SELECT_MAX, SELECT_PART, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
+import { LAYER_PATH } from "./model/layer";
+import { LOOSE_TEXT, SELECT_LAYER, SELECT_MAX, SELECT_PART, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
 
 const press = (sel: Selection | null, item: string | null, clicks = 1, text: { value: string; offset: number } | null = { value: "Revenue grew in Q3", offset: 9 }) =>
   reduceSelection(sel, { type: "press", slide: 2, item, text, clicks }).selection;
@@ -172,6 +173,8 @@ describe("several parts at once", () => {
 
   test("the part pattern here is the editor's own", () => {
     expect(SELECT_PART.source).toBe(PART_NAME.source);
+    expect(SELECT_LAYER.source).toBe(LAYER_PATH.source);
+    expect(marqueeItems(["title", "layer.t1", "layer.bad name", "layer.s-2"])).toEqual(["title", "layer.t1", "layer.s-2"]);
   });
 });
 

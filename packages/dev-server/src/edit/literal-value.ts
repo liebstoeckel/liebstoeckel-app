@@ -14,7 +14,10 @@ export type Lit =
   | { kind: "boolean"; from: number; to: number; value: boolean }
   | { kind: "null"; from: number; to: number }
   | { kind: "array"; from: number; to: number; items: Lit[] }
-  | { kind: "object"; from: number; to: number; entries: LitEntry[] };
+  | { kind: "object"; from: number; to: number; entries: LitEntry[] }
+  /** A bare name (`logo`), read only when a reader asks for it (`idents`): a binding
+   *  the reader checks itself, never a value. */
+  | { kind: "ident"; from: number; to: number; name: string };
 
 export interface LitEntry {
   key: string;
@@ -87,7 +90,7 @@ const NUMBER = /^-?(?:0[xX][0-9a-fA-F]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[
 
 /** The literal at `at` (white space and comments before it are skipped), ending
  *  before `end`; null when the text there is not plain data. */
-export function readLiteral(src: string, at: number, end = src.length, opts: { duplicates?: boolean } = {}): Lit | null {
+export function readLiteral(src: string, at: number, end = src.length, opts: LiteralOptions = {}): Lit | null {
   const v = readLiteralAt(src, at, end, opts);
   if (!v) return null;
   // Only the literal itself may stand there (comments and space aside).
@@ -96,7 +99,14 @@ export function readLiteral(src: string, at: number, end = src.length, opts: { d
 }
 
 /** The literal starting at `at` and where it ends, whatever follows it. */
-export function readLiteralAt(src: string, at: number, end = src.length, opts: { duplicates?: boolean } = {}): { lit: Lit; to: number } | null {
+/** `duplicates`: a key written twice is read (the reader reports it); `idents`: a bare
+ *  name is read as an `ident` (the reader decides what it may be). */
+export interface LiteralOptions {
+  duplicates?: boolean;
+  idents?: boolean;
+}
+
+export function readLiteralAt(src: string, at: number, end = src.length, opts: LiteralOptions = {}): { lit: Lit; to: number } | null {
   let nodes = 0;
   const value = (i: number, depth: number): { lit: Lit; to: number } | null => {
     if (++nodes > MAX_NODES || depth > MAX_DEPTH) return null;
@@ -173,6 +183,10 @@ export function readLiteralAt(src: string, at: number, end = src.length, opts: {
         return { lit: lit === null ? { kind: "null", from: i, to } : { kind: "boolean", from: i, to, value: lit }, to };
       }
     }
+    if (opts.idents) {
+      const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(i, Math.min(end, i + 80)));
+      if (id && !/[\w$.([]/.test(src[i + id[0].length] ?? "")) return { lit: { kind: "ident", from: i, to: i + id[0].length, name: id[0] }, to: i + id[0].length };
+    }
     return null;
   };
   return value(at, 0);
@@ -191,6 +205,8 @@ export function valueOf(lit: Lit): unknown {
       return lit.items.map(valueOf);
     case "object":
       return Object.fromEntries(lit.entries.map((e) => [e.key, valueOf(e.value)]));
+    case "ident":
+      return undefined;
   }
 }
 

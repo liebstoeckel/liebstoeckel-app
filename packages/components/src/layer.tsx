@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { motion } from "motion/react";
-import type { PartAlign } from "./markup";
+import { LAYER_ITEM_FIELDS, type PartAlign } from "./markup";
 import type { TextTone } from "./text";
-import { editMarks, num, RichText, TONE_VAR } from "./layouts/edit";
+import { editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage } from "./layouts/image-place";
 import { layoutEase } from "./layouts/primitives";
 
@@ -76,8 +76,9 @@ export type LayerItem = LayerText | LayerImage | LayerShape;
 const MIN_SIZE = 8;
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 const FOCUS = /^[\w\s.%-]{1,40}$/;
-const ALIGNS = new Set(["start", "center", "end"]);
-const SHAPES = new Set(["rect", "ellipse", "line", "arrow"]);
+// The closed sets editors read and write too (the schema's own).
+const ALIGNS = new Set<string>(LAYER_ITEM_FIELDS.text.align.values);
+const SHAPES = new Set<string>(LAYER_ITEM_FIELDS.shape.shape.values);
 const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
 const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
 const TEXT_PX = 24;
@@ -162,13 +163,13 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
 
 const color = (t: TextTone | "none" | undefined): string => (t && t !== "none" ? TONE_VAR[t] : "none");
 
-function TextItem({ item }: { item: LayerText }) {
+function TextItem({ item, editable }: { item: LayerText; editable: boolean }) {
   const style: CSSProperties = { fontSize: TEXT_PX, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"], whiteSpace: "pre-line", overflowWrap: "anywhere" };
   if (item.align) style.textAlign = item.align;
   if (item.bold) style.fontWeight = 700;
   if (item.italic) style.fontStyle = "italic";
   return (
-    <div className="font-body" style={style}>
+    <div className="font-body" style={style} {...richMark(editable)}>
       <RichText text={item.text} />
     </div>
   );
@@ -236,13 +237,15 @@ function LineItem({ item, place }: { item: LayerShape; place: Record<string, str
       style={{ position: "absolute", left: item.x + left, top: item.y + top, overflow: "visible", pointerEvents: "none" }}
     >
       {stroke !== "none" && <line x1={sx} y1={sy} {...line} stroke={stroke} strokeWidth={sw} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
+      {/* In an editor's preview a wider, unseen stroke makes a thin line easy to pick. */}
+      {place["data-lst-part"] && <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="transparent" strokeWidth={Math.max(16, sw)} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
       {stroke !== "none" && tip && <polygon points={tip} fill={stroke} strokeLinejoin="round" style={{ pointerEvents: "fill" }} />}
     </motion.svg>
   );
 }
 
-function ItemBody({ item }: { item: LayerItem }): ReactNode {
-  if (item.kind === "text") return <TextItem item={item} />;
+function ItemBody({ item, editable }: { item: LayerItem; editable: boolean }): ReactNode {
+  if (item.kind === "text") return <TextItem item={item} editable={editable} />;
   // Without a height a picture keeps its own proportions at its width.
   if (item.kind === "image") return <PlacedImage image={item} style={item.h === undefined ? { height: "auto" } : undefined} />;
   return <ShapeItem item={item} />;
@@ -277,7 +280,7 @@ export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
         if (item.kind === "image" && item.h !== undefined) style.height = item.h;
         return (
           <motion.div key={i} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
-            <ItemBody item={item} />
+            <ItemBody item={item} editable={!!place["data-lst-part"]} />
           </motion.div>
         );
       })}

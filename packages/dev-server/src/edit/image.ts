@@ -11,6 +11,7 @@
 import { attrOf, type JsxElement } from "./jsx-scan";
 import { mdxBlocks } from "./blocks";
 import { elementsOf, resolveSpec, specFor } from "./components";
+import { LAYER_PATH, layerItem, readLayer } from "./model/layer";
 import { readLiteralAt, quoteString, type Lit } from "./literal-value";
 import { layoutElement } from "./rich";
 import type { PlanContext, Refusal, RefusalCode } from "./plan";
@@ -267,6 +268,15 @@ function locate(ctx: PlanContext, target: PictureTarget): Located | { ok: false;
 
 /** The picture a target names in a slide file, or why not. */
 export function locatePicture(file: string, src: string, target: PictureTarget): Located | { ok: false; refusal: Refusal } {
+  if (target.kind === "part" && LAYER_PATH.test(target.part)) {
+    // A picture of the free layer: its item object, as a layout's image object.
+    const doc = readLayer(file, src);
+    if (!doc || "why" in doc) return refuse(doc ? "from-code" : "stale", doc ? doc.why : IMAGE_WORDS.stale);
+    const it = layerItem(doc, target.part);
+    if (!it || it.kind !== "image") return refuse("stale", IMAGE_WORDS.stale);
+    const entries: ObjEntry[] = it.lit.entries.map((e) => ({ key: e.key, from: e.keyFrom, to: e.value.to, value: { from: e.value.from, to: e.value.to, ident: e.value.kind === "ident" ? e.value.name : null, string: e.value.kind === "string" ? e.value : null } }));
+    return { file, src, form: "layout", el: doc.el!, obj: { open: it.lit.from, close: it.lit.to - 1, entries } };
+  }
   if (target.kind === "part") {
     if (target.part !== "image") return refuse("invalid", IMAGE_WORDS.invalid);
     const found = layoutElement(file, src);

@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Layer, layerSrc, type LayerItem } from "./layer";
 import { mdxComponents } from "./mdx";
+import { LAYER_ITEM_FIELDS, TEXT_TONES } from "./markup";
 
 const render = (items: unknown) => renderToStaticMarkup(createElement(Layer, { items: items as LayerItem[] }));
 const marks = (on: boolean) => {
@@ -125,10 +126,20 @@ describe("Layer", () => {
     for (const p of ["layer.t1", "layer.p1", "layer.s1", "layer.a1"]) expect(on).toContain(`data-lst-part="${p}"`);
     expect(on.match(/data-lst-part=/g)?.length).toBe(4);
     marks(false);
-    expect(on.replace(/ data-lst-part="[^"]*"/g, "")).toBe(off);
+    // In the preview a text box is marked as text to type in, and a line gets a wider unseen stroke to pick it by.
+    expect(on.match(/data-lst-rich=""/g)?.length).toBe(1);
+    expect(on.replace(/ data-lst-part="[^"]*"/g, "").replace(/ data-lst-rich=""/g, "").replace(/<line [^>]*stroke="transparent"[^>]*><\/line>/g, "")).toBe(off);
   });
 
   test("in the MDX map, so an MDX slide writes it without an import", () => {
     expect(mdxComponents.Layer).toBe(Layer);
+  });
+});
+
+describe("the item schema", () => {
+  test("names the sets the renderer draws from", () => {
+    expect([...LAYER_ITEM_FIELDS.shape.weight.values]).toEqual(["thin", "regular", "bold"]);
+    expect([...LAYER_ITEM_FIELDS.shape.radius.values]).toEqual(["none", "soft", "round"]);
+    expect([...LAYER_ITEM_FIELDS.shape.fill.values]).toEqual([...TEXT_TONES, "none"]);
   });
 });

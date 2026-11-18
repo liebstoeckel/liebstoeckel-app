@@ -18,6 +18,32 @@ import { MAX_CHANGES, MAX_TEXT, WORDS, listTextOf, literalsOf, opRefusal, pickLi
 import type { RichString } from "./rich";
 import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
 import { scanElementAt } from "./jsx-scan";
+import { LAYER_PATH, layerItem, readLayer } from "./model/layer";
+import { parseRich } from "@liebstoeckel/components/markup";
+
+/** A drag of a layer item as the numbers it writes: its corner moved by (dx, dy), a new
+ *  width or height; a line's end moved, the other kept. */
+function layerDragPatch(file: string, src: string, path: string, c: LayoutChange): Record<string, number> | { code: RefusalCode; why: string } {
+  const doc = readLayer(file, src);
+  if (!doc || "why" in doc) return { code: "from-code", why: doc ? doc.why : LAYOUT_WORDS.invalid };
+  const item = layerItem(doc, path);
+  if (!item) return { code: "stale", why: LAYOUT_WORDS.stale };
+  const n = (k: string) => (typeof item.value[k] === "number" ? (item.value[k] as number) : 0);
+  const line = item.value.shape === "line" || item.value.shape === "arrow";
+  if (c.end) {
+    if (!line) return { code: "invalid", why: LAYOUT_WORDS.invalid };
+    const w = typeof item.value.w === "number" ? item.value.w : 200;
+    if (c.end === "start") return { x: n("x") + c.dx, y: n("y") + c.dy, w: w - c.dx, h: n("h") - c.dy };
+    return { w: w + c.dx, h: n("h") + c.dy };
+  }
+  const out: Record<string, number> = {};
+  if (c.dx !== 0) out.x = n("x") + c.dx;
+  if (c.dy !== 0) out.y = n("y") + c.dy;
+  // A line is moved, not sized, by its frame: its ends have handles of their own.
+  if (!line && c.w !== undefined) out.w = c.w;
+  if (!line && c.h !== undefined && item.kind !== "text") out.h = c.h;
+  return Object.keys(out).length ? out : { x: n("x") };
+}
 
 const refuse = (code: RefusalCode, words = WORDS[code]): { ok: false; refusal: Refusal } => ({ ok: false, refusal: { code, words } });
 
@@ -114,6 +140,11 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
       }
       continue;
     }
+    if (t.kind === "rich" && typeof t.part === "string" && LAYER_PATH.test(t.part)) {
+      // A text box of the free layer: its words by its id, one change of its own.
+      if (changes.length !== 1 || commit.list) return refuse("invalid");
+      return planLayerText(ctx, t.part, t.original, now, op);
+    }
     if (t.kind === "rich") {
       const rich = richOf(ctx, t);
       if (rich === "ambiguous") return refuse("ambiguous");
@@ -146,6 +177,30 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
   const path = itemPath;
   const f = file;
   return withKey(file, source, plan.splices, (typed) => planMdxListKey(f, typed, path, press.key, press.at));
+}
+
+/** A text box's commit: the typed words (checked against what the page showed), then
+ *  its mark; a paste goes in over the selected words, the caret after it. */
+function planLayerText(ctx: PlanContext, path: string, original: string, now: string, op: EditOp | undefined): Planned {
+  const file = ctx.slide.file;
+  const source = file ? ctx.read(file) : null;
+  if (!file || source === null) return refuse("not-on-slide");
+  const typed: Op[] = now !== original ? [{ op: "text", path, value: now, was: original }] : [];
+  if (op?.op === "paste") {
+    const markup = op.lines.join(" ");
+    const plan = planOps(file, source, [...typed, { op: "text", path, from: op.a, to: op.b, markup }]);
+    if (!plan.ok) return { ok: false, refusal: opRefusal(plan) };
+    const words = parseRich(markup).map((r) => r.text).join("");
+    const at = op.a + words.length;
+    const expect = now.slice(0, op.a) + words + now.slice(op.b);
+    return { ok: true, file, splices: plan.splices, list: { done: true, selection: { path, text: { from: at, to: at, expect } } } };
+  }
+  const ops = typedOps(path, original, now, op);
+  if (!ops) return refuse("invalid");
+  if (ops.length === 0) return { ok: true, file, splices: [] };
+  const plan = planOps(file, source, ops);
+  if (!plan.ok) return { ok: false, refusal: opRefusal(plan) };
+  return { ok: true, file, splices: plan.splices };
 }
 
 /** A layout text's commit: its ops, and the list key pressed in it. */
@@ -246,6 +301,15 @@ export function planDrag(ctx: LayoutContext, target: LayoutTarget, change: Layou
     const file = ctx.slide.file;
     const src = file ? ctx.read(file) : null;
     if (!file || src === null) return refuse("not-on-slide", LAYOUT_WORDS["not-on-slide"]);
+    if (LAYER_PATH.test(target.part)) {
+      // An item of the free layer: its own numbers, never a `parts` entry.
+      const patch = layerDragPatch(file, src, target.part, change);
+      if ("why" in patch) return refuse(patch.code as RefusalCode, patch.why as string);
+      const plan = planOp(file, src, { op: "set", path: target.part, value: patch });
+      if (!plan.ok) return { ok: false, refusal: opRefusal(plan) };
+      return dragDone(file, src, plan.splices);
+    }
+    if (change.end) return refuse("invalid", LAYOUT_WORDS.invalid);
     const plan = planOp(file, src, { op: "override", path: target.part, patch: { kind: "move", dx: change.dx, dy: change.dy, ...(change.w !== undefined ? { w: change.w } : {}), ...(change.h !== undefined ? { h: change.h } : {}) } });
     if (!plan.ok) return { ok: false, refusal: opRefusal(plan) };
     return dragDone(file, src, plan.splices);

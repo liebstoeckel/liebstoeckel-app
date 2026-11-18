@@ -15,6 +15,14 @@ import { count, fullWords, itemNoun, listState, planOp, whyAt, type Op } from ".
 import { nodeAt, readSlide, type SlideDoc } from "./read";
 import { refuse, type OpPlanned, type OpSelection } from "./result";
 import { chainOps, splitRich, stringAt } from "./text";
+import { LAYER_PATH, layerItem, planLayerPaste, readLayer } from "./layer";
+
+/** A text box's words as its file writes them (null: no such text box). */
+function layerText(file: string, src: string, path: string): string | null {
+  const doc = readLayer(file, src);
+  const it = doc && !("why" in doc) ? layerItem(doc, path) : null;
+  return it && typeof it.value.text === "string" ? it.value.text : null;
+}
 
 export type PastePlanned = (Extract<OpPlanned, { ok: true }> & { words?: string }) | Extract<OpPlanned, { ok: false }>;
 
@@ -58,6 +66,15 @@ function run(file: string, src: string, ops: Op[], selection: OpSelection, words
 
 /** Plan a paste of `clip` onto the part at `path` (the editor's selection). */
 export function planPaste(file: string, src: string, path: string, clip: Clip): PastePlanned {
+  // An item of the free layer goes on this slide's layer, whatever is selected.
+  if (clip.kind === "item" && clip.noun === "layer") return planLayerPaste(file, src, [clip.value]) as PastePlanned;
+  if (typeof path === "string" && LAYER_PATH.test(path)) {
+    // Words over a selected text box's words.
+    if (clip.kind !== "text") return refuse("invalid", CLIP_WORDS.notHere) as PastePlanned;
+    const markup = clip.lines.join(" ");
+    const len = plainLength(layerText(file, src, path) ?? "");
+    return run(file, src, [{ op: "text", path, from: 0, to: len, markup }], { path }, "The text box's words are replaced. Undo brings them back.");
+  }
   const doc = readSlide(file, src);
   if (!doc) return refuse("not-layout", CLIP_WORDS.notLayout) as PastePlanned;
   if (clip.kind === "slide") return refuse("invalid", PASTE_WORDS.slide) as PastePlanned;
@@ -105,6 +122,11 @@ function pasteIntoText(file: string, src: string, doc: SlideDoc, path: string, c
 /** Plan Duplicate on the part at `path`: its item copied from the file itself (its
  *  value and its own overrides), put in right after it. */
 export function planDuplicate(file: string, src: string, path: string): PastePlanned {
+  if (typeof path === "string" && LAYER_PATH.test(path)) {
+    const clip = copyClip(file, src, path);
+    if ("why" in clip) return refuse("invalid", clip.why) as PastePlanned;
+    return planPaste(file, src, path, clip);
+  }
   const doc = readSlide(file, src);
   if (!doc) return refuse("not-layout", CLIP_WORDS.notLayout) as PastePlanned;
   const ls = listState(doc, path);

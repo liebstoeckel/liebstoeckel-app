@@ -190,3 +190,23 @@ describe("several parts", () => {
     ]) expect(readRequest(bad), JSON.stringify(bad)).toBeNull();
   });
 });
+
+describe("drags of a layer item", () => {
+  test("its numbers are read as whole canvas pixels within bounds, a line's end alone", () => {
+    const drop = (change: unknown, part = "layer.t1") => read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part }, change });
+    expect(drop({ dx: 12, dy: -4, w: 300 })).toEqual({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "layer.t1" }, change: { dx: 12, dy: -4, w: 300 } });
+    expect(drop({ dx: 12, dy: -4, end: "start" }, "layer.a1")).toMatchObject({ change: { dx: 12, dy: -4, end: "start" } });
+    // Too far, not whole, too big, a size with an end, an unknown end, a name no item takes.
+    for (const c of [{ dx: 99999, dy: 0 }, { dx: 1.5, dy: 0 }, { dx: 0, dy: 0, w: 5000 }, { dx: 0, dy: 0, w: 100, end: "end" }, { dx: 0, dy: 0, end: "middle" }]) expect(drop(c)).toBeNull();
+    expect(drop({ dx: 1, dy: 1 }, "layer.-x")).toBeNull();
+    expect(drop({ dx: 1, dy: 1 }, "layer.t1<script>")).toBeNull();
+  });
+});
+
+describe("a right click's place on the canvas", () => {
+  test("whole pixels within the slide's reach, else left out", () => {
+    const ctx = (canvas: unknown) => read({ type: "edit-hit", how: "context", slide: 0, rect: { x: 10, y: 10, w: 0, h: 0 }, vw: 100, vh: 100, mods: {}, canvas });
+    expect(ctx({ x: 1000, y: 560 })).toMatchObject({ how: "context", canvas: { x: 1000, y: 560 } });
+    for (const c of [{ x: 1.5, y: 2 }, { x: 99999, y: 0 }, "1,2", null]) expect((ctx(c) as { canvas?: unknown }).canvas).toBeUndefined();
+  });
+});

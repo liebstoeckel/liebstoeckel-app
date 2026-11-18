@@ -12,13 +12,14 @@ import { parseRich, serialiseRich, type CharMarks, type LayoutList, type LayoutV
 import { MAX_RICH, SAFE_HREF } from "../rich";
 import { cleanOverride } from "./override";
 import { nodeAt, readSlide, type SlideDoc } from "./read";
+import { itemValue, LAYER_PATH, layerItem, readLayer } from "./layer";
 
 export const CLIP_MIME = "application/x-liebstoeckel-edit+json";
 
 /** What is on the clipboard, read and checked. `noun` only says what the item was, in
  *  words; where it may go is the target list's schema's to say. */
 export type Clip =
-  | { kind: "item"; noun: "bullet" | "figure" | "item"; value: unknown; parts?: Record<string, PartOverride> }
+  | { kind: "item"; noun: "bullet" | "figure" | "item" | "layer"; value: unknown; parts?: Record<string, PartOverride> }
   | { kind: "text"; lines: string[] }
   /** A slide of the rail, copied in this tab: only its token is on the clipboard. */
   | { kind: "slide"; token: string };
@@ -44,11 +45,17 @@ export const CLIP_WORDS = {
 
 /** The JSON and the plain text a copy writes. */
 export function clipFormats(clip: Clip): { json: string; plain: string } {
-  const plain = clip.kind === "text" ? clip.lines.map(plainOf).join("\n") : clip.kind === "item" ? itemPlain(clip.value) : "";
+  const plain = clip.kind === "text" ? clip.lines.map(plainOf).join("\n") : clip.kind === "item" ? (clip.noun === "layer" ? layerPlain(clip.value) : itemPlain(clip.value)) : "";
   return { json: JSON.stringify({ liebstoeckel: 1, ...clip }), plain };
 }
 
 const plainOf = (markup: string) => parseRich(markup).map((r) => r.text).join("");
+
+/** A layer item as plain text: a text box's words, a picture's description. */
+function layerPlain(v: unknown): string {
+  const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  return typeof o.text === "string" ? plainOf(o.text) : typeof o.alt === "string" ? o.alt : "";
+}
 
 /** An item's text as plain lines: a bullet and its second line, a figure with its label. */
 function itemPlain(v: unknown): string {
@@ -77,6 +84,14 @@ const ITEM = /^(.+)\.(0|[1-9]\d?)$/;
 /** What a copy of the part at `path` of a layout slide puts on the clipboard: an item
  *  of a list with its own overrides, or a text; or why it cannot be copied. */
 export function copyClip(file: string, src: string, path: string): Clip | { why: string } {
+  if (typeof path === "string" && LAYER_PATH.test(path)) {
+    // An item of the free layer: its fields, a picture by its deck path.
+    const layer = readLayer(file, src);
+    if (!layer || "why" in layer) return { why: layer ? layer.why : CLIP_WORDS.notHere };
+    const item = layerItem(layer, path);
+    const value = item ? itemValue(item) : null;
+    return value ? { kind: "item", noun: "layer", value } : { why: CLIP_WORDS.notHere };
+  }
   const doc = readSlide(file, src);
   if (!doc) return { why: CLIP_WORDS.notLayout };
   return copyFrom(doc, path);
@@ -167,7 +182,7 @@ export function readClipJson(raw: unknown): Clip | null {
     return lines.every((l): l is string => l !== null) ? { kind: "text", lines } : null;
   }
   if (o.kind === "item") {
-    const noun = o.noun === "bullet" || o.noun === "figure" ? o.noun : "item";
+    const noun = o.noun === "bullet" || o.noun === "figure" || o.noun === "layer" ? o.noun : "item";
     const value = plainData(o.value);
     if (value === undefined || value === null) return null;
     let parts: Record<string, PartOverride> | undefined;

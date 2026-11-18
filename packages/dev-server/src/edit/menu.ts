@@ -31,7 +31,7 @@ export interface MenuItem {
 
 /** A run of entries between two separators. */
 export interface MenuSection {
-  id: "text" | "part" | "list" | "block" | "picture" | "clipboard" | "slide" | "delete" | "assistant";
+  id: "text" | "part" | "list" | "block" | "picture" | "layer" | "insert" | "clipboard" | "slide" | "delete" | "assistant";
   items: MenuItem[];
 }
 
@@ -42,12 +42,15 @@ const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[
   { id: "part", ids: ["align", "hide", "reset", "figure"] },
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },
   { id: "picture", ids: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"] },
+  { id: "layer", ids: ["layer.fill", "layer.outline", "layer.weight", "layer.corners", "layer.forward", "layer.backward", "layer.front", "layer.back"] },
   { id: "clipboard", ids: ["copy", "cut", "paste", "duplicate"] },
   { id: "assistant", ids: ["ask"] },
 ];
 
 /** What a slide's menu offers (a thumbnail, or the slide with nothing selected). */
 const SLIDE: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[] }> = [
+  // On the slide itself (not a thumbnail): add here, where the menu was opened.
+  { id: "insert", ids: ["insert.text", "insert.picture", "insert.rect", "insert.ellipse", "insert.line", "insert.arrow", "paste"] },
   { id: "slide", ids: ["slide.duplicate", "slide.copy", "slide.paste", "slide.skip", "slide.moveUp", "slide.moveDown"] },
   { id: "delete", ids: ["slide.delete"] },
   { id: "assistant", ids: ["slide.ask"] },
@@ -69,7 +72,9 @@ function sections(s: EditState, layout: typeof SELECTION, where: "slide" | "rail
       const v = commandView(id, s);
       if (!v.shown) continue;
       // Delete on a part that is no item only hides it, which Hide already offers: its key does that.
-      if (id === "item.delete" && !s.many && (!s.list || s.list.index === null || s.list.piece)) continue;
+      if (id === "item.delete" && !s.many && !s.part?.layer && (!s.list || s.list.index === null || s.list.piece)) continue;
+      // Adding to the slide is the slide's own menu, not a thumbnail's.
+      if (g.id === "insert" && where === "rail") continue;
       const c = command(id);
       const options = c.options?.(s);
       // A rail key does nothing on the slide: the slide's menu does not show it.

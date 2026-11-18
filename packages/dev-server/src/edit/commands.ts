@@ -15,7 +15,8 @@ import type { SlideAction } from "./entry";
 import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
 import type { BarAction, BarState } from "./messages";
 import type { PartFigure } from "./parts";
-import type { ManyChange, PartChange } from "./model";
+import type { ManyChange, Op, PartChange } from "./model";
+import type { LayerView } from "./model/layer";
 import { SIZES, TONES } from "./plan";
 
 /** The hand styles a selected layout part has now. */
@@ -49,7 +50,7 @@ export interface EditState {
   text: BarState | null;
   /** The selected part of a layout slide (a heading, a bullet), in words; `copyWhy`:
    *  why Copy does not take it (nothing: it does). */
-  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null } | null;
+  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null } | null;
   /** The selected part's place among the slide's lists (a bullet, a figure, or the
    *  part around a list): what adding, deleting and moving items may do. */
   list?: ListState | null;
@@ -71,8 +72,12 @@ export interface EditState {
   /** The editor holds a copied slide, for Paste on the rail. */
   slideCopied?: boolean;
   /** What the host offers at all. */
-  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean };
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost };
 }
+
+/** Whether the slide on the stage takes text boxes, pictures and shapes on itself:
+ *  `true`, or why not in words; `pictures`: the host adds pictures (a file chooser). */
+export type LayerHost = { ok: true; pictures?: boolean } | { ok: false; why: string };
 
 /** A change a command asks for on what is selected now: a mark on the words being
  *  edited, a change to all of a layout's selected part (a style, hiding it, its
@@ -91,7 +96,12 @@ export type EditAsk =
   /** A copy of the selected bullet or figure, right after it. */
   | { duplicate: true }
   /** One change to all of several selected parts, as one change set. */
-  | { many: ManyChange };
+  | { many: ManyChange }
+  /** Ops of the document model on the slide on the stage, as one change: the free
+   *  layer's items put on it, ordered, styled, taken out. */
+  | { ops: Op[] }
+  /** A picture from a file put on the slide's layer (at a point of the canvas). */
+  | { layerPicture: { file: File; at?: { x: number; y: number } } };
 
 /** The host's own functions, which commands call. */
 export interface EditActions {
@@ -160,6 +170,20 @@ export type CommandId =
   | "picture.fit"
   | "picture.focus"
   | "picture.description"
+  | "layer.forward"
+  | "layer.backward"
+  | "layer.front"
+  | "layer.back"
+  | "layer.fill"
+  | "layer.outline"
+  | "layer.weight"
+  | "layer.corners"
+  | "insert.text"
+  | "insert.picture"
+  | "insert.rect"
+  | "insert.ellipse"
+  | "insert.line"
+  | "insert.arrow"
   | "nudge.left"
   | "nudge.right"
   | "nudge.up"
@@ -186,7 +210,7 @@ export type CommandId =
   | "rail.last"
   | "rail.stage";
 
-export type CommandGroup = "history" | "clipboard" | "text" | "part" | "list" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
+export type CommandGroup = "history" | "clipboard" | "text" | "part" | "list" | "block" | "picture" | "layer" | "insert" | "move" | "select" | "slides" | "mode" | "assistant";
 
 /** The groups in the order the shortcut sheet lists them, with their headings. */
 export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
@@ -197,6 +221,8 @@ export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
   { id: "list", title: "Bullets and figures" },
   { id: "block", title: "Blocks" },
   { id: "picture", title: "Pictures" },
+  { id: "layer", title: "Text boxes, pictures and shapes" },
+  { id: "insert", title: "Adding to the slide" },
   { id: "move", title: "Moving" },
   { id: "select", title: "Selection" },
   { id: "slides", title: "Slides" },
@@ -209,7 +235,7 @@ export type When = "shown" | "hidden" | { disabled: string };
 
 /** What a run asks of its host: input first (a menu, a field, a file), or why it
  *  was not applied; null when it ran. */
-export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" } | { refused: string };
+export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" | "fill" | "outline" | "weight" | "corners" } | { refused: string };
 
 /** What a run returns: its result, or a change for the host to plan and apply (`done`:
  *  words to say once it is applied). */
@@ -375,7 +401,8 @@ function style(id: "colour" | "size"): Command {
     changes: true,
     when(s) {
       if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
-      if (s.part) return s.part.text ? "shown" : { disabled: NO_TEXT_STYLE };
+      if (s.part?.layer && id === "size") return { disabled: "Sizes go on a text box's words: click into it and select them." };
+      if (s.part) return s.part.text ? "shown" : { disabled: s.part.layer ? "Colours of a shape are its Fill and Outline." : NO_TEXT_STYLE };
       if (s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
       return "hidden";
     },
@@ -508,6 +535,144 @@ function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
   };
 }
 
+
+// ---- the free layer: text boxes, pictures and shapes on the slide ----
+
+/** The selected item of the free layer, and its path. */
+const layerOf = (s: EditState): (LayerView & { path: string }) | null => (s.part?.layer && !s.text && !s.many ? { ...s.part.layer, path: `layer.${s.part.layer.id}` } : null);
+const ops = (list: Op[], done?: string): RunOut => edit({ ops: list }, done);
+const BEHIND_LAYOUT = "The layout's own text and pictures stay behind text boxes, pictures and shapes.";
+
+/** Bring forward, Send backward, To front, To back: the item's place in the order. */
+function order(id: "layer.forward" | "layer.backward" | "layer.front" | "layer.back", title: string, icon: string, to: (v: LayerView) => number): Command {
+  const back = id === "layer.backward" || id === "layer.back";
+  return {
+    id,
+    title: () => (back ? `${title}. ${BEHIND_LAYOUT}` : title),
+    group: "layer",
+    icon,
+    keys: [],
+    changes: true,
+    when(s) {
+      const v = layerOf(s);
+      if (!v) return "hidden";
+      if (v.count < 2) return { disabled: "It is the only text box, picture or shape on this slide." };
+      if (!back && v.index >= v.count - 1) return { disabled: `${capital(s.part!.noun)} is in front already.` };
+      if (back && v.index === 0) return { disabled: `${capital(s.part!.noun)} is at the back already. ${BEHIND_LAYOUT}` };
+      return "shown";
+    },
+    run(s) {
+      const v = layerOf(s);
+      if (!v) return null;
+      return ops([{ op: "move", path: v.path, to: { list: "layer", index: Math.max(0, Math.min(v.count - 1, to(v))) } }]);
+    },
+  };
+}
+
+const WEIGHTS: CommandOption[] = [
+  { value: "thin", label: "Thin" },
+  { value: "regular", label: "Regular" },
+  { value: "bold", label: "Bold" },
+];
+const CORNERS: CommandOption[] = [
+  { value: "none", label: "Square" },
+  { value: "soft", label: "Soft" },
+  { value: "round", label: "Round" },
+];
+const toneOptions = (): CommandOption[] => [...TONES.map((t) => ({ value: t.value as string, label: t.label as string })), { value: "none", label: "None" }];
+
+/** Fill, Outline, Weight, Corners of a selected shape: from the brand's tones and the
+ *  closed sets, never a free value. */
+function shapeSetting(id: "layer.fill" | "layer.outline" | "layer.weight" | "layer.corners", title: string, icon: string, key: "fill" | "stroke" | "weight" | "radius", input: "fill" | "outline" | "weight" | "corners", fits: (v: LayerView) => string | null): Command {
+  return {
+    id,
+    title: () => title,
+    group: "layer",
+    icon,
+    keys: [],
+    changes: true,
+    when(s) {
+      const v = layerOf(s);
+      if (!v || v.kind !== "shape") return "hidden";
+      const why = fits(v);
+      return why ? { disabled: why } : "shown";
+    },
+    state: (s) => ({ value: layerOf(s)?.[key] ?? null }),
+    options: () => (key === "weight" ? WEIGHTS : key === "radius" ? CORNERS : toneOptions()),
+    run(s, _a, arg) {
+      const v = layerOf(s);
+      if (!v) return null;
+      if (!arg || arg.value === undefined) return { input };
+      return ops([{ op: "set", path: v.path, value: { [key]: arg.value } }]);
+    },
+  };
+}
+
+/** Where a new item goes: at the point the menu was opened (canvas pixels), else in the
+ *  middle of the slide. */
+function newItem(kind: "text" | "rect" | "ellipse" | "line" | "arrow", at?: { x: number; y: number }): Record<string, unknown> {
+  const size = kind === "text" ? { w: 320 } : kind === "line" || kind === "arrow" ? { w: 240, h: 0 } : { w: 240, h: 160 };
+  const x = at ? Math.round(at.x) : Math.round(640 - size.w / 2);
+  const y = at ? Math.round(at.y) : Math.round(360 - (kind === "text" ? 16 : kind === "line" || kind === "arrow" ? 0 : 80));
+  if (kind === "text") return { kind: "text", x, y, ...size, text: "Text" };
+  return { kind: "shape", shape: kind, x, y, ...size };
+}
+
+const INSERT_WORDS: Record<"text" | "rect" | "ellipse" | "line" | "arrow" | "picture", [string, string]> = {
+  text: ["Text box", "type"],
+  picture: ["Picture...", "image"],
+  rect: ["Rectangle", "square"],
+  ellipse: ["Ellipse", "circle"],
+  line: ["Line", "minus"],
+  arrow: ["Arrow", "move-up-right"],
+};
+
+/** Put a text box, a picture or a shape on this slide: in the middle (the toolbar) or
+ *  where the menu was opened (the slide's menu), selected; a text box ready to type. */
+function insertOn(kind: "text" | "rect" | "ellipse" | "line" | "arrow" | "picture"): Command {
+  const [title, icon] = INSERT_WORDS[kind];
+  return {
+    id: `insert.${kind}` as CommandId,
+    title: () => title,
+    group: "insert",
+    icon,
+    keys: [],
+    changes: true,
+    editorOnly: true,
+    when(s) {
+      const l = s.host.layer;
+      if (!l || !s.on || s.text) return "hidden";
+      if (!l.ok) return { disabled: l.why };
+      if (kind === "picture" && !l.pictures) return { disabled: "Put the picture in the deck's folder and ask your agent to place it on the slide." };
+      return "shown";
+    },
+    run(_s, _a, arg) {
+      if (kind === "picture") {
+        if (!arg?.file) return { input: "picture-file" };
+        return edit({ layerPicture: { file: arg.file, ...(arg.point ? { at: arg.point } : {}) } });
+      }
+      return ops([{ op: "insert", list: "layer", value: newItem(kind, arg?.point) }]);
+    },
+  };
+}
+
+const LAYER_COMMANDS: readonly Command[] = [
+  order("layer.forward", "Bring forward", "bring-to-front", (v) => v.index + 1),
+  order("layer.backward", "Send backward", "send-to-back", (v) => v.index - 1),
+  order("layer.front", "Bring to front", "arrow-up-to-line", (v) => v.count - 1),
+  order("layer.back", "Send to back", "arrow-down-to-line", () => 0),
+  shapeSetting("layer.fill", "Fill", "paint-bucket", "fill", "fill", (v) => (v.shape === "line" || v.shape === "arrow" ? "A line has no inside to fill. Use Outline for its colour." : null)),
+  shapeSetting("layer.outline", "Outline", "square-dashed", "stroke", "outline", () => null),
+  shapeSetting("layer.weight", "Line weight", "minus", "weight", "weight", () => null),
+  shapeSetting("layer.corners", "Corners", "square-round-corner", "radius", "corners", (v) => (v.shape === "rect" ? null : "Only a rectangle has corners to round.")),
+  insertOn("text"),
+  insertOn("picture"),
+  insertOn("rect"),
+  insertOn("ellipse"),
+  insertOn("line"),
+  insertOn("arrow"),
+];
+
 const CLIPBOARD: readonly Command[] = [
   {
     id: "copy",
@@ -538,6 +703,7 @@ const CLIPBOARD: readonly Command[] = [
       const why = clipWhy(s);
       if (why === "hidden") return "hidden";
       if (why) return { disabled: why };
+      if (s.part?.layer) return s.part.copyWhy ? { disabled: s.part.copyWhy } : "shown";
       const l = wholeItem(s);
       if (!l) return { disabled: `${capital(s.part!.noun)} stays on the slide: copy it instead.` };
       return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : s.part?.copyWhy ? { disabled: s.part.copyWhy } : "shown";
@@ -546,7 +712,7 @@ const CLIPBOARD: readonly Command[] = [
   },
   {
     id: "paste",
-    title: (s) => (s.text ? "Paste at the caret" : s.list && s.list.index !== null && !s.list.piece ? `Paste after ${s.part?.noun ?? "it"}` : s.part && !s.list ? `Paste over ${s.part.noun}` : "Paste"),
+    title: (s) => (s.text ? "Paste at the caret" : !s.part && !s.many && !s.block && !s.sized && !s.picture ? "Paste on this slide" : s.list && s.list.index !== null && !s.list.piece ? `Paste after ${s.part?.noun ?? "it"}` : s.part && !s.list ? `Paste over ${s.part.noun}` : "Paste"),
     group: "clipboard",
     icon: "clipboard-paste",
     keys: ["Mod+V"],
@@ -556,7 +722,8 @@ const CLIPBOARD: readonly Command[] = [
     when(s) {
       if (s.text) return s.text.marks ? "shown" : "hidden";
       const why = clipWhy(s);
-      if (why === "hidden") return "hidden";
+      // Nothing selected: a copied text box, picture or shape goes on this slide.
+      if (why === "hidden") return s.on && s.host.layer?.ok ? "shown" : "hidden";
       return why ? { disabled: why } : "shown";
     },
     run(_s, a, arg) {
@@ -578,6 +745,7 @@ const CLIPBOARD: readonly Command[] = [
     when(s) {
       if (s.many && !s.text) return s.many.items.some((i) => i.item) ? "shown" : { disabled: "Only bullets and figures can be duplicated." };
       if (s.text || !s.part) return "hidden";
+      if (s.part.layer) return "shown";
       const l = s.list && s.list.index !== null ? s.list : null;
       if (!l) return "hidden";
       return l.why ? { disabled: l.why } : l.full ? { disabled: l.full } : "shown";
@@ -608,6 +776,7 @@ export const COMMANDS: readonly Command[] = [
     run: (_s, a) => (a.redo(), null),
   },
   ...CLIPBOARD,
+  ...LAYER_COMMANDS,
   mark("bold", "Bold", "bold", ["Mod+B"]),
   mark("italic", "Italic", "italic", ["Mod+I"]),
   mark("strike", "Strikethrough", "strikethrough", []),
@@ -640,7 +809,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "align-left",
     keys: [],
     changes: true,
-    when: (s) => (s.many ? (manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY }) : !s.part ? "hidden" : s.part.text ? "shown" : { disabled: NO_TEXT_ALIGN }),
+    when: (s) => (s.many ? (manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY }) : !s.part || (s.part.layer && !s.part.text) ? "hidden" : s.part.text ? "shown" : { disabled: NO_TEXT_ALIGN }),
     state: (s) => ({ value: s.many ? common(manyText(s), "align") : (s.part?.current.align ?? null) }),
     options: () => [...ALIGNS.map((x) => ({ value: x.value as string, label: x.label as string })), AS_SET],
     run(s, a, arg) {
@@ -663,7 +832,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "eye-off",
     keys: [],
     changes: true,
-    when: (s) => (s.part || s.many ? "shown" : "hidden"),
+    when: (s) => (s.part?.layer ? "hidden" : s.part || s.many ? "shown" : "hidden"),
     state(s) {
       if (s.many) {
         const on = s.many.items.filter((i) => i.current.hidden).length;
@@ -686,7 +855,7 @@ export const COMMANDS: readonly Command[] = [
     when(s) {
       if (s.many) return s.many.items.some((i) => styledNow(i.current)) ? "shown" : { disabled: "Nothing to reset: the parts are as the slide places them." };
       const p = s.part;
-      if (!p) return "hidden";
+      if (!p || p.layer) return "hidden";
       const c = p.current;
       const styled = c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
       return styled ? "shown" : { disabled: `Nothing to reset: ${p.noun} is as the slide places it.` };
@@ -748,7 +917,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     id: "item.delete",
-    title: (s) => (s.many ? `Delete the ${counted(s.many.items.length)} parts: bullets and figures go, other parts are hidden` : s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
+    title: (s) => (s.many ? `Delete the ${counted(s.many.items.length)} parts: bullets and figures go, other parts are hidden` : s.part?.layer ? `Delete ${s.part.noun}` : s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
     group: "list",
     icon: "trash-2",
     keys: ["Delete", "Backspace"],
@@ -757,6 +926,7 @@ export const COMMANDS: readonly Command[] = [
     when(s) {
       if (s.many && !s.text) return s.many.deleteWhy ? { disabled: s.many.deleteWhy } : "shown";
       if (s.text || !s.part) return "hidden";
+      if (s.part.layer) return "shown";
       const l = s.list;
       if (l && l.index !== null && !l.piece) return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : "shown";
       // A fixed part (or a piece of an item) is hidden, as Hide does: it stays in the slide.
@@ -764,6 +934,8 @@ export const COMMANDS: readonly Command[] = [
     },
     run(s) {
       if (s.many) return edit({ many: { kind: "delete" } });
+      const v = layerOf(s);
+      if (v) return ops([{ op: "remove", path: v.path }]);
       const l = s.list;
       if (l && l.index !== null && !l.piece) return edit({ list: { op: "remove", path: `${l.list}.${l.index}` } });
       if (!s.part) return null;

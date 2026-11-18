@@ -549,19 +549,29 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   type PartTarget = { kind: "part"; part: string };
   /** The layout part the person selected, and what the editor allows with it (null:
    *  not answered yet; a drag may start, the editor decides when it ends). */
-  let part: { el: HTMLElement; name: string; seq: number; allow: { move: boolean; resize: boolean } | null } | null = null;
+  let part: { el: HTMLElement; name: string; seq: number; allow: { move: boolean; resize: boolean } | null; handles?: "text" | "picture" | "box" | "line" } | null = null;
   // The part names the editor reads (a test keeps this the editor's own pattern).
   const PART_NAME = /^[a-z]{1,20}(\.[a-z]{1,20})?(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
-  /** The innermost layout part around an element. */
+  // An item of the free layer (`layer.t1`), named by its own id (the editor's pattern too).
+  const LAYER_PART = /^layer\.([A-Za-z0-9][A-Za-z0-9-]{0,31})$/;
+  /** The innermost layout part around an element, or the layer item it is in. */
   const partAround = (el: Element | null): HTMLElement | null => {
     const root = deckRoot();
     const p = el?.closest("[data-lst-part]");
-    return p instanceof HTMLElement && root && root.contains(p) && PART_NAME.test(p.getAttribute("data-lst-part") ?? "") ? p : null;
+    const name = p?.getAttribute("data-lst-part") ?? "";
+    return (p instanceof HTMLElement || (p instanceof SVGElement && LAYER_PART.test(name))) && root && root.contains(p) && (PART_NAME.test(name) || LAYER_PART.test(name)) ? (p as HTMLElement) : null;
+  };
+  /** The item of the free layer an element is in (it takes the press before a block or
+   *  a chart around or under it: it is drawn in front of them). */
+  const layerItemAround = (el: Element | null): HTMLElement | null => {
+    const p = el?.closest("[data-lst-layer] [data-lst-part]");
+    return p && (p instanceof HTMLElement || p instanceof SVGElement) && LAYER_PART.test(p.getAttribute("data-lst-part") ?? "") && deckRoot()?.contains(p) ? (p as HTMLElement) : null;
   };
   const partNamed = (name: string): HTMLElement | null => {
     const root = deckRoot();
     if (!root) return null;
-    for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) if (el.getAttribute("data-lst-part") === name && el instanceof HTMLElement) return el;
+    // A line or an arrow of the free layer is an SVG element: selected all the same.
+    for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) if (el.getAttribute("data-lst-part") === name && (el instanceof HTMLElement || el instanceof SVGElement)) return el as HTMLElement;
     return null;
   };
   /** Select a layout part (null: none); the editor answers edit-select. */
@@ -611,7 +621,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     origin: string;
   }
   interface Gesture {
-    kind: "move" | "resize";
+    /** `end`: one end of a line or an arrow (its corner says which: start or end). */
+    kind: "move" | "resize" | "end";
     /** Which corner a resize pulls: n/s and w/e. */
     corner: string;
     pointer: number;
@@ -671,7 +682,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  states its width and height. */
   const sizedAround = (el: Element | null): Element | null => {
     const root = deckRoot();
-    if (!root || !el || !root.contains(el)) return null;
+    if (!root || !el || !root.contains(el) || el.closest("[data-lst-layer]")) return null;
     let svg: Element | null = el.closest("svg");
     while (svg?.parentElement?.closest("svg")) svg = svg.parentElement.closest("svg");
     const part = svg ?? (el.tagName === "IMG" ? el : null);
@@ -681,7 +692,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const sizedLike = (width: number, height: number): Element[] => {
     const root = deckRoot();
     if (!root) return [];
-    return Array.from(root.querySelectorAll("svg[width][height], img[width][height]")).filter((e) => !e.parentElement?.closest("svg") && numAttr(e, "width") === width && numAttr(e, "height") === height);
+    return Array.from(root.querySelectorAll("svg[width][height], img[width][height]")).filter((e) => !e.parentElement?.closest("svg") && !e.closest("[data-lst-layer]") && numAttr(e, "width") === width && numAttr(e, "height") === height);
   };
   const sizedTarget = (el: Element): SizedTarget | null => {
     const width = numAttr(el, "width");
@@ -719,7 +730,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (part) {
       if (!part.el.isConnected) return null;
       const allow = part.allow ?? { move: true, resize: true };
-      return { moveEl: part.el, sizeEl: part.el, scaleSize: false, target: { kind: "part", part: part.name }, move: allow.move, resize: allow.resize };
+      // A shape draws itself at its numbers: scaled while it is resized, as a chart is.
+      const inner = part.handles === "box" && part.el.firstElementChild instanceof SVGElement ? part.el.firstElementChild : null;
+      return { moveEl: part.el, sizeEl: inner ?? part.el, scaleSize: !!inner, target: { kind: "part", part: part.name }, move: allow.move, resize: allow.resize && part.handles !== "line" };
     }
     const b = layoutBlock();
     if (!b || !b.el.isConnected) return null;
@@ -744,7 +757,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   frameBox.style.cssText = "position:fixed;border:1.5px solid #c8a96a;border-radius:2px;display:none;box-sizing:border-box";
   layer.appendChild(frameBox);
   const handles = new Map<string, HTMLDivElement>();
-  for (const c of ["nw", "ne", "sw", "se"]) {
+  for (const c of ["nw", "ne", "sw", "se", "n", "s", "e", "w", "start", "end"]) {
     const h = document.createElement("div");
     h.setAttribute("data-lst-handle", c);
     h.style.cssText = "position:absolute;pointer-events:auto;background:#c8a96a;border:1.5px solid #10140e;box-sizing:border-box;touch-action:none";
@@ -757,9 +770,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   guideY.style.cssText = "position:fixed;left:0;right:0;height:0;border-top:1px dashed #e0559b;display:none";
   const label = document.createElement("div");
   label.style.cssText = "position:fixed;display:none;padding:2px 6px;border-radius:4px;background:#10140e;color:#e9e6d7;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap";
+  // A line or an arrow's end being dragged: the line it will be, from its other end.
+  const endLine = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  endLine.setAttribute("style", "position:fixed;inset:0;width:100%;height:100%;overflow:visible;display:none");
+  const endStroke = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  endStroke.setAttribute("stroke", "#c8a96a");
+  endStroke.setAttribute("stroke-width", "2");
+  endStroke.setAttribute("stroke-dasharray", "6 4");
+  endLine.appendChild(endStroke);
   const dropLine = document.createElement("div");
   dropLine.style.cssText = "position:fixed;display:none;border-radius:2px;background:#c8a96a;box-shadow:0 0 0 1px #10140e";
-  layer.append(guideX, guideY, label, dropLine);
+  layer.append(guideX, guideY, label, dropLine, endLine);
   /** The frames of a group, one per part, made as needed. */
   const groupFrames: HTMLDivElement[] = [];
   const marqueeBox = document.createElement("div");
@@ -810,6 +831,24 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     post({ type: "edit-box", slide: slideIndex(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, vw: vw(), vh: vh(), ...(h ? { heading: rectOf(h) } : {}) });
   };
 
+  const partHandles = () => part?.handles;
+  /** A line's or an arrow's two ends where the slide shows them (screen px): the start
+   *  of its line, and the tip of its head (or the end of its line). */
+  const lineEnds = (el: Element): [{ x: number; y: number }, { x: number; y: number }] | null => {
+    const svg = el instanceof SVGSVGElement ? el : null;
+    const ln = svg?.querySelector("line");
+    if (!svg || !ln) return null;
+    const r = svg.getBoundingClientRect();
+    const w = numAttr(svg, "width");
+    if (!w || r.width <= 0) return null;
+    const k = r.width / w;
+    const at = (x: number, y: number) => ({ x: r.left + x * k, y: r.top + y * k });
+    const n = (name: string) => Number(ln.getAttribute(name));
+    const tip = svg.querySelector("polygon")?.getAttribute("points")?.split(" ")[0]?.split(",").map(Number);
+    const end = tip && tip.length === 2 && tip.every(Number.isFinite) ? at(tip[0]!, tip[1]!) : at(n("x2"), n("y2"));
+    return [at(n("x1"), n("y1")), end];
+  };
+
   let drawQueued = false;
   const draw = () => {
     if (drawQueued) return;
@@ -842,18 +881,33 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       frameBox.style.width = `${r.width + 4}px`;
       frameBox.style.height = `${r.height + 4}px`;
       tellBox(r, p.moveEl);
+      // A layer item's handles: a text box its sides (its width), a picture and a shape
+      // corners and sides, a line or an arrow one at each end.
+      const kind = p.target.kind === "part" ? partHandles() : undefined;
+      const ends = kind === "line" ? lineEnds(p.moveEl) : null;
       for (const [c, h] of handles) {
+        const side = c.length === 1;
+        const end = c === "start" || c === "end";
         // Without a move, only the bottom-right corner resizes (the top-left stays).
-        const shown = p.resize && (p.move || c === "se");
+        const shown = end ? !!ends && p.move : kind === "line" ? false : kind === "text" ? p.resize && (c === "e" || c === "w") : side ? p.resize && p.move && (kind === "picture" || kind === "box") : p.resize && (p.move || c === "se");
         h.style.display = shown ? "block" : "none";
+        if (!shown) continue;
         h.style.width = `${size}px`;
         h.style.height = `${size}px`;
-        h.style.borderRadius = "2px";
-        h.style.cursor = c === "nw" || c === "se" ? "nwse-resize" : "nesw-resize";
+        h.style.borderRadius = end ? "50%" : "2px";
+        h.style.cursor = end ? "crosshair" : c === "n" || c === "s" ? "ns-resize" : c === "e" || c === "w" ? "ew-resize" : c === "nw" || c === "se" ? "nwse-resize" : "nesw-resize";
         const half = -size / 2 - 1;
-        h.style.left = c.endsWith("w") ? `${half}px` : "";
+        if (end) {
+          const pt = c === "start" ? ends![0] : ends![1];
+          h.style.left = `${pt.x - r.left + 2 - size / 2}px`;
+          h.style.top = `${pt.y - r.top + 2 - size / 2}px`;
+          h.style.right = "";
+          h.style.bottom = "";
+          continue;
+        }
+        h.style.left = c.endsWith("w") ? `${half}px` : side && (c === "n" || c === "s") ? `calc(50% - ${size / 2}px)` : "";
         h.style.right = c.endsWith("e") ? `${half}px` : "";
-        h.style.top = c.startsWith("n") ? `${half}px` : "";
+        h.style.top = c.startsWith("n") ? `${half}px` : side && (c === "e" || c === "w") ? `calc(50% - ${size / 2}px)` : "";
         h.style.bottom = c.startsWith("s") ? `${half}px` : "";
       }
       // Kept up to date while the part animates or the page resizes.
@@ -891,9 +945,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     return [Number.isFinite(a) ? a! : 0, Number.isFinite(b) ? b! : 0];
   };
 
-  const beginGesture = (kind: "move" | "resize", corner: string, e: { clientX: number; clientY: number; pointerId: number }): Gesture | null => {
+  const beginGesture = (kind: "move" | "resize" | "end", corner: string, e: { clientX: number; clientY: number; pointerId: number }): Gesture | null => {
     const p = layoutPart();
-    if (!p || inflightLayout || (kind === "move" && !p.move) || (kind === "resize" && !p.resize)) return null;
+    if (!p || inflightLayout || ((kind === "move" || kind === "end") && !p.move) || (kind === "resize" && !p.resize)) return null;
     // Typing in progress is saved first; the change after it is planned on the saved file.
     if (session) finish(session);
     const r = canvasRect(p.moveEl);
@@ -1026,11 +1080,27 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     }
   };
 
-  const track = (g: Gesture, ev: { clientX: number; clientY: number; altKey: boolean }) => {
+  const track = (g: Gesture, ev: { clientX: number; clientY: number; altKey: boolean; shiftKey?: boolean }) => {
     const s = scaleNow();
     const rx = (ev.clientX - g.x0) / s;
     const ry = (ev.clientY - g.y0) / s;
     const free = ev.altKey;
+    if (g.kind === "end") {
+      // The end follows the pointer, on the grid unless Alt; the other end stays.
+      const step = (v: number) => (free ? Math.round(v) : Math.round(v / GRID) * GRID);
+      g.dx = step(rx);
+      g.dy = step(ry);
+      const ends = lineEnds(g.moveEl);
+      if (ends) {
+        const [fixed, moving] = g.corner === "start" ? [ends[1], ends[0]] : [ends[0], ends[1]];
+        endStroke.setAttribute("x1", String(fixed.x));
+        endStroke.setAttribute("y1", String(fixed.y));
+        endStroke.setAttribute("x2", String(moving.x + g.dx * s));
+        endStroke.setAttribute("y2", String(moving.y + g.dy * s));
+        endLine.style.display = "block";
+      }
+      return;
+    }
     if (g.kind === "move") {
       // Once the pointer went along an axis, that axis follows it.
       if (Math.abs(ev.clientX - g.x0) >= 3) g.movedX = true;
@@ -1052,9 +1122,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const north = g.corner.startsWith("n");
       const round = (v: number) => (free ? Math.round(v) : Math.round(v / GRID) * GRID);
       // An axis counts once the pointer went along it: a resize to the right does
-      // not also write a height.
-      if (g.w !== undefined || Math.abs(ev.clientX - g.x0) >= 3) g.w = Math.min(CANVAS_W, Math.max(8, round(g.sw + (west ? -rx : rx))));
-      if (g.h !== undefined || Math.abs(ev.clientY - g.y0) >= 3) g.h = Math.min(CANVAS_H, Math.max(8, round(g.sh + (north ? -ry : ry))));
+      // not also write a height. A side handle pulls its own axis only.
+      const side = g.corner.length === 1;
+      const kind = g.target.kind === "part" && part?.name === g.target.part ? part.handles : undefined;
+      if ((!side || g.corner === "e" || g.corner === "w") && (g.w !== undefined || Math.abs(ev.clientX - g.x0) >= 3)) g.w = Math.min(CANVAS_W, Math.max(8, round(g.sw + (west ? -rx : rx))));
+      if ((!side || g.corner === "n" || g.corner === "s") && (g.h !== undefined || Math.abs(ev.clientY - g.y0) >= 3)) g.h = Math.min(CANVAS_H, Math.max(8, round(g.sh + (north ? -ry : ry))));
+      // A picture keeps its proportions from a corner (Shift frees them).
+      if (kind === "picture" && !side && !ev.shiftKey && g.sw > 0 && g.sh > 0) {
+        const ratio = g.sh / g.sw;
+        if (g.w !== undefined && (g.h === undefined || Math.abs(rx) >= Math.abs(ry))) g.h = Math.min(CANVAS_H, Math.max(8, Math.round(g.w * ratio)));
+        else if (g.h !== undefined) g.w = Math.min(CANVAS_W, Math.max(8, Math.round(g.h / ratio)));
+      }
       // Pulling a left or top corner moves that edge: the part's corner follows.
       g.dx = west && g.w !== undefined ? Math.round(g.sw - g.w) : 0;
       g.dy = north && g.h !== undefined ? Math.round(g.sh - g.h) : 0;
@@ -1068,6 +1146,15 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const send = (g: Gesture) => {
     showGuides(null, null);
     showDrop(null);
+    if (g.kind === "end") {
+      endLine.style.display = "none";
+      if ((g.dx === 0 && g.dy === 0) || g.target.kind !== "part") return draw();
+      const id = ++seq;
+      inflightLayout = { seq: id, saved: [], sizeEl: null, scaleSize: false, until: Date.now() + 8000 };
+      post({ type: "edit-drag", phase: "drop", seq: id, slide: slideIndex(), target: g.target, change: { dx: g.dx, dy: g.dy, end: g.corner } });
+      draw();
+      return;
+    }
     if (g.order && g.order.to !== null && g.target.kind === "part") {
       // A new place in the list: the editor moves the item there, and the slide shows
       // it once its file says so; the dragged look goes meanwhile.
@@ -1276,7 +1363,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const out: string[] = [];
     for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) {
       const name = el.getAttribute("data-lst-part") ?? "";
-      if (!PART_NAME.test(name)) continue;
+      if (!PART_NAME.test(name) && !LAYER_PART.test(name)) continue;
       const b = el.getBoundingClientRect();
       if (b.width <= 0 && b.height <= 0) continue;
       if (b.right >= r.left && b.left <= r.right && b.bottom >= r.top && b.top <= r.bottom) out.push(name);
@@ -1309,6 +1396,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     swallowUntil = Date.now() + 400;
     if (cancel) {
       showDrop(null);
+      endLine.style.display = "none";
       restore(g.saved);
       showGuides(null, null);
       showLabel(null);
@@ -1328,7 +1416,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         e.stopImmediatePropagation();
         e.preventDefault();
         const c = h.getAttribute("data-lst-handle")!;
-        const g = beginGesture("resize", c, e);
+        const g = beginGesture(c === "start" || c === "end" ? "end" : "resize", c, e);
         if (!g) return;
         gesture = g;
         // The editor's bars over the slide let the pointer through while it drags.
@@ -1371,8 +1459,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // What a press-and-drag moves: the picked chart (when it may move), also from
       // anywhere inside the frame drawn around it (the part that holds it), else the
       // block under the press, selected first.
-      const sz = onPickedFrame(p.el) ? sized!.el : sizedAround(p.el);
-      if (sz) {
+      const li = layerItemAround(p.el);
+      const sz = li ? null : onPickedFrame(p.el) ? sized!.el : sizedAround(p.el);
+      if (li) {
+        if (session) finish(session);
+        if (session) return;
+        if (part?.el !== li) selectPart(li);
+      } else if (sz) {
         if (sized?.el !== sz || !sized.allow?.move) return;
       } else {
         const b = blockAround(p.el);
@@ -2282,6 +2375,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (part && part.seq === a.seq) {
         if (a.ok !== true) return selectPart(null, false);
         part.allow = { move: a.move === true, resize: a.resize === true };
+        const hk = (d as { handles?: unknown }).handles;
+        part.handles = hk === "text" || hk === "picture" || hk === "box" || hk === "line" ? hk : undefined;
         draw();
         keepDrawing();
         return;
@@ -2387,7 +2482,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     } else if (d.type === "edit-select" && Array.isArray((d as { items?: unknown }).items)) {
       // Several parts, as the editor decided: a frame on each; what the page had selected goes.
       const w = d as { slide?: unknown; items: unknown[] };
-      const names = w.items.filter((x): x is string => typeof x === "string" && PART_NAME.test(x)).slice(0, 16);
+      const names = w.items.filter((x): x is string => typeof x === "string" && (PART_NAME.test(x) || LAYER_PART.test(x))).slice(0, 16);
       if (typeof w.slide !== "number" || names.length < 2) return;
       wantBlock = null;
       want = null;
@@ -2412,7 +2507,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const t = w.text as { from?: unknown; to?: unknown } | undefined;
       if (!n(w.slide) || !pick || typeof pick !== "object") return;
       let p: NonNullable<typeof want>["pick"] | null = null;
-      if (pick.kind === "part" && typeof pick.part === "string" && PART_NAME.test(pick.part)) p = { kind: "part", part: pick.part };
+      if (pick.kind === "part" && typeof pick.part === "string" && (PART_NAME.test(pick.part) || LAYER_PART.test(pick.part))) p = { kind: "part", part: pick.part };
       else if ((pick.kind === "block" || pick.kind === "item") && typeof pick.file === "string" && pick.file.length <= 300 && n(pick.from) && n(pick.to)) p = { kind: pick.kind, file: pick.file, from: pick.from as number, to: pick.to as number };
       else if (pick.kind === "sized" && n(pick.width) && n(pick.height) && n(pick.nth) && n(pick.of)) p = { kind: "sized", width: pick.width as number, height: pick.height as number, nth: pick.nth as number, of: pick.of as number };
       if (!p) return;
@@ -2694,7 +2789,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // The person's own right click: the page has the focus, which the editor asks for
       // before it opens a menu the page asked for.
       window.focus();
-      post({ type: "edit-hit", how: "context", slide: slideIndex(), rect: { x: e.clientX, y: e.clientY, w: 0, h: 0 }, vw: vw(), vh: vh(), mods });
+      // Where on the slide's canvas, too: what "Add here" places at.
+      const cr = deckRoot()?.getBoundingClientRect();
+      const cs = scaleNow();
+      const canvas = cr ? { x: Math.round((e.clientX - cr.left) / cs), y: Math.round((e.clientY - cr.top) / cs) } : undefined;
+      post({ type: "edit-hit", how: "context", slide: slideIndex(), rect: { x: e.clientX, y: e.clientY, w: 0, h: 0 }, vw: vw(), vh: vh(), mods, ...(canvas ? { canvas } : {}) });
     },
     true,
   );
@@ -2788,6 +2887,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const partUnder = (x: number, y: number, target: EventTarget | null): HTMLElement | null => {
     if (!layoutOn) return null;
     const el = target instanceof Element ? target : null;
+    const item = layerItemAround(el) ?? layerItemAround(document.elementFromPoint(x, y));
+    if (item) return item;
     if (sizedAround(el)) return null;
     const under = document.elementFromPoint(x, y);
     const hiddenPart = under?.closest("[data-lst-hidden][data-lst-part]");
@@ -2812,6 +2913,20 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       draw();
     }
     const el = target instanceof Element ? target : null;
+    // A text box, picture or shape of the free layer is in front of everything: picked
+    // first, and a text under the press counts only when it is the text box's own.
+    const item = layoutOn ? (layerItemAround(el) ?? layerItemAround(document.elementFromPoint(x, y))) : null;
+    if (item) {
+      if (sized) unpickSized();
+      const near = textNear(x, y);
+      const own = near && item.contains(near.node) ? near : null;
+      const was = part?.el === item;
+      if (!was) {
+        selectBlock(null, false);
+        selectPart(item);
+      }
+      return { hit: own, figure: false, inObject: true, selected: was };
+    }
     // A chart (a part sized by its props): picked whole, for its frame and Properties.
     const chart = layoutOn ? sizedAround(el) : null;
     if (chart) {

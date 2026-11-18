@@ -10,11 +10,12 @@ import { blockOptions, type BlockAction, type BlockTarget } from "./blocks";
 import { layoutOptions, type LayoutContext, type LayoutOptions, type LayoutTarget } from "./layout";
 import { partNoun, partOptions, type PartFigure } from "./parts";
 import { checkTarget, opRefusal, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
-import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type OpSelection, type PartChange } from "./model";
+import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type Op, type OpSelection, type PartChange } from "./model";
 import { SELECT_MAX } from "./selection";
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
+import { LAYER_PATH, layerNoun, layerView, readLayer, type LayerView } from "./model/layer";
 import type { PartCurrent } from "./commands";
 import type { Splice } from "./splice";
 
@@ -30,11 +31,32 @@ export interface PartView {
   /** What Copy puts on the clipboard for it (null: it cannot be copied, `copyWhy` says). */
   clip: Clip | null;
   copyWhy?: string;
+  /** An item of the free layer (`layer.t1`): its kind, order and settings. */
+  layer?: LayerView;
+}
+
+/** A selected item of the free layer as the editor shows it. */
+function layerPartView(file: string, src: string, name: string): PartView | null {
+  const doc = readLayer(file, src);
+  if (!doc || "why" in doc) return null;
+  const v = layerView(doc, name);
+  if (!v) return null;
+  return {
+    name,
+    noun: layerNoun(v.kind, v.shape),
+    text: v.kind === "text",
+    current: { ...(v.tone ? { tone: v.tone } : {}), ...(v.align ? { align: v.align } : {}), bold: v.bold, italic: v.italic, hidden: false, moved: false },
+    figure: null,
+    list: null,
+    ...copyOf(file, src, name),
+    layer: v,
+  };
 }
 
 /** The selected part as the slide's file states it now (null: the file does not have it
  *  as a part it can change by hand). */
 export function partView(file: string, src: string, name: string): PartView | null {
+  if (LAYER_PATH.test(name)) return layerPartView(file, src, name);
   const o = partOptions(file, src, name);
   if (!o.ok) return null;
   const c = o.current;
@@ -78,6 +100,14 @@ export function answerHit(ctx: LayoutContext, what: HitWhat): HitAnswer {
     const options = blockOptions(ctx, target);
     return { kind: "block", ok: true, options, why: options ? null : what.file.endsWith(".mdx") ? BLOCK_STALE : BLOCK_CODE };
   }
+  if (what.kind === "part" && LAYER_PATH.test(what.part)) {
+    // An item of the free layer: it moves and sizes by its own numbers.
+    const file = ctx.slide.file;
+    const src = file ? ctx.read(file) : null;
+    const part = file && src !== null ? partView(file, src, what.part) : null;
+    if (!part) return { kind: "part", ok: false, refusal: { code: "stale", words: WORDS.stale } };
+    return { kind: "part", ok: true, move: true, resize: true, part };
+  }
   if (what.kind === "part") {
     const options = layoutOptions(ctx, { kind: "part", part: what.part });
     if ("ok" in options) return { kind: "part", ok: false, refusal: options.refusal };
@@ -98,7 +128,7 @@ export function selectAnswer(seq: number, a: HitAnswer): EditorEditMessage | nul
   if (a.kind === "block" || a.kind === "item") return null;
   if (!a.ok) return a.kind === "text" ? { type: "edit-select", seq, ok: false, marks: false, code: a.refusal.code } : { type: "edit-select", seq, ok: false, move: false, resize: false };
   if (a.kind === "text") return { type: "edit-select", seq, ok: true, marks: a.marks, ...(a.list ? { list: a.list } : {}) };
-  if (a.kind === "part") return { type: "edit-select", seq, ok: true, move: a.move, resize: a.resize };
+  if (a.kind === "part") return { type: "edit-select", seq, ok: true, move: a.move, resize: a.resize, ...(a.part.layer ? { handles: a.part.layer.handles } : {}) };
   return { type: "edit-select", seq, ok: a.options.move || a.options.resize, move: a.options.move, resize: a.options.resize };
 }
 
@@ -116,7 +146,10 @@ export type EditRequest =
   /** A copy of the selected bullet or figure, right after it. */
   | { kind: "duplicate"; path: string }
   /** One change to several selected parts of a layout slide, as one change set. */
-  | { kind: "many"; paths: string[]; change: ManyChange };
+  | { kind: "many"; paths: string[]; change: ManyChange }
+  /** Ops on the free layer of the slide (an item put on it, ordered, styled, taken
+   *  out), as one change. */
+  | { kind: "ops"; ops: Op[] };
 
 export type RequestPlanned =
   | {
@@ -149,6 +182,8 @@ export function planRequest(ctx: LayoutContext, req: EditRequest): RequestPlanne
       return planSlideOps(ctx, partChangeOps(req.part, req.change));
     case "list":
       return planSlideOps(ctx, [req.op]);
+    case "ops":
+      return planSlideOps(ctx, req.ops);
     case "block":
       return planBlockAction(ctx, req.target, req.action);
     case "many": {
@@ -194,12 +229,17 @@ export function readRequest(v: unknown): EditRequest | null {
     return op ? { kind: "list", op } : null;
   }
   if (r.kind === "paste" || r.kind === "duplicate") {
-    const path = readPartName(r.path);
-    if (!path) return null;
-    if (r.kind === "duplicate") return { kind: "duplicate", path };
+    // Nothing selected (""): a copied text box, picture or shape pastes on the slide.
+    const path = r.kind === "paste" && r.path === "" ? "" : readPartName(r.path);
+    if (path === null) return null;
+    if (r.kind === "duplicate") return path ? { kind: "duplicate", path } : null;
     // The clipboard is checked again here, as any paste is.
     const clip = r.clip && typeof r.clip === "object" ? readClipJson({ ...(r.clip as object), liebstoeckel: 1 }) : null;
     return clip ? { kind: "paste", path, clip } : null;
+  }
+  if (r.kind === "ops") {
+    const ops = readLayerOps(r.ops);
+    return ops ? { kind: "ops", ops } : null;
   }
   if (r.kind === "many") {
     const paths = Array.isArray(r.paths) && r.paths.length > 0 && r.paths.length <= SELECT_MAX ? r.paths.map(readPartName) : null;
@@ -212,6 +252,31 @@ export function readRequest(v: unknown): EditRequest | null {
     return target && action ? { kind: "block", target, action } : null;
   }
   return null;
+}
+
+/** Ops on the free layer as a shell sends them: only its shapes, its paths and plain
+ *  data (the planner checks every value against the item schema again). */
+export function readLayerOps(v: unknown): Op[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > 16) return null;
+  const out: Op[] = [];
+  const isPlain = (x: unknown): boolean => {
+    try {
+      return x !== null && typeof x === "object" && !Array.isArray(x) && JSON.stringify(x).length <= 4000;
+    } catch {
+      return false;
+    }
+  };
+  for (const raw of v) {
+    const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+    if (!o) return null;
+    const path = typeof o.path === "string" && LAYER_PATH.test(o.path) ? o.path : null;
+    if (o.op === "insert" && o.list === "layer" && isPlain(o.value)) out.push({ op: "insert", list: "layer", value: JSON.parse(JSON.stringify(o.value)) as unknown });
+    else if (o.op === "remove" && path) out.push({ op: "remove", path });
+    else if (o.op === "set" && path && isPlain(o.value)) out.push({ op: "set", path, value: JSON.parse(JSON.stringify(o.value)) as unknown });
+    else if (o.op === "move" && path && o.to && typeof o.to === "object" && (o.to as { list?: unknown }).list === "layer" && Number.isInteger((o.to as { index?: unknown }).index)) out.push({ op: "move", path, to: { list: "layer", index: (o.to as { index: number }).index } });
+    else return null;
+  }
+  return out;
 }
 
 /** A change to several parts as a shell sends it: only the closed kinds, values read

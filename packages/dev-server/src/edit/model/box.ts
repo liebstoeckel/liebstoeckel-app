@@ -42,6 +42,8 @@ export interface LayoutChange {
   dy: number;
   w?: number;
   h?: number;
+  /** A line's or an arrow's end that moved by (dx, dy), the other staying where it is. */
+  end?: "start" | "end";
 }
 
 /** What planning a place or a size needs beyond the slide's file: the registry's

@@ -56,6 +56,10 @@ export const SELECT_MAX = 16;
 // and a piece of an item (`bullets.2.detail`).
 export const SELECT_PART = /^[a-z]{1,20}(\.[a-z]{1,20})?(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
 const PIECE = /\.\d{1,2}\.[a-z]{1,20}$/;
+// An item of the free layer (`layer.t1`; model/layer.ts LAYER_PATH, a test keeps them equal).
+export const SELECT_LAYER = /^layer\.([A-Za-z0-9][A-Za-z0-9-]{0,31})$/;
+/** Whether a name is one a selection holds: a part, or an item of the free layer. */
+export const selectable = (p: string): boolean => SELECT_PART.test(p) || SELECT_LAYER.test(p);
 
 /** What a box drawn over the slide (or Select all) selects of the part names the page
  *  found in it, decided here: each name once, only names as a layout writes them; a
@@ -64,7 +68,7 @@ const PIECE = /\.\d{1,2}\.[a-z]{1,20}$/;
  *  a column) gives way to them. At most SELECT_MAX, in the page's order. Whether the
  *  slide's file has each one is the host's to check. */
 export function marqueeItems(names: readonly unknown[]): Path[] {
-  const all = [...new Set(names.filter((n): n is string => typeof n === "string" && n.length <= 60 && SELECT_PART.test(n)))].slice(0, 64);
+  const all = [...new Set(names.filter((n): n is string => typeof n === "string" && n.length <= 60 && selectable(n)))].slice(0, 64);
   const kept = all.filter((p) => !PIECE.test(p) && !all.some((q) => q !== p && !PIECE.test(q) && q.startsWith(`${p}.`)));
   return kept.slice(0, SELECT_MAX);
 }

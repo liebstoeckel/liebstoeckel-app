@@ -291,6 +291,27 @@ export type LayoutValue =
    *  (`{ id, kind, x, y, w, h?, ... }`, kinds `text`, `image` and `shape`). */
   | { kind: "layer" };
 
+/** The fields of the free layer's items, by kind, as editors read and write them: the
+ *  closed sets the renderer draws from (anything else is not drawn). Geometry is in
+ *  canvas pixels (the slide is 1280x720); `id` is a short name unique on the slide. */
+export const LAYER_ITEM_FIELDS = {
+  /** Every item. */
+  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" } },
+  text: { text: { kind: "text" }, tone: { kind: "enum", values: TEXT_TONES }, align: { kind: "enum", values: ["start", "center", "end"] }, bold: { kind: "boolean" }, italic: { kind: "boolean" } },
+  /** `src`: the binding of an imported picture of the deck. */
+  image: { src: { kind: "picture" }, alt: { kind: "text" }, fit: { kind: "enum", values: ["cover", "contain"] }, focus: { kind: "focus" } },
+  shape: {
+    shape: { kind: "enum", values: ["rect", "ellipse", "line", "arrow"] },
+    fill: { kind: "enum", values: [...TEXT_TONES, "none"] },
+    stroke: { kind: "enum", values: [...TEXT_TONES, "none"] },
+    weight: { kind: "enum", values: ["thin", "regular", "bold"] },
+    radius: { kind: "enum", values: ["none", "soft", "round"] },
+  },
+} as const;
+
+/** The kinds of the free layer's items. */
+export type LayerKind = "text" | "image" | "shape";
+
 /** A prop of a layout, or a field of an object or an item: its value, whether it must
  *  be there, the part it renders as (relative to what holds it) and its role. */
 export type LayoutField = LayoutValue & { required: boolean; part?: string; role?: LayoutRole };

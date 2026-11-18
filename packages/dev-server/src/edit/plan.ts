@@ -13,6 +13,7 @@ import { listTextAt, readSlide, type ListKey, type ListText, type OpPlanned, typ
 import { locateStamp, PAGE_WORDS, type Format, type Wrap } from "./model/mdx-text";
 import { mdxListTextAt } from "./model/mdx-blocks";
 import { readMdx } from "./model/read-mdx";
+import { LAYER_PATH, layerItem, readLayer } from "./model/layer";
 import { findRich, pickRich, type RichString } from "./rich";
 import type { Splice } from "./splice";
 
@@ -154,6 +155,17 @@ export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
     if (!range) return refuse("stale");
     const list = mdxListTextAt(readMdx(t.file, source), source, range.from, range.to);
     return { ok: true, file: t.file, marks: true, ...(list ? { list } : {}) };
+  }
+  if (t.kind === "rich" && typeof t.part === "string" && LAYER_PATH.test(t.part)) {
+    // A text box of the free layer: its words by its id.
+    const file = ctx.slide.file;
+    const source = file ? ctx.read(file) : null;
+    if (!file || source === null) return refuse("not-on-slide");
+    const doc = readLayer(file, source);
+    if (!doc || "why" in doc) return refuse(doc ? "from-code" : "stale");
+    const item = layerItem(doc, t.part);
+    if (!item || item.kind !== "text" || typeof item.value.text !== "string") return refuse("stale");
+    return { ok: true, file, marks: true };
   }
   if (t.kind === "rich") {
     const rich = richOf(ctx, t);

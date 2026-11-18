@@ -151,7 +151,8 @@ selected on the slide, E is typed into it, so press Esc first. While you type, l
 the arrow keys stay in the text; the deck's own keys never act in Edit mode. A right click on the
 slide in Edit mode selects the part under the pointer and opens a menu of what you can do with it
 (the marks while you type, the bullet or block commands with their keys, why an entry is off);
-with nothing under the pointer it has no entries of its own. Hold **Shift** for the browser's own
+with nothing under the pointer it offers **Add here** (a text box, a rectangle, an ellipse, a line
+or an arrow at that spot, see *Text boxes and shapes* below) and **Paste** for a copied one. Hold **Shift** for the browser's own
 menu (Inspect, spelling). **?** (when you are not typing) shows every key of Edit mode; Esc closes
 the list.
 
@@ -276,6 +277,38 @@ stat:
 ```
 
 A `stats` array your code builds (a variable, a computed value) is left to your agent.
+
+### Text boxes and shapes
+
+On a slide built from a layout and on an MDX slide, a right click on an empty spot and **Add here**
+puts a text box, a rectangle, an ellipse, a line or an arrow on the slide's
+[free layer](/reference/components/#free-layer), in front of its content, where you clicked. A
+new text box has its word *Text* selected, so typing replaces it. Click an item to select it:
+drag it anywhere, pull its corners and sides (a text box its width, its height follows the words;
+a picture keeps its proportions from a corner unless you hold Shift, a side crops it or, with
+`fit: "contain"`, leaves room around it), or drag one of the two end handles of a line or an
+arrow. The bar sets a text box's bold, italic, colour and alignment, a shape's **Fill**,
+**Outline**, **Line weight** and **Corners** from the brand's tones, and the order (**Bring
+forward**, **Send backward**, **Bring to front**, **Send to back**; all items stay in front of the
+layout's own content). **Delete**, **Ctrl+D**, **Ctrl+C**, **Ctrl+X** and **Ctrl+V** work on them
+(a paste on the same slide lands 16 px down and to the right, on another slide at the same place),
+and so do Shift+click and a box for several. An item keeps at least 8 px of itself on the slide.
+
+Every item is one line of the list, `layer={[ ... ]}` on the layout element or one
+`<Layer items={[...]} />` block the first item adds at the end of an MDX file, and every change is
+one edit of that line:
+
+```diff
+       bullets={["Same-day delivery in Vienna", "Two more depots"]}
++      layer={[
++        { id: "t1", kind: "text", x: 480, y: 344, w: 320, text: "Opening in [May]{tone=accent}" },
++      ]}
+```
+
+Ids are short names the editor picks (`t1`, `s1`, `a1`, `p1`). Pictures go on the layer through
+your agent here (it adds the file to the deck and imports it); the ones that are there move and
+resize like the others. A list your code builds, two items with one id, or two `<Layer>` blocks
+are refused with the reason.
 
 ## What the agent receives
 

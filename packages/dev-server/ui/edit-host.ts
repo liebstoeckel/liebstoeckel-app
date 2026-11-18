@@ -1,4 +1,5 @@
-import { SELECT_PART, marqueeItems, withoutContainers, reduceSelection, type ManyChange, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import type { LayerView } from "../src/edit/model/layer";
+import { SELECT_PART, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -50,6 +51,8 @@ export interface EditView {
      *  (null: it cannot be copied, `copyWhy` says why). */
     clip: Clip | null;
     copyWhy: string | null;
+    /** An item of the free layer (a text box, a picture, a shape): its kind, order and settings. */
+    layer?: LayerView;
   } | null;
   /** The slide's heading where the page shows it, when it is not the selected part. */
   heading: EditBox | null;
@@ -299,7 +302,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** What is selected now, as parts of a layout by name (what Shift+click and a box add to). */
   function heldNow(slide: number): Selection | null {
     const items = v.many?.names ?? (selectedPart ? [selectedPart] : []);
-    return items.length ? { slide, items: items.filter((p) => SELECT_PART.test(p)) } : null;
+    return items.length ? { slide, items: items.filter((p) => selectable(p)) } : null;
   }
   /** Parts of the slide as their file states them now (those it has as parts it can change by hand). */
   async function partViews(names: readonly string[], slide: number): Promise<Array<NonNullable<EditView["many"]>["parts"][number]>> {
@@ -358,7 +361,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], null, null);
     saved();
     const r = a.many;
-    const sel = Array.isArray(r?.selection) ? r.selection.filter((x): x is string => typeof x === "string" && SELECT_PART.test(x)) : mn.names;
+    const sel = Array.isArray(r?.selection) ? r.selection.filter((x): x is string => typeof x === "string" && selectable(x)) : mn.names;
     const applied = typeof r?.applied === "number" ? r.applied : 0;
     const skipped = typeof r?.skipped === "number" ? r.skipped : 0;
     const told = typeof a.words === "string" ? a.words : skipped > 0 ? `Changed ${(COUNT[applied] ?? applied).toString().toLowerCase()} of the ${(COUNT[applied + skipped] ?? applied + skipped).toString().toLowerCase()} selected parts. The others do not take this.` : null;
@@ -376,6 +379,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       // and names only the place. The menu is the shell's, drawn from what it has
       // accepted as selected, and only for the frame that has the focus.
       if (document.activeElement !== iframe || m.slide !== slide) return;
+      menuCanvas = m.canvas ?? null;
       set({ menu: m.at, sheet: false });
       return;
     }
@@ -443,7 +447,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         post({ type: "edit-select", seq: m.seq, ok: false, move: false, resize: false });
         return;
       }
-      post({ type: "edit-select", seq: m.seq, ok: true, move: true, resize: true });
+      const handles = v.layoutPart?.name === name ? v.layoutPart.layer?.handles : undefined;
+      post({ type: "edit-select", seq: m.seq, ok: true, move: true, resize: true, ...(handles ? { handles } : {}) });
       return;
     }
     if (what.kind === "block" || what.kind === "item") {
@@ -656,7 +661,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const rawClip = (a as { clip?: unknown }).clip;
     const clip = rawClip && typeof rawClip === "object" ? readClipJson({ ...(rawClip as object), liebstoeckel: 1 }) : null;
     const copyWhy = typeof (a as { copyWhy?: unknown }).copyWhy === "string" ? ((a as { copyWhy: string }).copyWhy) : null;
-    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true } };
+    const rawLayer = (a as { layer?: unknown }).layer;
+    const layer = rawLayer && typeof rawLayer === "object" && typeof (rawLayer as { id?: unknown }).id === "string" ? (rawLayer as LayerView) : undefined;
+    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true }, ...(layer ? { layer } : {}) };
     if (v.part === "moves" && JSON.stringify(layoutPart) === JSON.stringify(v.layoutPart)) return true;
     set({ part: "moves", layoutPart });
     return true;
@@ -730,10 +737,13 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (selected === at) set({ block: { noun, options: readOptions(o) } });
   }
 
+  /** Where on the canvas the slide's menu was opened ("Add here" places there). */
+  let menuCanvas: { x: number; y: number } | null = null;
+
   /** When the page's last reorders were applied (a page cannot flood the history). */
   const reorderTimes: number[] = [];
 
-  async function listOp(op: ListOp | Extract<EditRequest, { kind: "paste" | "duplicate" }>, said?: string): Promise<string | null> {
+  async function listOp(op: ListOp | Extract<EditRequest, { kind: "paste" | "duplicate" | "ops" }>, said?: string): Promise<string | null> {
     const slide = currentSlide();
     set({ saving: "saving" });
     const a = (await request(slide, "kind" in op ? op : { kind: "list", op })) as Answer & { selection?: unknown };
@@ -769,6 +779,10 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     void writeClip(p.clip);
     const noun = p.noun.charAt(0).toUpperCase() + p.noun.slice(1);
     if (what === "copy") return (set({ notice: { text: `${noun} copied.` } }), null);
+    if (p.layer) {
+      void listOp({ kind: "ops", ops: [{ op: "remove", path: p.name }] }, `${noun} cut. Paste puts it back, on this slide or another.`);
+      return null;
+    }
     const l = p.list;
     if (!l || l.index === null || l.piece) return fail(`${noun} stays on the slide: copy it instead.`);
     void listOp({ op: "remove", path: `${l.list}.${l.index}` }, `${noun} cut. Select where it goes and paste.`);
@@ -785,6 +799,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       return null;
     }
     const name = selectedPart;
+    // A copied text box, picture or shape goes on the slide, whatever is selected.
+    if (clip.kind === "item" && clip.noun === "layer") return (void listOp({ kind: "paste", path: name ?? "", clip }), null);
     if (!name) {
       const text = selected ? CLIP_WORDS.notLayout : CLIP_WORDS.select;
       return (set({ notice: { text } }), text);
@@ -818,7 +834,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return {
       on: v.on,
       text: v.session?.bar ?? null,
-      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null) } : null,
+      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null } : null,
       list: v.layoutPart?.list ?? null,
       block: v.part === "block" ? { noun: v.block?.noun ?? "part", options: v.block?.options ?? null, why: v.block?.options ? null : "This part changed since the slide was shown. Click it again in a moment." } : null,
       sized: sized ? { why: null } : null,
@@ -828,7 +844,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       canUndo: v.canUndo,
       canRedo: v.canRedo,
       rail: null,
-      host: { nav: !!opts.goto, shortcuts: true, selectAll: true },
+      // Text boxes and shapes go on the slide by hand; pictures are the agent's here (the
+      // deck's folder holds them). The server says why a slide takes none.
+      host: { nav: !!opts.goto, shortcuts: true, selectAll: true, layer: { ok: true } },
     };
   }
 
@@ -849,6 +867,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       if ("list" in ask) return listOp(ask.list);
       if ("clip" in ask) return copyOrCut(ask.clip);
       if ("paste" in ask) return paste(ask.paste);
+      if ("ops" in ask) return (void listOp({ kind: "ops", ops: ask.ops }), null);
       if ("duplicate" in ask) {
         if (!selectedPart) return CLIP_WORDS.select;
         return listOp({ kind: "duplicate", path: selectedPart });
@@ -924,6 +943,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       iframe.focus();
     },
     run: async (id, arg) => {
+      // "Add here": where the menu was opened, in canvas pixels.
+      if (id.startsWith("insert.") && v.menu) arg = { ...arg, point: menuCanvas ?? { x: Math.round(v.menu.x * 1280), y: Math.round(v.menu.y * 720) } };
       if (v.menu) iframe.focus();
       set({ menu: null });
       const r = await runCommand(id, state(), actions, arg);

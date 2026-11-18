@@ -1,0 +1,702 @@
+// The free layer by hand: text boxes, pictures and shapes placed by numbers on a slide's
+// canvas, as a literal list of items. A layout slide holds it in its `layer` prop, an MDX
+// slide in one top-level `<Layer items={[...]} />` block. An item is named `layer.<id>`
+// and changed with the ops every part takes: `insert` (a new item with a fresh short id;
+// the prop or the block is written with the first one), `remove` (the prop or the block
+// goes with the last one), `move` (its place in the order: later is in front), `set` (its
+// numbers and its settings from the closed sets of the components' item schema), and
+// `text`/`mark` on a text box's words (the layouts' inline markup). Every item is written
+// on a line of its own, so a drag changes one line. A picture's `src` is the binding of a
+// default import of one of the deck's own pictures, the one place an identifier is read;
+// a picture brought by a paste or an insert is named by its deck path, checked as a
+// layout picture's is, and imported. Items keep at least 8 px of themselves on the
+// canvas. Pure and browser-safe.
+
+import { LAYER_ITEM_FIELDS, LAYOUT_SCHEMA, TEXT_TONES, plainText } from "@liebstoeckel/components/markup";
+import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
+import { literalText, quoteString, readLiteral, type Lit } from "../literal-value";
+import { layoutElement, MAX_RICH } from "../rich";
+import { focusText, freeBinding, IMAGE_SPEC, imageImports, imageSlug } from "../image";
+import { specFor } from "../components";
+import { mdxBlocks } from "../blocks";
+import type { Splice } from "../splice";
+import { componentIsOurs } from "./read-mdx";
+import { entrySplices, insertSplices, quoteNear, removeSplices } from "./ops";
+import { applyRich, type MarkOp, type RichChange, type TextOp } from "./text";
+import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
+
+export const CANVAS = { w: 1280, h: 720 } as const;
+/** How much of an item stays on the canvas, at least. */
+export const KEEP = 8;
+/** The most items a slide's layer takes by hand. */
+export const LAYER_MAX = 40;
+const LIMIT = 2560;
+const MIN_SIZE = 8;
+
+/** A layer item's path: `layer.<id>`. */
+export const LAYER_PATH = /^layer\.([A-Za-z0-9][A-Za-z0-9-]{0,31})$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
+const FOCUS = /^[\w\s.%-]{1,40}$/;
+
+export const LAYER_WORDS = {
+  notHere: "Text boxes, pictures and shapes go on slides made from a layout and on MDX slides. This slide is built in code: ask the assistant.",
+  code: "The text boxes and shapes of this slide are worked out in code, so they cannot be changed by hand. Ask the assistant.",
+  twice: "Two items on this slide have the same name, or the slide has two lists of them. Ask the assistant to tidy it up.",
+  theirs: "This slide has a Layer of its own, not the one text boxes and shapes go on. Ask the assistant.",
+  full: `A slide takes at most ${LAYER_MAX} text boxes, pictures and shapes by hand.`,
+  gone: "This item is not on the slide any more. Select it again.",
+  picture: "That picture is not one of the deck's own files, so it cannot go on the slide.",
+  value: "That setting does not fit this item.",
+  text: "Only a text box takes words.",
+} as const;
+
+export type LayerKind = "text" | "image" | "shape";
+export type ShapeKind = "rect" | "ellipse" | "line" | "arrow";
+
+/** One item as the file writes it. */
+export interface LayerEntry {
+  id: string;
+  kind: LayerKind;
+  /** Its place in the list (0 is at the back). */
+  index: number;
+  lit: Extract<Lit, { kind: "object" }>;
+  /** Its fields as plain data (a picture's `src` left out: see `src`). */
+  value: Record<string, unknown>;
+  /** A picture's source: the import it names (its binding and the deck path), or a
+   *  string the file states. */
+  src?: { ident: string; path: string | null } | { text: string };
+}
+
+/** A slide's layer as its file writes it. */
+export interface LayerDoc {
+  file: string;
+  form: "layout" | "mdx";
+  /** The layout element, or the `<Layer>` element (null: an MDX slide without one). */
+  el: JsxElement | null;
+  /** The list (null: none yet). */
+  list: Extract<Lit, { kind: "array" }> | null;
+  /** Where the prop or the block is, to take it out with its last item. */
+  whole: { from: number; to: number } | null;
+  items: LayerEntry[];
+}
+
+/** Read a slide's layer: null when the slide takes none (a slide built in code), a
+ *  reason in words when it cannot be changed by hand. */
+export function readLayer(file: string, src: string): LayerDoc | { why: string } | null {
+  if (file.endsWith(".mdx")) return readMdxLayer(file, src);
+  const found = layoutElement(file, src);
+  if (!found || !Object.hasOwn(LAYOUT_SCHEMA, found.layout)) return null;
+  const el = found.el;
+  if (el.attrs.some((a) => a.name === null)) return { why: LAYER_WORDS.code };
+  const named = el.attrs.filter((a) => a.name === "layer");
+  if (named.length > 1) return { why: LAYER_WORDS.twice };
+  const a = named[0];
+  if (!a) return { file, form: "layout", el, list: null, whole: null, items: [] };
+  return readList(file, src, "layout", el, a);
+}
+
+function readMdxLayer(file: string, src: string): LayerDoc | { why: string } {
+  const blocks = mdxBlocks(src);
+  const layers: Array<{ el: JsxElement; from: number; to: number }> = [];
+  for (const b of blocks) {
+    if (b.kind !== "jsx") continue;
+    const el = scanElementAt(src, b.from);
+    if (el && el.name === "Layer" && el.to === b.to) layers.push({ el, from: b.from, to: b.to });
+  }
+  // A `<Layer` anywhere else (inside another element, in prose) is not one the editor writes to.
+  const mentions = (src.match(/<Layer\b/g) ?? []).length;
+  if (mentions !== layers.length) return { why: layers.length ? LAYER_WORDS.twice : LAYER_WORDS.theirs };
+  if (layers.length === 0) return { file, form: "mdx", el: null, list: null, whole: null, items: [] };
+  if (!componentIsOurs(src, "Layer")) return { why: LAYER_WORDS.theirs };
+  if (layers.length > 1) return { why: LAYER_WORDS.twice };
+  const { el } = layers[0]!;
+  if (el.attrs.some((a) => a.name === null) || el.attrs.filter((a) => a.name === "items").length !== 1 || !el.selfClosing) return { why: LAYER_WORDS.code };
+  const doc = readList(file, src, "mdx", el, attrOf(el, "items")!);
+  if ("why" in doc) return doc;
+  return { ...doc, whole: { from: layers[0]!.from, to: layers[0]!.to } };
+}
+
+function readList(file: string, src: string, form: "layout" | "mdx", el: JsxElement, a: JsxElement["attrs"][number]): LayerDoc | { why: string } {
+  if (!a.value || src[a.value.from] !== "{") return { why: LAYER_WORDS.code };
+  const lit = readLiteral(src, a.value.from + 1, a.value.to - 1, { idents: true });
+  if (!lit || lit.kind !== "array" || lit.items.length > 200) return { why: LAYER_WORDS.code };
+  const images = imageImports(file, src);
+  const items: LayerEntry[] = [];
+  const seen = new Set<string>();
+  for (const [index, item] of lit.items.entries()) {
+    if (item.kind !== "object") return { why: LAYER_WORDS.code };
+    const value: Record<string, unknown> = {};
+    let srcOf: LayerEntry["src"];
+    for (const e of item.entries) {
+      if (Object.hasOwn(value, e.key) || (e.key === "src" && srcOf)) return { why: LAYER_WORDS.twice };
+      if (e.value.kind === "ident") {
+        // A name only where a picture's file is: the binding of its import.
+        if (e.key !== "src") return { why: LAYER_WORDS.code };
+        srcOf = { ident: e.value.name, path: images.find((i) => i.local === (e.value as { name: string }).name)?.path ?? null };
+        continue;
+      }
+      if (e.key === "src" && e.value.kind === "string") {
+        srcOf = { text: e.value.value };
+        continue;
+      }
+      if (hasIdent(e.value)) return { why: LAYER_WORDS.code };
+      value[e.key] = plain(e.value);
+    }
+    const id = value.id;
+    const kind = value.kind;
+    if (typeof id !== "string" || !ID.test(id) || (kind !== "text" && kind !== "image" && kind !== "shape")) {
+      // Not an item the editor can name: it stays as it is, but nothing else is changed
+      // around it by hand either (its place in the order would be guessed).
+      return { why: LAYER_WORDS.code };
+    }
+    if (seen.has(id)) return { why: LAYER_WORDS.twice };
+    seen.add(id);
+    items.push({ id, kind, index, lit: item, value, ...(srcOf ? { src: srcOf } : {}) });
+  }
+  return { file, form, el, list: lit, whole: { from: a.from, to: a.to }, items };
+}
+
+const hasIdent = (l: Lit): boolean => l.kind === "ident" || (l.kind === "array" && l.items.some(hasIdent)) || (l.kind === "object" && l.entries.some((e) => hasIdent(e.value)));
+function plain(l: Lit): unknown {
+  switch (l.kind) {
+    case "string":
+    case "number":
+    case "boolean":
+      return l.value;
+    case "null":
+      return null;
+    case "array":
+      return l.items.map(plain);
+    case "object":
+      return Object.fromEntries(l.entries.map((e) => [e.key, plain(e.value)]));
+    default:
+      return undefined;
+  }
+}
+
+/** The item a path names. */
+export function layerItem(doc: LayerDoc, path: string): LayerEntry | null {
+  const m = typeof path === "string" ? LAYER_PATH.exec(path) : null;
+  return m ? (doc.items.find((i) => i.id === m[1]) ?? null) : null;
+}
+
+// ---- values from outside: the closed sets ----
+
+const TONES: readonly string[] = TEXT_TONES;
+const enumOf = (v: unknown, values: readonly string[]): string | null => (typeof v === "string" && values.includes(v) ? v : null);
+const whole = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.max(-LIMIT, Math.min(LIMIT, Math.round(v))) : null);
+
+/** A deck picture's path as an op or a paste names it: a picture file inside the deck,
+ *  as a layout picture's file is checked. */
+export function deckPicture(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 300 || !IMAGE_SPEC.test(v) || v.includes("..") || v.startsWith("/") || /[\\\s:?#]/.test(v) || v.startsWith("./")) return null;
+  return v;
+}
+
+/** The fields of a new item, read from whatever brought it (a menu, a paste, a
+ *  duplicate) through the item schema's closed sets: null when it is no item. A
+ *  picture's `src` is a deck path here (`path`), imported when it is written. */
+export type NewItem = { kind: LayerKind; fields: Record<string, unknown>; path?: string };
+
+export function cleanLayerItem(v: unknown): NewItem | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const kind = o.kind;
+  if (kind !== "text" && kind !== "image" && kind !== "shape") return null;
+  const f: Record<string, unknown> = {};
+  const x = whole(o.x) ?? 0;
+  const y = whole(o.y) ?? 0;
+  const w = whole(o.w);
+  const h = whole(o.h);
+  if (kind === "shape") {
+    const shape = enumOf(o.shape, LAYER_ITEM_FIELDS.shape.shape.values);
+    if (!shape) return null;
+    f.shape = shape;
+  }
+  f.x = x;
+  f.y = y;
+  const line = f.shape === "line" || f.shape === "arrow";
+  f.w = line ? (w ?? 200) : Math.max(MIN_SIZE, w ?? (kind === "text" ? 400 : kind === "image" ? 320 : 200));
+  if (h !== null && kind !== "text") f.h = line ? h : Math.max(MIN_SIZE, h);
+  if (kind === "text") {
+    if (typeof o.text !== "string" || o.text.length > MAX_RICH) return null;
+    f.text = o.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/g, "");
+    const tone = enumOf(o.tone, TONES);
+    if (tone) f.tone = tone;
+    const align = enumOf(o.align, LAYER_ITEM_FIELDS.text.align.values);
+    if (align) f.align = align;
+    if (o.bold === true) f.bold = true;
+    if (o.italic === true) f.italic = true;
+    return { kind, fields: f };
+  }
+  if (kind === "image") {
+    const path = deckPicture(o.src);
+    if (!path) return null;
+    f.alt = typeof o.alt === "string" ? o.alt.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+    const fit = enumOf(o.fit, LAYER_ITEM_FIELDS.image.fit.values);
+    if (fit) f.fit = fit;
+    if (typeof o.focus === "string" && FOCUS.test(o.focus)) f.focus = o.focus;
+    return { kind, fields: f, path };
+  }
+  for (const k of ["fill", "stroke"] as const) {
+    const t = enumOf(o[k], LAYER_ITEM_FIELDS.shape[k].values);
+    if (t && !(k === "fill" && line)) f[k] = t;
+  }
+  const weight = enumOf(o.weight, LAYER_ITEM_FIELDS.shape.weight.values);
+  if (weight) f.weight = weight;
+  const radius = enumOf(o.radius, LAYER_ITEM_FIELDS.shape.radius.values);
+  if (radius && f.shape === "rect") f.radius = radius;
+  return { kind, fields: f };
+}
+
+/** An item as data a copy keeps: its fields, a picture by its deck path; null when
+ *  it cannot be copied (a picture that is no import of the deck's). */
+export function itemValue(e: LayerEntry): Record<string, unknown> | null {
+  const out: Record<string, unknown> = { ...e.value };
+  delete out.id;
+  if (e.kind === "image") {
+    const path = e.src && "ident" in e.src ? e.src.path : null;
+    if (!path) return null;
+    out.src = path;
+  }
+  return out;
+}
+
+// ---- keeping items on the canvas ----
+
+/** The numbers moved so that at least KEEP px of the item stay on the canvas (a text's
+ *  height is taken as one line where the file does not give it). */
+export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x: number; y: number; w: number; h?: number }): { x: number; y: number } {
+  const line = shape === "line" || shape === "arrow";
+  const h = g.h ?? (line ? 0 : kind === "text" ? 32 : g.w);
+  // A line by its extent from its smaller to its larger end.
+  const left = line ? Math.min(0, g.w) : 0;
+  const right = line ? Math.max(0, g.w) : g.w;
+  const top = line ? Math.min(0, h) : 0;
+  const bottom = line ? Math.max(0, h) : h;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const x = clamp(g.x, KEEP - right, CANVAS.w - KEEP - left);
+  const y = clamp(g.y, KEEP - bottom, CANVAS.h - KEEP - top);
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+// ---- writing ----
+
+const KEY_ORDER = ["id", "kind", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "align", "bold", "italic", "fill", "stroke", "weight", "radius"];
+
+/** An item's literal text on one line: its fields in the schema's order, a picture's
+ *  source as the name of its import. */
+function itemText(id: string, n: NewItem, srcName: string | null, quote: '"' | "'"): string | null {
+  const fields: Record<string, unknown> = { id, kind: n.kind, ...n.fields };
+  const parts: string[] = [];
+  for (const k of KEY_ORDER) {
+    if (k === "src") {
+      if (n.kind === "image") {
+        if (!srcName) return null;
+        parts.push(`src: ${srcName}`);
+      }
+      continue;
+    }
+    if (!Object.hasOwn(fields, k)) continue;
+    const t = literalText(fields[k], quote);
+    if (t === null) return null;
+    parts.push(`${k}: ${t}`);
+  }
+  return `{ ${parts.join(", ")} }`;
+}
+
+const PREFIX: Record<string, string> = { text: "t", image: "p", rect: "s", ellipse: "s", line: "l", arrow: "a" };
+
+/** A short name for a new item, free on the slide: `t1`, `p2`, `s1`, `a1`. */
+export function freshId(doc: LayerDoc, n: NewItem, taken: ReadonlySet<string> = new Set()): string {
+  const p = PREFIX[n.kind === "shape" ? String(n.fields.shape) : n.kind] ?? "i";
+  const used = new Set([...doc.items.map((i) => i.id), ...taken]);
+  for (let k = 1; ; k++) if (!used.has(`${p}${k}`)) return `${p}${k}`;
+}
+
+const lineStart = (src: string, at: number) => src.lastIndexOf("\n", at - 1) + 1;
+const indentAt = (src: string, at: number) => /^[ \t]*/.exec(src.slice(lineStart(src, at), at))![0];
+
+/** The name a slide file shows a picture under, and the import to write when it has
+ *  none yet. */
+function pictureBinding(file: string, src: string, path: string): { name: string; splice: Splice | null } | null {
+  const has = imageImports(file, src).find((i) => i.path === path);
+  if (has) return { name: has.local, splice: null };
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  const name = freeBinding(src, imageSlug(base), file);
+  if (!name) return null;
+  return { name, splice: importAtTop(src, name, specFor(file, path)) };
+}
+
+/** A default import at the top of a file, after the imports it has. */
+function importAtTop(src: string, name: string, spec: string): Splice {
+  const re = /^[ \t]*import\s[^;]*?(?:from\s*)?["'][^"'\n]+["'][ \t]*;?[ \t]*(?:\r?\n|$)/gm;
+  let at = 0;
+  for (const m of src.matchAll(re)) {
+    const before = src.slice(at, m.index);
+    if (before.trim() && !/^(\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*$/.test(before)) break;
+    at = m.index! + m[0].length;
+  }
+  const semi = /import[^\n]*;\s*$/m.test(src) || !/^\s*import\s/m.test(src);
+  const line = `import ${name} from ${JSON.stringify(spec)}${semi ? ";" : ""}\n`;
+  const needsBreak = at > 0 && src[at - 1] !== "\n";
+  const blank = at === 0 && src.length > 0 && !/^\s*import\s/.test(src) ? "\n" : "";
+  return { from: at, to: at, expect: "", insert: (needsBreak ? "\n" : "") + line + blank };
+}
+
+/** Splices that put new items in at `index`, writing the prop or the block when the
+ *  slide has none yet; and their ids. */
+function insertItems(doc: LayerDoc, src: string, index: number, news: NewItem[], ids: string[]): Splice[] | { why: string } {
+  const quote = quoteNear(doc.list);
+  const out: Splice[] = [];
+  const texts: string[] = [];
+  let names = src;
+  for (const [k, n] of news.entries()) {
+    let name: string | null = null;
+    if (n.kind === "image") {
+      const b = pictureBinding(doc.file, names, n.path!);
+      if (!b) return { why: LAYER_WORDS.picture };
+      name = b.name;
+      if (b.splice && !out.some((s) => s.insert === b.splice!.insert)) {
+        out.push(b.splice);
+        // The next picture's free name is found with this one taken.
+        names = `${b.splice.insert}${names}`;
+      }
+    }
+    const t = itemText(ids[k]!, n, name, quote);
+    if (t === null) return { why: LAYER_WORDS.value };
+    texts.push(t);
+  }
+  if (doc.list) {
+    if (doc.list.items.length === 0 || !src.slice(doc.list.from, doc.list.to).includes("\n")) {
+      // An empty or one-line list: written again, one item per line.
+      const ind = indentAt(src, doc.list.from);
+      const existing = doc.list.items.map((it) => src.slice(it.from, it.to));
+      existing.splice(index, 0, ...texts);
+      const body = `[\n${existing.map((t) => `${ind}  ${t},\n`).join("")}${ind}]`;
+      out.push({ from: doc.list.from, to: doc.list.to, expect: src.slice(doc.list.from, doc.list.to), insert: body });
+      return out;
+    }
+    // Several items at one place: one text, joined as the list joins its items.
+    const joined = texts.join(`,\n${indentAt(src, doc.list.items[0]!.from)}`);
+    out.push(...insertSplices(src, doc.list, index, joined));
+    return out;
+  }
+  if (doc.form === "layout") {
+    const el = doc.el!;
+    const last = el.attrs[el.attrs.length - 1];
+    const multiline = last ? src.slice(el.nameTo, last.to).includes("\n") : false;
+    const ind = multiline ? indentAt(src, last!.from) : indentAt(src, el.from);
+    const at = last ? last.to : el.nameTo;
+    const body = `layer={[\n${texts.map((t) => `${ind}  ${t},\n`).join("")}${ind}]}`;
+    out.push({ from: at, to: at, expect: "", insert: `${multiline ? `\n${ind}` : " "}${body}` });
+    return out;
+  }
+  // An MDX slide: one block at the end of the file.
+  const trimmed = src.replace(/\s+$/, "");
+  const body = `<Layer items={[\n${texts.map((t) => `  ${t},\n`).join("")}]} />\n`;
+  out.push({ from: trimmed.length, to: src.length, expect: src.slice(trimmed.length), insert: `${trimmed.length ? "\n\n" : ""}${body}` });
+  return out;
+}
+
+/** Splices that take the item at `index` out; the prop or the block with the last one. */
+function removeItem(doc: LayerDoc, src: string, index: number): Splice[] {
+  const list = doc.list!;
+  if (list.items.length > 1) return removeSplices(src, list, index);
+  const whole = doc.whole!;
+  if (doc.form === "layout") {
+    // The prop, with the space before it (its own line, when it had one).
+    let from = whole.from;
+    while (from > doc.el!.nameTo && /\s/.test(src[from - 1]!)) from--;
+    return [{ from, to: whole.to, expect: src.slice(from, whole.to), insert: "" }];
+  }
+  // The block, with the blank lines before it (after it, at the top of the file).
+  let from = whole.from;
+  while (from > 0 && /\s/.test(src[from - 1]!)) from--;
+  let to = whole.to;
+  if (from === 0) while (to < src.length && /\s/.test(src[to]!)) to++;
+  else if (src.slice(whole.to).trim() === "") to = src.length;
+  const keepNewline = from > 0 && to === src.length ? "\n" : "";
+  return [{ from, to, expect: src.slice(from, to), insert: keepNewline }];
+}
+
+// ---- the ops ----
+
+/** A change to an item's numbers and settings: a field's new value, null to take it out. */
+export type LayerPatch = Record<string, unknown>;
+
+/** Whether an op names the layer: its list or one of its items. */
+export function isLayerOp(op: { op?: unknown; list?: unknown; path?: unknown; to?: unknown }): boolean {
+  if (op.op === "insert") return op.list === "layer";
+  return typeof op.path === "string" && (op.path === "layer" || LAYER_PATH.test(op.path) || /^layer\.[A-Za-z0-9][A-Za-z0-9-]{0,31}\.[a-z]{1,10}$/.test(op.path));
+}
+
+type LayerOp =
+  | { op: "insert"; list: "layer"; index?: number; value: unknown; id?: string }
+  | { op: "remove"; path: string }
+  | { op: "move"; path: string; to: { list: string; index: number } }
+  | { op: "set"; path: string; value: unknown }
+  | TextOp
+  | MarkOp;
+
+/** Plan an op on a slide's layer. */
+export function planLayerOp(file: string, src: string, op: LayerOp): OpPlanned {
+  const doc = readLayer(file, src);
+  if (!doc) return refuse("not-layout", LAYER_WORDS.notHere);
+  if ("why" in doc) return refuse("code", doc.why);
+  if (op.op === "insert") {
+    const n = cleanLayerItem(op.value);
+    if (!n) return refuse("invalid", OP_WORDS.kind);
+    if (doc.items.length >= LAYER_MAX) return refuse("bounds", LAYER_WORDS.full);
+    const index = op.index === undefined ? doc.items.length : op.index;
+    if (!Number.isInteger(index) || index < 0 || index > doc.items.length) return refuse("invalid", OP_WORDS.invalid);
+    const kept = keepOnCanvas(n.kind, n.fields.shape as string | undefined, n.fields as { x: number; y: number; w: number; h?: number });
+    n.fields.x = kept.x;
+    n.fields.y = kept.y;
+    const id = typeof op.id === "string" && ID.test(op.id) && !doc.items.some((i) => i.id === op.id) ? op.id : freshId(doc, n);
+    const s = insertItems(doc, src, index, [n], [id]);
+    if (!Array.isArray(s)) return refuse("invalid", s.why);
+    const path = `layer.${id}`;
+    // A new text box with its words ready to type over.
+    const text = n.kind === "text" && typeof n.fields.text === "string" ? { from: 0, to: n.fields.text.length, expect: n.fields.text } : undefined;
+    return finish(src, s, { path, ...(text && op.value && (op.value as { text?: unknown }).text === LAYER_NEW_TEXT ? { text } : {}) });
+  }
+  const item = "path" in op ? layerItem(doc, op.path.replace(/\.[a-z]{1,10}$/, (m) => (LAYER_PATH.test(op.path) ? m : ""))) : null;
+  if (!item) return refuse("unknown", LAYER_WORDS.gone);
+  const path = `layer.${item.id}`;
+  if (op.op === "remove") {
+    // What is selected afterwards: the item that was in front of it, else the one behind.
+    const left = doc.items.filter((i) => i !== item);
+    const next = left[Math.min(item.index, left.length - 1)];
+    return finish(src, removeItem(doc, src, item.index), next ? { path: `layer.${next.id}` } : null);
+  }
+  if (op.op === "move") {
+    const to = op.to;
+    if (!to || to.list !== "layer" || !Number.isInteger(to.index) || to.index < 0 || to.index > doc.items.length - 1) return refuse("invalid", OP_WORDS.invalid);
+    if (to.index === item.index) return { ok: true, splices: [], selection: { path } };
+    const list = doc.list!;
+    const texts = list.items.map((x) => src.slice(x.from, x.to));
+    const order = texts.slice();
+    const [moved] = order.splice(item.index, 1);
+    order.splice(to.index, 0, moved!);
+    const splices: Splice[] = [];
+    for (let k = 0; k < texts.length; k++) if (order[k] !== texts[k]) splices.push({ from: list.items[k]!.from, to: list.items[k]!.to, expect: texts[k]!, insert: order[k]! });
+    return finish(src, splices, { path });
+  }
+  if (op.op === "set") return planSet(src, doc, item, op.value);
+  return planText(src, item, op);
+}
+
+/** The words a new text box starts with, all selected so typing replaces them. */
+export const LAYER_NEW_TEXT = "Text";
+
+function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): OpPlanned {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return refuse("invalid", OP_WORDS.invalid);
+  const patch = raw as LayerPatch;
+  const keys = Object.keys(patch);
+  if (keys.length === 0 || keys.length > 12) return refuse("invalid", OP_WORDS.invalid);
+  const shape = typeof item.value.shape === "string" ? item.value.shape : undefined;
+  const line = shape === "line" || shape === "arrow";
+  const allowed = new Set<string>(["x", "y", "w", "h", ...Object.keys(item.kind === "text" ? LAYER_ITEM_FIELDS.text : item.kind === "image" ? LAYER_ITEM_FIELDS.image : LAYER_ITEM_FIELDS.shape)]);
+  allowed.delete("text");
+  allowed.delete("src");
+  allowed.delete("shape");
+  if (item.kind === "text") allowed.delete("h");
+  if (line) allowed.delete("fill");
+  if (shape !== "rect") allowed.delete("radius");
+  const next: Record<string, unknown> = {};
+  for (const k of keys) {
+    if (!allowed.has(k)) return refuse("invalid", LAYER_WORDS.value);
+    const v = patch[k];
+    if (v === null) {
+      if (k === "x" || k === "y" || k === "w") return refuse("invalid", LAYER_WORDS.value);
+      next[k] = null;
+      continue;
+    }
+    let c: unknown;
+    if (k === "x" || k === "y") c = whole(v);
+    else if (k === "w" || k === "h") {
+      const n = whole(v);
+      c = n === null ? null : line ? n : Math.max(MIN_SIZE, n);
+    } else if (k === "tone") c = enumOf(v, TONES);
+    else if (k === "align" || k === "fit" || k === "weight" || k === "radius" || k === "fill" || k === "stroke") {
+      const set = k === "align" ? LAYER_ITEM_FIELDS.text.align : k === "fit" ? LAYER_ITEM_FIELDS.image.fit : LAYER_ITEM_FIELDS.shape[k];
+      c = enumOf(v, set.values);
+    } else if (k === "bold" || k === "italic") c = typeof v === "boolean" ? v : null;
+    else if (k === "alt") c = typeof v === "string" && v.length <= 600 ? v.replace(/\s+/g, " ").trim().slice(0, 300) : null;
+    else if (k === "focus") {
+      const p = v as { x?: unknown; y?: unknown };
+      c = typeof v === "string" && FOCUS.test(v) ? v : p && typeof p === "object" && typeof p.x === "number" && typeof p.y === "number" ? focusText(p.x, p.y) : null;
+    }
+    if (c === null || c === undefined) return refuse("invalid", LAYER_WORDS.value);
+    // A mark that is off is not written.
+    next[k] = (k === "bold" || k === "italic") && c === false ? null : c;
+  }
+  // The numbers afterwards, kept on the canvas.
+  const geo = { x: num(next.x, item.value.x, 0), y: num(next.y, item.value.y, 0), w: num(next.w, item.value.w, item.kind === "text" ? 400 : item.kind === "image" ? 320 : 200) };
+  const h = next.h === null ? undefined : next.h !== undefined ? (next.h as number) : typeof item.value.h === "number" ? item.value.h : undefined;
+  if ("x" in next || "y" in next || "w" in next || "h" in next) {
+    const kept = keepOnCanvas(item.kind, shape, { ...geo, ...(h !== undefined ? { h } : {}) });
+    if ("x" in next || kept.x !== geo.x) next.x = kept.x;
+    if ("y" in next || kept.y !== geo.y) next.y = kept.y;
+  }
+  return finish(src, patchSplices(src, item, next), { path: `layer.${item.id}` });
+}
+
+const num = (v: unknown, was: unknown, d: number): number => (typeof v === "number" ? v : typeof was === "number" && Number.isFinite(was) ? was : d);
+
+/** Splices that write a patch into an item's object literal, each value where it is
+ *  written, new ones in the schema's order where it can, a null taking one out. */
+function patchSplices(src: string, item: LayerEntry, next: Record<string, unknown>): Splice[] {
+  const out: Splice[] = [];
+  const quote = quoteNear(item.lit);
+  const obj = item.lit;
+  const gone: number[] = [];
+  const adds: Array<[string, string]> = [];
+  for (const [k, v] of Object.entries(next)) {
+    const i = obj.entries.findIndex((e) => e.key === k);
+    const e = obj.entries[i];
+    if (v === null) {
+      if (e) gone.push(i);
+      continue;
+    }
+    const t = literalText(v, quote);
+    if (t === null) continue;
+    if (e) {
+      if (src.slice(e.value.from, e.value.to) !== t) out.push({ from: e.value.from, to: e.value.to, expect: src.slice(e.value.from, e.value.to), insert: t });
+    } else adds.push([k, t]);
+  }
+  for (const i of gone) {
+    const e = obj.entries[i]!;
+    const next = obj.entries[i + 1];
+    const prev = obj.entries[i - 1];
+    if (next) out.push({ from: e.keyFrom, to: next.keyFrom, expect: src.slice(e.keyFrom, next.keyFrom), insert: "" });
+    else if (prev) out.push({ from: prev.value.to, to: e.value.to, expect: src.slice(prev.value.to, e.value.to), insert: "" });
+  }
+  if (adds.length) {
+    // After the last entry, in the object's own style.
+    const rest = adds.slice(1).map(([k, t]) => `, ${k}: ${t}`).join("");
+    out.push(...entrySplices(src, obj, adds[0]![0], `${adds[0]![1]}${rest}`));
+  }
+  return out;
+}
+
+function planText(src: string, item: LayerEntry, op: TextOp | MarkOp): OpPlanned {
+  if (item.kind !== "text") return refuse("invalid", LAYER_WORDS.text);
+  const e = item.lit.entries.find((x) => x.key === "text");
+  if (!e || e.value.kind !== "string") return refuse("code", LAYER_WORDS.code);
+  const value = e.value.value;
+  let change: RichChange | null = null;
+  if (op.op === "text" && "markup" in op) change = { op: "splice", a: op.from, b: op.to, markup: op.markup };
+  else if (op.op === "text") {
+    if (typeof op.value !== "string") return refuse("invalid", OP_WORDS.invalid);
+    if (op.was !== undefined && (typeof op.was !== "string" || plainText(value).replace(/\u00a0/g, " ") !== op.was.replace(/\u00a0/g, " "))) return refuse("stale", "This text changed while you typed. What you typed is kept on the slide; click it again to save it.");
+    change = { op: "text", now: op.value };
+  } else {
+    const { from: a, to: b } = op;
+    if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike") change = typeof op.value === "boolean" ? { op: "mark", a, b, mark: op.mark, on: op.value } : null;
+    else if (op.mark === "link") change = op.value === null || typeof op.value === "string" ? { op: "link", a, b, href: op.value } : null;
+    else if (op.mark === "tone" || op.mark === "size") change = typeof op.value === "string" ? { op: "style", a, b, [op.mark]: op.value } : null;
+  }
+  if (!change) return refuse("invalid", OP_WORDS.invalid);
+  const r = applyRich(value, change);
+  if (!r.ok) return refuse("invalid", OP_WORDS.invalid);
+  if (r.value === value) return { ok: true, splices: [], selection: { path: `layer.${item.id}` } };
+  const q = e.value.quote === "'" ? "'" : '"';
+  return finish(src, [{ from: e.value.from, to: e.value.to, expect: src.slice(e.value.from, e.value.to), insert: quoteString(r.value, q) }], { path: `layer.${item.id}` });
+}
+
+/** Put items (from a paste or a duplicate) on a slide's layer, each with a fresh id,
+ *  in front of everything, at the place they were copied from (16 px down and right of
+ *  an item of the same kind already there); selected afterwards: the last one. */
+export function planLayerPaste(file: string, src: string, values: readonly unknown[]): OpPlanned & { ids?: string[] } {
+  const doc = readLayer(file, src);
+  if (!doc) return refuse("not-layout", LAYER_WORDS.notHere);
+  if ("why" in doc) return refuse("code", doc.why);
+  const news = values.map(cleanLayerItem);
+  if (news.length === 0 || news.some((n) => !n)) return refuse("invalid", OP_WORDS.kind);
+  if (doc.items.length + news.length > LAYER_MAX) return refuse("bounds", LAYER_WORDS.full);
+  const ids: string[] = [];
+  const taken = new Set<string>();
+  const placed: Array<{ kind: string; x: number; y: number }> = doc.items.map((i) => ({ kind: i.kind, x: Number(i.value.x), y: Number(i.value.y) }));
+  for (const n of news as NewItem[]) {
+    // Pasted where the same kind of item already sits (on the slide it was copied
+    // from): 16 px down and to the right, so the copy shows beside the original.
+    for (let k = 0; k < 20 && placed.some((p) => p.kind === n.kind && p.x === n.fields.x && p.y === n.fields.y); k++) {
+      n.fields.x = (n.fields.x as number) + 16;
+      n.fields.y = (n.fields.y as number) + 16;
+    }
+    const kept = keepOnCanvas(n.kind, n.fields.shape as string | undefined, n.fields as { x: number; y: number; w: number; h?: number });
+    n.fields.x = kept.x;
+    n.fields.y = kept.y;
+    placed.push({ kind: n.kind, x: n.fields.x as number, y: n.fields.y as number });
+    const id = freshId(doc, n, taken);
+    taken.add(id);
+    ids.push(id);
+  }
+  const s = insertItems(doc, src, doc.items.length, news as NewItem[], ids);
+  if (!Array.isArray(s)) return refuse("invalid", s.why);
+  const planned = finish(src, s, { path: `layer.${ids[ids.length - 1]}` });
+  return planned.ok ? { ...planned, ids } : planned;
+}
+
+
+// ---- what the editor shows for a selected item ----
+
+/** How the page draws the handles of a selected item: a text box takes its width only
+ *  (its height follows its words), a picture keeps its proportions from a corner, a box
+ *  shape takes corners and sides, a line or an arrow has a handle at each end. */
+export type LayerHandles = "text" | "picture" | "box" | "line";
+
+/** A selected item as the bars show it. */
+export interface LayerView {
+  id: string;
+  kind: LayerKind;
+  shape: ShapeKind | null;
+  /** Its place in the order (0 is at the back) and how many items the slide has. */
+  index: number;
+  count: number;
+  handles: LayerHandles;
+  /** Its settings as the file states them (null: as the renderer draws it by default). */
+  tone: string | null;
+  align: string | null;
+  bold: boolean;
+  italic: boolean;
+  fill: string | null;
+  stroke: string | null;
+  weight: string | null;
+  radius: string | null;
+}
+
+const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow" };
+
+/** An item's name in words: "the text box", "the arrow". */
+export function layerNoun(kind: LayerKind, shape: string | null): string {
+  return NOUNS[kind === "shape" ? (shape ?? "") : kind] ?? "the shape";
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/** The view of the item at `path`, or null when the slide has no such item. */
+export function layerView(doc: LayerDoc, path: string): LayerView | null {
+  const it = layerItem(doc, path);
+  if (!it) return null;
+  const shape = it.kind === "shape" && typeof it.value.shape === "string" && (LAYER_ITEM_FIELDS.shape.shape.values as readonly string[]).includes(it.value.shape) ? (it.value.shape as ShapeKind) : null;
+  const handles: LayerHandles = it.kind === "text" ? "text" : it.kind === "image" ? "picture" : shape === "line" || shape === "arrow" ? "line" : "box";
+  return {
+    id: it.id,
+    kind: it.kind,
+    shape,
+    index: it.index,
+    count: doc.items.length,
+    handles,
+    tone: str(it.value.tone),
+    align: str(it.value.align),
+    bold: it.value.bold === true,
+    italic: it.value.italic === true,
+    fill: str(it.value.fill),
+    stroke: str(it.value.stroke),
+    weight: str(it.value.weight),
+    radius: str(it.value.radius),
+  };
+}

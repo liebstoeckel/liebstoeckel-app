@@ -704,7 +704,33 @@ not edit it), or `/decks/<id>/edit`.
   in the toolbar or Ctrl+Z takes it back. What the slide works out in code (data it
   calculates or loads from another file) shows greyed out with the reason and **Ask the
   assistant**. Colours always come from the deck's brand: to change one, ask the assistant.
-- **Insert** in the toolbar adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
+- **Adding things to a slide.** **Insert** starts with what goes on the slide in front of you,
+  placed freely over its content: a **Text box**, a **Picture...** and a **Shape** (rectangle,
+  ellipse, line or arrow). It lands in the middle of the slide and is selected; a text box has
+  its word *Text* selected, so what you type replaces it. A right click on an empty spot of the
+  slide offers the same as **Add here**, at that spot, with **Paste** for a copied text box or
+  shape. On a title or picture slide with an empty picture place, **Picture...** fills that
+  place first, and *Picture, placed freely...* comes after it. Drag an item anywhere; its
+  corners and sides resize it: a text box takes its width and grows downwards with its words, a
+  picture keeps its proportions from a corner (hold Shift to change them) while a side crops it
+  (with **Fill**) or leaves space around it (with **Fit**), and a line or an arrow has a handle
+  at each end that you drag to draw it. The arrow keys nudge it, and an item always keeps at
+  least 8 pixels of itself on the slide. Click into a text box to type, and format its words as
+  in any text (bold, italic, colours and sizes of the brand); with the box selected, **Bold**,
+  **Italic**, **Colour** and **Align** go on all of it. A shape takes **Fill** and **Outline**
+  from the brand's colours (or *None*), a **Line weight** (thin, regular, bold) and, for a
+  rectangle, **Corners** (square, soft, round). **Bring forward**, **Send backward**, **Bring to
+  front** and **Send to back** change which item is in front; all of them stay in front of the
+  layout's own text and pictures. **Delete**, **Duplicate** (a copy 16 pixels down and to the
+  right), **Copy**, **Cut** and **Paste** work as for other parts; a text box pasted on another
+  slide lands at the same place, looking the same. Several items can be selected with
+  Shift+click or a box to move or delete them together. In the slide's source the items are one
+  list, `layer={[ ... ]}` on a layout slide or one `<Layer items={[...]} />` block at the end of
+  an MDX slide, with one line per item (`{ id: "t1", kind: "text", x: 480, y: 344, w: 320, text:
+  "Text" }`): each change by hand is one change of that line, and one Undo takes it back. A
+  picture is imported as the slide's other pictures are. The fields and what they draw are in
+  [Free layer](/reference/components/#free-layer).
+- **Insert** in the toolbar also adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
   question and options come first). On a slide written in MDX, or one the assistant did not
   build from a layout, the part goes at the end of the slide, or after the part you selected;
   slides made from a layout (most slides the assistant writes) have fixed places, so the part
@@ -714,7 +740,9 @@ not edit it), or `/decks/<id>/edit`.
   between its neighbours). A chart starts
   with sample data to change in Properties; the deck gets the chart's files and packages the
   first time, and a poll switches the poll on for the whole deck. Undo takes all of it back.
-  **Picture** adds a photo from your computer (see *Pictures by hand* below).
+  **Picture** adds a photo from your computer (see *Pictures by hand* below); on a slide made
+  from a layout it comes on a new picture slide, while the *placed freely* one above stays on
+  this slide.
 - **Pictures by hand.** **Insert**, then **Picture...**, opens a file chooser (JPEG, PNG, WebP or
   GIF, up to 25 MB; several at once are added one after another). You can also paste a picture
   (Ctrl+V or Cmd+V) or drop a file on the stage while Edit mode is on; a picture pasted while the

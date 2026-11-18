@@ -28,6 +28,7 @@ import { planMdxMove, planMdxRemove } from "./mdx-blocks";
 import { planBoxOverride, type BoxOptions } from "./box";
 import { COMPONENT_PATH, planComponentOp } from "./component";
 import { cleanItem } from "./clipboard";
+import { isLayerOp, LAYER_PATH, planLayerOp } from "./layer";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
@@ -264,7 +265,11 @@ export function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { 
 const isIndex = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
 
 /** A change to a layout slide's document model, named by path. */
-export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp;
+export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp;
+
+/** A new item on the slide's free layer (`index`: its place in the order, the front
+ *  when left out; `value`: its kind and fields, a picture by its deck path). */
+export type LayerInsertOp = { op: "insert"; list: "layer"; index?: number; value: unknown };
 
 /** An MDX slide's path: a block or an item of a list (`block.3`, `block.3.item.1`). */
 const MDX_PATH = /^block\.\d{1,3}(?:\.item\.\d{1,3}){0,4}$/;
@@ -279,11 +284,13 @@ export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}):
   // A text the page found by a hint of its own (an MDX text's stamp, a string the
   // code states plainly): planned where it is written.
   if ((op.op === "text" || op.op === "mark") && op.at) return planAtOps(src, [op]);
+  // The free layer: its items on either kind of slide (`layer.t1`).
+  if (isLayerOp(op as { op?: unknown })) return planLayerOp(file, src, op as Parameters<typeof planLayerOp>[2]);
   // A registry component's props, on any slide (`component.0.data.2.value`).
   const named = op.op === "insert" ? op.list : "path" in op ? op.path : null;
   if (typeof named === "string" && COMPONENT_PATH.test(named)) {
     if (op.op === "text" || op.op === "mark" || op.op === "override") return refuse("invalid", OP_WORDS.invalid);
-    return planComponentOp(file, src, op, opts.catalog ?? []);
+    return planComponentOp(file, src, op as Parameters<typeof planComponentOp>[2], opts.catalog ?? []);
   }
   if (file.endsWith(".mdx") && "path" in op && typeof op.path === "string" && MDX_PATH.test(op.path)) {
     if (op.op === "move") return planMdxMove(file, src, op.path, op.to);
@@ -299,7 +306,7 @@ export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}):
     if (typeof op.path === "string" && PICTURE_PATH.test(op.path)) return planPictureSet(file, src, op.path, op.value);
     return refuse("unknown", OP_WORDS.unknown);
   }
-  return planListOp(file, src, op);
+  return planListOp(file, src, op as ListOp);
 }
 
 /** Plan changes on a slide file, each on the text the ones before leave, as one
@@ -319,6 +326,16 @@ export function planOps(file: string, src: string, ops: readonly Op[], opts: OpO
  *  `set` on the stat, everything else an override. */
 export function partChangeOps(path: string, change: PartChange): Op[] {
   if (change && change.kind === "figure") return [{ op: "set", path: `${path}.figure`, value: change.text }];
+  if (LAYER_PATH.test(path) && change) {
+    // A text box's look is its own settings; a size goes on its words, not on it.
+    if (change.kind === "style" && change.size === undefined) {
+      const v: Record<string, unknown> = {};
+      for (const k of ["tone", "align", "bold", "italic"] as const) if (change[k] !== undefined) v[k] = change[k];
+      if (Object.keys(v).length) return [{ op: "set", path, value: v }];
+    }
+    if (change.kind === "move") return [{ op: "set", path, value: { dx: change.dx } }];
+    return [{ op: "set", path, value: { [change.kind]: true } }];
+  }
   return [{ op: "override", path, patch: change }];
 }
 
