@@ -18,6 +18,7 @@ import type { PartFigure } from "./parts";
 import type { ManyChange, Op, PartChange } from "./model";
 import type { LayerView } from "./model/layer";
 import { SIZES, TONES } from "./plan";
+import { alignBoxes, distributeBoxes, type AlignKind, type CanvasBox, type PlaceMove } from "./arrange";
 
 /** The hand styles a selected layout part has now. */
 export interface PartCurrent {
@@ -50,7 +51,7 @@ export interface EditState {
   text: BarState | null;
   /** The selected part of a layout slide (a heading, a bullet), in words; `copyWhy`:
    *  why Copy does not take it (nothing: it does). */
-  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null } | null;
+  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null; path?: string } | null;
   /** The selected part's place among the slide's lists (a bullet, a figure, or the
    *  part around a list): what adding, deleting and moving items may do. */
   list?: ListState | null;
@@ -65,6 +66,9 @@ export interface EditState {
   picture: PictureState | null;
   /** Something selected on the slide moves with the arrow keys. */
   movable: boolean;
+  /** Where the selected parts show on the canvas (canvas pixels, by path), as the slide
+   *  last showed them: what Align and Distribute compute from. */
+  boxes?: Readonly<Record<string, CanvasBox>> | null;
   canUndo: boolean;
   canRedo: boolean;
   /** A slide of the rail a menu or a key is for. */
@@ -101,7 +105,10 @@ export type EditAsk =
    *  layer's items put on it, ordered, styled, taken out. */
   | { ops: Op[] }
   /** A picture from a file put on the slide's layer (at a point of the canvas). */
-  | { layerPicture: { file: File; at?: { x: number; y: number } } };
+  | { layerPicture: { file: File; at?: { x: number; y: number } } }
+  /** Each of the selected parts moved by its own amount (Align, Distribute), as one
+   *  change; the selection stays. */
+  | { place: PlaceMove[]; done?: string };
 
 /** The host's own functions, which commands call. */
 export interface EditActions {
@@ -184,6 +191,7 @@ export type CommandId =
   | "insert.ellipse"
   | "insert.line"
   | "insert.arrow"
+  | "arrange"
   | "nudge.left"
   | "nudge.right"
   | "nudge.up"
@@ -235,7 +243,7 @@ export type When = "shown" | "hidden" | { disabled: string };
 
 /** What a run asks of its host: input first (a menu, a field, a file), or why it
  *  was not applied; null when it ran. */
-export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" | "fill" | "outline" | "weight" | "corners" } | { refused: string };
+export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" | "fill" | "outline" | "weight" | "corners" | "arrange" } | { refused: string };
 
 /** What a run returns: its result, or a change for the host to plan and apply (`done`:
  *  words to say once it is applied). */
@@ -421,6 +429,87 @@ function style(id: "colour" | "size"): Command {
     },
   };
 }
+
+// ---- lining parts up: Align and Distribute ----
+
+const ARRANGE_ALIGN: ReadonlyArray<{ value: AlignKind; label: string; many: string; one: string }> = [
+  { value: "left", label: "Align left", many: "on their left edges", one: "to the slide's left edge" },
+  { value: "centre", label: "Align centre", many: "on their centres, across", one: "to the middle of the slide, across" },
+  { value: "right", label: "Align right", many: "on their right edges", one: "to the slide's right edge" },
+  { value: "top", label: "Align top", many: "on their top edges", one: "to the slide's top edge" },
+  { value: "middle", label: "Align middle", many: "on their middles, down", one: "to the middle of the slide, down" },
+  { value: "bottom", label: "Align bottom", many: "on their bottom edges", one: "to the slide's bottom edge" },
+];
+const ARRANGE_SPREAD = [
+  { value: "horizontal", label: "Distribute horizontally", words: "across" },
+  { value: "vertical", label: "Distribute vertically", words: "down" },
+] as const;
+const ARRANGE_WORDS = {
+  codeChart: "On a slide built in code a chart resizes but does not move. The assistant can move it.",
+  unseen: "The slide has not shown where the selection is yet. Try again in a moment.",
+  three: "Distribute spaces three or more parts evenly. Shift+click one more part, then try again.",
+  aligned: "Already lined up.",
+  spaced: "Already evenly spaced.",
+} as const;
+
+/** The selected parts' paths an alignment moves: a part inside another selected one
+ *  (a bullet with its list) goes with that one. */
+function arrangePaths(s: EditState): string[] {
+  const all = s.many ? s.many.items.map((i) => i.path) : s.part?.path ? [s.part.path] : [];
+  return all.filter((p) => !all.some((q) => q !== p && p.startsWith(`${q}.`)));
+}
+
+/** Align a selection (to the box around it, or one part to the slide) and Distribute
+ *  three or more: moves computed from where the slide shows the parts, written as one
+ *  change (a layer item's own numbers, a layout part's offset). */
+const ARRANGE: Command = {
+  id: "arrange",
+  title: (s) => (s.many ? "Align and distribute" : "Align on the slide"),
+  group: "move",
+  icon: "align-start-vertical",
+  keys: [],
+  changes: true,
+  when(s) {
+    if (!s.on || s.text) return "hidden";
+    if (s.many) return "shown";
+    if (s.part) return s.part.path ? "shown" : "hidden";
+    // A chart that cannot move at all says why; a block or a chart that is dragged into
+    // place (an offset around it) has no Align: nothing to line it up with by hand.
+    if (s.sized && !s.movable) return { disabled: ARRANGE_WORDS.codeChart };
+    return "hidden";
+  },
+  options(s) {
+    const align: CommandOption[] = ARRANGE_ALIGN.map((a) => ({ value: a.value, label: a.label }));
+    // One part lines up with the slide; spacing takes several.
+    return s.many ? [...align, ...ARRANGE_SPREAD.map((d) => ({ value: d.value, label: d.label }))] : align;
+  },
+  run(s, _a, arg) {
+    if (!arg || arg.value === undefined || arg.value === null) return { input: "arrange" };
+    const paths = arrangePaths(s);
+    const boxes = paths.map((path) => {
+      const b = s.boxes?.[path];
+      return b ? { path, x: b.x, y: b.y, w: b.w, h: b.h } : null;
+    });
+    if (paths.length === 0 || boxes.some((b) => !b)) return { refused: ARRANGE_WORDS.unseen };
+    const placed = boxes as Array<NonNullable<(typeof boxes)[number]>>;
+    const align = ARRANGE_ALIGN.find((a) => a.value === arg.value);
+    const spread = ARRANGE_SPREAD.find((d) => d.value === arg.value);
+    let moves: PlaceMove[] | null;
+    let done: string;
+    if (align) {
+      moves = alignBoxes(align.value, placed);
+      done = placed.length === 1 ? `${capital(s.part?.noun ?? "the part")} moved ${align.one}.` : `${capital(counted(placed.length))} parts lined up ${align.many}.`;
+      if (moves.length === 0) return { refused: ARRANGE_WORDS.aligned };
+    } else if (spread && s.many) {
+      moves = distributeBoxes(spread.value, placed);
+      if (!moves) return { refused: ARRANGE_WORDS.three };
+      if (moves.length === 0) return { refused: ARRANGE_WORDS.spaced };
+      done = `${capital(counted(placed.length))} parts spaced evenly ${spread.words}.`;
+    } else return null;
+    // The host says it (or how many of the parts took it).
+    return edit({ place: moves, done });
+  },
+};
 
 function nudge(id: "nudge.left" | "nudge.right" | "nudge.up" | "nudge.down", dx: number, dy: number, base: string, words: string): Command {
   return {
@@ -1039,6 +1128,7 @@ export const COMMANDS: readonly Command[] = [
       return edit({ picture: { kind: "alt", alt: arg.value } });
     },
   },
+  ARRANGE,
   nudge("nudge.left", -1, 0, "ArrowLeft", "left"),
   nudge("nudge.right", 1, 0, "ArrowRight", "right"),
   nudge("nudge.up", 0, -1, "ArrowUp", "up"),
@@ -1258,6 +1348,11 @@ export const TYPING_KEYS = {
   ],
 } as const;
 
+/** Dragging: the page snaps a part it moves (no key of a command); for the sheet. */
+export const DRAG_KEYS = {
+  entries: [{ id: "move.free", title: "Drag without snapping to the slide's edges and middle, other parts and the grid (a bullet moves freely instead of to another place in its list)", keys: ["Alt+Drag"] }],
+} as const;
+
 /** Selecting several parts: a click with a key held and a box drawn on the slide,
  *  which the deck's page reports (they are no keys of a command); for the sheet. */
 export const SELECT_KEYS = {
@@ -1267,7 +1362,7 @@ export const SELECT_KEYS = {
   ],
 } as const;
 
-export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (typeof TYPING_KEYS.entries)[number]["id"] | (typeof SELECT_KEYS.entries)[number]["id"]; title: string; keys: readonly string[]; when?: string }> };
+export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (typeof TYPING_KEYS.entries)[number]["id"] | (typeof SELECT_KEYS.entries)[number]["id"] | (typeof DRAG_KEYS.entries)[number]["id"]; title: string; keys: readonly string[]; when?: string }> };
 
 export function shortcutSheet(): SheetGroup[] {
   // Titles as they read with nothing in particular selected.
@@ -1279,6 +1374,8 @@ export function shortcutSheet(): SheetGroup[] {
   })).filter((g) => g.entries.length > 0);
   const sel = groups.find((g) => g.group === GROUPS.find((x) => x.id === "select")!.title);
   sel?.entries.push(...SELECT_KEYS.entries.map((e) => ({ ...e })));
+  const mv = groups.find((g) => g.group === GROUPS.find((x) => x.id === "move")!.title);
+  mv?.entries.push(...DRAG_KEYS.entries.map((e) => ({ ...e })));
   // Right after the list's own commands.
   const at = groups.findIndex((g) => g.group === GROUPS.find((x) => x.id === "list")!.title);
   groups.splice(at < 0 ? groups.length : at + 1, 0, { group: TYPING_KEYS.group, entries: TYPING_KEYS.entries.map((e) => ({ ...e })) });

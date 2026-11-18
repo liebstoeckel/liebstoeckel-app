@@ -644,12 +644,27 @@ not edit it), or `/decks/<id>/edit`.
   which went and which were hidden; a list keeps the bullets its layout needs, and says how many
   you may take out. **Ctrl+D** puts a copy of each selected bullet or figure right after it. The
   arrow keys move all of them by the same amount. Copy, Cut and Paste, dragging with the pointer,
-  and resizing take one part at a time for now. A click on one of the selected parts selects that
+  and resizing take one part at a time for now.
+- **Line parts up.** **Align and distribute** in the toolbar (and in the menu of a right click)
+  lines up the selected parts: **Align left**, **Align centre** and **Align right** move them to
+  the left edge, the centre or the right edge of the box around all of them, **Align top**,
+  **Align middle** and **Align bottom** do the same up and down. **Distribute horizontally** and
+  **Distribute vertically** take three or more parts: the two outer ones stay, and the ones
+  between get equal gaps. With one part selected the menu is **Align on the slide**: Align
+  centre puts it in the middle of the slide, Align left at its left edge, and so on. Bullets,
+  headings and other parts of the layout move by their offset, text boxes, pictures and shapes
+  by their own numbers, all of it as one change for **Undo**; a part the assistant set in code
+  stays where it is, and the line under the stage says how many moved. **Reset** puts a moved
+  part of the layout back in its place. A chart on a slide built in code does not move, so its
+  Align is off and says why. A click on one of the selected parts selects that
   one alone, and **Esc** lets go of all of them. Selecting several needs a mouse or a trackpad.
 - **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
   its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
-  or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
-  layout gives it, and to a grid of 8 pixels; hold Alt to place it freely. On a slide written in
+  or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the edges and
+  centres of the other parts on the slide, to the place the layout gives it, and to a grid of 8
+  pixels; a pink dashed line shows the edge or centre it lines up with. Hold Alt to place it
+  freely, without snapping (a bullet then moves freely too, instead of to another place in its
+  list). On a slide written in
   MDX the part is moved by wrapping it in [`<Box x y w h>`](/reference/components/#mdx-element-map):
   `x` and `y` shift it from its place in the layout, so nothing else on the slide moves, and
   the next drag only changes those numbers. A click on a chart selects the whole chart and opens

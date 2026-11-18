@@ -210,3 +210,34 @@ describe("a right click's place on the canvas", () => {
     for (const c of [{ x: 1.5, y: 2 }, { x: 99999, y: 0 }, "1,2", null]) expect((ctx(c) as { canvas?: unknown }).canvas).toBeUndefined();
   });
 });
+
+describe("where the selected parts show (for Align and Distribute)", () => {
+  test("canvas boxes by part name come along with the selection's box", () => {
+    const parts = [
+      { part: "bullets.1", x: 96, y: 210.5, w: 600, h: 48 },
+      { part: "layer.t1", x: -20, y: 400, w: 320, h: 40 },
+    ];
+    expect(read({ type: "edit-box", slide: 2, ...RECT, parts })).toEqual({ type: "edit-box", slide: 2, box: { x: 0.25, y: 0.5, w: 0.5, h: 0.25 }, heading: null, parts });
+    // Without them it is the bar's place only, as before.
+    expect(read({ type: "edit-box", slide: 2, ...RECT })).toEqual({ type: "edit-box", slide: 2, box: { x: 0.25, y: 0.5, w: 0.5, h: 0.25 }, heading: null });
+  });
+
+  test("anything else is dropped: names a layout does not write, twice the same, numbers out of reach, too many", () => {
+    const one = (b: Record<string, unknown>) => read({ type: "edit-box", slide: 0, ...RECT, parts: [{ part: "title", x: 0, y: 0, w: 10, h: 10, ...b }] });
+    expect(one({ part: "Title<script>" })).toBeNull();
+    expect(one({ x: Number.NaN })).toBeNull();
+    expect(one({ x: 99_999 })).toBeNull();
+    expect(one({ w: -1 })).toBeNull();
+    expect(one({ h: "10" })).toBeNull();
+    expect(read({ type: "edit-box", slide: 0, ...RECT, parts: [{ part: "title", x: 0, y: 0, w: 1, h: 1 }, { part: "title", x: 1, y: 1, w: 1, h: 1 }] })).toBeNull();
+    expect(read({ type: "edit-box", slide: 0, ...RECT, parts: Array.from({ length: 17 }, (_, i) => ({ part: `bullets.${i}`, x: 0, y: 0, w: 1, h: 1 })) })).toBeNull();
+    expect(read({ type: "edit-box", slide: 0, ...RECT, parts: "title" })).toBeNull();
+  });
+
+  test("a shell's place change: part names and whole pixels only", () => {
+    expect(readRequest({ kind: "many", paths: ["title", "layer.t1"], change: { kind: "place", moves: [{ path: "title", dx: -8, dy: 0 }, { path: "layer.t1", dx: 0, dy: 12 }] } })).toEqual({ kind: "many", paths: ["title", "layer.t1"], change: { kind: "place", moves: [{ path: "title", dx: -8, dy: 0 }, { path: "layer.t1", dx: 0, dy: 12 }] } });
+    expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "place", moves: [{ path: "title", dx: 0.5, dy: 0 }] } })).toBeNull();
+    expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "place", moves: [{ path: "../x", dx: 1, dy: 0 }] } })).toBeNull();
+    expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "place", moves: [] } })).toBeNull();
+  });
+});

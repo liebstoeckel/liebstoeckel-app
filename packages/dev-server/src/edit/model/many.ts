@@ -1,5 +1,6 @@
 // A change to several parts of a layout slide at once, planned as one change set:
-// a style, hiding, a reset or a move on each selected part, a Delete (items leave
+// a style, hiding, a reset, a move on each selected part (the same for all, or each
+// its own: Align and Distribute), a Delete (items leave
 // their lists, fixed parts are hidden as Delete on one does) or a Duplicate (each
 // item copied right after itself). Each path is read against the file; parts that do
 // not take the change (a colour on a part without words) are skipped and counted,
@@ -22,6 +23,8 @@ export type ManyChange =
   | Extract<OverridePatch, { kind: "style" | "hide" | "reset" }>
   /** The same move for each part (a nudge, a group drag), in canvas pixels. */
   | { kind: "move"; dx: number; dy: number }
+  /** Each part its own move (Align, Distribute), in canvas pixels: one for every path. */
+  | { kind: "place"; moves: ReadonlyArray<{ path: string; dx: number; dy: number }> }
   | { kind: "delete" }
   | { kind: "duplicate" };
 
@@ -93,9 +96,15 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
   const layer = readLayer(file, src);
   const items = layer && !("why" in layer) ? layer : null;
   const isItem = (p: string) => LAYER_PATH.test(p);
+  // Each part its own move: exactly one for every path asked for, and none for another.
+  const moves = change.kind === "place" ? placeMoves(change, named) : null;
+  if (change.kind === "place" && !moves) return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
+  const deltaOf = (p: string): { dx: number; dy: number } | null => (change.kind === "move" ? { dx: change.dx, dy: change.dy } : (moves?.get(p) ?? null));
   const known = named.filter((p) => (isItem(p) ? !!items && !!layerItem(items, p) : !!nodeAt(doc, p)));
   if (known.length === 0) return refuse("unknown", OP_WORDS.unknown) as ManyPlanned;
   const gone = named.length - known.length;
+  /** The change as it reaches some of the paths (a move for each of them only). */
+  const only = (ps: readonly string[]): ManyChange => (change.kind === "place" ? { kind: "place", moves: change.moves.filter((m) => ps.includes(m.path)) } : change);
 
   const own = known.filter(isItem);
   if (own.length) {
@@ -105,7 +114,10 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
     for (const p of own) {
       const it = layerItem(items!, p)!;
       if (change.kind === "delete") layerOps.push({ op: "remove", path: p });
-      else if (change.kind === "move") layerOps.push({ op: "set", path: p, value: { x: Number(it.value.x ?? 0) + change.dx, y: Number(it.value.y ?? 0) + change.dy } });
+      else if (change.kind === "move" || change.kind === "place") {
+        const m = deltaOf(p);
+        if (m && (m.dx !== 0 || m.dy !== 0)) layerOps.push({ op: "set", path: p, value: { x: Number(it.value.x ?? 0) + m.dx, y: Number(it.value.y ?? 0) + m.dy } });
+      }
       else if (change.kind === "style" && it.kind === "text" && change.size === undefined) {
         const v: Record<string, unknown> = {};
         for (const k of ["tone", "align", "bold", "italic"] as const) if (change[k] !== undefined) v[k] = change[k];
@@ -114,7 +126,7 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
     }
     if (change.kind === "duplicate") {
       const plans = own.map((p) => (text: string) => planDuplicate(file, text, p));
-      const restPlan = rest.length ? planMany(file, src, rest, change) : null;
+      const restPlan = rest.length ? planMany(file, src, rest, only(rest)) : null;
       const plan = chainOps(src, [...plans, ...(restPlan && restPlan.ok ? [() => ({ ok: true as const, splices: restPlan.splices, selection: null })] : [])]);
       if (!plan.ok) return plan as ManyPlanned;
       return { ok: true, splices: plan.splices, selection: restPlan && restPlan.ok ? restPlan.selection : [], applied: own.length + (restPlan && restPlan.ok ? restPlan.applied : 0), skipped: gone, words: "Duplicated." };
@@ -125,7 +137,7 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
       return { ok: true, splices: plan.splices, selection: change.kind === "delete" ? [] : own, applied: plan.applied, skipped: known.length - plan.applied + gone, ...(change.kind === "delete" ? { words: `${capital(count(own.length))} deleted. Undo brings ${own.length === 1 ? "it" : "them"} back.` } : {}) };
     }
     // Both: the layout's parts first (as planned alone), then the items on the text they leave.
-    const first = planMany(file, src, rest, change);
+    const first = planMany(file, src, rest, only(rest));
     const after = first.ok ? applySplices(src, first.splices) : null;
     const base = after && after.ok ? after.text : src;
     const second = layerOps.length ? chainSkipping(file, base, layerOps) : { ok: true as const, splices: [], applied: 0 };
@@ -141,10 +153,19 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
 
   let targets: string[];
   let patch: OverridePatch;
-  if (change.kind === "move") {
-    if (!Number.isInteger(change.dx) || !Number.isInteger(change.dy)) return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
+  if (change.kind === "move" || change.kind === "place") {
+    if (change.kind === "move" && (!Number.isInteger(change.dx) || !Number.isInteger(change.dy))) return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
     targets = outermost(known);
-    patch = { kind: "move", dx: change.dx, dy: change.dy };
+    // Each part by its own move (a part inside another selected one goes with that one).
+    const ops: Op[] = [];
+    for (const path of targets) {
+      const m = deltaOf(path);
+      if (m && (m.dx !== 0 || m.dy !== 0)) ops.push({ op: "override", path, patch: { kind: "move", dx: m.dx, dy: m.dy } });
+    }
+    if (ops.length === 0) return refuse("invalid", MANY_WORDS.none) as ManyPlanned;
+    const plan = chainSkipping(file, src, ops);
+    if (!plan.ok) return plan;
+    return { ok: true, splices: plan.splices, selection: known, applied: plan.applied, skipped: ops.length - plan.applied + gone };
   } else if (change.kind === "style") {
     // Text styles go on parts with words only.
     targets = known.filter((p) => {
@@ -161,9 +182,20 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
   const ops: Op[] = targets.map((path) => ({ op: "override", path, patch }));
   const plan = chainSkipping(file, src, ops);
   if (!plan.ok) return plan;
-  // A part inside another selected part moves with it: not skipped.
-  const asked = change.kind === "move" ? targets.length : known.length;
-  return { ok: true, splices: plan.splices, selection: known, applied: plan.applied, skipped: asked - plan.applied + gone };
+  return { ok: true, splices: plan.splices, selection: known, applied: plan.applied, skipped: known.length - plan.applied + gone };
+}
+
+/** The moves of a `place` change by path: whole canvas pixels within twice the canvas,
+ *  one for each of `paths` and for no other part; null otherwise. */
+function placeMoves(change: Extract<ManyChange, { kind: "place" }>, paths: readonly string[]): Map<string, { dx: number; dy: number }> | null {
+  if (!Array.isArray(change.moves) || change.moves.length === 0 || change.moves.length > SELECT_MAX) return null;
+  const out = new Map<string, { dx: number; dy: number }>();
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && Math.abs(n) <= 2560;
+  for (const m of change.moves) {
+    if (!m || typeof m.path !== "string" || out.has(m.path) || !paths.includes(m.path) || !ok(m.dx) || !ok(m.dy)) return null;
+    out.set(m.path, { dx: m.dx, dy: m.dy });
+  }
+  return out.size === paths.length ? out : null;
 }
 
 /** Plan each op on the text the ones before leave; an op the file refuses (a part set

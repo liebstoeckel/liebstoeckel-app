@@ -31,11 +31,12 @@
 //
 // Self-contained: serialized with toString() into hosted pages, and called as it is
 // by the dev drawer. No imports, nothing from the module around it: the functions it
-// shares with the editor (the key router's two, the click rule and the word) come in
-// as arguments.
+// shares with the editor (the key router's two, the click rule, the word and the
+// snapping) come in as arguments.
 
 import { keyName, pageKeeps } from "./key-name";
 import { pressIntent, wordAt } from "./selection";
+import { snapBox } from "./arrange";
 
 export interface EditFrameNames {
   /** `source` of messages from the page to its parent. */
@@ -45,13 +46,14 @@ export interface EditFrameNames {
 }
 
 /** The editor's functions the page runs as they are: a key in one normal form,
- *  whether the text being edited keeps a key, what a click does (object first), and
- *  the word a double click selects. */
+ *  whether the text being edited keeps a key, what a click does (object first), the
+ *  word a double click selects, and where a dragged part snaps. */
 export interface EditFrameKeys {
   name: typeof keyName;
   keeps: typeof pageKeeps;
   press: typeof pressIntent;
   word: typeof wordAt;
+  snap: typeof snapBox;
 }
 
 export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
@@ -650,6 +652,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     movedX: boolean;
     movedY: boolean;
     saved: Saved[];
+    /** The boxes of the slide's other parts on the canvas, which a move snaps to (empty
+     *  for a resize or a line's end). */
+    others: Array<{ x: number; y: number; w: number; h: number }>;
     /** Dragging an item of a list (`bullets.2`): its list's items in order, the part
      *  around them, and where it would land when let go inside that part (its place
      *  counted without it; null: outside, or where it is now, so it moves freely). */
@@ -766,8 +771,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   }
   const guideX = document.createElement("div");
   const guideY = document.createElement("div");
-  guideX.style.cssText = "position:fixed;top:0;bottom:0;width:0;border-left:1px dashed #e0559b;display:none";
-  guideY.style.cssText = "position:fixed;left:0;right:0;height:0;border-top:1px dashed #e0559b;display:none";
+  // Pink and dashed with a dark edge: seen on light and dark slides and on gold alike.
+  guideX.style.cssText = "position:fixed;top:0;width:0;border-left:1px dashed #e0559b;box-shadow:1px 0 0 rgba(16,20,14,0.45);display:none";
+  guideY.style.cssText = "position:fixed;left:0;height:0;border-top:1px dashed #e0559b;box-shadow:0 1px 0 rgba(16,20,14,0.45);display:none";
   const label = document.createElement("div");
   label.style.cssText = "position:fixed;display:none;padding:2px 6px;border-radius:4px;background:#10140e;color:#e9e6d7;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap";
   // A line or an arrow's end being dragged: the line it will be, from its other end.
@@ -820,15 +826,22 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  slide's heading is, so its bar sits beside the part and off the heading. Only
    *  between gestures: during a drag the bar is out of the way, and after one the
    *  place counts once the slide shows the change. */
-  const tellBox = (r: { left: number; top: number; width: number; height: number }, moveEl: Element) => {
-    if (gesture || nudge || inflightLayout) return;
+  const tellBox = (r: { left: number; top: number; width: number; height: number }, moveEl: Element | null) => {
+    if (gesture || nudge || inflightLayout || groupNudge) return;
     const head = partNamed("title");
-    const h = head && head !== moveEl && !head.contains(moveEl) && !moveEl.contains(head) ? head.getBoundingClientRect() : null;
-    const sel = part ? `p${part.seq}` : sized ? `s${sized.seq}` : block ? `b${block.target.file}#${block.target.from}` : "";
-    const key = [sel, vw(), vh(), r.left, r.top, r.width, r.height, ...(h ? [h.left, h.top, h.width, h.height] : [])].map((v) => (typeof v === "number" ? Math.round(v) : v)).join(",");
+    const h = head && moveEl && head !== moveEl && !head.contains(moveEl) && !moveEl.contains(head) ? head.getBoundingClientRect() : null;
+    // The selected parts of a layout where the canvas shows them (Align and Distribute
+    // compute from these): the selected part, or each of a group.
+    const named: Array<[string, Element]> = part ? [[part.name, part.el]] : group ? groupEls().map((el) => [el.getAttribute("data-lst-part") ?? "", el] as [string, Element]) : [];
+    const parts = named.filter(([n]) => n).map(([n, el]) => {
+      const c = canvasRect(el);
+      return { part: n, x: Math.round(c.left * 100) / 100, y: Math.round(c.top * 100) / 100, w: Math.round(c.width * 100) / 100, h: Math.round(c.height * 100) / 100 };
+    });
+    const sel = part ? `p${part.seq}` : sized ? `s${sized.seq}` : block ? `b${block.target.file}#${block.target.from}` : group ? `g${group.names.join(" ")}` : "";
+    const key = [sel, vw(), vh(), r.left, r.top, r.width, r.height, ...(h ? [h.left, h.top, h.width, h.height] : []), ...parts.flatMap((b) => [b.x, b.y, b.w, b.h])].map((v) => (typeof v === "number" ? Math.round(v) : v)).join(",");
     if (key === lastBox) return;
     lastBox = key;
-    post({ type: "edit-box", slide: slideIndex(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, vw: vw(), vh: vh(), ...(h ? { heading: rectOf(h) } : {}) });
+    post({ type: "edit-box", slide: slideIndex(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, vw: vw(), vh: vh(), ...(h ? { heading: rectOf(h) } : {}), ...(parts.length ? { parts } : {}) });
   };
 
   const partHandles = () => part?.handles;
@@ -860,6 +873,14 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const p = layoutPart();
       if (!p) {
         frameBox.style.display = "none";
+        // A group: the box around its parts, and where each of them is.
+        const els = groupEls();
+        if (els.length) {
+          const rs = els.map((el) => el.getBoundingClientRect());
+          const left = Math.min(...rs.map((r) => r.left));
+          const top = Math.min(...rs.map((r) => r.top));
+          tellBox({ left, top, width: Math.max(...rs.map((r) => r.right)) - left, height: Math.max(...rs.map((r) => r.bottom)) - top }, null);
+        }
         return;
       }
       mountLayer();
@@ -956,7 +977,26 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const saved = [save(p.moveEl)];
     if (p.sizeEl !== p.moveEl) saved.push(save(p.sizeEl));
     const order = kind === "move" && p.target.kind === "part" && e.pointerId !== -1 ? listOf(p.target.part, p.moveEl as HTMLElement) : null;
-    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved, order };
+    const others = kind === "move" && e.pointerId !== -1 ? otherBoxes(p.moveEl) : [];
+    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved, others, order };
+  };
+
+  /** The boxes of the slide's other parts (the layout's parts, the free layer's items,
+   *  an MDX slide's top-level blocks) on the canvas, for a drag of `el` to snap to:
+   *  not `el`, nothing inside it and nothing around it, nothing that does not show. */
+  const otherBoxes = (el: Element): Array<{ x: number; y: number; w: number; h: number }> => {
+    const root = deckRoot();
+    if (!root) return [];
+    const out: Array<{ x: number; y: number; w: number; h: number }> = [];
+    for (const o of Array.from(root.querySelectorAll("[data-lst-part], [data-lst-b]"))) {
+      if (o === el || o.contains(el) || el.contains(o)) continue;
+      if (o.hasAttribute("data-lst-b") && !o.hasAttribute("data-lst-part") && o.parentElement?.closest("[data-lst-b]")) continue;
+      const b = canvasRect(o);
+      if (b.width < 1 || b.height < 1) continue;
+      out.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+      if (out.length >= 200) break;
+    }
+    return out;
   };
 
   /** A selected item of a list (`bullets.2`, `left.bullets.0`, `stat.1`): the items
@@ -1025,34 +1065,30 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     }
   };
 
-  /** Snap a moving edge set to the canvas's lines and the part's own place. */
-  const snapAxis = (start: number, size: number, d: number, home: number, max: number, free: boolean, off: number, moved: boolean): { d: number; line: number | null } => {
-    // An axis the pointer has not gone along stays where it is (a drag to the
-    // right does not pull the part up or down onto a line).
-    if (!moved) return { d: 0, line: null };
-    if (free) return { d: Math.round(d), line: null };
-    const t = SNAP / scaleNow();
-    const edges = [start + d, start + d + size / 2, start + d + size];
-    const lines = [0, max / 2, max];
-    let best: { d: number; line: number; dist: number } | null = null;
-    edges.forEach((edge, i) => {
-      for (const line of lines) {
-        const dist = Math.abs(edge - line);
-        if (dist < t && (!best || dist < best.dist)) best = { d: d + (line - edge), line, dist };
-      }
-      if (i === 0 && Math.abs(edge - home) < t && (!best || Math.abs(edge - home) < best.dist)) best = { d: d + (home - edge), line: home, dist: Math.abs(edge - home) };
-    });
-    if (best) return { d: Math.round((best as { d: number }).d), line: (best as { line: number }).line };
-    // Otherwise the offset itself lands on the grid, so the source says round numbers.
-    return { d: Math.round((off + d) / GRID) * GRID - off, line: null };
+  /** Where a move lands on each axis: snapped to the slide's edges and middle, the
+   *  edges and centres of its other parts and its own place (the nearest within a few
+   *  screen pixels), else its offset on the grid; Alt: where the pointer is. An axis
+   *  the pointer has not gone along stays where it is (a drag to the right does not
+   *  pull the part up or down onto a line). */
+  const snapMove = (g: Gesture, rx: number, ry: number, free: boolean): { x: { d: number; line: number | null }; y: { d: number; line: number | null } } => {
+    const hit = free ? null : keys.snap({ x: g.left, y: g.top, w: g.width, h: g.height }, { x: rx, y: ry }, { x: g.movedX, y: g.movedY }, g.others, { lines: { x: [0, CANVAS_W / 2, CANVAS_W], y: [0, CANVAS_H / 2, CANVAS_H] }, home: { x: g.left - g.offX, y: g.top - g.offY }, scale: scaleNow(), px: SNAP });
+    const axis = (moved: boolean, d: number, off: number, s: { d: number; line: number } | null) => {
+      if (!moved) return { d: 0, line: null };
+      if (free) return { d: Math.round(d), line: null };
+      if (s) return s;
+      // Otherwise the offset itself lands on the grid, so the source says round numbers.
+      return { d: Math.round((off + d) / GRID) * GRID - off, line: null };
+    };
+    return { x: axis(g.movedX, rx, g.offX, hit?.x ?? null), y: axis(g.movedY, ry, g.offY, hit?.y ?? null) };
   };
   const showGuides = (x: number | null, y: number | null) => {
     const root = deckRoot()?.getBoundingClientRect();
     const s = scaleNow();
     guideX.style.display = x !== null && root ? "block" : "none";
     guideY.style.display = y !== null && root ? "block" : "none";
-    if (root && x !== null) guideX.style.left = `${root.left + x * s}px`;
-    if (root && y !== null) guideY.style.top = `${root.top + y * s}px`;
+    // Across the slide only, where the line it met is.
+    if (root && x !== null) Object.assign(guideX.style, { left: `${root.left + x * s}px`, top: `${root.top}px`, height: `${root.height}px` });
+    if (root && y !== null) Object.assign(guideY.style, { top: `${root.top + y * s}px`, left: `${root.left}px`, width: `${root.width}px` });
   };
   const showLabel = (g: Gesture | null) => {
     if (!g || g.kind !== "resize") {
@@ -1105,8 +1141,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // Once the pointer went along an axis, that axis follows it.
       if (Math.abs(ev.clientX - g.x0) >= 3) g.movedX = true;
       if (Math.abs(ev.clientY - g.y0) >= 3) g.movedY = true;
-      const sx = snapAxis(g.left, g.width, rx, g.left - g.offX, CANVAS_W, free, g.offX, g.movedX);
-      const sy = snapAxis(g.top, g.height, ry, g.top - g.offY, CANVAS_H, free, g.offY, g.movedY);
+      const { x: sx, y: sy } = snapMove(g, rx, ry, free);
       g.dx = sx.d;
       g.dy = sy.d;
       if (g.order) {
@@ -3038,11 +3073,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   else announce(true);
 }
 
-/** The key functions the page shares with the editor's router. */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt };
+/** The functions the page shares with the editor (its key router, its click rule, the
+ *  word, the snapping its Align shares the geometry of). */
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()} })`;
 }

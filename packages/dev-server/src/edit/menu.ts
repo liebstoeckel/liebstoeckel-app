@@ -31,7 +31,7 @@ export interface MenuItem {
 
 /** A run of entries between two separators. */
 export interface MenuSection {
-  id: "text" | "part" | "list" | "block" | "picture" | "layer" | "insert" | "clipboard" | "slide" | "delete" | "assistant";
+  id: "text" | "part" | "list" | "block" | "picture" | "layer" | "arrange" | "insert" | "clipboard" | "slide" | "delete" | "assistant";
   items: MenuItem[];
 }
 
@@ -43,6 +43,7 @@ const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },
   { id: "picture", ids: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"] },
   { id: "layer", ids: ["layer.fill", "layer.outline", "layer.weight", "layer.corners", "layer.forward", "layer.backward", "layer.front", "layer.back"] },
+  { id: "arrange", ids: ["arrange"] },
   { id: "clipboard", ids: ["copy", "cut", "paste", "duplicate"] },
   { id: "assistant", ids: ["ask"] },
 ];

@@ -299,3 +299,68 @@ describe("several ops as one change set", () => {
     expect(r.ok && r.text).toContain(`parts={{ "bullets.0": { x: 10 }, "bullets.0.detail": { tone: "accent" }, title: { size: "lg" } }}`);
   });
 });
+
+describe("Align and Distribute: each part its own move, one change set", () => {
+  const SLIDE = `${imp("BulletsSlide")}export default function S() {
+  return (
+    <BulletsSlide
+      title="Plan"
+      bullets={["One", "Two"]}
+      parts={{ "bullets.1": { x: 8 } }}
+      layer={[
+        { id: "t1", kind: "text", x: 400, y: 300, w: 320, text: "Note" },
+        { id: "s1", kind: "shape", shape: "rect", x: 900, y: 120, w: 200, h: 100 },
+      ]}
+    />
+  );
+}
+`;
+
+  test("a layout bullet and two layer items move by their own amounts in one change", async () => {
+    const { planMany } = await import("./many");
+    const p = planMany("slides/s.tsx", SLIDE, ["bullets.1", "layer.t1", "layer.s1"], {
+      kind: "place",
+      moves: [
+        { path: "bullets.1", dx: -40, dy: 0 },
+        { path: "layer.t1", dx: -300, dy: 0 },
+        { path: "layer.s1", dx: -800, dy: 16 },
+      ],
+    });
+    if (!p.ok) throw new Error(p.words);
+    expect(p.applied).toBe(3);
+    expect(p.skipped).toBe(0);
+    expect(p.selection).toEqual(["bullets.1", "layer.t1", "layer.s1"]);
+    const r = applySplices(SLIDE, p.splices);
+    if (!r.ok) throw new Error("splices do not fit");
+    // One change set: its inverse gives the file back byte for byte (one Undo).
+    const back = applySplices(r.text, r.inverse);
+    expect(back.ok && back.text).toBe(SLIDE);
+    expect(r.text).toContain(`parts={{ "bullets.1": { x: -32 } }}`);
+    expect(r.text).toContain(`{ id: "t1", kind: "text", x: 100, y: 300, w: 320, text: "Note" }`);
+    expect(r.text).toContain(`{ id: "s1", kind: "shape", shape: "rect", x: 100, y: 136, w: 200, h: 100 }`);
+    expect(readSlide("slides/s.tsx", r.text)?.problems).toEqual([]);
+  });
+
+  test("a move only for the parts asked for, one each, whole pixels", async () => {
+    const { planMany } = await import("./many");
+    const words = (paths: string[], moves: Array<{ path: string; dx: number; dy: number }>) => {
+      const p = planMany("slides/s.tsx", SLIDE, paths, { kind: "place", moves });
+      return p.ok ? null : p.code;
+    };
+    // A move for a part that is not asked for, one missing, two for one part, half pixels.
+    expect(words(["layer.t1"], [{ path: "layer.s1", dx: 1, dy: 0 }])).toBe("invalid");
+    expect(words(["layer.t1", "layer.s1"], [{ path: "layer.t1", dx: 1, dy: 0 }])).toBe("invalid");
+    expect(words(["layer.t1"], [{ path: "layer.t1", dx: 1, dy: 0 }, { path: "layer.t1", dx: 2, dy: 0 }])).toBe("invalid");
+    expect(words(["layer.t1"], [{ path: "layer.t1", dx: 0.5, dy: 0 }])).toBe("invalid");
+    expect(words(["layer.t1"], [{ path: "layer.t1", dx: 9000, dy: 0 }])).toBe("invalid");
+  });
+
+  test("an item pushed off the slide is kept on it", async () => {
+    const { planMany } = await import("./many");
+    const p = planMany("slides/s.tsx", SLIDE, ["layer.s1"], { kind: "place", moves: [{ path: "layer.s1", dx: 2000, dy: 0 }] });
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(SLIDE, p.splices);
+    // At least 8 px of it stay on the canvas.
+    expect(r.ok && r.text).toContain(`{ id: "s1", kind: "shape", shape: "rect", x: 1272, y: 120, w: 200, h: 100 }`);
+  });
+});

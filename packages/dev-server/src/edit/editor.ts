@@ -289,6 +289,20 @@ export function readManyChange(v: unknown): ManyChange | null {
     const ok = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && Math.abs(n) <= 2560;
     return ok(c.dx) && ok(c.dy) ? { kind: "move", dx: c.dx, dy: c.dy } : null;
   }
+  if (c.kind === "place") {
+    // Each part its own move (Align, Distribute): part names, whole pixels; that there is
+    // one for every selected path and for no other is checked when it is planned.
+    const ok = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && Math.abs(n) <= 2560;
+    if (!Array.isArray(c.moves) || c.moves.length === 0 || c.moves.length > SELECT_MAX) return null;
+    const moves: Array<{ path: string; dx: number; dy: number }> = [];
+    for (const raw of c.moves) {
+      const m = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+      const path = m ? readPartName(m.path) : null;
+      if (!m || !path || !ok(m.dx) || !ok(m.dy)) return null;
+      moves.push({ path, dx: m.dx, dy: m.dy });
+    }
+    return { kind: "place", moves };
+  }
   const p = readPartChange(c);
   return p && (p.kind === "style" || p.kind === "hide" || p.kind === "reset") ? p : null;
 }

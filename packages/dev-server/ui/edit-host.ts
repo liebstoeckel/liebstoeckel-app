@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { SELECT_PART, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { SELECT_PART, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -143,6 +143,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   let v: EditView = { on: false, ready: false, session: null, selection: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, block: null, layoutPart: null, heading: null, many: null, dragging: false, menu: null, sheet: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
   let selectedPart: string | null = null;
+  /** Where the page last said the selected parts are on the canvas, by path. */
+  let boxes: { slide: number; at: Record<string, CanvasBox> } | null = null;
   /** What the page selected or picked: the only parts a drag from it may change. */
   let selected: BlockTarget | null = null;
   let picked: Extract<LayoutTarget, { kind: "sized" }> | null = null;
@@ -296,6 +298,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       // The heading counts even before the selected part's answer is back, which can
       // come after the page's one report of where things are.
       if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
+      // Where the selected parts are on the canvas: only read for the parts this shell
+      // selected (Align and Distribute look them up by path).
+      boxes = m.parts?.length ? { slide: m.slide, at: Object.fromEntries(m.parts.map((b) => [b.part, { x: b.x, y: b.y, w: b.w, h: b.h }])) } : null;
     }
   };
 
@@ -342,6 +347,28 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     post({ type: "edit-select", slide, items: names });
     set({ many: { slide, names, parts }, layoutPart: null, part: null, block: null, session: null, notice: { text: `${COUNT[names.length] ?? names.length} parts selected. Shift+click adds or takes one out, Esc lets go.` } });
   }
+  /** Align and Distribute: each selected part moved by its own amount, as one undo step;
+   *  the selection stays. Only parts this shell selected, on the slide shown. */
+  async function placeChange(moves: PlaceMove[], done?: string): Promise<string | null> {
+    const slide = currentSlide();
+    const selected = v.many && v.many.slide === slide ? v.many.names : selectedPart ? [selectedPart] : [];
+    const paths = moves.map((m) => m.path);
+    if (paths.length === 0 || !paths.every((p) => selected.includes(p))) return "Select the parts again.";
+    set({ saving: "saving" });
+    const a = (await request(slide, { kind: "many", paths, change: { kind: "place", moves } })) as Answer & { many?: { applied?: unknown; skipped?: unknown } };
+    if (a.ok !== true) {
+      set({ saving: null, notice: { text: words(a) } });
+      return words(a);
+    }
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], null, null);
+    saved();
+    const applied = typeof a.many?.applied === "number" ? a.many.applied : 0;
+    const skipped = typeof a.many?.skipped === "number" ? a.many.skipped : 0;
+    const told = skipped > 0 ? `Moved ${(COUNT[applied] ?? applied).toString().toLowerCase()} of the ${(COUNT[applied + skipped] ?? applied + skipped).toString().toLowerCase()} parts. The others are set in code and stay where they are.` : (done ?? null);
+    set({ notice: told ? { text: told } : null });
+    return null;
+  }
+
   /** One change to all the selected parts (or `paths` of them), as one undo step. */
   async function manyChange(change: ManyChange, paths?: readonly string[]): Promise<string | null> {
     const mn = v.many;
@@ -834,13 +861,14 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return {
       on: v.on,
       text: v.session?.bar ?? null,
-      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null } : null,
+      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null, path: v.layoutPart.name } : null,
       list: v.layoutPart?.list ?? null,
       block: v.part === "block" ? { noun: v.block?.noun ?? "part", options: v.block?.options ?? null, why: v.block?.options ? null : "This part changed since the slide was shown. Click it again in a moment." } : null,
       sized: sized ? { why: null } : null,
       many: v.many ? { items: v.many.parts.map((x) => ({ path: x.name, noun: x.noun, text: x.text, current: x.current, item: !!x.list && x.list.index !== null && !x.list.piece })), deleteWhy: null } : null,
       picture: null,
       movable: v.part === "block" || v.part === "moves" || !!v.layoutPart || !!v.many,
+      boxes: boxes && boxes.slide === currentSlide() ? boxes.at : null,
       canUndo: v.canUndo,
       canRedo: v.canRedo,
       rail: null,
@@ -861,6 +889,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   const actions: EditActions = {
     edit: (ask: EditAsk) => {
       if ("many" in ask) return manyChange(ask.many);
+      if ("place" in ask) return placeChange(ask.place, ask.done);
       if ("mark" in ask) return (format(ask.mark), null);
       if ("block" in ask) return (void blockAction(ask.block), null);
       if ("part" in ask) return partChange(ask.part);

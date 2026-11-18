@@ -6,6 +6,7 @@ export * from "./plan";
 export * from "./messages";
 export * from "./literals";
 export * from "./slides";
+export * from "./arrange";
 export { editFrame, editFrameSource, EDIT_FRAME_KEYS, type EditFrameNames, type EditFrameKeys } from "./frame";
 export { COMMANDS, GROUPS, ALIGNS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, TYPING_KEYS, type Command, type CommandId, type CommandGroup, type CommandOption, type EditActions, type EditAsk, type EditState, type LayerHost, type PartCurrent, type RunArg, type RunOut, type RunResult, type When } from "./commands";
 export { barMenu, menuIds, railMenu, slideMenu, type MenuItem, type MenuSection } from "./menu";

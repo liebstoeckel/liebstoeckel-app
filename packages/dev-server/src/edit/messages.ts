@@ -116,8 +116,19 @@ export type FrameEditMessage =
   | { type: "edit-file"; name: string; mime: string; data: ArrayBuffer }
   /** Where the selected part (or picked chart, or block) shows now, and the slide's
    *  heading when it is another part: only for placing the editor's bar beside it.
-   *  It never selects anything. */
-  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null };
+   *  It never selects anything. `parts`: where the selected parts of a layout (one, or
+   *  all of a group) show on the canvas, in canvas pixels, which Align and Distribute
+   *  compute their moves from (the editor takes them only for the parts it selected). */
+  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null; parts?: PartBox[] };
+
+/** Where a selected part shows on the canvas, in canvas pixels (whole or not). */
+export interface PartBox {
+  part: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
@@ -533,11 +544,33 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const box = readBox(d.rect, d.vw, d.vh);
       if (slide === null || !box) return null;
       const heading = d.heading === undefined ? null : readBox(d.heading, d.vw, d.vh);
-      return { type: "edit-box", slide, box, heading };
+      const parts = d.parts === undefined ? undefined : readPartBoxes(d.parts);
+      if (parts === null) return null;
+      return { type: "edit-box", slide, box, heading, ...(parts ? { parts } : {}) };
     }
     default:
       return null;
   }
+}
+
+/** The selected parts' boxes on the canvas as the page reports them: names as a layout
+ *  writes them, each once, at most a selection's worth, finite numbers within twice the
+ *  canvas (a part may stick out of it); null for anything else. */
+export function readPartBoxes(v: unknown): PartBox[] | null {
+  if (!Array.isArray(v) || v.length > SELECT_MAX) return null;
+  const out: PartBox[] = [];
+  const num = (n: unknown, lo: number, hi: number): number | null => (typeof n === "number" && Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 100) / 100 : null);
+  for (const raw of v) {
+    const b = obj(raw);
+    const part = b ? readPartName(b.part) : null;
+    const x = b ? num(b.x, -CANVAS_W, 2 * CANVAS_W) : null;
+    const y = b ? num(b.y, -CANVAS_H, 2 * CANVAS_H) : null;
+    const w = b ? num(b.w, 0, 2 * CANVAS_W) : null;
+    const h = b ? num(b.h, 0, 2 * CANVAS_H) : null;
+    if (!part || x === null || y === null || w === null || h === null || out.some((o) => o.part === part)) return null;
+    out.push({ part, x, y, w, h });
+  }
+  return out;
 }
 
 /** At most this many part names in a box the page reports (the parts around and inside

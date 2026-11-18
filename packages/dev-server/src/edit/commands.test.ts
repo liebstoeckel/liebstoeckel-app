@@ -2,7 +2,7 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, SELECT_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
+import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -48,7 +48,7 @@ function recorder() {
   };
   // A change is recorded by what it asks for: a mark, a part change, a block move, a list
   // change, a picture change.
-  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate", many: "many" } as const;
+  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate", many: "many", place: "place" } as const;
   const a: EditActions = {
     edit: (ask) => {
       const [k, v] = Object.entries(ask)[0]!;
@@ -84,7 +84,7 @@ describe("every command", () => {
       expect(c.icon.length).toBeGreaterThan(0);
     }
     const sheet = shortcutSheet();
-    const listed = sheet.filter((g) => g.group !== TYPING_KEYS.group).flatMap((g) => g.entries.filter((e) => !SELECT_KEYS.entries.some((x) => x.id === e.id)).flatMap((e) => e.keys));
+    const listed = sheet.filter((g) => g.group !== TYPING_KEYS.group).flatMap((g) => g.entries.filter((e) => !SELECT_KEYS.entries.some((x) => x.id === e.id) && !DRAG_KEYS.entries.some((x) => x.id === e.id)).flatMap((e) => e.keys));
     expect(listed.sort()).toEqual(COMMANDS.flatMap((c) => c.keys).sort());
     // The keys a bullet's text takes while typing come right after the list's commands.
     const names = sheet.map((g) => g.group);
@@ -521,5 +521,80 @@ describe("several parts selected", () => {
   test("the sheet lists Shift+click and the box", () => {
     const sel = shortcutSheet().find((g) => g.group === "Selection")!;
     expect(sel.entries.map((e) => e.id)).toEqual(["escape", "select.all", "select.add", "select.box"]);
+  });
+});
+
+describe("Align and Distribute", () => {
+  const plain = { bold: false, italic: false, hidden: false, moved: false };
+  const it = (path: string): ManyItem => ({ path, noun: path, text: true, item: false, current: plain });
+  const boxes = {
+    "layer.s1": { x: 100, y: 200, w: 100, h: 100 },
+    "layer.s2": { x: 300, y: 180, w: 60, h: 60 },
+    "layer.s3": { x: 700, y: 240, w: 100, h: 80 },
+    "bullets.1": { x: 96, y: 300, w: 600, h: 48 },
+    "layer.t1": { x: 140, y: 500, w: 320, h: 40 },
+  };
+  const many = (paths: string[], b: EditState["boxes"] = boxes): EditState => ({ ...NONE, many: { items: paths.map(it), deleteWhy: null }, movable: true, boxes: b });
+  const one = (path: string, noun: string, b: EditState["boxes"] = boxes): EditState => ({ ...NONE, part: { noun, text: true, current: plain, figure: null, path }, movable: true, boxes: b });
+
+  test("a menu of choices: one part lines up with the slide, several with each other, three or more spread", () => {
+    const three = many(["layer.s1", "layer.s2", "layer.s3"]);
+    expect(view("arrange", three)).toMatchObject({ shown: true, disabled: null, title: "Align and distribute" });
+    expect(command("arrange").options!(three).map((o) => o.label)).toEqual(["Align left", "Align centre", "Align right", "Align top", "Align middle", "Align bottom", "Distribute horizontally", "Distribute vertically"]);
+    const single = one("layer.t1", "the text box");
+    expect(view("arrange", single)).toMatchObject({ shown: true, disabled: null, title: "Align on the slide" });
+    expect(command("arrange").options!(single).map((o) => o.value)).toEqual(["left", "centre", "right", "top", "middle", "bottom"]);
+    // Without a choice it asks for one first.
+    const { a } = recorder();
+    expect(runCommand("arrange", three, a)).toEqual({ input: "arrange" });
+  });
+
+  test("three shapes: Align top, then Distribute horizontally, each one change with its own moves", () => {
+    const { a, calls } = recorder();
+    runCommand("arrange", many(["layer.s1", "layer.s2", "layer.s3"]), a, { value: "top" });
+    runCommand("arrange", many(["layer.s1", "layer.s2", "layer.s3"]), a, { value: "horizontal" });
+    expect(calls).toEqual([
+      ["place", [{ path: "layer.s1", dx: 0, dy: -20 }, { path: "layer.s3", dx: 0, dy: -60 }]],
+      // 100..800 across, 260 of shapes: gaps of 220, the middle one to 420.
+      ["place", [{ path: "layer.s2", dx: 120, dy: 0 }]],
+    ]);
+  });
+
+  test("a layout bullet and a layer item align left together", () => {
+    const { a, calls } = recorder();
+    runCommand("arrange", many(["bullets.1", "layer.t1"]), a, { value: "left" });
+    expect(calls).toEqual([["place", [{ path: "layer.t1", dx: -44, dy: 0 }]]]);
+  });
+
+  test("Align centre with one item centres it on the slide; the words say where it went", () => {
+    const told: string[] = [];
+    const { a } = recorder();
+    let asked: unknown = null;
+    const host: EditActions = { ...a, edit: (ask) => ((asked = ask), null), tell: (t) => void told.push(t) };
+    expect(runCommand("arrange", one("layer.t1", "the text box"), host, { value: "centre" })).toBeNull();
+    expect(asked).toEqual({ place: [{ path: "layer.t1", dx: 340, dy: 0 }], done: "The text box moved to the middle of the slide, across." });
+  });
+
+  test("already lined up, two to distribute, and boxes the slide has not shown yet: said in words", () => {
+    const { a, calls } = recorder();
+    expect(runCommand("arrange", one("layer.s1", "the rectangle", { "layer.s1": { x: 0, y: 0, w: 10, h: 10 } }), a, { value: "left" })).toEqual({ refused: "Already lined up." });
+    expect(runCommand("arrange", many(["layer.s1", "layer.s2"]), a, { value: "horizontal" })).toEqual({ refused: "Distribute spaces three or more parts evenly. Shift+click one more part, then try again." });
+    expect(runCommand("arrange", many(["layer.s1", "layer.s2"], null), a, { value: "left" })).toEqual({ refused: "The slide has not shown where the selection is yet. Try again in a moment." });
+    expect(runCommand("arrange", many(["layer.s1", "layer.s2", "layer.s3"], { ...boxes, "layer.s2": { x: 320, y: 180, w: 60, h: 60 }, "layer.s3": { x: 500, y: 180, w: 100, h: 60 }, "layer.s1": { x: 100, y: 180, w: 100, h: 60 } }), a, { value: "horizontal" })).toEqual({ refused: "Already evenly spaced." });
+    expect(calls).toEqual([]);
+  });
+
+  test("a bullet inside a selected list goes with its list", () => {
+    const { a, calls } = recorder();
+    runCommand("arrange", many(["bullets", "bullets.1", "layer.t1"], { ...boxes, bullets: { x: 80, y: 200, w: 700, h: 300 } }), a, { value: "left" });
+    expect(calls).toEqual([["place", [{ path: "layer.t1", dx: -60, dy: 0 }]]]);
+  });
+
+  test("off where a part cannot move: a chart on a slide built in code; not there for typing, blocks or nothing", () => {
+    expect(view("arrange", { ...NONE, sized: { why: null }, movable: false })).toMatchObject({ shown: true, disabled: "On a slide built in code a chart resizes but does not move. The assistant can move it." });
+    expect(shown("arrange", { ...NONE, sized: { why: null }, movable: true })).toBe(false);
+    expect(shown("arrange", FIX.words)).toBe(false);
+    expect(shown("arrange", { ...FIX.words, text: null })).toBe(false);
+    expect(shown("arrange", NONE)).toBe(false);
   });
 });
