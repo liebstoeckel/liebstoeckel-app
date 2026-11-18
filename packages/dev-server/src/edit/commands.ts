@@ -76,11 +76,22 @@ export interface EditState {
   canUndo: boolean;
   canRedo: boolean;
   /** A slide of the rail a menu or a key is for. */
-  rail: { index: number; count: number; skipped: boolean; actionable: boolean; off: string | null } | null;
+  rail: {
+    index: number;
+    count: number;
+    skipped: boolean;
+    actionable: boolean;
+    off: string | null;
+    /** Why this slide's layout cannot be changed by hand (null: it can); left out
+     *  where the host does not tell. */
+    layoutOff?: string | null;
+  } | null;
   /** The editor holds a copied slide, for Paste on the rail. */
   slideCopied?: boolean;
   /** What the host offers at all. */
-  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost; newSlide?: { off: string | null } };
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost; newSlide?: { off: string | null };
+    /** Change layout for the slide on the stage, or why not. */
+    changeLayout?: { off: string | null } };
 }
 
 /** Whether the slide on the stage takes text boxes, pictures and shapes on itself:
@@ -142,6 +153,9 @@ export interface EditActions {
   /** Open the gallery of layouts for a new slide after slide `after` (the one on the
    *  stage when null). */
   newSlide?(after: number | null): void;
+  /** Open the gallery of layouts to change slide `index`'s layout (the one on the
+   *  stage when null). */
+  changeLayout?(index: number | null): void;
   askSlide?(index: number): void;
   navigate?(dir: "prev" | "next"): void;
   /** The rail: put the focus on this slide's thumbnail and show the slide. */
@@ -216,6 +230,7 @@ export type CommandId =
   | "shortcuts"
   | "ask"
   | "slide.new"
+  | "slide.layout"
   | "slide.duplicate"
   | "slide.copy"
   | "slide.paste"
@@ -1442,6 +1457,31 @@ export const COMMANDS: readonly Command[] = [
     },
     run(s, a) {
       a.newSlide?.(s.rail ? s.rail.index : null);
+      return null;
+    },
+  },
+  {
+    // The same places as New slide, and the toolbar with nothing selected; no key, and
+    // never from the deck's page: the layout is chosen in the editor's own gallery.
+    id: "slide.layout",
+    title: () => "Change layout...",
+    group: "slides",
+    icon: "layout-template",
+    keys: [],
+    editorOnly: true,
+    when(s) {
+      if (!s.host.slides || !s.host.changeLayout) return "hidden";
+      const r = s.rail;
+      if (r) {
+        if (r.off) return { disabled: r.off };
+        if (r.layoutOff === undefined) return "hidden";
+        return r.layoutOff ? { disabled: r.layoutOff } : "shown";
+      }
+      if (!s.on || selectionLevel(s) !== "none") return "hidden";
+      return s.host.changeLayout.off ? { disabled: s.host.changeLayout.off } : "shown";
+    },
+    run(s, a) {
+      a.changeLayout?.(s.rail ? s.rail.index : null);
       return null;
     },
   },

@@ -29,6 +29,7 @@ import { planBoxOverride, type BoxOptions } from "./box";
 import { COMPONENT_PATH, planComponentOp } from "./component";
 import { cleanItem } from "./clipboard";
 import { isLayerOp, LAYER_PATH, planLayerOp } from "./layer";
+import { LAYOUT_PATH, planLayoutSet } from "./map-layout";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
@@ -301,6 +302,8 @@ export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}):
   if (op.op === "text" || op.op === "mark") return planTextOp(file, src, op);
   if (op.op === "override") return planOverride(file, src, op);
   if (op.op === "set") {
+    // The slide's layout: its root element written again for another layout.
+    if (op.path === LAYOUT_PATH) return planLayoutSet(file, src, op.value);
     if (!readSlide(file, src)) return refuse("not-layout", OP_WORDS.notLayout);
     if (typeof op.path === "string" && FIGURE_PATH.test(op.path)) return planFigureSet(file, src, op.path, op.value);
     if (typeof op.path === "string" && PICTURE_PATH.test(op.path)) return planPictureSet(file, src, op.path, op.value);

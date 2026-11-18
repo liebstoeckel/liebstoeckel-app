@@ -823,6 +823,26 @@ not edit it), or `/decks/<id>/edit`.
   change: **Undo** (or Ctrl+Z) takes the slide and its file back. While the assistant works on
   the deck, adding a slide waits for it, and a slide the deck's main file builds in code (inline
   or in a loop) gets no new slide after it by hand.
+- **Changing a slide's layout.** **Change layout...** in a slide's **⋯** menu (or a right click
+  on it in the list), **Layout** in the toolbar with nothing selected on the slide, or a right
+  click on an empty spot of the slide opens the same gallery, with the slide's layout marked
+  *Current*. Choose another and the slide's words come along by what they are: the heading
+  (a quote slide's quote), the line above it, the subtitle or the sentence under a chart, the
+  bullets and the picture. Bullets split evenly into two columns (the left one gets the odd
+  one) and join back in order, so bullets to two columns and back gives the same slide.
+  Bullets and big figures swap too: a bullet's text becomes a figure's label and its second
+  line the note under it, starting at a figure of 0 to type over. A coloured or bold word keeps
+  its look, a bullet you moved or coloured keeps that in its new place, and text boxes,
+  pictures and shapes placed freely on the slide stay where they are. When the new layout has
+  no place for something (a chart, column headings, who said a quote, the numbers of big
+  figures, bullets past the most a list takes), the gallery lists it in plain words and asks
+  before anything changes: **Remove and change layout**, or **Pick another layout**. The change
+  is one step: **Undo** (or Ctrl+Z) brings the slide back as it was, removed parts included. A
+  chart slide can only be made from a slide that has a chart, so add a new chart slide with
+  **New slide** instead. Only slides made from a layout change layout by hand: a slide written
+  in MDX or in code, or one whose words are worked out in code, says so and leaves it to the
+  assistant. Changing a layout waits while the assistant works on the deck, and is not part of
+  `liebstoeckel dev`.
 - **Slide actions in the list.** Hover a slide in the list for its **⋯** menu, or right click
   it: **Duplicate**, **Skip when presenting** (or **Show when presenting**), **Move up**,
   **Move down** and **Delete slide**, or drag the slide to a new place (a line shows where it

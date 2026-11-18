@@ -1,6 +1,6 @@
 // The key router: one meaning per key in each state, whichever window had the focus.
 import { describe, expect, test } from "bun:test";
-import type { EditState } from "./commands";
+import { command, commandView, type EditState } from "./commands";
 import { boundKeys, isMac, keyLabel, keyName, pageKeeps, routeKey, type KeyContext, type KeyLike } from "./keys";
 import { barState, readFrameEdit } from "./messages";
 import { editFrameSource } from "./frame";
@@ -340,5 +340,31 @@ describe("New slide in the menus", () => {
     expect(slideMenu(s).find((g) => g.id === "slide")!.items[0]!.id).toBe("slide.new");
     // Not where the host offers no slide actions.
     expect(railMenu({ ...s, host: { ...s.host, slides: false } }).flatMap((g) => g.items.map((i) => i.id))).not.toContain("slide.new");
+  });
+});
+
+describe("Change layout", () => {
+  const RAIL = { index: 1, count: 3, skipped: false, actionable: true, off: null, layoutOff: null };
+  const HOSTED: EditState = { ...NONE, host: { ...NONE.host, changeLayout: { off: null } } };
+  test("second among a slide's actions, in the rail's menu and the slide's own, off with the slide's reason", async () => {
+    const { railMenu, slideMenu } = await import("./menu");
+    const s: EditState = { ...HOSTED, host: { ...HOSTED.host, newSlide: { off: null } }, rail: RAIL };
+    expect(railMenu(s).find((g) => g.id === "slide")!.items[1]).toMatchObject({ id: "slide.layout", title: "Change layout...", disabled: null, keys: [] });
+    expect(slideMenu(s).find((g) => g.id === "slide")!.items[1]!.id).toBe("slide.layout");
+    const mdx = railMenu({ ...s, rail: { ...RAIL, layoutOff: "Only a slide made from a layout..." } }).find((g) => g.id === "slide")!.items[1];
+    expect(mdx).toMatchObject({ id: "slide.layout", disabled: "Only a slide made from a layout..." });
+    expect(railMenu({ ...s, rail: { ...RAIL, off: "The assistant is working." } }).find((g) => g.id === "slide")!.items[1]).toMatchObject({ disabled: "The assistant is working." });
+  });
+
+  test("in the editor with nothing selected; never with a part selected, without the host (the dev server), or by a key", () => {
+    expect(commandView("slide.layout", HOSTED)).toMatchObject({ shown: true, disabled: null });
+    expect(commandView("slide.layout", { ...HOSTED, host: { ...HOSTED.host, changeLayout: { off: "Wait." } } })).toMatchObject({ shown: true, disabled: "Wait." });
+    expect(commandView("slide.layout", { ...HOSTED, part: OBJECT.part }).shown).toBe(false);
+    expect(commandView("slide.layout", { ...HOSTED, on: false }).shown).toBe(false);
+    expect(commandView("slide.layout", NONE).shown).toBe(false);
+    expect(commandView("slide.layout", { ...NONE, rail: RAIL }).shown).toBe(false);
+    // A rail slide the host says nothing about: not offered.
+    expect(commandView("slide.layout", { ...HOSTED, rail: { ...RAIL, layoutOff: undefined } }).shown).toBe(false);
+    expect(command("slide.layout").keys).toEqual([]);
   });
 });
