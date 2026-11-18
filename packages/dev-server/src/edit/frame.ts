@@ -1654,6 +1654,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     s.rebuild = null;
     // What was typed while the mark was on its way goes in after it.
     if (session === s) releaseTyping();
+    // The marks and sizes as the slide shows them now: a size step can change only an
+    // element's style, which moves no selection and so reports nothing by itself.
+    if (session === s) report();
     const q = s.queued;
     s.queued = null;
     if (q && session === s) q();
@@ -2196,7 +2199,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     restoreCaret(s);
   }
   const observer = new MutationObserver(onMutations);
-  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "hidden"] });
+  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "hidden", "data-text-step"] });
 
   // ---- the selection, for the editor's bar ----
 
