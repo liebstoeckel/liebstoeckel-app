@@ -11,7 +11,7 @@
 import { parseRich, plainText, serialiseRich, TEXT_SIZES, TEXT_TONES, type CharMarks, type Mark, type RichRun } from "@liebstoeckel/components/markup";
 import { quoteString } from "../literal-value";
 import { layoutElement, layoutStrings, MAX_RICH, SAFE_HREF, type RichString } from "../rich";
-import { applySplices, minimalSplice } from "../splice";
+import { applySplices, diffSplices, minimalSplice } from "../splice";
 import { nodeAt, readSlide, type SlideDoc } from "./read";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
 import type { TextAt } from "./mdx-text";
@@ -257,6 +257,6 @@ export function chainOps(src: string, plans: Array<(text: string) => OpPlanned>)
     }
   }
   if (!last) return refuse("invalid", OP_WORDS.invalid);
-  const one = minimalSplice(0, src, text);
-  return { ok: true, splices: one ? [one] : [], selection: last.selection };
+  // Each place that changed as a splice of its own, so earlier undo steps keep their anchors.
+  return { ok: true, splices: diffSplices(src, text), selection: last.selection };
 }

@@ -83,6 +83,63 @@ export function minimalSplice(offset: number, before: string, after: string): Sp
   return { from: offset + pre, to: offset + before.length - suf, expect: before.slice(pre, before.length - suf), insert: after.slice(pre, after.length - suf) };
 }
 
+/** The changes from `before` to `after` as splices that each cover only what changed:
+ *  the lines that differ, found by a line diff, each trimmed to the characters that
+ *  differ. A change to several places of a file (a list item taken out and the
+ *  `parts` keys after it renumbered) is then several small splices rather than one
+ *  that rewrites everything between them, so an earlier undo step anchored in the
+ *  text between them keeps its place. Falls back to one splice for very long texts. */
+export function diffSplices(before: string, after: string): Splice[] {
+  if (before === after) return [];
+  let pre = 0;
+  while (pre < before.length && pre < after.length && before[pre] === after[pre]) pre++;
+  let suf = 0;
+  while (suf < before.length - pre && suf < after.length - pre && before[before.length - 1 - suf] === after[after.length - 1 - suf]) suf++;
+  // Whole lines around what changed, so the diff compares lines as the file has them.
+  const lineStart = before.lastIndexOf("\n", pre - 1) + 1;
+  const start = Math.min(lineStart, pre);
+  const a = before.slice(start, before.length - suf);
+  const b = after.slice(start, after.length - suf);
+  const al = a.split(/(?<=\n)/);
+  const bl = b.split(/(?<=\n)/);
+  const one = minimalSplice(start, a, b);
+  if (al.length * bl.length > 250_000 || al.length < 2 || bl.length < 2) return one ? [one] : [];
+  // Longest common subsequence of lines.
+  const n = al.length;
+  const m = bl.length;
+  const lcs: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = al[i] === bl[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const out: Splice[] = [];
+  let i = 0;
+  let j = 0;
+  let at = start;
+  let hunk: { from: number; a: string; b: string } | null = null;
+  const flush = () => {
+    if (!hunk) return;
+    const sp = minimalSplice(hunk.from, hunk.a, hunk.b);
+    if (sp) out.push(sp);
+    hunk = null;
+  };
+  while (i < n || j < m) {
+    if (i < n && j < m && al[i] === bl[j]) {
+      flush();
+      at += al[i]!.length;
+      i++;
+      j++;
+    } else if (j < m && (i >= n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) {
+      hunk ??= { from: at, a: "", b: "" };
+      hunk.b += bl[j++]!;
+    } else {
+      hunk ??= { from: at, a: "", b: "" };
+      hunk.a += al[i]!;
+      at += al[i++]!.length;
+    }
+  }
+  flush();
+  // More places than a change may carry: one splice over all of them.
+  return out.length > MAX_SPLICES ? (one ? [one] : []) : out;
+}
+
 /** Where a range of a file is after splices on it (each given as on the text before
  *  them): moved by what changed before it, grown or shrunk by what changed inside. */
 export function rangeAfter(range: { from: number; to: number }, splices: ReadonlyArray<{ from: number; to: number; insert: string }>): { from: number; to: number } {

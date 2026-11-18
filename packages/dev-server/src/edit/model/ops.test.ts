@@ -290,7 +290,10 @@ describe("several ops as one change set", () => {
   test("N removals from one list, highest first: the keys of the rest renumbered once, onto their items", () => {
     const p = planOps("slides/s.tsx", BULLETS, [{ op: "remove", path: "bullets.2" }, { op: "remove", path: "bullets.0" }]);
     if (!p.ok) throw new Error(p.words);
-    expect(p.splices.length).toBe(1);
+    // One change set, as a splice per place that changed (each bullet, the keys), never
+    // one splice over everything between them.
+    expect(p.splices.length).toBe(3);
+    expect(p.splices.every((s) => !s.expect.includes("bullets={[") && s.expect.length < 120)).toBe(true);
     const r = applySplices(BULLETS, p.splices);
     expect(r.ok && r.text).toContain(`bullets={[\n        { text: "Two", detail: "More" },\n      ]}`);
     expect(r.ok && r.text).toContain(`parts={{ "bullets.0": { x: 10 }, "bullets.0.detail": { tone: "accent" }, title: { size: "lg" } }}`);
