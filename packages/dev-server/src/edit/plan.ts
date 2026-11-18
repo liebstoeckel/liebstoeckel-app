@@ -42,7 +42,10 @@ export interface TextChange {
 export type EditOp =
   | { op: "wrap"; a: number; b: number; with: Wrap }
   | { op: "unwrap"; mark: Format | "link"; a?: number; b?: number }
-  | { op: "restyle"; attr: "tone" | "size"; value: string; a?: number; b?: number };
+  | { op: "restyle"; attr: "tone" | "size"; value: string; a?: number; b?: number }
+  /** Lines of marked text (the layouts' markup) put over [a, b) of the typed text: a
+   *  paste, decided by the editor from what the clipboard held. */
+  | { op: "paste"; a: number; b: number; lines: string[] };
 
 /** A list key pressed while a bullet's text is typed in, with the caret's place in
  *  the text as typed now: saved with the text, as one change. */
@@ -80,7 +83,7 @@ export interface Refusal {
 /** How a list key went: applied (what to select next), or not, with why in words
  *  (null: nothing to say; `once`: say it the first time only). The typed text is
  *  saved either way. */
-export type ListKeyResult = { done: true; selection: OpSelection | null } | { done: false; words: string | null; once?: boolean };
+export type ListKeyResult = { done: true; selection: OpSelection | null; words?: string } | { done: false; words: string | null; once?: boolean };
 
 export type Planned = { ok: true; file: string; splices: Splice[]; list?: ListKeyResult } | { ok: false; refusal: Refusal };
 

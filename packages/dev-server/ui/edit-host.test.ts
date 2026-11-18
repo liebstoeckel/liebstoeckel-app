@@ -37,7 +37,8 @@ beforeEach(async () => {
   answer = ok("accent");
   const g = globalThis as unknown as { window: unknown; location: unknown };
   g.window = {
-    addEventListener: (_t: string, l: (e: MessageEvent) => void) => listeners.push(l),
+    // Only the frame's messages here (the shell's paste listener is a test of its own).
+    addEventListener: (t: string, l: (e: MessageEvent) => void) => t === "message" && listeners.push(l),
     removeEventListener: (_t: string, l: (e: MessageEvent) => void) => (listeners = listeners.filter((x) => x !== l)),
   };
   g.location = { origin: ORIGIN };
@@ -365,4 +366,25 @@ test("? opens the shortcut sheet and closes it again; Esc closes it", () => {
   expect(host.view().sheet).toBe(true);
   host.closeSheet();
   expect(host.view().sheet).toBe(false);
+});
+
+test("Copy, Paste and Duplicate on a bullet: the copy as the dev server read it, the paste and the copy as requests", async () => {
+  const bullet = { ok: true, noun: "bullet 2", text: true, figure: null, current: { bold: false, italic: false, hidden: false, moved: false }, list: { list: "bullets", index: 1, count: 3, noun: "bullet", full: null, last: null, other: null, why: null }, clip: { kind: "item", noun: "bullet", value: "Two [fast]{tone=accent}" } };
+  handler = (body) => (body.action === "hit" ? bullet : { ok: true, file: "slides/01.tsx", inverse: [{ from: 0, to: 1, expect: "x", insert: "" }], selection: { path: "bullets.2" } });
+  fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "bullets.1" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
+  await settle();
+  pageKey("c", { ctrl: true });
+  await settle();
+  expect(host.view().notice?.text).toBe("Bullet 2 copied.");
+  // A paste on the page brings the strings it was handed; this side reads them.
+  fromFrame({ type: "edit-key", key: "v", code: "KeyV", ctrl: true, clip: { plain: "one\ntwo" } });
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ action: "ops", request: { kind: "paste", path: "bullets.1", clip: { kind: "text", lines: ["one", "two"] } } });
+  // The shell's own Paste takes this tab's last copy.
+  await host.run("paste");
+  expect(sent.at(-1)).toMatchObject({ action: "ops", request: { kind: "paste", path: "bullets.2", clip: { kind: "item", value: "Two [fast]{tone=accent}" } } });
+  pageKey("d", { ctrl: true });
+  await settle();
+  expect(sent.at(-1)).toMatchObject({ action: "ops", request: { kind: "duplicate" } });
+  expect(host.view().canUndo).toBe(true);
 });

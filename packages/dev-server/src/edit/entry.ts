@@ -12,6 +12,8 @@ export type FileChange = { file: string; splices: Splice[] } | { file: string; c
 export type SlideAction =
   | { kind: "move"; from: number; to: number }
   | { kind: "duplicate"; index: number }
+  /** A copy of slide `from` (copied on the rail), right after slide `index`. */
+  | { kind: "paste"; index: number; from: number }
   | { kind: "skip"; index: number; skip: boolean }
   | { kind: "delete"; index: number };
 

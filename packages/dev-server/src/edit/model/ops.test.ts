@@ -76,6 +76,16 @@ describe("insert", () => {
   test("a list at its maximum refuses, in words", () => {
     const four = `${imp("BigStatSlide")}export default () => <BigStatSlide stats={[{ value: 1, label: "a" }, { value: 2, label: "b" }, { value: 3, label: "c" }, { value: 4, label: "d" }]} />;\n`;
     expect(refusal(four, { op: "insert", list: "stat", index: 4 })).toEqual({ code: "bounds", words: "A big-number slide shows at most four figures." });
+    // A pasted figure too, whatever it brings.
+    expect(refusal(four, { op: "insert", list: "stat", index: 1, value: { value: 9, label: "pasted" } })).toEqual({ code: "bounds", words: "A big-number slide shows at most four figures." });
+  });
+
+  test("a pasted value: checked against the list's item, printed as data in the file's quotes", () => {
+    expect(run(BULLETS, { op: "insert", list: "bullets", index: 1, value: { text: "**Pasted**", detail: "x", onClick: "alert(1)" } }).text).toContain(`"One",\n        { text: "**Pasted**", detail: "x" },\n        { text: "Two"`);
+    // A string that would start markup or code stays text.
+    expect(run(BULLETS, { op: "insert", list: "bullets", index: 0, value: "a\" }" }).text).toContain(`"a\\" }",`);
+    expect(refusal(BULLETS, { op: "insert", list: "bullets", index: 0, value: { detail: "no text" } })).toEqual({ code: "invalid", words: "What is on the clipboard does not fit in this list." });
+    expect(refusal(BULLETS, { op: "insert", list: "bullets", index: 0, value: 42 })).toEqual({ code: "invalid", words: "What is on the clipboard does not fit in this list." });
   });
 });
 

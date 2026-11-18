@@ -25,4 +25,5 @@ export * from "./figure";
 export * from "./image";
 export * from "./model";
 export * from "./page-ops";
-export { answerHit, markCommit, partView, planRequest, readRequest, selectAnswer, type EditRequest, type HitAnswer, type MarkPlan, type PartView, type RequestPlanned } from "./editor";
+export { answerHit, clipLines, markCommit, partView, pasteCommit, planRequest, readRequest, selectAnswer, type EditRequest, type HitAnswer, type MarkPlan, type PartView, type RequestPlanned } from "./editor";
+export { pasteStrings, writeClip } from "./clip-write";

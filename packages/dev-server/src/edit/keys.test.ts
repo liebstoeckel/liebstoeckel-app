@@ -214,8 +214,10 @@ describe("routeKey: the table per state", () => {
           if (r && typeof r === "object") expect(r.command.startsWith("slide.") && r.command !== "slide.prev" && r.command !== "slide.next").toBe(false);
           if (r && typeof r === "object") expect(r.command.startsWith("rail.")).toBe(false);
         }
-    // The page keeps the rail's keys as they are (they are not held back there).
-    expect(boundKeys()).not.toContain("Mod+D");
+    // The page holds back Mod+D for a bullet's Duplicate (no bookmark dialog), never the
+    // paste key: the browser's paste event carries the clipboard.
+    expect(boundKeys()).toContain("Mod+D");
+    expect(boundKeys()).not.toContain("Mod+V");
     expect(boundKeys()).not.toContain("Home");
   });
 

@@ -611,6 +611,24 @@ not edit it), or `/decks/<id>/edit`.
   that counts up is numbered again); a bullet over several lines, or the caret inside bold words or
   a link, keeps Enter for itself and the line under the stage says why. Tab nests bullets only on
   the slides the assistant writes.
+- **Copy, cut, paste and duplicate.** Select a bullet, a figure or a text such as the title and
+  press **Ctrl+C** to copy it (Cmd+C on a Mac); the line under the stage says what was copied.
+  A copied bullet keeps its bold, links and colours, and the colour or place you gave the whole
+  bullet. Select a bullet on any slide, also in another deck, and press **Ctrl+V**: the copy goes
+  in after it (with the list itself selected, at its end), as one step for **Undo**, and is
+  selected. **Ctrl+X** cuts a bullet or figure: copied, then taken out, so Cut and Paste move a
+  bullet to another slide. **Ctrl+D** puts a copy of the selected bullet or figure right under
+  it. Pasted onto a selected title or another text, the copy replaces its text; while you type in
+  a text, it goes in at the caret. Text from elsewhere works too: several lines pasted on a
+  bullet (or while you type in one) become one bullet per line, while a title or another text
+  that takes one line gets them joined with spaces, and the line under the stage says so. Text
+  copied from a web page or a document keeps its **bold**, *italic*, ~~strikethrough~~ and links
+  (web and mail addresses); its fonts, colours and sizes are left behind, and so is underlining
+  for now. A figure goes only among the figures of a big-number slide, and a list that is full
+  says how many more fit. The same commands are in the right-click menu and under **More** in
+  the toolbar; there **Paste** uses the last thing you copied in this tab, since a page cannot
+  read your clipboard without asking you (Ctrl+V reads it). On slides written in MDX, copy and
+  paste the words while you type; pasted text goes in as plain words there.
 - **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
   its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
   or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the
@@ -631,7 +649,8 @@ not edit it), or `/decks/<id>/edit`.
   level at a time: from the text you type in to the part around it, then to nothing selected,
   then out of Edit mode. **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
   puts it back; **Ctrl+B** and **Ctrl+I** make the selected words bold or italic, or all of a
-  selected part's text. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
+  selected part's text. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste the selected
+  bullet, figure or text, and **Ctrl+D** duplicates a bullet or figure. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
   part (Shift: 10 pixels); with nothing selected that moves, they and Page Up and Page Down go
   to the previous or next slide. With nothing selected (or a part without text, such as a
   chart), **E** leaves Edit mode, **P** switches to Point and **?** lists the keys; with a part
@@ -713,7 +732,9 @@ not edit it), or `/decks/<id>/edit`.
   goes). With a slide in the list focused (click it, or Tab to it), the keys work there too:
   **Up** and **Down** go to the previous or next slide and show it, **Home** and **End** to the
   first and last, **Delete** or **Backspace** deletes it, **Ctrl+D** (Cmd+D on a Mac)
-  duplicates it, **Alt+Up** and **Alt+Down** move it, and **Enter** puts the focus on the slide
+  duplicates it, **Ctrl+C** copies it and **Ctrl+V** on another slide in the list pastes the copy
+  right after that one (also from the menu: **Copy slide**, **Paste slide after this one**; a
+  slide pastes only in the deck and the tab it was copied in), **Alt+Up** and **Alt+Down** move it, and **Enter** puts the focus on the slide
   on the stage. The focus stays with the slide you acted on (after a delete, with the slide
   that took its place). Each is a
   change to the deck's main file and its list of slides, which the Code tab shows; Duplicate

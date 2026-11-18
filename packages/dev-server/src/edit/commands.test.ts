@@ -48,7 +48,7 @@ function recorder() {
   };
   // A change is recorded by what it asks for: a mark, a part change, a block move, a list
   // change, a picture change.
-  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange" } as const;
+  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate" } as const;
   const a: EditActions = {
     edit: (ask) => {
       const [k, v] = Object.entries(ask)[0]!;
@@ -370,5 +370,69 @@ describe("list commands", () => {
       expect(command(id).changes, id).toBe(true);
       expect(shown(id, { ...bullet(1), text: barState(true, null) }), id).toBe(false);
     }
+  });
+});
+
+describe("copy, cut, paste and duplicate", () => {
+  const bullet = (index: number | null, more: Partial<NonNullable<EditState["list"]>> = {}): EditState => ({
+    ...NONE,
+    part: { noun: index === null ? "the list" : `bullet ${index + 1}`, text: index !== null, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null },
+    list: { list: "bullets", index, count: 3, noun: "bullet", full: null, last: null, other: null, why: null, ...more },
+    movable: true,
+  });
+  const clip = { kind: "text" as const, lines: ["a"] };
+
+  test("on a bullet: each asks the host for its change; paste without a clip takes the editor's last copy", () => {
+    const { a, calls } = recorder();
+    runCommand("copy", bullet(1), a);
+    runCommand("cut", bullet(1), a);
+    runCommand("duplicate", bullet(1), a);
+    runCommand("paste", bullet(1), a, { clip });
+    expect(calls).toEqual([
+      ["clip", "copy"],
+      ["clip", "cut"],
+      ["duplicate", true],
+      ["paste", clip],
+    ]);
+    expect(runCommand("paste", bullet(1), a)).toEqual({ refused: "Nothing copied here yet. To paste from another app, press Ctrl+V (Cmd+V on a Mac)." });
+    runCommand("paste", bullet(1), { ...a, lastClip: () => clip });
+    expect(calls[calls.length - 1]).toEqual(["paste", clip]);
+    expect(view("paste", bullet(1)).title).toBe("Paste after bullet 2");
+    expect(view("duplicate", bullet(1)).title).toBe("Duplicate bullet 2");
+  });
+
+  test("a title copies and takes a paste over it; it is not cut or duplicated", () => {
+    expect(view("copy", FIX.part).disabled).toBeNull();
+    expect(view("paste", FIX.part).title).toBe("Paste over the heading");
+    expect(view("cut", FIX.part).disabled).toBe("The heading stays on the slide: copy it instead.");
+    expect(shown("duplicate", FIX.part)).toBe(false);
+  });
+
+  test("off with words: a full list, the last item, a block, a chart; hidden while typing (the text's own)", () => {
+    expect(view("duplicate", bullet(1, { full: "This list takes at most twelve bullets." })).disabled).toBe("This list takes at most twelve bullets.");
+    expect(view("cut", bullet(0, { last: "keeps one" })).disabled).toBe("keeps one");
+    expect(view("copy", FIX.coded).disabled).toContain("slides made from a layout");
+    expect(view("paste", FIX.chart).disabled).toBe("Only texts, bullets and figures can be copied by hand.");
+    expect(view("copy", { ...bullet(1), part: { ...bullet(1).part!, copyWhy: "in code" } }).disabled).toBe("in code");
+    for (const id of ["copy", "cut", "duplicate"] as const) expect(shown(id, FIX.caret), id).toBe(false);
+    expect(shown("paste", FIX.caret)).toBe(true);
+    expect(shown("paste", FIX.plain)).toBe(false);
+    expect(shown("paste", NONE)).toBe(false);
+  });
+
+  test("the rail: copy a slide, paste it after one once a slide is copied", () => {
+    const { a, calls } = recorder();
+    const withClip: EditActions = { ...a, slideClip: (w, i) => void calls.push(["slideClip", w, i]) };
+    expect(view("slide.paste", FIX.rail).disabled).toBe("Copy a slide in this list first.");
+    runCommand("slide.copy", FIX.rail, withClip);
+    runCommand("slide.paste", { ...FIX.rail, slideCopied: true }, withClip);
+    expect(calls).toEqual([["slideClip", "copy", 0], ["slideClip", "paste", 0]]);
+    expect(view("slide.copy", FIX.railCoded).disabled).toContain("built in code");
+  });
+
+  test("the paste keys come as the browser's paste event: never routed from a keydown", () => {
+    expect(command("paste").pasteKey).toBe(true);
+    expect(command("slide.paste").pasteKey).toBe(true);
+    expect(command("cut").changes && command("paste").changes && command("duplicate").changes).toBe(true);
   });
 });

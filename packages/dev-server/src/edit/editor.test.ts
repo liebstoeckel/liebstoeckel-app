@@ -2,7 +2,8 @@
 // checks answered before (the text check, the block's options, a part's and a chart's
 // options), and planning a request is the planner it names, with the same splices.
 import { describe, expect, test } from "bun:test";
-import { answerHit, partView, planRequest, selectAnswer } from "./editor";
+import { answerHit, partView, pasteCommit, planRequest, readRequest, selectAnswer } from "./editor";
+import { applySplices } from "./splice";
 import { blockOptions } from "./blocks";
 import { layoutOptions } from "./layout";
 import { checkTarget } from "./plan";
@@ -66,5 +67,37 @@ describe("planRequest is the planner it names", () => {
     const block = { kind: "block" as const, file: "slides/02.mdx", ...at(MDX, "First paragraph.") };
     expect(planRequest(c2, { kind: "block", target: block, action: "down" })).toEqual(planBlockAction(c2, block, "down"));
     expect(planRequest(c2, { kind: "drag", target: block, change: { dx: 40, dy: 0 } })).toEqual(planDrag(c2, block, { dx: 40, dy: 0 }));
+  });
+});
+
+describe("paste", () => {
+  const rich = (original: string, part: string) => ({ kind: "rich" as const, original, nth: 0, of: 1, part });
+  test("while typing: the typing and the pasted words at the caret, one change; the text opens again after them", () => {
+    const commit = pasteCommit({ commit: { changes: [{ target: rich("Two", "bullets.1"), now: "Two more" }] }, sel: { for: 1, a: 8, b: 8 } }, ["**bold**"]);
+    const p = planRequest(ctx("slides/01.tsx"), { kind: "text", commit: commit! });
+    if (!p.ok) throw new Error(p.refusal.words);
+    expect(applySplices(LAYOUT, p.splices)).toMatchObject({ ok: true, text: LAYOUT.replace('"Two"', '"Two more**bold**"') });
+    expect(p.list).toEqual({ done: true, selection: { path: "bullets.1", text: { from: 12, to: 12, expect: "Two morebold" } } });
+  });
+  test("several lines while typing in a bullet: bullets of their own after it, the overrides below renumbered", () => {
+    const commit = pasteCommit({ commit: { changes: [{ target: rich("One", "bullets.0"), now: "One" }] }, sel: { for: 1, a: 3, b: 3 } }, ["a", "b"]);
+    const p = planRequest(ctx("slides/01.tsx"), { kind: "text", commit: commit! });
+    if (!p.ok) throw new Error(p.refusal.words);
+    const r = applySplices(LAYOUT, p.splices);
+    expect(r.ok && r.text).toContain(`bullets={["One", "a", "b", "Two", "Three"]} parts={{ "bullets.3": { tone: "accent" } }}`);
+  });
+  test("an MDX text takes a paste as typing on the page: no commit here", () => {
+    expect(pasteCommit({ commit: { changes: [{ target: { kind: "stamp", file: "slides/02.mdx", from: 2, to: 12, exact: true, original: "Hello deck" }, now: "Hello deck" }] }, sel: { for: 1, a: 0, b: 0 } }, ["x"])).toBeNull();
+  });
+  test("the dev route reads paste and duplicate requests, the clipboard checked again", () => {
+    expect(readRequest({ kind: "paste", path: "bullets.1", clip: { kind: "text", lines: ["a"] } })).toEqual({ kind: "paste", path: "bullets.1", clip: { kind: "text", lines: ["a"] } });
+    expect(readRequest({ kind: "paste", path: "bullets.1", clip: { kind: "code", value: "x" } })).toBeNull();
+    expect(readRequest({ kind: "paste", path: "../x", clip: { kind: "text", lines: ["a"] } })).toBeNull();
+    expect(readRequest({ kind: "duplicate", path: "bullets.1" })).toEqual({ kind: "duplicate", path: "bullets.1" });
+    // A typed commit with a paste: its lines read again as markup.
+    const r = readRequest({ kind: "text", commit: { changes: [{ target: rich("Two", "bullets.1"), now: "Two" }], op: { op: "paste", a: 0, b: 0, lines: ["x\ny"] } } });
+    expect(r).toEqual({ kind: "text", commit: { changes: [{ target: rich("Two", "bullets.1"), now: "Two" }], op: { op: "paste", a: 0, b: 0, lines: ["x y"] } } });
+    const dup = planRequest(ctx("slides/01.tsx"), { kind: "duplicate", path: "bullets.1" });
+    expect(dup.ok && applySplices(LAYOUT, dup.splices)).toMatchObject({ text: expect.stringContaining(`["One", "Two", "Two", "Three"]} parts={{ "bullets.1": { tone: "accent" }, "bullets.2": { tone: "accent" } }}`) });
   });
 });

@@ -1,0 +1,229 @@
+import { describe, expect, test } from "bun:test";
+import { applySplices } from "../splice";
+import { CLIP_MIME, clipFormats, copyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, type Clip } from "./clipboard";
+import { planDuplicate, planPaste, planPasteTyping } from "./paste";
+import { readSlide } from "./read";
+
+const imp = (layout: string) => `import { ${layout} } from "@liebstoeckel/components";\n\n`;
+const FILE = "slides/s.tsx";
+
+const BULLETS = `${imp("BulletsSlide")}export default function S() {
+  return (
+    <BulletsSlide
+      title="Plan"
+      bullets={[
+        "One [fast]{tone=accent}",
+        { text: "Two", detail: "More" },
+        "Three",
+      ]}
+      parts={{ "bullets.1": { x: 10 }, "bullets.1.detail": { tone: "accent" }, title: { size: "lg" } }}
+    />
+  );
+}
+`;
+
+const OTHER = `${imp("BulletsSlide")}export default () => <BulletsSlide title='Other' bullets={['Alpha', 'Beta']} />;\n`;
+
+const STATS = `${imp("BigStatSlide")}export default () => (
+  <BigStatSlide title="Numbers" stats={[{ value: 40, label: "Teams" }, { value: 2, suffix: "x", label: "Faster" }]} />
+);
+`;
+
+/** Apply a plan; its inverse gives the file back, and the result reads without problems. */
+function apply(src: string, p: ReturnType<typeof planPaste>): string {
+  if (!p.ok) throw new Error(p.words);
+  const r = applySplices(src, p.splices);
+  if (!r.ok) throw new Error("splices do not fit");
+  const back = applySplices(r.text, r.inverse);
+  expect(back.ok && back.text).toBe(src);
+  expect(readSlide(FILE, r.text)?.problems).toEqual([]);
+  return r.text;
+}
+
+const roundTrip = (clip: Clip) => readClip({ json: clipFormats(clip).json });
+
+describe("copy", () => {
+  test("a bullet: its value with its marks, and its own overrides by piece", () => {
+    expect(copyClip(FILE, BULLETS, "bullets.0")).toEqual({ kind: "item", noun: "bullet", value: "One [fast]{tone=accent}" });
+    expect(copyClip(FILE, BULLETS, "bullets.1")).toEqual({ kind: "item", noun: "bullet", value: { text: "Two", detail: "More" }, parts: { "": { x: 10 }, detail: { tone: "accent" } } });
+  });
+  test("a title and a figure", () => {
+    expect(copyClip(FILE, BULLETS, "title")).toEqual({ kind: "text", lines: ["Plan"] });
+    expect(copyClip(FILE, STATS, "stat.1")).toEqual({ kind: "item", noun: "figure", value: { value: 2, suffix: "x", label: "Faster" } });
+  });
+  test("the part around a list, a slide that is not a layout: why not, in words", () => {
+    expect(copyClip(FILE, BULLETS, "list")).toHaveProperty("why");
+    expect(copyClip("slides/a.mdx", "# Hi\n", "block.0")).toHaveProperty("why");
+  });
+  test("the formats: our JSON and plain text", () => {
+    const f = clipFormats({ kind: "item", noun: "bullet", value: { text: "Two **bold**", detail: "More" } });
+    expect(f.plain).toBe("Two bold\nMore");
+    expect(JSON.parse(f.json)).toEqual({ liebstoeckel: 1, kind: "item", noun: "bullet", value: { text: "Two **bold**", detail: "More" } });
+    expect(clipFormats({ kind: "item", noun: "figure", value: { value: 2, suffix: "x", label: "Faster" } }).plain).toBe("2x Faster");
+    expect(CLIP_MIME).toBe("application/x-liebstoeckel-edit+json");
+  });
+});
+
+describe("reading the JSON form", () => {
+  test("each kind survives a round trip", () => {
+    const item: Clip = { kind: "item", noun: "bullet", value: { text: "Two", detail: "More" }, parts: { "": { x: 10 }, detail: { tone: "accent" } } };
+    expect(roundTrip(item)).toEqual(item);
+    expect(roundTrip({ kind: "text", lines: ["**Bold** words", "two"] })).toEqual({ kind: "text", lines: ["**Bold** words", "two"] });
+    expect(roundTrip({ kind: "slide", token: "abcdef0123456789" })).toEqual({ kind: "slide", token: "abcdef0123456789" });
+  });
+  test("unknown kinds, wrong shapes and other versions are not ours: read as text", () => {
+    expect(readClipJson({ liebstoeckel: 1, kind: "code", value: "x" })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 2, kind: "text", lines: ["a"] })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "text", lines: "a" })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "slide", token: "../../etc" })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "item", value: () => 1 })).toBeNull();
+    expect(readClip({ json: "{not json", plain: "fallback" })).toEqual({ kind: "text", lines: ["fallback"] });
+  });
+  test("code-like strings stay text: re-read as markup, escaped when written", () => {
+    const c = readClip({ json: JSON.stringify({ liebstoeckel: 1, kind: "text", lines: ['"} /> <script>alert(1)</script>{`${x}`}'] }) });
+    expect(c).toEqual({ kind: "text", lines: ['"} /> <script>alert(1)</script>{`${x}`}'] });
+    const p = planPaste(FILE, BULLETS, "title", c!);
+    const out = apply(BULLETS, p);
+    // Written inside the string, escaped, never as JSX or code.
+    expect(readSlide(FILE, out)!.nodes.find((n) => n.path === "title")!.value).toBe('"} /> <script>alert(1)</script>{`${x}`}');
+  });
+  test("keys that are not plain, deep or huge values are refused", () => {
+    expect(readClipJson({ liebstoeckel: 1, kind: "item", value: JSON.parse('{"__proto__": {"x": 1}}') })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "item", value: { "a-b": 1 } })).toBeNull();
+    let deep: unknown = "x";
+    for (let i = 0; i < 8; i++) deep = { a: deep };
+    expect(readClipJson({ liebstoeckel: 1, kind: "item", value: deep })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "text", lines: ["x".repeat(5000)] })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "text", lines: Array(60).fill("a") })).toBeNull();
+    expect(readClip({ json: "x".repeat(70 * 1024) })).toBeNull();
+  });
+  test("overrides go through the override checks: clamped, closed sets, unknown keys dropped", () => {
+    const c = readClipJson({ liebstoeckel: 1, kind: "item", noun: "bullet", value: "A", parts: { "": { x: 99999, tone: "red", bold: true, onclick: "x" }, "bad key": { x: 1 }, detail: { size: "lg" } } });
+    expect(c).toEqual({ kind: "item", noun: "bullet", value: "A", parts: { "": { x: 1280, bold: true }, detail: { size: "lg" } } });
+  });
+});
+
+describe("HTML through the allowlist", () => {
+  test("a web page: bold and a link kept, colours, fonts and classes dropped", () => {
+    const html = `<html><body><!--StartFragment--><span style="color: rgb(255, 0, 0); font-family: Comic Sans MS; font-size: 40px;">Read <b>the plan</b> on <a href="https://example.com/plan" class="x" style="color:red">our site</a> today.</span><!--EndFragment--></body></html>`;
+    expect(htmlLines(html)).toEqual(["Read **the plan** on [our site](https://example.com/plan) today."]);
+  });
+  test("Google Docs: the outer bold that is not bold, spans with weights and styles", () => {
+    const html = `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1234"><p dir="ltr" style="line-height:1.38;margin-top:0pt;"><span style="font-size:11pt;font-family:Arial;color:#000000;font-weight:700;vertical-align:baseline;">Bold</span><span style="font-size:11pt;font-family:Arial;color:#000000;font-weight:400;"> and </span><span style="font-size:11pt;font-style:italic;font-weight:400;">italic</span></p><p dir="ltr"><span style="text-decoration:line-through;font-weight:400;">gone</span><span style="font-weight:400;"> line two</span></p></b>`;
+    expect(htmlLines(html)).toEqual(["**Bold** and *italic*", "~~gone~~ line two"]);
+  });
+  test("Word: conditional comments, the Office namespace and mso styles", () => {
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><style><!-- p.MsoNormal {margin:0} --></style><!--[if gte mso 9]><xml><o:OfficeDocumentSettings></o:OfficeDocumentSettings></xml><![endif]--></head><body lang=EN-US style='tab-interval:36.0pt'><!--StartFragment--><p class=MsoNormal><b><span style='font-family:"Calibri",sans-serif;mso-bidi-font-weight:normal'>Strong</span></b><span style='mso-spacerun:yes'>&nbsp; </span><i>slanted</i><o:p></o:p></p><p class=MsoNormal><span style='color:#C00000'>Red&amp;more</span></p><!--EndFragment--></body></html>`;
+    expect(htmlLines(html)).toEqual(["**Strong** *slanted*", "Red&more"]);
+  });
+  test("scripts, styles, images and hostile links are dropped; entities decoded before the link rule", () => {
+    const html = `<p>A<script>alert(1)</script><style>p{}</style><img src=x onerror=alert(1)> <a href="java&#x09;script:alert(1)">click</a> <a href="&#106;avascript:alert(1)">two</a> <a href="mailto:a@b.c">mail</a></p>`;
+    expect(htmlLines(html)).toEqual(["A click two [mail](mailto:a@b.c)"]);
+    expect(decodeEntities("&lt;&#65;&#x42;&amp;&bogus;")).toBe("<AB&&bogus;");
+  });
+  test("line breaks from blocks, list items and <br>; blank lines dropped; markup characters escaped", () => {
+    expect(htmlLines("<ul><li>One</li><li>Two *not italic*</li></ul><div><br></div>Three<br>Four")).toEqual(["One", "Two \\*not italic\\*", "Three", "Four"]);
+  });
+  test("readClip prefers our JSON, then HTML, then plain text", () => {
+    const json = clipFormats({ kind: "text", lines: ["ours"] }).json;
+    expect(readClip({ json, html: "<b>html</b>", plain: "plain" })).toEqual({ kind: "text", lines: ["ours"] });
+    expect(readClip({ html: "<b>html</b>", plain: "plain" })).toEqual({ kind: "text", lines: ["**html**"] });
+    expect(readClip({ html: "<p> </p>", plain: "plain" })).toEqual({ kind: "text", lines: ["plain"] });
+    expect(readClip({})).toBeNull();
+  });
+  test("plain text: one line each, tabs and control characters gone, markup escaped", () => {
+    expect(plainLines("First\r\n\r\nSecond\twith tab\nThird [x](https://a.b)\n")).toEqual(["First", "Second with tab", "Third \\[x\\](https://a.b)"]);
+  });
+});
+
+describe("paste", () => {
+  test("a bullet with a coloured word onto another slide's bullet: after it, words and colour kept, in its quotes", () => {
+    const clip = roundTrip(copyClip(FILE, BULLETS, "bullets.0") as Clip)!;
+    const p = planPaste(FILE, OTHER, "bullets.0", clip);
+    expect(p.ok && p.selection).toEqual({ path: "bullets.1" });
+    expect(apply(OTHER, p)).toContain(`bullets={['Alpha', 'One [fast]{tone=accent}', 'Beta']}`);
+  });
+  test("a bullet with overrides: its own overrides come along under its new number", () => {
+    const clip = copyClip(FILE, BULLETS, "bullets.1") as Clip;
+    const out = apply(OTHER, planPaste(FILE, OTHER, "bullets.1", clip));
+    expect(out).toContain(`{ text: 'Two', detail: 'More' }]`);
+    expect(out).toContain(`parts={{ "bullets.2": { x: 10 }, "bullets.2.detail": { tone: "accent" } }}`);
+  });
+  test("with the list selected the item goes at the end", () => {
+    const p = planPaste(FILE, OTHER, "list", { kind: "item", noun: "bullet", value: "Gamma" });
+    expect(apply(OTHER, p)).toContain(`['Alpha', 'Beta', 'Gamma']`);
+  });
+  test("three lines onto a bullet: three bullets after it, one change", () => {
+    const p = planPaste(FILE, OTHER, "bullets.0", readClip({ plain: "one\ntwo\nthree\n" })!);
+    expect(p.ok && p.selection).toEqual({ path: "bullets.3" });
+    expect(apply(OTHER, p)).toContain(`['Alpha', 'one', 'two', 'three', 'Beta']`);
+  });
+  test("onto a title: its text replaced, several lines joined with spaces and said", () => {
+    const p = planPaste(FILE, BULLETS, "title", { kind: "text", lines: ["**New**", "plan"] });
+    expect(p.ok && p.words).toBe("The heading takes one line, so the two lines were joined with spaces.");
+    expect(apply(BULLETS, p)).toContain(`title="**New** plan"`);
+    const q = planPaste(FILE, BULLETS, "title", { kind: "item", noun: "bullet", value: { text: "From a bullet", detail: "x" } });
+    expect(q.ok && q.words).toBe("The heading is replaced. Undo brings it back.");
+    expect(apply(BULLETS, q)).toContain(`title="From a bullet"`);
+  });
+  test("a figure among the figures; a bullet or words there refused in words", () => {
+    const clip = copyClip(FILE, STATS, "stat.0") as Clip;
+    expect(apply(STATS, planPaste(FILE, STATS, "stat.1", clip))).toContain(`{ value: 40, label: "Teams" }]`);
+    const bullet = planPaste(FILE, STATS, "stat.0", { kind: "item", noun: "bullet", value: "x" });
+    expect(!bullet.ok && bullet.words).toBe("A bullet does not go among the figures. Paste it into a list of bullets.");
+    const words = planPaste(FILE, STATS, "stat.0", { kind: "text", lines: ["x"] });
+    expect(!words.ok && words.words).toContain("Words paste into a bullet or a text");
+    const fig = planPaste(FILE, OTHER, "bullets.0", clip);
+    expect(!fig.ok && fig.words).toBe("A figure does not go into a list of bullets. Paste it among the figures of a big-number slide.");
+  });
+  test("a list at its maximum refuses, saying how many still fit", () => {
+    const full = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={[${Array.from({ length: 11 }, (_, i) => `"b${i}"`).join(", ")}]} />;\n`;
+    const p = planPaste(FILE, full, "bullets.0", { kind: "text", lines: ["a", "b", "c"] });
+    expect(p.ok).toBe(false);
+    expect(!p.ok && p.code).toBe("bounds");
+    expect(!p.ok && p.words).toBe("This list takes at most twelve bullets. Only one more bullet fits, and this pastes three.");
+    const stats = planPaste(FILE, `${imp("BigStatSlide")}export default () => <BigStatSlide title="x" stats={[{ value: 1, label: "a" }, { value: 1, label: "a" }, { value: 1, label: "a" }, { value: 1, label: "a" }]} />;\n`, "stat.0", { kind: "item", noun: "figure", value: { value: 1, label: "b" } });
+    expect(!stats.ok && stats.words).toBe("A big-number slide shows at most four figures. It is full.");
+  });
+  test("a slide on the clipboard, a slide that is not a layout: words", () => {
+    expect(planPaste(FILE, OTHER, "bullets.0", { kind: "slide", token: "abcdefgh" })).toMatchObject({ ok: false, words: "A slide pastes in the slide list: select a slide there and paste." });
+    expect(planPaste("slides/a.mdx", "# Hi\n", "block.0", { kind: "text", lines: ["x"] })).toMatchObject({ ok: false, code: "not-layout" });
+  });
+});
+
+describe("duplicate", () => {
+  test("a bullet with its overrides, right after it; the copy selected", () => {
+    const p = planDuplicate(FILE, BULLETS, "bullets.1");
+    expect(p.ok && p.selection).toEqual({ path: "bullets.2" });
+    const out = apply(BULLETS, p);
+    expect(out).toContain(`{ text: "Two", detail: "More" },\n        { text: "Two", detail: "More" },\n        "Three",`);
+    expect(out).toContain(`"bullets.1": { x: 10 }, "bullets.1.detail": { tone: "accent" }, title: { size: "lg" }, "bullets.2": { x: 10 }, "bullets.2.detail": { tone: "accent" }`);
+  });
+  test("its second line selected duplicates the bullet; a title refuses", () => {
+    expect(planDuplicate(FILE, BULLETS, "bullets.1.detail").ok).toBe(true);
+    expect(planDuplicate(FILE, BULLETS, "title")).toMatchObject({ ok: false, words: "Only bullets and figures can be duplicated. Select one first." });
+  });
+});
+
+describe("paste while typing", () => {
+  test("at the caret with its marks; the caret after it", () => {
+    const p = planPasteTyping(FILE, OTHER, "bullets.0", 5, 5, ["**bold** [x](https://a.b)"]);
+    expect(p.ok && p.selection).toEqual({ path: "bullets.0", text: { from: 11, to: 11, expect: "Alphabold x" } });
+    expect(apply(OTHER, p)).toContain(`'Alpha**bold** [x](https://a.b)'`);
+  });
+  test("over selected words", () => {
+    expect(apply(OTHER, planPasteTyping(FILE, OTHER, "bullets.1", 0, 4, ["Zeta"]))).toContain(`['Alpha', 'Zeta']`);
+  });
+  test("several lines in a bullet: bullets of their own after it; a blank bullet is replaced", () => {
+    const p = planPasteTyping(FILE, OTHER, "bullets.0", 5, 5, ["one", "two", "three"]);
+    expect(p.ok && p.selection).toEqual({ path: "bullets.3", text: { from: 5, to: 5, expect: "three" } });
+    expect(apply(OTHER, p)).toContain(`['Alpha', 'one', 'two', 'three', 'Beta']`);
+    const blank = `${imp("BulletsSlide")}export default () => <BulletsSlide title="x" bullets={["", "b"]} />;\n`;
+    expect(apply(blank, planPasteTyping(FILE, blank, "bullets.0", 0, 0, ["one", "two", "three"]))).toContain(`bullets={["one", "two", "three", "b"]}`);
+  });
+  test("several lines in a title: joined, with the words", () => {
+    const p = planPasteTyping(FILE, BULLETS, "title", 4, 4, ["a", "b"]);
+    expect(p.ok && p.words).toBe("The heading takes one line, so the two lines were joined with spaces.");
+    expect(apply(BULLETS, p)).toContain(`title="Plana b"`);
+  });
+});

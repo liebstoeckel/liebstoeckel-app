@@ -1994,8 +1994,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   const snapshot = (keep: number) => {
     const s = session;
-    if (!s || !s.marks || s.inflight || s.blocked === "broken") return releaseTyping();
-    if (s.rebuild) {
+    if (!s || !s.marks || s.blocked === "broken") return releaseTyping();
+    // A save on its way, or a mark the slide has not shown yet: this waits for it.
+    if (s.inflight || s.rebuild) {
       s.queued = () => snapshot(keep);
       return;
     }
@@ -2141,15 +2142,20 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (!s || !s.inflight || s.inflight.seq !== d.seq) return;
       const done = s.inflight;
       s.inflight = null;
-      if (done.list) {
-        // The list key went with the text: done, the editor opens what comes next (the
-        // keys typed meanwhile go there); else what was typed after it is let go, and the
-        // editor says why.
+      if (done.list || done.snap) {
+        // The list key (or the editor's paste) went with the text: done, the editor opens
+        // what comes next (the keys typed meanwhile go there); else what was typed after a
+        // list key is let go, and the editor says why.
         if (d.ok === true && (d as { list?: unknown }).list === "done") {
           for (const [t, v] of done.sent) t.original = v;
+          if (done.snap) {
+            listWait = { typed: markWait?.typed ?? "", until: Date.now() + 6000 };
+            if (markWait) clearTimeout(markWait.timer);
+            markWait = null;
+          }
           return end(s);
         }
-        listWait = null;
+        if (done.list) listWait = null;
       }
       if (d.ok === true) {
         for (const [t, v] of done.sent) t.original = v;
@@ -2421,20 +2427,57 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     },
     true,
   );
-  // A picture pasted while no text is being edited is offered to the editor, which
-  // asks the person first; a file dragged over the page makes the editor raise its
-  // own drop zone over the stage (the drop never lands in deck code's window).
+  // A paste in Edit mode. A picture pasted while no text is being edited is offered to
+  // the editor, which asks the person first. Anything else goes to the editor as what
+  // the clipboard handed over (plain text, HTML, the editor's own copy), on the key that
+  // started it: the editor reads it as untrusted and decides what it becomes, on its own
+  // selection (in a layout's text being typed: at the caret, with its marks). In other
+  // texts being typed (a Markdown text, a string in code) it is typed here, its lines
+  // joined with spaces. Nothing pasted is written by this side. A file dragged over the
+  // page makes the editor raise its own drop zone over the stage (the drop never lands
+  // in deck code's window).
   window.addEventListener(
     "paste",
     (e) => {
-      if (!on || session) return;
-      const files = Array.from(e.clipboardData?.files ?? []);
-      const file = files.find((f) => f.type.startsWith("image/"));
-      if (!file) return;
-      e.preventDefault();
+      if (!on) return;
       e.stopImmediatePropagation();
-      if (file.size === 0 || file.size > 25 * 1024 * 1024) return;
-      void file.arrayBuffer().then((data) => post({ type: "edit-file", name: file.name, mime: file.type, data }));
+      if (!e.isTrusted) return;
+      const s = session;
+      const dt = e.clipboardData;
+      if (!s) {
+        const file = Array.from(dt?.files ?? []).find((f) => f.type.startsWith("image/"));
+        if (file) {
+          e.preventDefault();
+          if (file.size === 0 || file.size > 25 * 1024 * 1024) return;
+          void file.arrayBuffer().then((data) => post({ type: "edit-file", name: file.name, mime: file.type, data }));
+          return;
+        }
+      }
+      const get = (type: string, max: number) => {
+        try {
+          const v = dt?.getData(type) ?? "";
+          return v.length <= max ? v : "";
+        } catch {
+          return "";
+        }
+      };
+      // The editor's own type (CLIP_MIME in model/clipboard.ts).
+      const clip = { plain: get("text/plain", 65536), html: get("text/html", 524288), json: get("application/x-liebstoeckel-edit+json", 65536) };
+      if (s && (s.kind !== "rich" || !s.marks)) {
+        e.preventDefault();
+        const text = clip.plain
+          .split(/\r\n|\r|\n|\u2028|\u2029/)
+          .map((x) => x.replace(/[\u0000-\u001f\u007f]/g, " ").trim())
+          .filter(Boolean)
+          .join(" ");
+        if (text && inSession(document.activeElement)) document.execCommand("insertText", false, text);
+        return;
+      }
+      e.preventDefault();
+      if (!clip.plain && !clip.html && !clip.json) return;
+      // What is typed until the editor answers waits, and goes after the pasted words.
+      if (s) holdTyping(400);
+      post({ type: "edit-key", key: "v", code: "KeyV", ctrl: !mac, meta: mac, alt: false, shift: false, typing: !!s, unsaved: !!s && (changed(s).length > 0 || !!s.inflight), clip });
     },
     true,
   );

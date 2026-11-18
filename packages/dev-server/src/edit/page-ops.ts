@@ -11,7 +11,7 @@ import { mdxPathAt, mdxNodeAround, mdxNodeAt, readMdx } from "./model/read-mdx";
 import { locateStamp } from "./model/mdx-text";
 import { planMdxListKey } from "./model/mdx-blocks";
 import { LAYOUT_WORDS, onlyChild, resizeSized, sizeAfter, sizedParts, type LayoutChange } from "./model/box";
-import { keyFits, planListKey, planOp, planOps, stringPath, type ListKey, type Op, type OpOptions, type OpPlanned, type OpSelection } from "./model";
+import { keyFits, planListKey, planOp, planOps, planPasteTyping, stringPath, type ListKey, type Op, type OpOptions, type OpPlanned, type OpSelection } from "./model";
 import { BLOCK_WORDS, type BlockAction, type BlockPlanned, type BlockTarget } from "./blocks";
 import { blockOfSized, findBlock, findSized, layoutPartOf, type LayoutContext, type LayoutPlanned, type LayoutTarget } from "./layout";
 import { MAX_CHANGES, MAX_TEXT, WORDS, listTextOf, literalsOf, opRefusal, pickLiteral, richOf, stampFileOk, typedText, type EditCommit, type EditOp, type ListKeyPress, type PlanContext, type Planned, type Refusal, type RefusalCode } from "./plan";
@@ -26,6 +26,8 @@ const refuse = (code: RefusalCode, words = WORDS[code]): { ok: false; refusal: R
  *  does not fit with the typing (a mark taken off while typing). */
 function markOps(path: string, original: string, now: string, op: EditOp, at?: Extract<Op, { op: "mark" }>["at"]): Op[] | null {
   const where = at ? { at } : {};
+  // A paste is planned on the text as typed, by the layout text's own planner.
+  if (op.op === "paste") return null;
   if (op.op === "wrap") {
     const w = op.with;
     const r = { path, from: op.a, to: op.b, ...where };
@@ -149,6 +151,7 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
 /** A layout text's commit: its ops, and the list key pressed in it. */
 function planRich(rich: { file: string; source: string; string: RichString }, original: string, now: string, op: EditOp | undefined, press: ListKeyPress | undefined): Planned {
   const path = stringPath(rich.string.path);
+  if (op?.op === "paste") return planRichPaste(rich, path, original, now, op, press);
   const ops = typedOps(path, original, now, op);
   if (!ops) return refuse("invalid");
   const plan: OpPlanned = ops.length ? planOps(rich.file, rich.source, ops) : { ok: true, splices: [], selection: null };
@@ -159,6 +162,23 @@ function planRich(rich: { file: string; source: string; string: RichString }, or
   const kind = listTextOf(rich.file, rich.source, rich.string);
   if (!kind || !keyFits(press.key as ListKey, kind)) return refuse("invalid");
   return withKey(rich.file, rich.source, plan.splices, (typed) => planListKey(rich.file, typed, rich.string.path, press.key, press.at));
+}
+
+/** A paste while typing in a layout text: the typing saved, then the pasted lines on the
+ *  text it leaves, as one change; the text is done, and the editor opens what the paste
+ *  selects (the caret after the pasted words, or the last new bullet). */
+function planRichPaste(rich: { file: string; source: string; string: RichString }, path: string, original: string, now: string, op: Extract<EditOp, { op: "paste" }>, press: ListKeyPress | undefined): Planned {
+  if (press) return refuse("invalid");
+  const typed = now !== original ? planOps(rich.file, rich.source, [{ op: "text", path, value: now, was: original }]) : ({ ok: true, splices: [], selection: null } as OpPlanned);
+  if (!typed.ok) return typed.code === "stale" || typed.code === "unknown" ? refuse("stale") : typed.code === "code" ? refuse("from-code", typed.words) : refuse("invalid");
+  const after = typed.splices.length ? applySplices(rich.source, typed.splices) : { ok: true as const, text: rich.source };
+  if (!after.ok) return refuse("stale");
+  const p = planPasteTyping(rich.file, after.text, path, op.a, op.b, op.lines);
+  if (!p.ok) return { ok: false, refusal: opRefusal(p) };
+  const done = p.splices.length ? applySplices(after.text, p.splices) : after;
+  if (!done.ok) return refuse("invalid");
+  const one = minimalSplice(0, rich.source, done.text);
+  return { ok: true, file: rich.file, splices: one ? [one] : [], list: { done: true, selection: p.selection, ...(p.words ? { words: p.words } : {}) } };
 }
 
 /** Plan ops on the slide's own file (one change, one undo step). */

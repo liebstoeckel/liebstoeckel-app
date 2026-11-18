@@ -1,7 +1,7 @@
 // The document model of a slide and the changes planned on it.
 export { MODEL_WORDS, nodeAt, readSlide, type DocNode, type NodeKind, type SlideDoc } from "./read";
 export { OP_WORDS, fullWords, itemNoun, lastWords, listState, partChangeOps, planOp, planOps, readListOp, type ListOp, type ListState, type Op, type OpOptions, type OpPlanned, type OpRefusal, type OpSelection } from "./ops";
-export { TEXT_WORDS, applyRich, joinRich, planTextOp, splitRich, stringAt, stringPath, writeRichString, type MarkOp, type RichChange, type TextMark, type TextOp } from "./text";
+export { TEXT_WORDS, applyRich, joinRich, planTextOp, splitRich, stringAt, stringPath, writeRichString, type MarkOp, type RichChange, type TextMark, type TextOp, type PasteOp } from "./text";
 export { OVERRIDE_WORDS, planOverride, writeParts, type OverrideOp, type PartChange, type OverridePatch } from "./override";
 export { FIGURE_PATH, planFigureSet } from "./figure";
 export { PICTURE_PATH, pictureSetOp, planPictureChange, planPictureSet, type SetOp } from "./picture";
@@ -13,3 +13,5 @@ export { planBoxOverride, sizedParts, type BoxOptions, type Sized } from "./box"
 export { componentEditOp, componentPath, planComponentOp, type ComponentOp } from "./component";
 export { planEntryOp, readEntry, slideActionOp, SLIDE_WORDS, type EntryNode, type EntryOp, type EntryPlanned, type NewSlide } from "./entry";
 export { blockPathAt, planInsertOp, type InsertOp, type InsertPlanned, type SlideContext } from "./insert";
+export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipFormats, copyClip, htmlLines, itemText, plainLines, readClip, readClipJson, type Clip, type ClipStrings } from "./clipboard";
+export { PASTE_WORDS, planDuplicate, planPaste, planPasteTyping, type PastePlanned } from "./paste";

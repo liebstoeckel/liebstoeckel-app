@@ -27,14 +27,16 @@ import { planAtOps } from "./mdx-text";
 import { planMdxMove, planMdxRemove } from "./mdx-blocks";
 import { planBoxOverride, type BoxOptions } from "./box";
 import { COMPONENT_PATH, planComponentOp } from "./component";
+import { cleanItem } from "./clipboard";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
 /** A list change. Lists and items are named by path: `bullets`, `left.bullets`,
  *  `stat`; `bullets.2`, `stat.0`. */
 export type ListOp =
-  /** A new item at `index` (0 to the list's length), as the schema's new item. */
-  | { op: "insert"; list: string; index: number }
+  /** A new item at `index` (0 to the list's length), as the schema's new item, or
+   *  with `value` (a pasted or duplicated item's, checked against the list's item). */
+  | { op: "insert"; list: string; index: number; value?: unknown }
   | { op: "remove"; path: string }
   /** To `index` of `list` (counted without the item itself). */
   | { op: "move"; path: string; to: { list: string; index: number } };
@@ -46,7 +48,7 @@ export function itemNoun(list: string, plural = false): string {
 }
 
 const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-const count = (n: number) => COUNT_WORDS[n] ?? String(n);
+export const count = (n: number) => COUNT_WORDS[n] ?? String(n);
 
 /** Why a list takes no more items, in words. */
 export function fullWords(l: LayoutList): string {
@@ -146,11 +148,6 @@ export function removeSplices(src: string, lit: Extract<Lit, { kind: "array" }>,
   if (next) return [{ from: item.from, to: next.from, expect: src.slice(item.from, next.from), insert: "" }];
   const prev = items[index - 1]!;
   return [{ from: prev.to, to: item.to, expect: src.slice(prev.to, item.to), insert: "" }];
-}
-
-/** A new item's text, from the schema, in the file's quotes. */
-function newItemText(l: LayoutList, quote: '"' | "'"): string | null {
-  return literalText(l.newItem, quote);
 }
 
 /** Where to type in a new item: its text, all of it selected (typing replaces it). */
@@ -343,19 +340,23 @@ function planListOp(file: string, src: string, op: ListOp): OpPlanned {
     if (l.count >= l.max) return refuse("bounds", fullWords(l));
     const at = listAt(doc, src, l);
     if (at.state === "refused") return refuse("code", at.words);
+    const given = op.value !== undefined;
+    const value = given ? cleanItem(l, op.value) : l.newItem;
+    if (value === null || value === undefined) return refuse("invalid", OP_WORDS.kind);
     const splices: Splice[] = [];
     if (at.state === "missing") {
-      const text = newItemText(l, quoteNear(at.object));
+      const text = literalText(value, quoteNear(at.object));
       if (text === null) return refuse("invalid", OP_WORDS.invalid);
       splices.push(...entrySplices(src, at.object, at.key, `[${text}]`));
     } else {
-      const text = newItemText(l, quoteNear(at.lit));
+      const text = literalText(value, quoteNear(at.lit));
       if (text === null) return refuse("invalid", OP_WORDS.invalid);
       splices.push(...insertSplices(src, at.lit, op.index, text));
     }
     const parts = partsSplices(doc, src, lists, (list, i) => (list === l.part && i >= op.index ? { list, index: i + 1 } : { list, index: i }));
     if (!Array.isArray(parts)) return refuse("code", parts.words);
-    return finish(src, [...splices, ...parts], typeInto(l, `${l.part}.${op.index}`));
+    // A pasted item is selected as a whole; a new one with its text ready to type.
+    return finish(src, [...splices, ...parts], given ? { path: `${l.part}.${op.index}` } : typeInto(l, `${l.part}.${op.index}`));
   }
 
   if (op.op === "remove") {

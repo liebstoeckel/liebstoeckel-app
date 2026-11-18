@@ -59,8 +59,9 @@ function commandsFor(name: string): Command[] {
 /** Every key name some command of the slide takes: the page holds these back from
  *  the browser (no bookmark dialog on Ctrl+B, no scrolling on an arrow). */
 export function boundKeys(): string[] {
-  // The rail's keys never come from the page, which keeps them as they are.
-  return [...new Set(COMMANDS.flatMap((c) => (c.rail ? [] : c.keys)))].sort();
+  // The rail's keys never come from the page, which keeps them as they are; a paste
+  // key is left to the browser, whose paste event carries the clipboard.
+  return [...new Set(COMMANDS.flatMap((c) => (c.rail || c.pasteKey ? [] : c.keys)))].sort();
 }
 
 export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
@@ -71,6 +72,8 @@ export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
   const name = keyName(e, ctx.mac);
   if (!name) return null;
   for (const c of commandsFor(name)) {
+    // A paste comes as the browser's paste event, with what the clipboard holds.
+    if (c.pasteKey) continue;
     // The rail's own keys work there only, in Edit mode and outside it; the slide's
     // commands never from the rail.
     if (c.rail ? ctx.from !== "rail" : ctx.from === "rail" && !ON_RAIL.has(c.id)) continue;

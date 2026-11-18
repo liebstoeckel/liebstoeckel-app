@@ -27,6 +27,7 @@ export const OP_WORDS = {
   unknown: "This slide does not have that any more. Select it again.",
   invalid: "That change does not fit this slide.",
   children: "This column shows content of its own, not bullets. Ask the assistant to change it.",
+  kind: "What is on the clipboard does not fit in this list.",
 } as const;
 
 export const refuse = (code: OpRefusal, words: string): OpPlanned => ({ ok: false, code, words });

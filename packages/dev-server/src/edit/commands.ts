@@ -10,7 +10,7 @@
 // browser-safe.
 
 import type { BlockAction } from "./blocks";
-import type { ListOp, ListState } from "./model";
+import type { Clip, ListOp, ListState } from "./model";
 import type { SlideAction } from "./entry";
 import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
 import type { BarAction, BarState } from "./messages";
@@ -36,8 +36,9 @@ export interface EditState {
   on: boolean;
   /** A text on the slide is being edited, with what its marks allow. */
   text: BarState | null;
-  /** The selected part of a layout slide (a heading, a bullet), in words. */
-  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null } | null;
+  /** The selected part of a layout slide (a heading, a bullet), in words; `copyWhy`:
+   *  why Copy does not take it (nothing: it does). */
+  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null } | null;
   /** The selected part's place among the slide's lists (a bullet, a figure, or the
    *  part around a list): what adding, deleting and moving items may do. */
   list?: ListState | null;
@@ -53,6 +54,8 @@ export interface EditState {
   canRedo: boolean;
   /** A slide of the rail a menu or a key is for. */
   rail: { index: number; count: number; skipped: boolean; actionable: boolean; off: string | null } | null;
+  /** The editor holds a copied slide, for Paste on the rail. */
+  slideCopied?: boolean;
   /** What the host offers at all. */
   host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean };
 }
@@ -61,7 +64,18 @@ export interface EditState {
  *  edited, a change to all of a layout's selected part (a style, hiding it, its
  *  figure), a change to a list on the slide, a move or removal of the selected MDX
  *  block, a change to the selected picture. */
-export type EditAsk = { mark: BarAction } | { part: PartChange } | { list: ListOp } | { block: BlockAction } | { picture: PictureChange };
+export type EditAsk =
+  | { mark: BarAction }
+  | { part: PartChange }
+  | { list: ListOp }
+  | { block: BlockAction }
+  | { picture: PictureChange }
+  /** Copy the selected part to the clipboard; `cut` then takes the item out. */
+  | { clip: "copy" | "cut" }
+  /** Paste what the clipboard held onto the selection (at the caret while typing). */
+  | { paste: Clip }
+  /** A copy of the selected bullet or figure, right after it. */
+  | { duplicate: true };
 
 /** The host's own functions, which commands call. */
 export interface EditActions {
@@ -84,6 +98,10 @@ export interface EditActions {
   ask?(): void;
   picture?: { replace(file: File): void };
   slide?(action: SlideAction): void;
+  /** The editor's own last copy, for Paste from its toolbar and menus. */
+  lastClip?(): Clip | null;
+  /** The rail: copy this slide (kept by the editor), or paste the copied one after it. */
+  slideClip?(what: "copy" | "paste", index: number): void;
   askSlide?(index: number): void;
   navigate?(dir: "prev" | "next"): void;
   /** The rail: put the focus on this slide's thumbnail and show the slide. */
@@ -112,6 +130,10 @@ export type CommandId =
   | "item.down"
   | "item.otherColumn"
   | "item.delete"
+  | "copy"
+  | "cut"
+  | "paste"
+  | "duplicate"
   | "block.up"
   | "block.down"
   | "block.delete"
@@ -132,6 +154,8 @@ export type CommandId =
   | "shortcuts"
   | "ask"
   | "slide.duplicate"
+  | "slide.copy"
+  | "slide.paste"
   | "slide.skip"
   | "slide.moveUp"
   | "slide.moveDown"
@@ -143,11 +167,12 @@ export type CommandId =
   | "rail.last"
   | "rail.stage";
 
-export type CommandGroup = "history" | "text" | "part" | "list" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
+export type CommandGroup = "history" | "clipboard" | "text" | "part" | "list" | "block" | "picture" | "move" | "select" | "slides" | "mode" | "assistant";
 
 /** The groups in the order the shortcut sheet lists them, with their headings. */
 export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
   { id: "history", title: "Undo and redo" },
+  { id: "clipboard", title: "Copy and paste" },
   { id: "text", title: "Text" },
   { id: "part", title: "Parts of a layout" },
   { id: "list", title: "Bullets and figures" },
@@ -174,6 +199,8 @@ export type RunOut = RunResult | Promise<RunResult> | { edit: EditAsk; done?: st
 /** The value a run takes: a menu's choice (null: "as the slide sets it"), a typed
  *  field, a file, a point, or the key that started it. */
 export interface RunArg {
+  /** What a paste brought, read and checked by the editor. */
+  clip?: Clip;
   value?: string | null;
   file?: File;
   point?: { x: number; y: number };
@@ -205,6 +232,9 @@ export interface Command {
   /** Its keys work only with the focus on a slide in the rail, and there also
    *  outside Edit mode (the rail's slide actions are there in both). */
   rail?: boolean;
+  /** Its key arrives as the browser's paste event, which carries the clipboard: it is
+   *  never taken from a keydown (that would stop the paste). */
+  pasteKey?: boolean;
   run(s: EditState, a: EditActions, arg?: RunArg): RunOut;
 }
 
@@ -376,6 +406,21 @@ function railWalk(id: "rail.prev" | "rail.next" | "rail.first" | "rail.last", ti
 
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
+const COPY_LAYOUT = "Copy and paste of whole parts work on slides made from a layout. Click into a text to copy its words.";
+const COPY_NOT = "Only texts, bullets and figures can be copied by hand.";
+const PASTE_KEYS = "Nothing copied here yet. To paste from another app, press Ctrl+V (Cmd+V on a Mac).";
+
+/** Why the selection has nothing to copy, cut or paste onto, or null when it has. */
+function clipWhy(s: EditState): string | null | "hidden" {
+  if (s.part) return null;
+  if (s.block) return COPY_LAYOUT;
+  if (s.sized || s.picture) return COPY_NOT;
+  return "hidden";
+}
+
+/** The selected bullet or figure, whole (not one of its pieces), or null. */
+const wholeItem = (s: EditState) => (s.list && s.list.index !== null && !s.list.piece ? s.list : null);
+
 /** Move the selected item up or down in its list (Alt+Up, Alt+Down). */
 function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
   return {
@@ -402,6 +447,83 @@ function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
   };
 }
 
+const CLIPBOARD: readonly Command[] = [
+  {
+    id: "copy",
+    title: (s) => (s.part ? `Copy ${s.part.noun}` : "Copy"),
+    group: "clipboard",
+    icon: "copy",
+    keys: ["Mod+C"],
+    keyWhen: "with a part selected (while typing: the words selected)",
+    when(s) {
+      if (s.text) return "hidden";
+      const why = clipWhy(s);
+      if (why === "hidden") return "hidden";
+      if (why) return { disabled: why };
+      return s.part?.copyWhy ? { disabled: s.part.copyWhy } : "shown";
+    },
+    run: () => edit({ clip: "copy" }),
+  },
+  {
+    id: "cut",
+    title: (s) => (s.part ? `Cut ${s.part.noun}` : "Cut"),
+    group: "clipboard",
+    icon: "scissors",
+    keys: ["Mod+X"],
+    keyWhen: "with a bullet or a figure selected",
+    changes: true,
+    when(s) {
+      if (s.text) return "hidden";
+      const why = clipWhy(s);
+      if (why === "hidden") return "hidden";
+      if (why) return { disabled: why };
+      const l = wholeItem(s);
+      if (!l) return { disabled: `${capital(s.part!.noun)} stays on the slide: copy it instead.` };
+      return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : s.part?.copyWhy ? { disabled: s.part.copyWhy } : "shown";
+    },
+    run: () => edit({ clip: "cut" }),
+  },
+  {
+    id: "paste",
+    title: (s) => (s.text ? "Paste at the caret" : s.list && s.list.index !== null && !s.list.piece ? `Paste after ${s.part?.noun ?? "it"}` : s.part && !s.list ? `Paste over ${s.part.noun}` : "Paste"),
+    group: "clipboard",
+    icon: "clipboard-paste",
+    keys: ["Mod+V"],
+    keyWhen: "with a part selected, or while typing",
+    changes: true,
+    pasteKey: true,
+    when(s) {
+      if (s.text) return s.text.marks ? "shown" : "hidden";
+      const why = clipWhy(s);
+      if (why === "hidden") return "hidden";
+      return why ? { disabled: why } : "shown";
+    },
+    run(_s, a, arg) {
+      // From the toolbar or a menu: the editor's own last copy (the page cannot read the
+      // system clipboard without asking the person).
+      const clip = arg?.clip ?? a.lastClip?.() ?? null;
+      if (!clip) return { refused: PASTE_KEYS };
+      return edit({ paste: clip });
+    },
+  },
+  {
+    id: "duplicate",
+    title: (s) => `Duplicate ${s.part?.noun ?? "it"}`,
+    group: "clipboard",
+    icon: "copy-plus",
+    keys: ["Mod+D"],
+    keyWhen: "with a bullet or a figure selected",
+    changes: true,
+    when(s) {
+      if (s.text || !s.part) return "hidden";
+      const l = s.list && s.list.index !== null ? s.list : null;
+      if (!l) return "hidden";
+      return l.why ? { disabled: l.why } : l.full ? { disabled: l.full } : "shown";
+    },
+    run: () => edit({ duplicate: true }),
+  },
+];
+
 export const COMMANDS: readonly Command[] = [
   {
     id: "undo",
@@ -423,6 +545,7 @@ export const COMMANDS: readonly Command[] = [
     when: (s) => (s.canRedo ? "shown" : { disabled: "Nothing to redo" }),
     run: (_s, a) => (a.redo(), null),
   },
+  ...CLIPBOARD,
   mark("bold", "Bold", "bold", ["Mod+B"]),
   mark("italic", "Italic", "italic", ["Mod+I"]),
   mark("strike", "Strikethrough", "strikethrough", []),
@@ -747,6 +870,49 @@ export const COMMANDS: readonly Command[] = [
     run: (_s, a) => (a.ask?.(), null),
   },
   railCommand("slide.duplicate", () => "Duplicate", "copy", ["Mod+D"], (index) => ({ kind: "duplicate", index })),
+  {
+    id: "slide.copy",
+    title: () => "Copy slide",
+    group: "slides",
+    icon: "copy",
+    keys: ["Mod+C"],
+    keyWhen: ON_RAIL,
+    editorOnly: true,
+    rail: true,
+    when(s) {
+      const r = s.rail;
+      if (!r || !s.host.slides) return "hidden";
+      if (r.off) return { disabled: r.off };
+      return r.actionable ? "shown" : { disabled: SLIDE_IN_CODE };
+    },
+    run(s, a) {
+      if (s.rail) a.slideClip?.("copy", s.rail.index);
+      return null;
+    },
+  },
+  {
+    id: "slide.paste",
+    title: () => "Paste slide after this one",
+    group: "slides",
+    icon: "clipboard-paste",
+    keys: ["Mod+V"],
+    keyWhen: ON_RAIL,
+    changes: true,
+    editorOnly: true,
+    rail: true,
+    pasteKey: true,
+    when(s) {
+      const r = s.rail;
+      if (!r || !s.host.slides) return "hidden";
+      if (r.off) return { disabled: r.off };
+      if (!s.slideCopied) return { disabled: "Copy a slide in this list first." };
+      return r.actionable ? "shown" : { disabled: SLIDE_IN_CODE };
+    },
+    run(s, a) {
+      if (s.rail) a.slideClip?.("paste", s.rail.index);
+      return null;
+    },
+  },
   railCommand("slide.skip", (s) => (s.rail?.skipped ? "Show when presenting" : "Skip when presenting"), "eye-off", [], (index, s) => ({ kind: "skip", index, skip: !s.rail?.skipped })),
   railCommand("slide.moveUp", () => "Move up", "arrow-up", ["Alt+ArrowUp"], (index) => ({ kind: "move", from: index, to: index - 1 }), (r) => (r.index === 0 ? "This is the first slide." : null)),
   railCommand("slide.moveDown", () => "Move down", "arrow-down", ["Alt+ArrowDown"], (index) => ({ kind: "move", from: index, to: index + 1 }), (r) => (r.index >= r.count - 1 ? "This is the last slide." : null)),
@@ -834,7 +1000,7 @@ export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (type
 export function shortcutSheet(): SheetGroup[] {
   // Titles as they read with nothing in particular selected.
   const neutral: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: {} };
-  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part, then Edit mode", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic" };
+  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part, then Edit mode", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure" };
   const groups: SheetGroup[] = GROUPS.map((g) => ({
     group: g.title,
     entries: COMMANDS.filter((c) => c.group === g.id && c.keys.length > 0).map((c) => ({ id: c.id, title: titles[c.id] ?? c.title(neutral), keys: c.keys, ...(c.keyWhen ? { when: c.keyWhen } : {}) })),

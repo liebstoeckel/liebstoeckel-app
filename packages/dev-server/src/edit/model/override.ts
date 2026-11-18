@@ -20,7 +20,12 @@ export type OverridePatch =
   | { kind: "move"; dx: number; dy: number; w?: number; h?: number }
   | { kind: "style"; tone?: string | null; size?: string | null; align?: string | null; bold?: boolean; italic?: boolean }
   | { kind: "hide"; hidden: boolean }
-  | { kind: "reset" };
+  | { kind: "reset" }
+  /** The whole override at once, as a pasted or duplicated item brings its own: every
+   *  field through the same checks as above (whole numbers clamped to the slide, closed
+   *  sets), text styles only on a part that has text. Planned by the editor only (no
+   *  message reads it). */
+  | { kind: "put"; value: PartOverride };
 
 export type OverrideOp = { op: "override"; path: string; patch: OverridePatch };
 
@@ -110,6 +115,11 @@ export function planOverride(file: string, src: string, op: OverrideOp): OpPlann
     else return no("invalid");
   } else if (change.kind === "reset") {
     for (const k of Object.keys(next)) delete (next as Record<string, unknown>)[k];
+  } else if (change.kind === "put") {
+    const v = cleanOverride(change.value, info.text);
+    if (!v) return no("invalid");
+    for (const k of Object.keys(next)) delete (next as Record<string, unknown>)[k];
+    Object.assign(next, v);
   } else return no("invalid");
 
   const parts: Record<string, PartOverride> = {};
@@ -120,6 +130,34 @@ export function planOverride(file: string, src: string, op: OverrideOp): OpPlann
   const ordered: Record<string, PartOverride> = {};
   for (const k of order) ordered[k] = parts[k]!;
   return finish(src, attrSplices(src, found.el, ordered), { path: key });
+}
+
+/** An override from outside the file (a pasted item's), as the checks above take it:
+ *  whole numbers clamped to the slide, closed tones, sizes and alignments, true flags;
+ *  anything else dropped (text styles too, on a part without text). Null when nothing
+ *  is left or it is no plain object. */
+export function cleanOverride(v: unknown, text = true): PartOverride | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const out: PartOverride = {};
+  const int = (n: unknown, lo: number, hi: number) => (typeof n === "number" && Number.isFinite(n) ? clamp(Math.round(n), lo, hi) : null);
+  const x = int(o.x, -CANVAS_W, CANVAS_W);
+  const y = int(o.y, -CANVAS_H, CANVAS_H);
+  const w = int(o.w, MIN, CANVAS_W);
+  const h = int(o.h, MIN, CANVAS_H);
+  if (x) out.x = x;
+  if (y) out.y = y;
+  if (w !== null) out.w = w;
+  if (h !== null) out.h = h;
+  if (text) {
+    if (typeof o.tone === "string" && (TEXT_TONES as readonly string[]).includes(o.tone)) out.tone = o.tone as PartOverride["tone"];
+    if (typeof o.size === "string" && (TEXT_SIZES as readonly string[]).includes(o.size)) out.size = o.size as PartOverride["size"];
+    if (typeof o.align === "string" && (ALIGNS as readonly string[]).includes(o.align)) out.align = o.align as PartOverride["align"];
+    if (o.bold === true) out.bold = true;
+    if (o.italic === true) out.italic = true;
+  }
+  if (o.hidden === true) out.hidden = true;
+  return Object.keys(out).length ? out : null;
 }
 
 const KEY_ORDER = ["x", "y", "w", "h", "tone", "size", "align", "bold", "italic", "hidden"] as const;

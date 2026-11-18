@@ -377,6 +377,8 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       ...(plan.selection !== undefined ? { selection: plan.selection } : {}),
       ...(plan.select ? { select: req.kind === "block" ? { file: plan.file, from: plan.select.from, to: plan.select.to, kind: req.target.kind } : plan.select } : {}),
       ...(plan.size ? { size: plan.size } : {}),
+      // What to say once it is applied (a paste that joined lines, a text replaced).
+      ...(plan.words ? { words: plan.words } : {}),
     };
     const shifts = req.kind === "text" ? { shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]) } : {};
     if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...(req.kind === "text" ? { shifts: [] } : {}), ...extra };

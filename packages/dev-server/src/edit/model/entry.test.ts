@@ -109,8 +109,16 @@ describe("the entry as a document", () => {
     // A namespace import stays one.
     const ns = run({ op: "insert", list: "slides", index: 2, value: { copyOf: 1 } });
     expect(ns.files!["main.tsx"]).toContain('import * as agendaCopy from "./slides/02-agenda-copy.mdx";');
-    // A copy goes right after its original, nowhere else.
-    expect(run({ op: "insert", list: "slides", index: 3, value: { copyOf: 0 } }).code).toBe("invalid");
+  });
+
+  test("paste: a copy of a slide after another one, its file next to the original's", () => {
+    const r = run(slideActionOp({ kind: "paste", index: 2, from: 0 }));
+    expect(r.files!["slides/01-intro-copy.tsx"]).toBe(FILES["slides/01-intro.tsx"]);
+    expect(r.files!["main.tsx"]).toContain('import Intro from "./slides/01-intro";\nimport IntroCopy from "./slides/01-intro-copy";\n');
+    expect(list(r.files!["main.tsx"]!)).toContain("{ slide: Numbers, skip: true },\n      IntroCopy,\n      // last");
+    expect(r.selection).toEqual({ where: "rail", slides: [3] });
+    // A slide the list does not have (any more): the list changed since.
+    expect(run({ op: "insert", list: "slides", index: 1, value: { copyOf: 9 } }).code).toBe("stale");
   });
 
   test("a new slide from a template: its file next to the slide before, an import and an item", () => {
@@ -134,6 +142,7 @@ describe("the entry as a document", () => {
     expect(slideActionOp({ kind: "skip", index: 2, skip: false })).toEqual({ op: "set", path: "slides.2.skip", value: false });
     expect(slideActionOp({ kind: "delete", index: 3 })).toEqual({ op: "remove", path: "slides.3" });
     expect(slideActionOp({ kind: "duplicate", index: 0 })).toEqual({ op: "insert", list: "slides", index: 1, value: { copyOf: 0 } });
+    expect(slideActionOp({ kind: "paste", index: 2, from: 0 })).toEqual({ op: "insert", list: "slides", index: 3, value: { copyOf: 0 } });
   });
 
   test("paths and values that are not the entry's refuse", () => {

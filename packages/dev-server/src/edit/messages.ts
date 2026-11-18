@@ -10,7 +10,7 @@ import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } fr
 import { PART_NAME } from "./parts";
 import type { PartChange } from "./model";
 import { figureTextOk } from "./figure";
-import { LIST_KEYS, type ListKey, type ListText } from "./model";
+import { CLIP_LIMITS, LIST_KEYS, cleanMarkup, type ClipStrings, type ListKey, type ListText } from "./model";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -74,8 +74,11 @@ export type FrameEditMessage =
   /** A key the page did not keep for the text being edited, for the editor's key
    *  router. `typing`: it went to that text; `unsaved`: its typing is not saved yet.
    *  The page is deck code's window, so this can only start what a key of the
-   *  editor's own could, and those flags only ever hold a key back as typing. */
-  | { type: "edit-key"; key: string; code: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; typing: boolean; unsaved: boolean }
+   *  editor's own could, and those flags only ever hold a key back as typing. `clip`:
+   *  the key was a paste, with the strings the browser's paste event handed the page
+   *  (capped): the editor reads them as untrusted, as the system clipboard, and pastes
+   *  onto its own selection. */
+  | { type: "edit-key"; key: string; code: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean; typing: boolean; unsaved: boolean; clip?: ClipStrings }
   /** The text being edited: where its caret or selected words are now, their marks and
    *  (when the page can say) where they are in the text, in characters as shown, only
    *  for the editor to select them again (`caret`); what is typed, to be saved
@@ -275,6 +278,14 @@ function readOp(v: unknown): EditOp | null | undefined {
     const w = readWrap(o.with);
     return a !== null && b !== null && w ? { op: "wrap", a, b, with: w } : null;
   }
+  if (o.op === "paste") {
+    const a = int(o.a, MAX_TEXT);
+    const b = int(o.b, MAX_TEXT);
+    if (a === null || b === null || b < a || !Array.isArray(o.lines) || o.lines.length === 0 || o.lines.length > CLIP_LIMITS.lines) return null;
+    // Every line read again as markup, as any paste is.
+    const lines = o.lines.map(cleanMarkup);
+    return lines.every((l): l is string => l !== null) ? { op: "paste", a, b, lines } : null;
+  }
   // A range on removing or restyling: both ends or neither.
   const a = o.a === undefined ? undefined : int(o.a);
   const b = o.b === undefined ? undefined : int(o.b);
@@ -416,7 +427,10 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const key = typeof d.key === "string" && d.key.length > 0 && d.key.length <= 24 && !/[\u0000-\u001f\u007f]/.test(d.key) ? d.key : null;
       const code = d.code === undefined || d.code === "" ? "" : typeof d.code === "string" && /^[A-Za-z0-9]{1,24}$/.test(d.code) ? d.code : null;
       if (key === null || code === null) return null;
-      return { type: "edit-key", key, code, ctrl: d.ctrl === true, meta: d.meta === true, alt: d.alt === true, shift: d.shift === true, typing: d.typing === true, unsaved: d.unsaved === true };
+      const c = obj(d.clip);
+      const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : null);
+      const clip: ClipStrings | null = c ? { plain: str(c.plain, CLIP_LIMITS.plain), html: str(c.html, CLIP_LIMITS.html), json: str(c.json, CLIP_LIMITS.json) } : null;
+      return { type: "edit-key", key, code, ctrl: d.ctrl === true, meta: d.meta === true, alt: d.alt === true, shift: d.shift === true, typing: d.typing === true, unsaved: d.unsaved === true, ...(clip ? { clip } : {}) };
     }
     case "edit-text": {
       if (d.phase === "caret") {

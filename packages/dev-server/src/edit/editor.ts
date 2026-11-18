@@ -9,8 +9,8 @@
 import { blockOptions, type BlockAction, type BlockTarget } from "./blocks";
 import { layoutOptions, type LayoutContext, type LayoutOptions, type LayoutTarget } from "./layout";
 import { partNoun, partOptions, type PartFigure } from "./parts";
-import { checkTarget, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
-import { listState, partChangeOps, readListOp, readSlide, type ListOp, type ListState, type ListText, type OpSelection, type PartChange } from "./model";
+import { checkTarget, opRefusal, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
+import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type OpSelection, type PartChange } from "./model";
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
@@ -26,6 +26,9 @@ export interface PartView {
   current: PartCurrent;
   figure: PartFigure | null;
   list: ListState | null;
+  /** What Copy puts on the clipboard for it (null: it cannot be copied, `copyWhy` says). */
+  clip: Clip | null;
+  copyWhy?: string;
 }
 
 /** The selected part as the slide's file states it now (null: the file does not have it
@@ -42,7 +45,13 @@ export function partView(file: string, src: string, name: string): PartView | nu
     current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined },
     figure: o.figure,
     list: doc ? listState(doc, name) : null,
+    ...copyOf(file, src, name),
   };
+}
+
+function copyOf(file: string, src: string, name: string): { clip: Clip | null; copyWhy?: string } {
+  const c = copyClip(file, src, name);
+  return "why" in c ? { clip: null, copyWhy: c.why } : { clip: c };
 }
 
 /** What the editor makes of a hit: a text that may be typed in, a part or a chart that
@@ -100,7 +109,11 @@ export type EditRequest =
   | { kind: "drag"; target: LayoutTarget; change: LayoutChange }
   | { kind: "part"; part: string; change: PartChange }
   | { kind: "list"; op: ListOp }
-  | { kind: "block"; target: BlockTarget; action: BlockAction };
+  | { kind: "block"; target: BlockTarget; action: BlockAction }
+  /** What the clipboard held, pasted onto the selected part (after it, in a list). */
+  | { kind: "paste"; path: string; clip: Clip }
+  /** A copy of the selected bullet or figure, right after it. */
+  | { kind: "duplicate"; path: string };
 
 export type RequestPlanned =
   | {
@@ -113,8 +126,10 @@ export type RequestPlanned =
       select?: { file?: string; from: number; to: number };
       /** A sized part's size after a resize. */
       size?: { width: number; height: number };
-      /** How a list key sent with typed text went. */
+      /** How a list key sent with typed text went (or a paste while typing). */
       list?: ListKeyResult;
+      /** What to say once it is applied (a paste that joined lines, a text replaced). */
+      words?: string;
     }
   | { ok: false; refusal: Refusal };
 
@@ -131,6 +146,15 @@ export function planRequest(ctx: LayoutContext, req: EditRequest): RequestPlanne
       return planSlideOps(ctx, [req.op]);
     case "block":
       return planBlockAction(ctx, req.target, req.action);
+    case "paste":
+    case "duplicate": {
+      const file = ctx.slide.file;
+      const src = file ? ctx.read(file) : null;
+      if (!file || src === null) return { ok: false, refusal: { code: "not-on-slide", words: WORDS["not-on-slide"] } };
+      const p = req.kind === "paste" ? planPaste(file, src, req.path, req.clip) : planDuplicate(file, src, req.path);
+      if (!p.ok) return { ok: false, refusal: opRefusal(p) };
+      return { ok: true, file, splices: p.splices, selection: p.selection, ...(p.words ? { words: p.words } : {}) };
+    }
   }
 }
 
@@ -155,6 +179,14 @@ export function readRequest(v: unknown): EditRequest | null {
   if (r.kind === "list") {
     const op = readListOp(r.op);
     return op ? { kind: "list", op } : null;
+  }
+  if (r.kind === "paste" || r.kind === "duplicate") {
+    const path = readPartName(r.path);
+    if (!path) return null;
+    if (r.kind === "duplicate") return { kind: "duplicate", path };
+    // The clipboard is checked again here, as any paste is.
+    const clip = r.clip && typeof r.clip === "object" ? readClipJson({ ...(r.clip as object), liebstoeckel: 1 }) : null;
+    return clip ? { kind: "paste", path, clip } : null;
   }
   if (r.kind === "block") {
     const target = readBlockTarget(r.target);
@@ -211,4 +243,23 @@ export function markCommit(save: { commit: EditCommit; sel: TextSnapshot }, acti
   const partial = b > a && (a > 0 || b < len);
   if ("restyle" in action && partial) return withOp({ op: "wrap", a, b, with: { kind: "text", attr: action.restyle, value: action.value } });
   return withOp("unwrap" in action ? { op: "unwrap", mark: action.unwrap } : { op: "restyle", attr: action.restyle, value: action.value });
+}
+
+/** The lines a clip pastes as into a text being typed in (null: not text, why in words). */
+export function clipLines(clip: Clip): string[] | { why: string } {
+  if (clip.kind === "slide") return { why: "A slide pastes in the slide list: select a slide there and paste." };
+  const lines = clip.kind === "text" ? clip.lines : [itemText(clip.value)].filter(Boolean);
+  return lines.length ? lines : { why: CLIP_WORDS.nothing };
+}
+
+/** The commit a paste while typing makes, from the save the page sent for it: the texts
+ *  as typed and the pasted lines over the selected characters of the first (a layout's
+ *  text; other texts take a paste as typing, on the page). */
+export function pasteCommit(save: { commit: EditCommit; sel: TextSnapshot }, lines: string[]): EditCommit | null {
+  const first = save.commit.changes[0];
+  if (!first || first.target.kind !== "rich") return null;
+  const len = typedText(first.target.original, first.now).length;
+  const a = Math.min(save.sel.a, len);
+  const b = Math.min(Math.max(save.sel.b, a), len);
+  return { changes: save.commit.changes.slice(0, 1), op: { op: "paste", a, b, lines: lines.slice() } };
 }

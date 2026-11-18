@@ -22,7 +22,9 @@ export type RichChange =
   | { op: "text"; now: string }
   | { op: "mark"; a: number; b: number; mark: Mark; on: boolean }
   | { op: "link"; a: number; b: number; href: string | null }
-  | { op: "style"; a: number; b: number; tone?: string; size?: string };
+  | { op: "style"; a: number; b: number; tone?: string; size?: string }
+  /** [a, b) replaced by marked text (a paste): its marks are its own, none inherited. */
+  | { op: "splice"; a: number; b: number; markup: string };
 
 type Chars = { ch: string; marks: CharMarks }[];
 
@@ -72,6 +74,13 @@ export function applyRich(value: string, change: RichChange): { ok: true; value:
     delete inherit.href;
     const typed = after.slice(pre, after.length - suf).map((ch) => ({ ch, marks: inherit }));
     next = [...chars.slice(0, pre), ...typed, ...chars.slice(chars.length - suf)];
+  } else if (change.op === "splice") {
+    const ai = units.indexOf(change.a);
+    const bi = units.indexOf(change.b);
+    if (typeof change.markup !== "string" || change.markup.length > MAX_RICH || ai < 0 || bi < ai) return { ok: false, why: "invalid" };
+    const put = charsOf(parseRich(change.markup)).map((c) => ({ ch: c.ch, marks: clean(c.marks) }));
+    if (put.some((c) => /[\n\r\u2028\u2029]/.test(c.ch))) return { ok: false, why: "invalid" };
+    next = [...chars.slice(0, ai), ...put, ...chars.slice(bi)];
   } else {
     const { a, b } = change;
     const ai = units.indexOf(a);
@@ -161,7 +170,10 @@ export type TextMark = "bold" | "italic" | "strike" | "link" | "tone" | "size";
  *  change is refused when the file does not show it any more). `at`: where the text is
  *  written when the page found it by a hint of its own (an MDX text's stamp, a string
  *  of the code by its value), as the editor's boundary resolved it. */
-export type TextOp = { op: "text"; path: string; value: string; was?: string; at?: TextAt };
+export type TextOp = { op: "text"; path: string; value: string; was?: string; at?: TextAt } | PasteOp;
+/** Marked text (the layouts' markup) put over [from, to) of a part's text, in characters
+ *  as shown: a paste. Its marks are its own; the text around keeps its marks. */
+export type PasteOp = { op: "text"; path: string; from: number; to: number; markup: string; at?: undefined; was?: undefined };
 /** A mark over [from, to) of a part's text, in characters as shown: bold, italic and
  *  strike on (true) or off (false); a link's address (null takes it off); a brand
  *  colour or size by name. */
@@ -210,7 +222,10 @@ export function planTextOp(file: string, src: string, op: TextOp | MarkOp): OpPl
   if (!("form" in s)) return refuse(s.code, s.words);
   if (s.value.length > MAX_RICH) return refuse("invalid", TEXT_WORDS.tooLong);
   let change: RichChange | null;
-  if (op.op === "text") {
+  if (op.op === "text" && "markup" in op) {
+    if (!Number.isInteger(op.from) || !Number.isInteger(op.to) || typeof op.markup !== "string") return refuse("invalid", OP_WORDS.invalid);
+    change = { op: "splice", a: op.from, b: op.to, markup: op.markup };
+  } else if (op.op === "text") {
     if (typeof op.value !== "string") return refuse("invalid", OP_WORDS.invalid);
     if (op.was !== undefined && (typeof op.was !== "string" || !same(plainText(s.value), op.was))) return refuse("stale", TEXT_WORDS.changed);
     change = { op: "text", now: op.value };
@@ -221,6 +236,7 @@ export function planTextOp(file: string, src: string, op: TextOp | MarkOp): OpPl
   }
   const r = applyRich(s.value, change);
   if (!r.ok) return refuse("invalid", r.why === "cannot-write" ? TEXT_WORDS.cannot : OP_WORDS.invalid);
+  if (r.value.length > MAX_RICH) return refuse("invalid", TEXT_WORDS.tooLong);
   if (r.value === s.value) return { ok: true, splices: [], selection: { path: op.path } };
   const splice = minimalSplice(s.from, src.slice(s.from, s.to), writeRichString(s, r.value));
   return finish(src, splice ? [splice] : [], op.op === "mark" ? { path: op.path, text: { from: op.from, to: op.to, expect: plainText(r.value).slice(op.from, op.to) } } : { path: op.path });

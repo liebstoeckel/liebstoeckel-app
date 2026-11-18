@@ -29,7 +29,7 @@ export interface MenuItem {
 
 /** A run of entries between two separators. */
 export interface MenuSection {
-  id: "text" | "part" | "list" | "block" | "picture" | "slide" | "delete" | "assistant";
+  id: "text" | "part" | "list" | "block" | "picture" | "clipboard" | "slide" | "delete" | "assistant";
   items: MenuItem[];
 }
 
@@ -40,12 +40,13 @@ const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[
   { id: "part", ids: ["align", "hide", "reset", "figure"] },
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },
   { id: "picture", ids: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"] },
+  { id: "clipboard", ids: ["copy", "cut", "paste", "duplicate"] },
   { id: "assistant", ids: ["ask"] },
 ];
 
 /** What a slide's menu offers (a thumbnail, or the slide with nothing selected). */
 const SLIDE: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[] }> = [
-  { id: "slide", ids: ["slide.duplicate", "slide.skip", "slide.moveUp", "slide.moveDown"] },
+  { id: "slide", ids: ["slide.duplicate", "slide.copy", "slide.paste", "slide.skip", "slide.moveUp", "slide.moveDown"] },
   { id: "delete", ids: ["slide.delete"] },
   { id: "assistant", ids: ["slide.ask"] },
 ];

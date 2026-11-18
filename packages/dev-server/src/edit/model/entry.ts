@@ -15,8 +15,8 @@ import type { OpRefusal } from "./result";
 import type { RailSelection } from "../selection";
 
 
-/** What a new item of the slide list is: a copy of the slide at an index (it goes
- *  right after it), or a new slide file next to the slide before it, `text` with
+/** What a new item of the slide list is: a copy of the slide at an index (its file
+ *  next to the original's, the item where the op puts it), or a new slide file next to the slide before it, `text` with
  *  `__NAME__` standing for its component's name. */
 export type NewSlide = { copyOf: number } | { file: { suffix: string; hint: string; text: string } };
 
@@ -57,6 +57,8 @@ export function slideActionOp(a: SlideAction): EntryOp {
       return { op: "remove", path: `slides.${a.index}` };
     case "duplicate":
       return { op: "insert", list: "slides", index: a.index + 1, value: { copyOf: a.index } };
+    case "paste":
+      return { op: "insert", list: "slides", index: a.index + 1, value: { copyOf: a.from } };
   }
 }
 
@@ -206,15 +208,19 @@ export function planEntryOp(ctx: EntryContext, op: EntryOp): EntryPlanned {
     }
     focus = Math.min(index, items.length - 2);
   } else if (op.op === "insert" && "copyOf" in op.value) {
-    // A copy goes right after its original.
-    if (op.value.copyOf !== index) return refuse("invalid", SLIDE_WORDS.invalid);
-    const file = ctx.files[index];
+    // A copy of a slide of this entry (Duplicate: right after it; Paste: after the
+    // slide `index`), its file next to the original's, imported the same way.
+    const from = op.value.copyOf;
+    const orig = Number.isInteger(from) && from >= 0 ? items[from] : undefined;
+    if (!orig) return refuse("stale", SLIDE_WORDS.stale);
+    if (!orig.ident) return refuse("code", SLIDE_WORDS.code);
+    const file = ctx.files[from];
     if (!file) return refuse("code", SLIDE_WORDS.code);
     const text = ctx.read(file);
-    const imp = importOf(source, item.ident);
+    const imp = importOf(source, orig.ident);
     if (text === null || !imp) return refuse("code", SLIDE_WORDS.code);
     const copy = copyFile(file, ctx.exists);
-    const name = copyName(source, item.ident);
+    const name = copyName(source, orig.ident);
     const spec = copy ? copySpec(imp.spec, file, copy) : null;
     if (!copy || !name || !spec) return refuse("invalid", SLIDE_WORDS.invalid);
     const q = imp.quote;
@@ -223,7 +229,7 @@ export function planEntryOp(ctx: EntryContext, op: EntryOp): EntryPlanned {
     // The new import goes right after the original's line.
     const endsLine = source[imp.to - 1] === "\n";
     splices.push({ from: imp.to, to: imp.to, expect: "", insert: endsLine ? line : `\n${line.slice(0, -1)}` });
-    splices.push({ from: item.to, to: item.to, expect: "", insert: separator(source, array, index) + itemText(name, item.skip) });
+    splices.push({ from: item.to, to: item.to, expect: "", insert: separator(source, array, index) + itemText(name, orig.skip) });
     changes.push({ file: copy, create: text });
     focus = index + 1;
   } else if (op.op === "insert" && "file" in op.value) {
