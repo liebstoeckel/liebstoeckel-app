@@ -3,7 +3,7 @@
 // page runs deck code, so everything it sends is read here as untrusted input:
 // known types and shapes only, numbers checked, text capped. Pure and browser-safe.
 
-import { MAX_CHANGES, MAX_TEXT, SIZES, TONES, typedText, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextChange, type Wrap } from "./plan";
+import { MAX_CHANGES, MAX_TEXT, HIGHLIGHTS, SIZES, textAttrOk, TONES, typedText, type EditCommit, type EditOp, type EditTarget, type Format, type RefusalCode, type TextAttr, type TextChange, type Unwrap, type Wrap } from "./plan";
 import type { BlockTarget } from "./blocks";
 import type { Pick } from "./selection";
 import { CANVAS_H, CANVAS_W, MIN_SIZE, type LayoutChange, type LayoutTarget } from "./layout";
@@ -27,9 +27,11 @@ export interface ActiveMarks {
   bold: boolean;
   italic: boolean;
   strike: boolean;
+  underline: boolean;
   link: boolean;
   tone: string | null;
   size: string | null;
+  highlight: string | null;
 }
 
 /** The modifier keys held with a click (Ctrl or Cmd as `mod`). */
@@ -134,7 +136,7 @@ export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
 
 /** A mark the editor puts on the selection in the text being edited. */
-export type BarAction = { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: "tone" | "size"; value: string };
+export type BarAction = { wrap: Wrap } | { unwrap: Unwrap } | { restyle: TextAttr; value: string };
 
 /** Editor to page. */
 export type EditorEditMessage =
@@ -182,9 +184,12 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 const text = (v: unknown, max = MAX_TEXT): string | null => (typeof v === "string" && v.length <= max ? v : null);
 const FILE = /^[A-Za-z0-9._@-]+(\/[A-Za-z0-9._@-]+)*$/;
 const isFile = (f: unknown): f is string => typeof f === "string" && f.length <= 300 && FILE.test(f) && !f.split("/").some((s) => s === "." || s === "..");
-const FORMATS = new Set(["bold", "italic", "strike"]);
+const FORMATS = new Set(["bold", "italic", "strike", "underline"]);
 const TONE_SET = new Set<string>(TONES.map((t) => t.value));
 const SIZE_SET = new Set<string>(SIZES.map((s) => s.value));
+const HIGHLIGHT_SET = new Set<string>(HIGHLIGHTS.map((h) => h.value));
+const UNWRAPS = new Set(["bold", "italic", "strike", "underline", "link", "tone", "highlight"]);
+const isAttr = (v: unknown): v is TextAttr => v === "tone" || v === "size" || v === "highlight";
 
 /** A box from the page (viewport px and the viewport's size) as clamped fractions. */
 export function readBox(rect: unknown, vw: unknown, vh: unknown): EditBox | null {
@@ -291,8 +296,7 @@ export function readWrap(v: unknown): Wrap | null {
   if (!w) return null;
   if (w.kind === "format" && typeof w.format === "string" && FORMATS.has(w.format)) return { kind: "format", format: w.format as Format };
   if (w.kind === "link" && typeof w.href === "string" && w.href.length <= 2000) return { kind: "link", href: w.href };
-  if (w.kind === "text" && w.attr === "tone" && typeof w.value === "string" && TONE_SET.has(w.value)) return { kind: "text", attr: "tone", value: w.value };
-  if (w.kind === "text" && w.attr === "size" && typeof w.value === "string" && SIZE_SET.has(w.value)) return { kind: "text", attr: "size", value: w.value };
+  if (w.kind === "text" && isAttr(w.attr) && textAttrOk(w.attr, w.value)) return { kind: "text", attr: w.attr, value: w.value as string };
   return null;
 }
 
@@ -319,8 +323,8 @@ function readOp(v: unknown): EditOp | null | undefined {
   const b = o.b === undefined ? undefined : int(o.b);
   if (a === null || b === null || (a === undefined) !== (b === undefined)) return null;
   const range = a !== undefined && b !== undefined ? { a, b } : {};
-  if (o.op === "unwrap" && typeof o.mark === "string" && (FORMATS.has(o.mark) || o.mark === "link")) return { op: "unwrap", mark: o.mark as Format | "link", ...range };
-  if (o.op === "restyle" && (o.attr === "tone" || o.attr === "size") && typeof o.value === "string" && (o.attr === "tone" ? TONE_SET : SIZE_SET).has(o.value)) return { op: "restyle", attr: o.attr, value: o.value, ...range };
+  if (o.op === "unwrap" && typeof o.mark === "string" && UNWRAPS.has(o.mark)) return { op: "unwrap", mark: o.mark as Unwrap, ...range };
+  if (o.op === "restyle" && isAttr(o.attr) && textAttrOk(o.attr, o.value)) return { op: "restyle", attr: o.attr, value: o.value as string, ...range };
   return null;
 }
 
@@ -362,9 +366,11 @@ function readMarks(v: unknown): ActiveMarks {
     bold: m.bold === true,
     italic: m.italic === true,
     strike: m.strike === true,
+    underline: m.underline === true,
     link: m.link === true,
     tone: typeof m.tone === "string" && TONE_SET.has(m.tone) ? m.tone : null,
     size: typeof m.size === "string" && SIZE_SET.has(m.size) ? m.size : null,
+    highlight: typeof m.highlight === "string" && HIGHLIGHT_SET.has(m.highlight) ? m.highlight : null,
   };
 }
 
@@ -592,8 +598,8 @@ export interface BarState {
 }
 
 export function barState(allowedMarks: boolean, select: { marks: ActiveMarks; range: boolean; whole: boolean } | null): BarState {
-  const active = select?.marks ?? { bold: false, italic: false, strike: false, link: false, tone: null, size: null };
-  if (!allowedMarks) return { marks: false, range: false, active, hint: "Only the words of this text change here. For bold, links, colours or sizes, ask the assistant." };
+  const active = select?.marks ?? { bold: false, italic: false, strike: false, underline: false, link: false, tone: null, size: null, highlight: null };
+  if (!allowedMarks) return { marks: false, range: false, active, hint: "Only the words of this text change here. For bold, underline, links, colours, highlights or sizes, ask the assistant." };
   const range = !!select && (select.range || select.whole);
   return { marks: true, range, active, hint: range ? null : "Select some words first." };
 }

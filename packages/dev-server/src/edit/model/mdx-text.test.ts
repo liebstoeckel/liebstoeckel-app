@@ -141,6 +141,38 @@ describe("MDX text by stamp", () => {
     expect(c.files["slides/a.mdx"]).toContain('<Text size="lg">Bun</Text>');
   });
 
+  test("underline is <u>, a highlight and a wider tone go on a Text; each comes off again", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const line = "A code-first deck engine.";
+    run(c, { changes: [{ target: stamp(MDX, line), now: line }], op: { op: "wrap", a: 13, b: 17, with: { kind: "format", format: "underline" } } });
+    expect(c.files["slides/a.mdx"]).toContain("A code-first <u>deck</u> engine.");
+    const s1 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s1, "deck", "slides/a.mdx", 1), now: "deck" }], op: { op: "unwrap", mark: "underline" } });
+    expect(c.files["slides/a.mdx"]).toContain("A code-first deck engine.");
+    const s2 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s2, line), now: line }], op: { op: "wrap", a: 18, b: 24, with: { kind: "text", attr: "highlight", value: "accent" } } });
+    expect(c.files["slides/a.mdx"]).toContain('A code-first deck <Text highlight="accent">engine</Text>.');
+    // On a Text that has a tone: the highlight is one more attribute (after the name, as
+    // any attribute the editor adds), and goes again alone.
+    const s3 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s3, "MDX", "slides/a.mdx", 0), now: "MDX" }], op: { op: "restyle", attr: "highlight", value: "primary" } });
+    expect(c.files["slides/a.mdx"]).toContain('<Text highlight="primary" tone="accent">MDX</Text>');
+    const s4 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s4, "MDX", "slides/a.mdx", 0), now: "MDX" }], op: { op: "restyle", attr: "tone", value: "accent2-deep" } });
+    expect(c.files["slides/a.mdx"]).toContain('<Text highlight="primary" tone="accent2-deep">MDX</Text>');
+    const s5 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s5, "MDX", "slides/a.mdx", 0), now: "MDX" }], op: { op: "unwrap", mark: "tone" } });
+    expect(c.files["slides/a.mdx"]).toContain('<Text highlight="primary">MDX</Text>');
+    const s6 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s6, "MDX", "slides/a.mdx", 0), now: "MDX" }], op: { op: "unwrap", mark: "highlight" } });
+    run(c, { changes: [{ target: stamp(c.files["slides/a.mdx"]!, "engine", "slides/a.mdx", 0), now: "engine" }], op: { op: "unwrap", mark: "highlight" } });
+    expect(c.files["slides/a.mdx"]).toBe("# Hello deck\n\nA code-first deck engine.\n\nBuilt with **Bun** and MDX.\n");
+    // Nothing to take off, a highlight outside its colours: refused.
+    const s7 = c.files["slides/a.mdx"]!;
+    expect(planCommit(c, { changes: [{ target: stamp(s7, "MDX"), now: "MDX" }], op: { op: "unwrap", mark: "tone" } }).ok).toBe(false);
+    expect(planCommit(c, { changes: [{ target: stamp(s7, line), now: line }], op: { op: "wrap", a: 2, b: 6, with: { kind: "text", attr: "highlight", value: "text" } } }).ok).toBe(false);
+  });
+
   test("undo is the inverse, refused once the text changed since", () => {
     const c = ctx({ "slides/a.mdx": MDX });
     const r = run(c, { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello slide" }] });
@@ -379,7 +411,7 @@ describe("messages from the page", () => {
 
   test("the bar says why marks are off", () => {
     expect(barState(false, null)).toMatchObject({ marks: false });
-    expect(barState(true, { marks: { bold: true, italic: false, strike: false, link: false, tone: null, size: null }, range: false, whole: false })).toMatchObject({ marks: true, range: false, hint: "Select some words first." });
+    expect(barState(true, { marks: { bold: true, italic: false, strike: false, underline: false, link: false, tone: null, size: null, highlight: null }, range: false, whole: false })).toMatchObject({ marks: true, range: false, hint: "Select some words first." });
   });
 });
 

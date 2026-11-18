@@ -1,6 +1,7 @@
 // The text ops of a layout slide: `text` (the whole text of a part as typed; marks
-// on the characters that stay keep their marks) and `mark` (bold, italic, strike, a
-// link, a brand colour or size over a range of it, in characters as shown). The
+// on the characters that stay keep their marks) and `mark` (bold, italic, strike,
+// underline, a link, a brand colour, a size or a highlight over a range of it, in
+// characters as shown). The
 // layouts of @liebstoeckel/components render their text props with a small inline
 // markup (`**bold**`, `[word]{tone=accent}`, `[text](https://...)`), so both are a
 // change inside one string of the slide's own file: the string the path names, read
@@ -8,7 +9,7 @@
 // escaped for JavaScript and for the markup. Only strings in a layout's text props,
 // never code. Pure and browser-safe.
 
-import { parseRich, plainText, serialiseRich, TEXT_SIZES, TEXT_TONES, type CharMarks, type Mark, type RichRun } from "@liebstoeckel/components/markup";
+import { highlightOf, parseRich, plainText, serialiseRich, TEXT_SIZES, toneOf, type CharMarks, type Mark, type RichRun } from "@liebstoeckel/components/markup";
 import { quoteString } from "../literal-value";
 import { layoutElement, layoutStrings, MAX_RICH, SAFE_HREF, type RichString } from "../rich";
 import { applySplices, diffSplices, minimalSplice } from "../splice";
@@ -16,13 +17,14 @@ import { nodeAt, readSlide, type SlideDoc } from "./read";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
 import type { TextAt } from "./mdx-text";
 
-/** A change to a layout text: new text, or a mark, a link or a colour/size over
- *  [a, b) of it (`on` false and `href` null take one off). */
+/** A change to a layout text: new text, or a mark, a link or a colour, size or
+ *  highlight over [a, b) of it (`on` false, `href` null and a style set to null take
+ *  one off). */
 export type RichChange =
   | { op: "text"; now: string }
   | { op: "mark"; a: number; b: number; mark: Mark; on: boolean }
   | { op: "link"; a: number; b: number; href: string | null }
-  | { op: "style"; a: number; b: number; tone?: string; size?: string }
+  | { op: "style"; a: number; b: number; tone?: string | null; size?: string | null; highlight?: string | null }
   /** [a, b) replaced by marked text (a paste): its marks are its own, none inherited. */
   | { op: "splice"; a: number; b: number; markup: string };
 
@@ -39,7 +41,12 @@ function runsOf(chars: Chars): RichRun[] {
   return runs;
 }
 
-const KEYS = ["bold", "italic", "strike", "href", "tone", "size"] as const;
+const KEYS = ["bold", "italic", "strike", "underline", "href", "tone", "size", "highlight"] as const;
+const MARKS: readonly string[] = ["bold", "italic", "strike", "underline"];
+const STYLES = ["tone", "size", "highlight"] as const;
+/** A style's value: one of its closed set, or null (take it off). */
+const styleOk = (k: (typeof STYLES)[number], v: unknown): boolean =>
+  v === null || (k === "tone" ? toneOf(v) !== null : k === "highlight" ? highlightOf(v) !== null : typeof v === "string" && (TEXT_SIZES as readonly string[]).includes(v));
 function clean(m: CharMarks): CharMarks {
   const out: CharMarks = {};
   for (const k of KEYS) if (m[k] !== undefined && m[k] !== false) (out as Record<string, unknown>)[k] = m[k];
@@ -89,12 +96,11 @@ export function applyRich(value: string, change: RichChange): { ok: true; value:
     // A mark holds text, not only the spaces at its edges.
     const inner = plain.slice(a, b);
     if (!inner.trim()) return { ok: false, why: "invalid" };
-    if (change.op === "mark" && change.mark !== "bold" && change.mark !== "italic" && change.mark !== "strike") return { ok: false, why: "invalid" };
+    if (change.op === "mark" && !MARKS.includes(change.mark)) return { ok: false, why: "invalid" };
     if (change.op === "link" && change.href !== null && (typeof change.href !== "string" || change.href.length > 2000 || !SAFE_HREF.test(change.href))) return { ok: false, why: "invalid" };
     if (change.op === "style") {
-      if (change.tone !== undefined && !(TEXT_TONES as readonly string[]).includes(change.tone)) return { ok: false, why: "invalid" };
-      if (change.size !== undefined && !(TEXT_SIZES as readonly string[]).includes(change.size)) return { ok: false, why: "invalid" };
-      if (change.tone === undefined && change.size === undefined) return { ok: false, why: "invalid" };
+      const given = STYLES.filter((k) => change[k] !== undefined);
+      if (given.length === 0 || given.some((k) => !styleOk(k, change[k]))) return { ok: false, why: "invalid" };
     }
     next = chars.map((c, i) => {
       if (i < ai || i >= bi) return c;
@@ -106,8 +112,12 @@ export function applyRich(value: string, change: RichChange): { ok: true; value:
         if (change.href === null) delete m.href;
         else m.href = change.href;
       } else {
-        if (change.tone !== undefined) m.tone = change.tone as CharMarks["tone"];
-        if (change.size !== undefined) m.size = change.size as CharMarks["size"];
+        for (const k of STYLES) {
+          const v = change[k];
+          if (v === undefined) continue;
+          if (v === null) delete m[k];
+          else (m as Record<string, unknown>)[k] = v;
+        }
       }
       return { ch: c.ch, marks: m };
     });
@@ -164,7 +174,7 @@ export function writeRichString(s: RichString, value: string): string {
 
 
 /** What a mark op puts on or takes off. */
-export type TextMark = "bold" | "italic" | "strike" | "link" | "tone" | "size";
+export type TextMark = "bold" | "italic" | "strike" | "underline" | "link" | "tone" | "size" | "highlight";
 
 /** The whole text of a part as typed. `was`: the text the page showed before (the
  *  change is refused when the file does not show it any more). `at`: where the text is
@@ -174,9 +184,9 @@ export type TextOp = { op: "text"; path: string; value: string; was?: string; at
 /** Marked text (the layouts' markup) put over [from, to) of a part's text, in characters
  *  as shown: a paste. Its marks are its own; the text around keeps its marks. */
 export type PasteOp = { op: "text"; path: string; from: number; to: number; markup: string; at?: undefined; was?: undefined };
-/** A mark over [from, to) of a part's text, in characters as shown: bold, italic and
- *  strike on (true) or off (false); a link's address (null takes it off); a brand
- *  colour or size by name. */
+/** A mark over [from, to) of a part's text, in characters as shown: bold, italic,
+ *  strike and underline on (true) or off (false); a link's address (null takes it
+ *  off); a brand colour, a size or a highlight by name (null takes it off). */
 export type MarkOp = { op: "mark"; path: string; from: number; to: number; mark: TextMark; value: boolean | string | null; at?: TextAt };
 
 export const TEXT_WORDS = {
@@ -206,11 +216,13 @@ export function stringAt(doc: SlideDoc, src: string, path: string): RichString |
 const same = (a: string, b: string) => a.replace(/\u00a0/g, " ") === b.replace(/\u00a0/g, " ");
 
 /** The change a mark op makes, or null when its value does not fit the mark. */
-function changeOf(op: MarkOp): RichChange | null {
+export function changeOf(op: MarkOp): RichChange | null {
   const { from: a, to: b } = op;
-  if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike") return typeof op.value === "boolean" ? { op: "mark", a, b, mark: op.mark, on: op.value } : null;
+  if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike" || op.mark === "underline") return typeof op.value === "boolean" ? { op: "mark", a, b, mark: op.mark, on: op.value } : null;
   if (op.mark === "link") return op.value === null || typeof op.value === "string" ? { op: "link", a, b, href: op.value } : null;
-  if (op.mark === "tone" || op.mark === "size") return typeof op.value === "string" ? { op: "style", a, b, [op.mark]: op.value } : null;
+  // A colour or a highlight is taken off with null; a size is changed, not taken off.
+  if (op.mark === "tone" || op.mark === "highlight") return typeof op.value === "string" || op.value === null ? { op: "style", a, b, [op.mark]: op.value } : null;
+  if (op.mark === "size") return typeof op.value === "string" ? { op: "style", a, b, size: op.value } : null;
   return null;
 }
 

@@ -5,6 +5,7 @@
 // Markup, the same marks the formatting bar writes into MDX:
 //
 //   **bold**   *italic*   ~~strike~~   [text](https://...)   [text]{tone=accent size=lg}
+//   [text]{u} (underline)   [text]{hl=accent} (highlight in the tone's soft tint)
 //
 // A backslash keeps a marker character literal (`\*`, `\[`). Markers follow
 // CommonMark's flanking rule (an opener is followed by a non-space, a closer is
@@ -13,20 +14,88 @@
 // as it is written.
 
 import { LAYOUT_SCHEMA } from "./layout-schema";
-import type { TextSize, TextTone } from "./text";
 
 export { LAYOUT_SCHEMA };
 
-export type Mark = "bold" | "italic" | "strike";
+/** The brand colours text, parts and layer items may take, by name: the brand's
+ *  text and brand colours, the soft tint and deep shade of each brand colour (the
+ *  theme derives them), and the chart colours. Never a free colour. */
+export const TEXT_TONES = [
+  "text",
+  "muted",
+  "primary",
+  "accent",
+  "accent2",
+  "primary-soft",
+  "accent-soft",
+  "accent2-soft",
+  "primary-deep",
+  "accent-deep",
+  "accent2-deep",
+  "viz-0",
+  "viz-1",
+  "viz-2",
+  "viz-3",
+  "viz-4",
+  "viz-5",
+] as const;
+export type TextTone = (typeof TEXT_TONES)[number];
+
+/** A small fixed type scale, in canvas pixels (the slide is 1280x720). */
+export type TextSize = "sm" | "md" | "lg" | "xl" | "2xl";
+/** Each size of the scale in canvas pixels. */
+export const TEXT_SIZE_PX: Readonly<Record<TextSize, number>> = { sm: 18, md: 24, lg: 32, xl: 44, "2xl": 60 };
+
+/** The tones a highlight takes: drawn behind the words in that colour's soft tint. */
+export const HIGHLIGHT_TONES = ["primary", "accent", "accent2"] as const;
+export type HighlightTone = (typeof HIGHLIGHT_TONES)[number];
+
+// What a brand lacks shows as what it has: a second accent as the first, a tint the
+// theme could not work out as a mix done by the browser, a chart colour as the accent.
+const SOFT_MIX = (base: string) => `color-mix(in oklch, var(--brand-${base}) 28%, var(--brand-bg))`;
+const DEEP_MIX = (base: string) => `color-mix(in oklch, var(--brand-${base}) 60%, var(--brand-text))`;
+const ACCENT2 = "var(--brand-accent2, var(--brand-accent))";
+
+/** Each tone as the CSS colour it stands for. Only these values reach a style. */
+export const TONE_VAR: Readonly<Record<TextTone, string>> = {
+  text: "var(--brand-text)",
+  muted: "var(--brand-muted)",
+  primary: "var(--brand-primary)",
+  accent: "var(--brand-accent)",
+  accent2: ACCENT2,
+  "primary-soft": `var(--brand-primary-soft, ${SOFT_MIX("primary")})`,
+  "accent-soft": `var(--brand-accent-soft, ${SOFT_MIX("accent")})`,
+  "accent2-soft": "var(--brand-accent2-soft, var(--brand-accent-soft, color-mix(in oklch, var(--brand-accent) 28%, var(--brand-bg))))",
+  "primary-deep": `var(--brand-primary-deep, ${DEEP_MIX("primary")})`,
+  "accent-deep": `var(--brand-accent-deep, ${DEEP_MIX("accent")})`,
+  "accent2-deep": "var(--brand-accent2-deep, var(--brand-accent-deep, color-mix(in oklch, var(--brand-accent) 60%, var(--brand-text))))",
+  "viz-0": "var(--brand-viz-0, var(--brand-accent))",
+  "viz-1": "var(--brand-viz-1, var(--brand-accent))",
+  "viz-2": "var(--brand-viz-2, var(--brand-accent))",
+  "viz-3": "var(--brand-viz-3, var(--brand-accent))",
+  "viz-4": "var(--brand-viz-4, var(--brand-accent))",
+  "viz-5": "var(--brand-viz-5, var(--brand-accent))",
+};
+
+/** A tone's name when it is one; null for anything else. */
+export const toneOf = (v: unknown): TextTone | null => (typeof v === "string" && Object.hasOwn(TONE_VAR, v) ? (v as TextTone) : null);
+/** A highlight's tone when it is one; null for anything else. */
+export const highlightOf = (v: unknown): HighlightTone | null => (typeof v === "string" && (HIGHLIGHT_TONES as readonly string[]).includes(v) ? (v as HighlightTone) : null);
+/** The colour a highlight in `tone` draws behind the words: the tone's soft tint. */
+export const highlightVar = (tone: HighlightTone): string => TONE_VAR[`${tone}-soft`];
+
+export type Mark = "bold" | "italic" | "strike" | "underline";
 
 /** The marks on one character of the rendered text. */
 export interface CharMarks {
   bold?: boolean;
   italic?: boolean;
   strike?: boolean;
+  underline?: boolean;
   href?: string;
   tone?: TextTone;
   size?: TextSize;
+  highlight?: HighlightTone;
 }
 
 /** A run of equally marked text. */
@@ -35,8 +104,7 @@ export interface RichRun {
   marks: CharMarks;
 }
 
-/** The brand colours and the type scale a mark or a part may take. */
-export const TEXT_TONES: readonly TextTone[] = ["text", "muted", "primary", "accent", "accent2"];
+/** The type scale a mark or a part may take. */
 export const TEXT_SIZES: readonly TextSize[] = ["sm", "md", "lg", "xl", "2xl"];
 
 /** Links a string may hold: web and mail addresses only. */
@@ -45,7 +113,8 @@ const MAX_HREF = 2000;
 const ESCAPABLE = /[\\*~[\]{}()]/;
 const MAX_DEPTH = 6;
 
-const same = (a: CharMarks, b: CharMarks) => a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.href === b.href && a.tone === b.tone && a.size === b.size;
+const same = (a: CharMarks, b: CharMarks) =>
+  a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.underline === b.underline && a.href === b.href && a.tone === b.tone && a.size === b.size && a.highlight === b.highlight;
 
 function push(runs: RichRun[], text: string, marks: CharMarks): void {
   if (!text) return;
@@ -154,15 +223,24 @@ function findBracket(src: string, open: number): number {
   return -1;
 }
 
-function parseAttrs(s: string): Pick<CharMarks, "tone" | "size"> | null {
-  const out: Pick<CharMarks, "tone" | "size"> = {};
+type Attrs = Pick<CharMarks, "tone" | "size" | "underline" | "highlight">;
+
+/** `{tone=accent size=lg u hl=primary}`: each at most once, in any order. Anything
+ *  else (an unknown tone, a word it does not know) and the brackets are text. */
+function parseAttrs(s: string): Attrs | null {
+  const out: Attrs = {};
   const parts = s.trim().split(/\s+/);
-  if (parts.length === 0 || parts.length > 2) return null;
+  if (parts.length === 0 || parts.length > 4) return null;
   for (const p of parts) {
-    const m = /^(tone|size)=([\w-]+)$/.exec(p);
+    if (p === "u" && !out.underline) {
+      out.underline = true;
+      continue;
+    }
+    const m = /^(tone|size|hl)=([\w-]+)$/.exec(p);
     if (!m) return null;
-    if (m[1] === "tone" && (TEXT_TONES as readonly string[]).includes(m[2]!) && !out.tone) out.tone = m[2] as TextTone;
+    if (m[1] === "tone" && toneOf(m[2]) && !out.tone) out.tone = m[2] as TextTone;
     else if (m[1] === "size" && (TEXT_SIZES as readonly string[]).includes(m[2]!) && !out.size) out.size = m[2] as TextSize;
+    else if (m[1] === "hl" && highlightOf(m[2]) && !out.highlight) out.highlight = m[2] as HighlightTone;
     else return null;
   }
   return out;
@@ -182,17 +260,15 @@ function escapeRich(text: string): string {
   return text.replace(/[\\*~[\]]/g, (m) => `\\${m}`);
 }
 
-/** Runs written back as markup. Marks nest in a fixed order (link, tone and size,
- *  bold, italic, strike); neighbouring runs that share an outer mark share its
- *  markers. Characters that would start markup are escaped. */
+/** Runs written back as markup. Marks nest in a fixed order (link; tone, size,
+ *  underline and highlight in one `{...}`; bold, italic, strike); neighbouring runs
+ *  that share an outer mark share its markers. Characters that would start markup are
+ *  escaped. */
 export function serialiseRich(runs: readonly RichRun[]): string {
+  const attrs = (m: CharMarks) => [m.tone ? `tone=${m.tone}` : "", m.size ? `size=${m.size}` : "", m.underline ? "u" : "", m.highlight ? `hl=${m.highlight}` : ""].filter(Boolean).join(" ");
   const layers: { of: (m: CharMarks) => string | undefined; open: string; close: (m: CharMarks) => string }[] = [
     { of: (m) => m.href, open: "[", close: (m) => `](${m.href})` },
-    {
-      of: (m) => (m.tone || m.size ? `${m.tone ?? ""}|${m.size ?? ""}` : undefined),
-      open: "[",
-      close: (m) => `]{${[m.tone ? `tone=${m.tone}` : "", m.size ? `size=${m.size}` : ""].filter(Boolean).join(" ")}}`,
-    },
+    { of: (m) => attrs(m) || undefined, open: "[", close: (m) => `]{${attrs(m)}}` },
     { of: (m) => (m.bold ? "1" : undefined), open: "**", close: () => "**" },
     { of: (m) => (m.italic ? "1" : undefined), open: "*", close: () => "*" },
     { of: (m) => (m.strike ? "1" : undefined), open: "~~", close: () => "~~" },

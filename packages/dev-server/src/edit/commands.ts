@@ -17,7 +17,7 @@ import type { BarAction, BarState } from "./messages";
 import type { PartFigure } from "./parts";
 import type { ManyChange, Op, PartChange } from "./model";
 import type { LayerView } from "./model/layer";
-import { SIZES, TONES } from "./plan";
+import { HIGHLIGHTS, SIZES, TONES } from "./plan";
 import { alignBoxes, distributeBoxes, type AlignKind, type CanvasBox, type PlaceMove } from "./arrange";
 
 /** The hand styles a selected layout part has now. */
@@ -153,8 +153,10 @@ export type CommandId =
   | "bold"
   | "italic"
   | "strike"
+  | "underline"
   | "link"
   | "colour"
+  | "highlight"
   | "size"
   | "align"
   | "hide"
@@ -243,7 +245,7 @@ export type When = "shown" | "hidden" | { disabled: string };
 
 /** What a run asks of its host: input first (a menu, a field, a file), or why it
  *  was not applied; null when it ran. */
-export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "size" | "align" | "fill" | "outline" | "weight" | "corners" | "arrange" } | { refused: string };
+export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "highlight" | "size" | "align" | "fill" | "outline" | "weight" | "corners" | "arrange" } | { refused: string };
 
 /** What a run returns: its result, or a change for the host to plan and apply (`done`:
  *  words to say once it is applied). */
@@ -263,6 +265,9 @@ export interface RunArg {
 export interface CommandOption {
   value: string | null;
   label: string;
+  /** Where a colour sits in a grid of swatches: the text colours, the brand's colours,
+   *  their soft tints, their strong shades, the chart colours. */
+  group?: "text" | "brand" | "soft" | "strong" | "chart";
 }
 
 export interface Command {
@@ -346,20 +351,22 @@ function common(items: readonly ManyItem[], key: "tone" | "size" | "align"): str
 }
 const edit = (ask: EditAsk, done?: string): RunOut => ({ edit: ask, ...(done ? { done } : {}) });
 
-/** Bold, italic, strike: on the words of the text being edited (a toggle), and bold
- *  and italic on all of a selected layout part's text. */
-function mark(id: "bold" | "italic" | "strike", title: string, icon: string, keys: string[]): Command {
+/** Bold, italic, strike, underline: on the words of the text being edited (a toggle),
+ *  and bold and italic on all of a selected layout part's text. */
+function mark(id: "bold" | "italic" | "strike" | "underline", title: string, icon: string, keys: string[]): Command {
+  // Strike and underline go on words only, never on a whole part.
+  const words = id === "strike" || id === "underline";
   return {
     id,
     title(s) {
       const t = manyText(s);
-      if (!s.text && id !== "strike" && s.many && t.length) return t.every((i) => i.current[id as "bold" | "italic"]) ? `${title} off: ${appliesTo(t.length, s.many.items.length)}` : `${title}: ${appliesTo(t.length, s.many.items.length)}`;
-      return s.text || id === "strike" || !s.part ? title : s.part.current[id as "bold" | "italic"] ? `${title} off for all of ${s.part.noun}` : `${title}, all of ${s.part.noun}`;
+      if (!s.text && !words && s.many && t.length) return t.every((i) => i.current[id as "bold" | "italic"]) ? `${title} off: ${appliesTo(t.length, s.many.items.length)}` : `${title}: ${appliesTo(t.length, s.many.items.length)}`;
+      return s.text || words || !s.part ? title : s.part.current[id as "bold" | "italic"] ? `${title} off for all of ${s.part.noun}` : `${title}, all of ${s.part.noun}`;
     },
     group: "text",
     icon,
     keys,
-    keyWhen: "with words selected, or a part of a layout",
+    keyWhen: words ? "with words selected" : "with words selected, or a part of a layout",
     changes: true,
     when(s) {
       if (s.text) {
@@ -367,35 +374,38 @@ function mark(id: "bold" | "italic" | "strike", title: string, icon: string, key
         if (!s.text.marks || (!s.text.range && !on)) return { disabled: s.text.hint ?? "Select some words first." };
         return "shown";
       }
-      if (id !== "strike" && s.part?.text) return "shown";
-      if (id !== "strike" && s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
+      if (!words && s.part?.text) return "shown";
+      if (!words && s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
       return "hidden";
     },
     state(s) {
-      if (!s.text && id !== "strike" && s.many) {
+      if (!s.text && !words && s.many) {
         const t = manyText(s);
         const on = t.filter((i) => i.current[id as "bold" | "italic"]).length;
         return { pressed: t.length > 0 && on === t.length, mixed: on > 0 && on < t.length };
       }
-      return { pressed: s.text ? s.text.active[id] : id !== "strike" && !!s.part?.current[id as "bold" | "italic"] };
+      return { pressed: s.text ? s.text.active[id] : !words && !!s.part?.current[id as "bold" | "italic"] };
     },
-    run(s, a) {
+    run(s) {
       if (s.text) return edit({ mark: s.text.active[id] ? { unwrap: id } : { wrap: { kind: "format", format: id } } });
-      if (s.many && id !== "strike") {
+      if (s.many && !words) {
         const t = manyText(s);
         return edit({ many: { kind: "style", [id]: !t.every((i) => i.current[id as "bold" | "italic"]) } });
       }
-      if (s.part && id !== "strike") return edit({ part: { kind: "style", [id]: !s.part.current[id] } });
+      if (s.part && !words) return edit({ part: { kind: "style", [id]: !s.part.current[id as "bold" | "italic"] } });
       return null;
     },
   };
 }
 
+const TONE_OPTIONS: CommandOption[] = TONES.map((t) => ({ value: t.value, label: t.label, group: t.group }));
+
 /** Colour and size: of the selected words (or the whole text) while typing, of all of
- *  a selected part's text otherwise. */
+ *  a selected part's text otherwise. "As the slide sets it" takes the colour or size
+ *  off (the words' colour while typing, a part's style otherwise). */
 function style(id: "colour" | "size"): Command {
-  const list = id === "colour" ? TONES : SIZES;
   const attr = id === "colour" ? "tone" : "size";
+  const values: ReadonlyArray<{ value: string; label: string }> = id === "colour" ? TONES : SIZES;
   return {
     id,
     title: (s) => {
@@ -415,12 +425,15 @@ function style(id: "colour" | "size"): Command {
       return "hidden";
     },
     state: (s) => ({ value: s.text ? s.text.active[attr] : s.many ? common(manyText(s), attr) : (s.part?.current[attr] ?? null) }),
-    options: (s) => [...list.map((t) => ({ value: t.value as string, label: t.label as string })), ...(!s.text && (s.part || s.many) ? [AS_SET] : [])],
+    // A colour can be taken off words too; a size only off a part (a size on words is
+    // changed, not removed, until sizes are steps).
+    options: (s) => [...(id === "colour" ? TONE_OPTIONS : SIZES.map((t) => ({ value: t.value as string, label: t.label as string }))), ...(!s.text && (s.part || s.many) ? [AS_SET] : s.text && id === "colour" ? [AS_SET] : [])],
     run(s, a, arg) {
       if (!arg || arg.value === undefined) return { input: id };
       const v = arg.value;
       if (s.text) {
-        if (v === null || !list.some((t) => t.value === v)) return null;
+        if (v === null) return id === "colour" && s.text.active.tone ? edit({ mark: { unwrap: "tone" } }) : null;
+        if (!values.some((t) => t.value === v)) return null;
         return edit({ mark: { restyle: attr, value: v } });
       }
       if (s.part) return edit({ part: { kind: "style", [attr]: v } });
@@ -429,6 +442,32 @@ function style(id: "colour" | "size"): Command {
     },
   };
 }
+
+/** Highlight: the selected words (or the whole text) drawn on a brand colour's soft
+ *  tint while typing; None takes it off. */
+const HIGHLIGHT: Command = {
+  id: "highlight",
+  title: () => "Highlight",
+  group: "text",
+  icon: "highlighter",
+  keys: [],
+  changes: true,
+  when(s) {
+    // Like strike and underline, on words only: not offered for a whole part.
+    if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
+    return "hidden";
+  },
+  state: (s) => ({ value: s.text?.active.highlight ?? null }),
+  options: () => [...HIGHLIGHTS.map((h) => ({ value: h.value, label: h.label })), { value: null, label: "None" }],
+  run(s, _a, arg) {
+    if (!arg || arg.value === undefined) return { input: "highlight" };
+    if (!s.text) return null;
+    const v = arg.value;
+    if (v === null) return s.text.active.highlight ? edit({ mark: { unwrap: "highlight" } }) : null;
+    if (!HIGHLIGHTS.some((h) => h.value === v)) return null;
+    return edit({ mark: { restyle: "highlight", value: v } });
+  },
+};
 
 // ---- lining parts up: Align and Distribute ----
 
@@ -668,7 +707,7 @@ const CORNERS: CommandOption[] = [
   { value: "soft", label: "Soft" },
   { value: "round", label: "Round" },
 ];
-const toneOptions = (): CommandOption[] => [...TONES.map((t) => ({ value: t.value as string, label: t.label as string })), { value: "none", label: "None" }];
+const toneOptions = (): CommandOption[] => [...TONE_OPTIONS, { value: "none", label: "None" }];
 
 /** Fill, Outline, Weight, Corners of a selected shape: from the brand's tones and the
  *  closed sets, never a free value. */
@@ -869,6 +908,7 @@ export const COMMANDS: readonly Command[] = [
   mark("bold", "Bold", "bold", ["Mod+B"]),
   mark("italic", "Italic", "italic", ["Mod+I"]),
   mark("strike", "Strikethrough", "strikethrough", []),
+  mark("underline", "Underline", "underline", ["Mod+U"]),
   {
     id: "link",
     title: (s) => (s.text?.active.link && s.text.marks ? "Remove the link" : "Link"),
@@ -890,6 +930,7 @@ export const COMMANDS: readonly Command[] = [
     },
   },
   style("colour"),
+  HIGHLIGHT,
   style("size"),
   {
     id: "align",

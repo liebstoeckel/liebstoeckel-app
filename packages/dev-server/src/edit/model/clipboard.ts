@@ -5,7 +5,7 @@
 // is read here as untrusted: that type through closed kinds and caps, every string
 // parsed and written again as markup (so it is escaped when it is printed), item values
 // later checked against the list they go into; HTML through an allowlist (bold, italic,
-// strike, web and mail links, line breaks), read by a small tokenizer, never by a live
+// strike, underline, web and mail links, line breaks), read by a small tokenizer, never by a live
 // page; else plain text. Pure and browser-safe.
 
 import { parseRich, serialiseRich, type CharMarks, type LayoutList, type LayoutValue, type PartOverride, type RichRun } from "@liebstoeckel/components/markup";
@@ -138,9 +138,11 @@ function cleanMarks(m: CharMarks): CharMarks {
   if (m.bold) out.bold = true;
   if (m.italic) out.italic = true;
   if (m.strike) out.strike = true;
+  if (m.underline) out.underline = true;
   if (typeof m.href === "string" && m.href.length <= 2000 && SAFE_HREF.test(m.href)) out.href = m.href;
   if (m.tone) out.tone = m.tone;
   if (m.size) out.size = m.size;
+  if (m.highlight) out.highlight = m.highlight;
   return out;
 }
 
@@ -264,14 +266,16 @@ const BLOCK = new Set(["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr
 /** Elements whose content is never text on a slide. */
 const SKIP = new Set(["script", "style", "head", "title", "template", "svg", "math", "noscript", "iframe", "object", "xml", "button", "select", "textarea"]);
 
-type Frame = { tag: string; marks: Partial<Record<"bold" | "italic" | "strike", boolean>> & { href?: string | null } };
+type Frame = { tag: string; marks: Partial<Record<"bold" | "italic" | "strike" | "underline", boolean>> & { href?: string | null } };
+const HTML_MARKS = ["bold", "italic", "strike", "underline"] as const;
 
-/** What a tag and its inline style say about bold, italic, strike and a link. */
+/** What a tag and its inline style say about bold, italic, strike, underline and a link. */
 function marksOf(tag: string, attrs: string): Frame["marks"] {
   const m: Frame["marks"] = {};
   if (tag === "b" || tag === "strong") m.bold = true;
   if (tag === "i" || tag === "em") m.italic = true;
   if (tag === "s" || tag === "strike" || tag === "del") m.strike = true;
+  if (tag === "u" || tag === "ins") m.underline = true;
   if (tag === "a") {
     const href = (attr(attrs, "href") ?? "").replace(/[\u0000- \u007f]/g, "");
     m.href = href.length <= 2000 && SAFE_HREF.test(href) ? href : null;
@@ -283,12 +287,15 @@ function marksOf(tag: string, attrs: string): Frame["marks"] {
     const fs = /(?:^|;)\s*font-style\s*:\s*([a-z]+)/.exec(style)?.[1];
     if (fs) m.italic = fs === "italic" || fs === "oblique";
     const td = /(?:^|;)\s*text-decoration(?:-line)?\s*:\s*([a-z -]+)/.exec(style)?.[1];
-    if (td) m.strike = td.includes("line-through");
+    if (td) {
+      m.strike = td.includes("line-through");
+      m.underline = td.includes("underline");
+    }
   }
   return m;
 }
 
-/** HTML from a clipboard as lines of markup: bold, italic, strike and links that pass
+/** HTML from a clipboard as lines of markup: bold, italic, strike, underline and links that pass
  *  the link rule kept, block elements and `<br>` as line breaks, everything else (other
  *  elements, styles, colours, fonts, scripts, comments) dropped, blank lines left out. */
 export function htmlLines(html: string): string[] {
@@ -305,13 +312,13 @@ export function htmlLines(html: string): string[] {
   const marks = (): CharMarks => {
     const out: CharMarks = {};
     for (const f of stack) {
-      for (const k of ["bold", "italic", "strike"] as const) if (f.marks[k] !== undefined) out[k] = f.marks[k];
+      for (const k of HTML_MARKS) if (f.marks[k] !== undefined) out[k] = f.marks[k];
       if (f.marks.href !== undefined) {
         if (f.marks.href) out.href = f.marks.href;
         else delete out.href;
       }
     }
-    for (const k of ["bold", "italic", "strike"] as const) if (!out[k]) delete out[k];
+    for (const k of HTML_MARKS) if (!out[k]) delete out[k];
     return out;
   };
   const br = () => {

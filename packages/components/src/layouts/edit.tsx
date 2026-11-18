@@ -1,6 +1,8 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
-import { parseRich, type PartOverride, type Parts, type RichRun } from "../markup";
-import { Text, type TextSize, type TextTone } from "../text";
+import { parseRich, TEXT_SIZE_PX, TONE_VAR, type PartOverride, type Parts, type RichRun } from "../markup";
+import { Text } from "../text";
+
+export { TONE_VAR };
 
 // What the layouts share for hand edits: their text props render the bar's inline
 // markup, and their `parts` prop moves, sizes and styles a part. While an editor's
@@ -30,17 +32,20 @@ function renderRun(r: RichRun): ReactNode {
   const m = r.marks;
   if (m.strike) node = <s>{node}</s>;
   if (m.italic) node = <em>{node}</em>;
-  // Bold looks as it does in MDX slides (the MDX map's strong).
-  if (m.bold) node = <strong className="font-semibold text-accent">{node}</strong>;
-  if (m.tone || m.size) node = <Text tone={m.tone} size={m.size}>{node}</Text>;
-  if (m.href) node = <a href={m.href} className="underline decoration-accent underline-offset-4">{node}</a>;
+  // Bold looks as it does in MDX slides (the MDX map's strong): in the accent colour,
+  // unless the words have a colour of their own.
+  if (m.bold) node = <strong className={m.tone ? "font-semibold" : "font-semibold text-accent"}>{node}</strong>;
+  if (m.underline) node = <u className="underline-offset-4">{node}</u>;
+  if (m.tone || m.size || m.highlight) node = <Text tone={m.tone} size={m.size} highlight={m.highlight}>{node}</Text>;
+  if (m.href) node = <a href={m.href} className="text-accent underline decoration-accent underline-offset-4">{node}</a>;
   return node;
 }
 
 /**
  * A string with the layouts' inline markup, rendered as elements:
- * `**bold**`, `*italic*`, `~~strike~~`, `[text](https://...)` and
- * `[text]{tone=accent size=lg}`, a backslash before a marker to keep it as it is.
+ * `**bold**`, `*italic*`, `~~strike~~`, `[text](https://...)`,
+ * `[text]{tone=accent size=lg}`, `[text]{u}` (underline) and `[text]{hl=accent}`
+ * (highlight), a backslash before a marker to keep it as it is.
  * A string without markup renders as the string itself. Links other than http,
  * https and mailto show as their text.
  */
@@ -54,15 +59,7 @@ export function RichText({ text }: { text: string | undefined | null }): ReactNo
 
 // ---- parts ----
 
-const SIZE_PX: Record<TextSize, number> = { sm: 18, md: 24, lg: 32, xl: 44, "2xl": 60 };
-/** A brand tone as the CSS colour it stands for. Only these values reach a style. */
-export const TONE_VAR: Record<TextTone, string> = {
-  text: "var(--brand-text)",
-  muted: "var(--brand-muted)",
-  primary: "var(--brand-primary)",
-  accent: "var(--brand-accent)",
-  accent2: "var(--brand-accent2, var(--brand-accent))",
-};
+const SIZE_PX = TEXT_SIZE_PX;
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end" } as const;
 
 const LIMIT = 2560;

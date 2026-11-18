@@ -1,6 +1,6 @@
 // The text ops on texts the page finds by a hint of its own, printed: an MDX text
 // node by its edit stamp (prose of the slide's MDX file, with its marks: `**`, `*`,
-// `~~`, links and `<Text>` for a brand colour or size), and a string the slide's code
+// `~~`, `<u>`, links and `<Text>` for a brand colour, size or highlight), and a string the slide's code
 // states plainly, found by its value. The editor turns the page's hint into `at` (where
 // the text is written) at its boundary; here the file decides again: the stamp must
 // still be plain prose that renders as what the page showed, the string must still be
@@ -13,18 +13,31 @@
 import { findLiterals, literalSplices } from "../literals";
 import { scanOpeningTag, setAttrSplice } from "../jsx-tag";
 import { minimalSplice, orderedSplices, splicesFit, type Splice } from "../splice";
+import { HIGHLIGHT_TONES, TEXT_TONES, type TextTone } from "@liebstoeckel/components/markup";
 import { refuse, type OpPlanned } from "./result";
 import type { MarkOp, TextOp } from "./text";
 
-/** Brand colours text can take, with the words the bar shows. */
-export const TONES = [
-  { value: "text", label: "Text" },
-  { value: "muted", label: "Muted" },
-  { value: "primary", label: "Primary" },
-  { value: "accent", label: "Accent" },
-  { value: "accent2", label: "Second accent" },
-] as const;
-export type Tone = (typeof TONES)[number]["value"];
+/** How a colour control groups the tones: the text colours, the brand's colours, their
+ *  soft tints, their strong shades, the chart colours. */
+export type ToneGroup = "text" | "brand" | "soft" | "strong" | "chart";
+
+const BASE: Record<string, string> = { primary: "Primary", accent: "Accent", accent2: "Second accent" };
+/** A tone in the words a person reads: "Accent, soft", "Chart colour 3". */
+function toneLabel(t: TextTone): string {
+  if (t === "text") return "Text";
+  if (t === "muted") return "Muted";
+  if (t.startsWith("viz-")) return `Chart colour ${Number(t.slice(4)) + 1}`;
+  const [base, form] = t.split("-") as [string, string | undefined];
+  return form ? `${BASE[base]}, ${form === "soft" ? "soft" : "strong"}` : BASE[base]!;
+}
+const toneGroup = (t: TextTone): ToneGroup => (t === "text" || t === "muted" ? "text" : t.startsWith("viz-") ? "chart" : t.endsWith("-soft") ? "soft" : t.endsWith("-deep") ? "strong" : "brand");
+
+/** Brand colours text can take, with the words the bar shows and their group. */
+export const TONES: ReadonlyArray<{ value: TextTone; label: string; group: ToneGroup }> = TEXT_TONES.map((t) => ({ value: t, label: toneLabel(t), group: toneGroup(t) }));
+export type Tone = TextTone;
+
+/** The colours a highlight takes, drawn in their soft tint behind the words. */
+export const HIGHLIGHTS: ReadonlyArray<{ value: string; label: string }> = HIGHLIGHT_TONES.map((t) => ({ value: t, label: BASE[t]! }));
 
 /** The sizes of `Text`'s own scale, with the words the bar shows. */
 export const SIZES = [
@@ -36,12 +49,29 @@ export const SIZES = [
 ] as const;
 export type Size = (typeof SIZES)[number]["value"];
 
-export type Format = "bold" | "italic" | "strike";
-const MARK: Record<Format, string> = { bold: "**", italic: "*", strike: "~~" };
+export type Format = "bold" | "italic" | "strike" | "underline";
+/** A mark's markers before and after the words. */
+const MARK: Record<Format, [string, string]> = { bold: ["**", "**"], italic: ["*", "*"], strike: ["~~", "~~"], underline: ["<u>", "</u>"] };
 /** Other spellings of the same mark that count when removing it. */
-const MARK_ALT: Record<Format, string[]> = { bold: ["**", "__"], italic: ["*", "_"], strike: ["~~", "~"] };
+const MARK_ALT: Record<Format, [string, string][]> = {
+  bold: [
+    ["**", "**"],
+    ["__", "__"],
+  ],
+  italic: [
+    ["*", "*"],
+    ["_", "_"],
+  ],
+  strike: [
+    ["~~", "~~"],
+    ["~", "~"],
+  ],
+  underline: [["<u>", "</u>"]],
+};
 
-export type Wrap = { kind: "format"; format: Format } | { kind: "link"; href: string } | { kind: "text"; attr: "tone" | "size"; value: string };
+/** What a `<Text>` sets on the words it holds. */
+export type TextAttr = "tone" | "size" | "highlight";
+export type Wrap = { kind: "format"; format: Format } | { kind: "link"; href: string } | { kind: "text"; attr: TextAttr; value: string };
 
 /** The longest text changed by hand at once. */
 export const MAX_TEXT = 4000;
@@ -173,20 +203,28 @@ export function locateStamp(source: string, t: StampAt & { original: string }): 
 }
 
 
+/** A `<Text>` attribute's value is one of its closed set. */
+export function textAttrOk(attr: unknown, value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  if (attr === "tone") return TONES.some((t) => t.value === value);
+  if (attr === "size") return SIZES.some((s) => s.value === value);
+  if (attr === "highlight") return HIGHLIGHTS.some((h) => h.value === value);
+  return false;
+}
+
 function wrapMarkers(w: Wrap): [string, string] | null {
-  if (w.kind === "format") return MARK[w.format] ? [MARK[w.format], MARK[w.format]] : null;
+  if (w.kind === "format") return Object.hasOwn(MARK, w.format) ? MARK[w.format] : null;
   if (w.kind === "link") {
     if (!/^(https?:\/\/|mailto:)[^\s()<>"'`\\]+$/.test(w.href) || w.href.length > 2000) return null;
     return ["[", `](${w.href})`];
   }
-  if (w.attr === "tone" && !TONES.some((t) => t.value === w.value)) return null;
-  if (w.attr === "size" && !SIZES.some((s) => s.value === w.value)) return null;
+  if (!textAttrOk(w.attr, w.value)) return null;
   return [textOpen({ [w.attr]: w.value }), "</Text>"];
 }
 
-/** The opening of a `<Text>` as the editor writes it: `<Text tone="accent" size="lg">`. */
-export function textOpen(props: { tone?: string | null; size?: string | null }): string {
-  return `<Text${props.tone ? ` tone="${props.tone}"` : ""}${props.size ? ` size="${props.size}"` : ""}>`;
+/** The opening of a `<Text>` as the editor writes it: `<Text tone="accent" size="lg" highlight="primary">`. */
+export function textOpen(props: { tone?: string | null; size?: string | null; highlight?: string | null }): string {
+  return `<Text${props.tone ? ` tone="${props.tone}"` : ""}${props.size ? ` size="${props.size}"` : ""}${props.highlight ? ` highlight="${props.highlight}"` : ""}>`;
 }
 
 /** The text change of one stamped node, with an optional wrap of now[a, b). The
@@ -248,6 +286,13 @@ function stampSplice(source: string, range: { from: number; to: number }, t: { o
 
 /** Remove a mark around the whole of a node: its markers sit right outside it. */
 function unwrapSplices(source: string, range: { from: number; to: number }, mark: Format | "link"): Splice[] | null {
+  if (mark === "underline") {
+    if (source.slice(range.from - 3, range.from) !== "<u>" || !source.startsWith("</u>", range.to)) return null;
+    return [
+      { from: range.from - 3, to: range.from, expect: "<u>", insert: "" },
+      { from: range.to, to: range.to + 4, expect: "</u>", insert: "" },
+    ];
+  }
   if (mark === "link") {
     if (source[range.from - 1] !== "[" || !source.startsWith("](", range.to)) return null;
     const close = source.indexOf(")", range.to + 2);
@@ -257,7 +302,7 @@ function unwrapSplices(source: string, range: { from: number; to: number }, mark
       { from: range.to, to: close + 1, expect: source.slice(range.to, close + 1), insert: "" },
     ];
   }
-  for (const m of MARK_ALT[mark]) {
+  for (const [m] of MARK_ALT[mark]) {
     if (source.slice(range.from - m.length, range.from) === m && source.slice(range.to, range.to + m.length) === m) {
       // `***x***` is bold and italic: removing italic must not eat a bold marker.
       const outerBefore = source[range.from - m.length - 1];
@@ -272,27 +317,52 @@ function unwrapSplices(source: string, range: { from: number; to: number }, mark
   return null;
 }
 
-/** Set a colour or size on the whole of a node: on the `<Text>` that wraps exactly
- *  it, or by wrapping it in one. */
-function restyleSplices(source: string, range: { from: number; to: number }, attr: "tone" | "size", value: string): Splice[] | null {
+/** The `<Text>` that wraps exactly a node, or null. */
+function textAround(source: string, range: { from: number; to: number }) {
+  if (!source.startsWith("</Text>", range.to)) return null;
+  const open = source.lastIndexOf("<Text", range.from);
+  const tag = open >= 0 && range.from - open < 4000 ? scanOpeningTag(source, open) : null;
+  return tag && tag.name === "Text" && tag.end === range.from ? tag : null;
+}
+
+/** Set a colour, size or highlight on the whole of a node: on the `<Text>` that wraps
+ *  exactly it, or by wrapping it in one. */
+function restyleSplices(source: string, range: { from: number; to: number }, attr: TextAttr, value: string): Splice[] | null {
   const markers = wrapMarkers({ kind: "text", attr, value });
   if (!markers) return null;
-  const close = "</Text>";
-  if (source.startsWith(close, range.to)) {
-    const open = source.lastIndexOf("<Text", range.from);
-    const tag = open >= 0 && range.from - open < 4000 ? scanOpeningTag(source, open) : null;
-    if (tag && tag.name === "Text" && tag.end === range.from) return [setAttrSplice(source, tag, attr, value)];
-  }
+  const tag = textAround(source, range);
+  if (tag) return [setAttrSplice(source, tag, attr, value)];
   return [
     { from: range.from, to: range.from, expect: "", insert: markers[0] },
     { from: range.to, to: range.to, expect: "", insert: markers[1] },
   ];
 }
 
+/** Take a colour or a highlight off the whole of a node: the attribute off the `<Text>`
+ *  that wraps exactly it, the whole `<Text>` when nothing else is on it. Null when no
+ *  such `<Text>` sets it. */
+function unstyleSplices(source: string, range: { from: number; to: number }, attr: "tone" | "highlight"): Splice[] | null {
+  const tag = textAround(source, range);
+  if (!tag || tag.attrs.some((a) => !a.name)) return null;
+  const own = tag.attrs.find((a) => a.name === attr);
+  if (!own) return null;
+  if (tag.attrs.length === 1) {
+    return [
+      { from: tag.from, to: tag.end, expect: source.slice(tag.from, tag.end), insert: "" },
+      { from: range.to, to: range.to + 7, expect: "</Text>", insert: "" },
+    ];
+  }
+  // Only the attribute and the space before it.
+  let from = own.from;
+  while (from > tag.nameEnd && /\s/.test(source[from - 1]!)) from--;
+  return [{ from, to: own.to, expect: source.slice(from, own.to), insert: "" }];
+}
+
 /** The mark a mark op puts on an MDX text: a wrap around [from, to) of the typed text,
- *  or, on the whole of it, a mark taken off or a colour or size set. */
-function markOf(op: MarkOp, len: number): { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: "tone" | "size"; value: string } | null {
-  if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike") {
+ *  or, on the whole of it, a mark taken off, a colour, size or highlight set, or a
+ *  colour or highlight taken off. */
+function markOf(op: MarkOp, len: number): { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: TextAttr; value: string } | { unstyle: "tone" | "highlight" } | null {
+  if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike" || op.mark === "underline") {
     if (op.value === true) return { wrap: { kind: "format", format: op.mark } };
     return op.value === false ? { unwrap: op.mark } : null;
   }
@@ -300,8 +370,9 @@ function markOf(op: MarkOp, len: number): { wrap: Wrap } | { unwrap: Format | "l
     if (typeof op.value === "string") return { wrap: { kind: "link", href: op.value } };
     return op.value === null ? { unwrap: "link" } : null;
   }
-  if ((op.mark === "tone" || op.mark === "size") && typeof op.value === "string") {
-    // On the whole text: its colour or size (the `<Text>` around exactly it, or a new one).
+  if ((op.mark === "tone" || op.mark === "highlight") && op.value === null) return { unstyle: op.mark };
+  if ((op.mark === "tone" || op.mark === "size" || op.mark === "highlight") && typeof op.value === "string") {
+    // On the whole text: on the `<Text>` around exactly it, or a new one.
     if (op.from === 0 && op.to === len) return { restyle: op.mark, value: op.value };
     return { wrap: { kind: "text", attr: op.mark, value: op.value } };
   }
@@ -340,7 +411,7 @@ export function planAtOps(src: string, ops: ReadonlyArray<TextOp | MarkOp>): OpP
     if (mark && !m) return refuse("invalid", PAGE_WORDS.invalid);
     if (m && !("wrap" in m)) {
       if (now !== was) return refuse("invalid", PAGE_WORDS.invalid);
-      const s = "unwrap" in m ? unwrapSplices(src, range, m.unwrap) : restyleSplices(src, range, m.restyle, m.value);
+      const s = "unwrap" in m ? unwrapSplices(src, range, m.unwrap) : "unstyle" in m ? unstyleSplices(src, range, m.unstyle) : restyleSplices(src, range, m.restyle, m.value);
       if (!s) return refuse("invalid", PAGE_WORDS.invalid);
       splices.push(...s);
       continue;
@@ -362,7 +433,7 @@ export const PAGE_WORDS = {
   "not-on-slide": "This text is not part of the slide's own files. Ask the assistant to change it.",
   "from-code": "This text comes from the slide's layout or data. Ask the assistant to change it.",
   ambiguous: "This text appears more than once on the slide. Ask the assistant to change this one.",
-  "no-marks": "Bold, italic, links, colours and sizes work on the text of the slide's layout and on text written in MDX. This text is set in code: ask the assistant.",
+  "no-marks": "Bold, italic, underline, links, colours, highlights and sizes work on the text of the slide's layout and on text written in MDX. This text is set in code: ask the assistant.",
   invalid: "This change cannot be made by hand. Ask the assistant.",
   "too-much": "This change is too large to make by hand. Ask the assistant.",
 } as const;

@@ -6,7 +6,7 @@ import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectio
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
-const noMarks = { bold: false, italic: false, strike: false, link: false, tone: null, size: null };
+const noMarks = { bold: false, italic: false, strike: false, underline: false, link: false, tone: null, size: null, highlight: null };
 
 /** Today's selections, as the editor has them. */
 const FIX = {
@@ -156,7 +156,10 @@ describe("marks", () => {
   });
 
   test("colour and size: brand tones while typing, plus 'as the slide sets it' on a part; off on a part without text", () => {
-    expect(command("colour").options!(FIX.words).map((o) => o.value)).toEqual(["text", "muted", "primary", "accent", "accent2"]);
+    expect(command("colour").options!(FIX.words).map((o) => o.value)).toEqual(["text", "muted", "primary", "accent", "accent2", "primary-soft", "accent-soft", "accent2-soft", "primary-deep", "accent-deep", "accent2-deep", "viz-0", "viz-1", "viz-2", "viz-3", "viz-4", "viz-5", null]);
+    expect(command("colour").options!(FIX.words).map((o) => o.group ?? null)).toEqual(["text", "text", "brand", "brand", "brand", "soft", "soft", "soft", "strong", "strong", "strong", "chart", "chart", "chart", "chart", "chart", "chart", null]);
+    expect(command("colour").options!(FIX.words).find((o) => o.value === "accent2-deep")?.label).toBe("Second accent, strong");
+    expect(command("colour").options!(FIX.words).find((o) => o.value === "viz-0")?.label).toBe("Chart colour 1");
     expect(command("colour").options!(FIX.part).at(-1)).toEqual({ value: null, label: "As the slide sets it" });
     expect(view("colour", FIX.part).value).toBe("accent");
     expect(view("size", FIX.frame).disabled).toContain("click a text inside it");
@@ -168,6 +171,37 @@ describe("marks", () => {
     expect(r.calls).toEqual([
       ["format", { restyle: "tone", value: "accent" }],
       ["partChange", { kind: "style", size: null }],
+    ]);
+  });
+  test("underline (Mod+U) and highlight go on words; Default and None take a colour and a highlight off", () => {
+    expect(command("underline").keys).toEqual(["Mod+U"]);
+    expect(shown("underline", FIX.part)).toBe(false);
+    expect(shown("highlight", FIX.part)).toBe(false);
+    expect(command("highlight").options!(FIX.words)).toEqual([
+      { value: "primary", label: "Primary" },
+      { value: "accent", label: "Accent" },
+      { value: "accent2", label: "Second accent" },
+      { value: null, label: "None" },
+    ]);
+    const marked = { ...FIX.words, text: barState(true, { marks: { ...noMarks, underline: true, tone: "accent-soft", highlight: "accent" }, range: true, whole: false }) };
+    expect(view("underline", marked).pressed).toBe(true);
+    expect(view("highlight", marked).value).toBe("accent");
+    expect(view("colour", marked).value).toBe("accent-soft");
+    const r = recorder();
+    runCommand("underline", FIX.words, r.a);
+    runCommand("underline", marked, r.a);
+    runCommand("highlight", FIX.words, r.a, { value: "accent2" });
+    runCommand("highlight", marked, r.a, { value: null });
+    runCommand("highlight", FIX.words, r.a, { value: null });
+    runCommand("highlight", FIX.words, r.a, { value: "accent-soft" });
+    runCommand("colour", marked, r.a, { value: null });
+    runCommand("colour", FIX.words, r.a, { value: null });
+    expect(r.calls).toEqual([
+      ["format", { wrap: { kind: "format", format: "underline" } }],
+      ["format", { unwrap: "underline" }],
+      ["format", { restyle: "highlight", value: "accent2" }],
+      ["format", { unwrap: "highlight" }],
+      ["format", { unwrap: "tone" }],
     ]);
   });
 });

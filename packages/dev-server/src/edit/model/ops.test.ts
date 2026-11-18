@@ -277,6 +277,45 @@ describe("one entry for every op: refusals in words", () => {
   });
 });
 
+describe("underline, highlight and the wider tones on layout text", () => {
+  const SLIDE = `${imp("TitleSlide")}export default () => <TitleSlide title="Grow fast in Vienna" />;\n`;
+  const apply = (src: string, ops: Op[]) => {
+    const p = planOps("slides/s.tsx", src, ops);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(src, p.splices);
+    if (!r.ok) throw new Error("splices do not fit");
+    return r.text;
+  };
+  test("marks on a range go in, toggle off, and the file reads back as written", () => {
+    let src = apply(SLIDE, [{ op: "mark", path: "title", from: 0, to: 4, mark: "underline", value: true }]);
+    expect(src).toContain('title="[Grow]{u} fast in Vienna"');
+    src = apply(src, [{ op: "mark", path: "title", from: 13, to: 19, mark: "highlight", value: "accent" }]);
+    expect(src).toContain('title="[Grow]{u} fast in [Vienna]{hl=accent}"');
+    src = apply(src, [{ op: "mark", path: "title", from: 13, to: 19, mark: "tone", value: "primary-soft" }]);
+    expect(src).toContain("[Vienna]{tone=primary-soft hl=accent}");
+    src = apply(src, [
+      { op: "mark", path: "title", from: 0, to: 4, mark: "underline", value: false },
+      { op: "mark", path: "title", from: 13, to: 19, mark: "highlight", value: null },
+      { op: "mark", path: "title", from: 13, to: 19, mark: "tone", value: null },
+    ]);
+    expect(src).toBe(SLIDE);
+  });
+  test("a bold word given a tone keeps both marks; values outside the sets are refused", () => {
+    const bold = apply(SLIDE, [
+      { op: "mark", path: "title", from: 5, to: 9, mark: "bold", value: true },
+      { op: "mark", path: "title", from: 5, to: 9, mark: "tone", value: "viz-2" },
+    ]);
+    expect(bold).toContain('title="Grow [**fast**]{tone=viz-2} in Vienna"');
+    for (const op of [
+      { op: "mark", path: "title", from: 0, to: 4, mark: "highlight", value: "muted" },
+      { op: "mark", path: "title", from: 0, to: 4, mark: "highlight", value: true },
+      { op: "mark", path: "title", from: 0, to: 4, mark: "underline", value: "yes" },
+      { op: "mark", path: "title", from: 0, to: 4, mark: "tone", value: "toString" },
+    ] as Op[])
+      expect(planOp("slides/s.tsx", SLIDE, op).ok).toBe(false);
+  });
+});
+
 describe("several ops as one change set", () => {
   test("N overrides: one splice, one undo step", () => {
     const ops: Op[] = ["bullets.0", "bullets.2", "title"].map((path) => ({ op: "override", path, patch: { kind: "style", tone: "accent" } }));

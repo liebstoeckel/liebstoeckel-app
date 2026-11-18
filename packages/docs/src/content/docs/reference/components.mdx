@@ -5,22 +5,34 @@ description: Themed MDX elements, slide components, and the plugin-ui primitives
 
 ## MDX element map
 
-`mdxComponents` (from `@liebstoeckel/components`, wired by the engine's `MDXProvider`) maps Markdown to themed elements: `h1` (display serif), `h2` (`text-primary`), `p` (`font-body text-muted`), `ul`/`li` (accent bullets), `strong` (`text-accent`), inline `code` (themed pill), images (never wider than their column or taller than 480 pixels), and fenced code (Shiki, brand-bound). Just write Markdown. No imports needed for these.
+`mdxComponents` (from `@liebstoeckel/components`, wired by the engine's `MDXProvider`) maps Markdown to themed elements: `h1` (display serif), `h2` (`text-primary`), `p` (`font-body text-muted`), `ul`/`li` (accent bullets), `strong` (`text-accent`, or the colour of a `<Text tone>` around it), links (`text-accent`, underlined), inline `code` (themed pill), images (never wider than their column or taller than 480 pixels), and fenced code (Shiki, brand-bound). Just write Markdown. No imports needed for these. Underline words with `<u>words</u>`.
 
-`<Text tone? size?>` is in the map too: inline text in a brand colour and/or a size, with no
-import in MDX (from TSX: `import { Text } from "@liebstoeckel/components"`).
+`<Text tone? size? highlight?>` is in the map too: inline text in a brand colour, a size and/or
+a highlight, with no import in MDX (from TSX: `import { Text } from "@liebstoeckel/components"`).
 
 ```mdx
-Built with <Text tone="accent">Bun</Text>, set in <Text size="lg">one file</Text>.
+Built with <Text tone="accent">Bun</Text>, set in <Text size="lg">one file</Text>, shipped <Text highlight="primary">today</Text>.
 ```
 
-- `tone`: `text`, `muted`, `primary`, `accent`, `accent2` (the active brand's colours;
-  a brand without `accent2` shows `accent`).
+- `tone`: one of the active brand's tones:
+  - `text`, `muted`, `primary`, `accent`, `accent2` (a brand without `accent2` shows `accent`);
+  - `primary-soft`, `accent-soft`, `accent2-soft`: a tint of that colour mixed toward the
+    background, and `primary-deep`, `accent-deep`, `accent2-deep`: a shade mixed toward the text
+    colour (the theme works them out for every brand, see
+    [Derived tones](/guides/theming/#derived-tones));
+  - `viz-0` to `viz-5`: the brand's chart colours (a brand without a chart palette shows `accent`).
 - `size`: `sm` (18 px), `md` (24), `lg` (32), `xl` (44), `2xl` (60), in canvas pixels on the
   1280x720 slide.
+- `highlight`: `primary`, `accent` or `accent2`, drawn behind the words in that colour's soft
+  tint.
 
-Editing text by hand (in the dashboard and in `liebstoeckel dev`) writes exactly this, so a
-colour or a size never turns into inline styles.
+A value outside these is ignored. A bold word inside a `<Text tone>` takes that tone instead of the
+accent colour bold has otherwise.
+
+Editing text by hand (in the dashboard and in `liebstoeckel dev`) writes exactly this (and `<u>`
+for an underline), so a colour, a size or a highlight never turns into inline styles. The list of
+tones is exported as `TEXT_TONES` from `@liebstoeckel/components/markup`, the highlight colours as
+`HIGHLIGHT_TONES`.
 
 `<Box x? y? w? h?>` is in the map as well: a part of the slide moved or resized, in canvas
 pixels on the 1280x720 slide. `x` and `y` shift the part from the place the slide's layout gives
@@ -130,7 +142,10 @@ lines) takes a small inline markup, the same marks the editor's formatting bar w
 | `*italic*` | italic |
 | `~~strike~~` | struck through |
 | `[text](https://example.com)` | a link (`http`, `https` and `mailto` only; anything else shows as written) |
-| `[text]{tone=accent}`, `[text]{size=lg}`, `[text]{tone=accent size=lg}` | a brand colour (`text`, `muted`, `primary`, `accent`, `accent2`) and/or a size from `Text`'s scale (`sm`, `md`, `lg`, `xl`, `2xl`) |
+| `[text]{tone=accent}`, `[text]{size=lg}`, `[text]{tone=accent size=lg}` | a tone (any of [`Text`'s tones](#mdx-element-map): `accent`, `accent-soft`, `primary-deep`, `viz-2`, ...) and/or a size from `Text`'s scale (`sm`, `md`, `lg`, `xl`, `2xl`) |
+| `[text]{u}` | underlined |
+| `[text]{hl=accent}` | highlighted in the soft tint of `primary`, `accent` or `accent2` |
+| `[text]{tone=accent-deep u hl=primary}` | any of these together, each once, in one `{...}` |
 
 ```tsx
 <BulletsSlide
@@ -143,7 +158,9 @@ A string without markup shows exactly as written. Markers follow CommonMark's ru
 so `5 * 3 * 2` stays as it is; to show a marker character in front of words, put a backslash
 before it: in a JSX attribute string `title="A \*literal\* star"`, in a JavaScript string
 `"A \\*literal\\* star"` (the same goes for `[`, `]` and `~`). The layouts size their type
-(the heading ramp, a list's density) from the text as it shows, without its markup.
+(the heading ramp, a list's density) from the text as it shows, without its markup. Bold is in
+the accent colour unless its words have a tone of their own, and a link is in the accent colour
+and underlined.
 `RichText` renders a string the same way in a component of your own, and `plainText(s)` returns
 what it shows.
 

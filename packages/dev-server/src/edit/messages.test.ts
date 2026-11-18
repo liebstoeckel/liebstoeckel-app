@@ -3,6 +3,9 @@
 // dropped. A save never carries a mark: the editor decides marks (markCommit) from the
 // text and the selection the page sent for its own request.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { TEXT_TONES } from "@liebstoeckel/components/markup";
 import { readFrameEdit } from "./messages";
 import { markCommit, readRequest } from "./editor";
 import type { BarAction } from "./messages";
@@ -239,5 +242,40 @@ describe("where the selected parts show (for Align and Distribute)", () => {
     expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "place", moves: [{ path: "title", dx: 0.5, dy: 0 }] } })).toBeNull();
     expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "place", moves: [{ path: "../x", dx: 1, dy: 0 }] } })).toBeNull();
     expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "place", moves: [] } })).toBeNull();
+  });
+});
+
+describe("the wider tones and the two marks from the page", () => {
+  const src = S;
+  test("the page names every tone the brand sets, checked as colours; underline and a highlight on the caret", () => {
+    const ready = readFrameEdit({ source: src, type: "edit-ready", tones: { "accent-soft": "#463e29", "viz-3": "rgb(1, 2, 3)", "primary-deep": "url(x)", bogus: "#fff" } }, src);
+    expect(ready).toEqual({ type: "edit-ready", tones: { "accent-soft": "#463e29", "viz-3": "rgb(1, 2, 3)" } });
+    const caret = readFrameEdit({ source: src, type: "edit-text", phase: "caret", session: 1, rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 10, vh: 10, marks: { underline: true, highlight: "accent", tone: "accent2-deep" }, range: true }, src);
+    expect(caret).toMatchObject({ marks: { underline: true, highlight: "accent", tone: "accent2-deep" } });
+    const forged = readFrameEdit({ source: src, type: "edit-text", phase: "caret", session: 1, rect: { x: 0, y: 0, w: 1, h: 1 }, vw: 10, vh: 10, marks: { underline: "yes", highlight: "muted", tone: "hasOwnProperty" }, range: true }, src);
+    expect(forged).toMatchObject({ marks: { underline: false, highlight: null, tone: null } });
+  });
+
+  test("the page script's own list of tones is the components' list", () => {
+    const frame = readFileSync(join(import.meta.dir, "frame.ts"), "utf8");
+    const list = /const all = (\[[^\]]*\]);/.exec(frame)?.[1];
+    expect(list && JSON.parse(list)).toEqual([...TEXT_TONES]);
+  });
+
+  test("the editor's request takes the new marks and their values, nothing else", () => {
+    const target = { kind: "stamp", file: "slides/a.mdx", from: 0, to: 3, exact: true, original: "One" };
+    const op = (o: unknown) => {
+      const r = readRequest({ kind: "text", commit: { changes: [{ target, now: "One" }], op: o } });
+      return r && r.kind === "text" ? (r.commit.op ?? null) : null;
+    };
+    expect(op({ op: "unwrap", mark: "underline" })).toEqual({ op: "unwrap", mark: "underline" });
+    expect(op({ op: "unwrap", mark: "tone" })).toEqual({ op: "unwrap", mark: "tone" });
+    expect(op({ op: "unwrap", mark: "highlight" })).toEqual({ op: "unwrap", mark: "highlight" });
+    expect(op({ op: "restyle", attr: "highlight", value: "accent2" })).toEqual({ op: "restyle", attr: "highlight", value: "accent2" });
+    expect(op({ op: "restyle", attr: "tone", value: "viz-5" })).toEqual({ op: "restyle", attr: "tone", value: "viz-5" });
+    expect(op({ op: "wrap", a: 0, b: 2, with: { kind: "format", format: "underline" } })).toEqual({ op: "wrap", a: 0, b: 2, with: { kind: "format", format: "underline" } });
+    expect(op({ op: "restyle", attr: "highlight", value: "text" })).toBeNull();
+    expect(op({ op: "unwrap", mark: "size" })).toBeNull();
+    expect(op({ op: "restyle", attr: "style", value: "color:red" })).toBeNull();
   });
 });

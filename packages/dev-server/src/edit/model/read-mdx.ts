@@ -8,8 +8,9 @@
 // around a block is that block's place on the slide: its numbers are the node's
 // override. The build stamps blocks and items with their ranges in the file
 // (`data-lst-b`, `data-lst-i`); `mdxPathAt` turns such a range into a path, exactly
-// where an editor checks it. A `<Text tone size>` of the components' around words is
-// their colour or size by hand: `mdxTexts` reads those. Pure and browser-safe.
+// where an editor checks it. A `<Text tone size highlight>` of the components' around words is
+// their colour, size or highlight by hand, a `<u>` their underline: `mdxTexts` reads
+// both. Pure and browser-safe.
 
 import { mdxBlocks, type Block, type BlockKind } from "../blocks";
 import { namedImports } from "../components";
@@ -152,6 +153,9 @@ export function mdxListItems(doc: MdxDoc, list: string): MdxNode[] {
 export interface MdxText {
   tone: string | null;
   size: string | null;
+  highlight: string | null;
+  /** An underline (`<u>`) rather than a `<Text>`. */
+  underline?: true;
   /** The element in the file, and the source between its tags. */
   range: { from: number; to: number };
   inside: { from: number; to: number };
@@ -160,21 +164,26 @@ export interface MdxText {
 const PLAIN_VALUE = /^(?:"([^"\\{}<>\n]*)"|'([^'\\{}<>\n]*)'|\{\s*"([^"\\{}<>\n]*)"\s*\})$/;
 const NO_TEXT: ReadonlySet<BlockKind> = new Set(["esm", "code"]);
 
-/** Every `<Text tone size>` of the components' outside code and imports, in file
- *  order, whose colour and size are written as plain strings (one given as code, or
- *  a spread, is the slide's code, not a hand edit). None when the file imports or
- *  defines a `Text` of its own. */
+/** Every `<Text tone size highlight>` of the components and every `<u>` outside code and
+ *  imports, in file order, whose colour, size and highlight are written as plain strings
+ *  (one given as code, or a spread, is the slide's code, not a hand edit). No `<Text>`
+ *  when the file imports or defines a `Text` of its own. */
 export function mdxTexts(doc: MdxDoc, src: string): MdxText[] {
-  if (!componentIsOurs(src, "Text")) return [];
+  const ours = componentIsOurs(src, "Text");
   const out: MdxText[] = [];
   for (const b of doc.blocks) {
     if (NO_TEXT.has(b.kind)) continue;
-    const re = /<Text[\s>]/g;
+    const re = /<(Text|u)[\s>]/g;
     const part = src.slice(b.from, b.to);
     for (let m = re.exec(part); m; m = re.exec(part)) {
+      if (m[1] === "Text" && !ours) continue;
       const el = scanElementAt(src, b.from + m.index);
-      if (!el || el.name !== "Text" || el.selfClosing || el.attrs.some((a) => a.name === null)) continue;
-      const read = (name: "tone" | "size"): string | null | undefined => {
+      if (!el || el.name !== m[1] || el.selfClosing || el.attrs.some((a) => a.name === null)) continue;
+      if (el.name === "u") {
+        if (el.attrs.length === 0) out.push({ tone: null, size: null, highlight: null, underline: true, range: { from: el.from, to: el.to }, inside: { from: el.childrenFrom, to: el.childrenTo } });
+        continue;
+      }
+      const read = (name: "tone" | "size" | "highlight"): string | null | undefined => {
         const a = attrOf(el, name);
         if (!a) return null;
         const v = a.value ? PLAIN_VALUE.exec(src.slice(a.value.from, a.value.to)) : null;
@@ -182,8 +191,9 @@ export function mdxTexts(doc: MdxDoc, src: string): MdxText[] {
       };
       const tone = read("tone");
       const size = read("size");
-      if (tone === undefined || size === undefined || (tone === null && size === null)) continue;
-      out.push({ tone, size, range: { from: el.from, to: el.to }, inside: { from: el.childrenFrom, to: el.childrenTo } });
+      const highlight = read("highlight");
+      if (tone === undefined || size === undefined || highlight === undefined || (tone === null && size === null && highlight === null)) continue;
+      out.push({ tone, size, highlight, range: { from: el.from, to: el.to }, inside: { from: el.childrenFrom, to: el.childrenTo } });
     }
   }
   return out;

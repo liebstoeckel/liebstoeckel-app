@@ -520,12 +520,17 @@ not edit it), or `/decks/<id>/edit`.
   pause, on Enter (in a bullet, Enter starts a new bullet: see below), Esc or a click elsewhere, as a small change to the slide's source (the Code
   tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
   slide, so it never covers a line you want to click next: **Undo** and **Redo**, **Insert**,
-  then the marks for selected words (bold, italic, strikethrough, a link, a colour from the
-  deck's brand and a size), then what the selected part takes, and **Ask the assistant** at its
+  then the marks for selected words (bold, italic, underline, strikethrough, a link, a colour from
+  the deck's brand, a highlight and a size), then what the selected part takes, and **Ask the assistant** at its
   end. The marks keep their place whatever is selected; when they cannot act on it, they show
   off and say why when you hover or tab to them, as does any button that is off. Bold and the
-  other marks show pressed when the caret is in words that have them, and the colour and size
-  buttons show the current one. On a narrow stage, what does not fit goes under **...** (More
+  other marks show pressed when the caret is in words that have them, and the colour, highlight
+  and size buttons show the current one. **Colour** opens a grid of swatches in the deck's own
+  colours: its text colours, its brand colours, a soft tint and a strong shade of each, and its
+  chart colours when the brand has them, with the current one ringed and its name on hover; **As
+  the slide sets it** takes your colour off again. **Highlight** puts a soft tint of a brand colour
+  behind the selected words, **None** takes it off, and **Underline** (Ctrl+U, Cmd+U on a Mac)
+  underlines them. A bold word you give a colour shows that colour. On a narrow stage, what does not fit goes under **...** (More
   tools). The line under the slide says why something was not done, or *Saved*, and is
   otherwise empty. **Undo** (or Ctrl+Z, Cmd+Z on a Mac) takes back your own last edit, and
   says so when someone changed that text since. What you type into one text until you leave it
@@ -623,8 +628,7 @@ not edit it), or `/decks/<id>/edit`.
   bullet (or while you type in one) become one bullet per line, while a title or another text
   that takes one line gets them joined with spaces, and the line under the stage says so. Text
   copied from a web page or a document keeps its **bold**, *italic*, ~~strikethrough~~ and links
-  (web and mail addresses); its fonts, colours and sizes are left behind, and so is underlining
-  for now. A figure goes only among the figures of a big-number slide, and a list that is full
+  (web and mail addresses) and its underlining; its fonts, colours and sizes are left behind. A figure goes only among the figures of a big-number slide, and a list that is full
   says how many more fit. The same commands are in the right-click menu and under **More** in
   the toolbar; there **Paste** uses the last thing you copied in this tab, since a page cannot
   read your clipboard without asking you (Ctrl+V reads it). On slides written in MDX, copy and

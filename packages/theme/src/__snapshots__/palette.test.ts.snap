@@ -1,0 +1,34 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`derived tones each bundled brand's tints and shades (snapshot) 1`] = `
+{
+  "acme": {
+    "accent-deep": "#81ddef",
+    "accent-soft": "#153f46",
+    "primary-deep": "#79a9f8",
+    "primary-soft": "#182b4b",
+  },
+  "liebstoeckel": {
+    "accent-deep": "#e4d0a0",
+    "accent-soft": "#463e29",
+    "accent2-deep": "#b4c2a3",
+    "accent2-soft": "#333a2b",
+    "primary-deep": "#d5ba80",
+    "primary-soft": "#41361d",
+  },
+  "nocturne": {
+    "accent-deep": "#9cedfc",
+    "accent-soft": "#1f3e44",
+    "accent2-deep": "#ffa790",
+    "accent2-soft": "#46251c",
+    "primary-deep": "#d7fc93",
+    "primary-soft": "#36431c",
+  },
+  "sunset": {
+    "accent-deep": "#fe8890",
+    "accent-soft": "#521f24",
+    "primary-deep": "#ffa374",
+    "primary-soft": "#522a14",
+  },
+}
+`;

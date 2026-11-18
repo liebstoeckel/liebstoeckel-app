@@ -26,7 +26,11 @@ export const mdxComponents = {
       <span {...rest}>{children}</span>
     </li>
   ),
+  // Bold is in the accent colour, unless its words have a colour of their own (a
+  // <Text tone> around them: the theme's stylesheet lets that colour through).
   strong: (p: { children?: ReactNode }) => <strong className="font-semibold text-accent" {...p} />,
+  // A link is in the accent colour and underlined, so it differs from underlined words.
+  a: (p: { children?: ReactNode; href?: string }) => <a className="text-accent underline decoration-accent underline-offset-4" {...p} />,
   // Inline code gets a themed pill; block code (Shiki-highlighted, children are
   // colored <span>s, not a string) passes through so the parent .shiki <pre> styles it.
   code: (p: { children?: ReactNode; className?: string }) =>

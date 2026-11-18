@@ -10,14 +10,17 @@
 
 import { findLiterals, matchableText } from "./literals";
 import { listTextAt, readSlide, type ListKey, type ListText, type OpPlanned, type OpSelection } from "./model";
-import { locateStamp, PAGE_WORDS, type Format, type Wrap } from "./model/mdx-text";
+import { locateStamp, PAGE_WORDS, type Format, type TextAttr, type Wrap } from "./model/mdx-text";
 import { mdxListTextAt } from "./model/mdx-blocks";
 import { readMdx } from "./model/read-mdx";
 import { LAYER_PATH, layerItem, readLayer } from "./model/layer";
 import { findRich, pickRich, type RichString } from "./rich";
 import type { Splice } from "./splice";
 
-export { escapeMdx, MAX_TEXT, SIZES, TONES, type Format, type Size, type Tone, type Wrap } from "./model/mdx-text";
+export { escapeMdx, HIGHLIGHTS, MAX_TEXT, SIZES, textAttrOk, TONES, type Format, type Size, type TextAttr, type Tone, type ToneGroup, type Wrap } from "./model/mdx-text";
+
+/** What taking a mark off names: a format, a link, or a colour or highlight. */
+export type Unwrap = Format | "link" | "tone" | "highlight";
 
 
 /** Where the changed text is: an MDX text node by its edit stamp, text the slide's
@@ -42,8 +45,8 @@ export interface TextChange {
  *  text (a rich target) removing and restyling take a range [a, b) too. */
 export type EditOp =
   | { op: "wrap"; a: number; b: number; with: Wrap }
-  | { op: "unwrap"; mark: Format | "link"; a?: number; b?: number }
-  | { op: "restyle"; attr: "tone" | "size"; value: string; a?: number; b?: number }
+  | { op: "unwrap"; mark: Unwrap; a?: number; b?: number }
+  | { op: "restyle"; attr: TextAttr; value: string; a?: number; b?: number }
   /** Lines of marked text (the layouts' markup) put over [a, b) of the typed text: a
    *  paste, decided by the editor from what the clipboard held. */
   | { op: "paste"; a: number; b: number; lines: string[] };

@@ -22,7 +22,7 @@ import { mdxBlocks } from "../blocks";
 import type { Splice } from "../splice";
 import { componentIsOurs } from "./read-mdx";
 import { entrySplices, insertSplices, quoteNear, removeSplices } from "./ops";
-import { applyRich, type MarkOp, type RichChange, type TextOp } from "./text";
+import { applyRich, changeOf, type MarkOp, type RichChange, type TextOp } from "./text";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
 
 export const CANVAS = { w: 1280, h: 720 } as const;
@@ -593,10 +593,7 @@ function planText(src: string, item: LayerEntry, op: TextOp | MarkOp): OpPlanned
     if (op.was !== undefined && (typeof op.was !== "string" || plainText(value).replace(/\u00a0/g, " ") !== op.was.replace(/\u00a0/g, " "))) return refuse("stale", "This text changed while you typed. What you typed is kept on the slide; click it again to save it.");
     change = { op: "text", now: op.value };
   } else {
-    const { from: a, to: b } = op;
-    if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike") change = typeof op.value === "boolean" ? { op: "mark", a, b, mark: op.mark, on: op.value } : null;
-    else if (op.mark === "link") change = op.value === null || typeof op.value === "string" ? { op: "link", a, b, href: op.value } : null;
-    else if (op.mark === "tone" || op.mark === "size") change = typeof op.value === "string" ? { op: "style", a, b, [op.mark]: op.value } : null;
+    change = changeOf(op);
   }
   if (!change) return refuse("invalid", OP_WORDS.invalid);
   const r = applyRich(value, change);

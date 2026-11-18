@@ -126,7 +126,7 @@ describe("markup in text props", () => {
     const html = render(TitleSlide as ComponentType<never>, { title: "Grow **fast** with [Vienna]{tone=accent size=lg} and [docs](https://example.com)" });
     expect(html).toContain('<strong class="font-semibold text-accent">fast</strong>');
     expect(html).toContain('<span data-text-tone="accent" data-text-size="lg" style="color:var(--brand-accent);font-size:32px;line-height:1.2">Vienna</span>');
-    expect(html).toContain('<a href="https://example.com" class="underline decoration-accent underline-offset-4">docs</a>');
+    expect(html).toContain('<a href="https://example.com" class="text-accent underline decoration-accent underline-offset-4">docs</a>');
   });
   test("every text prop of every layout takes it", () => {
     const b = "**x**";
@@ -143,11 +143,29 @@ describe("markup in text props", () => {
     expect(htmls.map((h) => h.split("<strong").length - 1)).toEqual([5, 2, 5, 7, 3, 4, 3, 4]);
     for (const h of htmls) expect(h).not.toContain("**");
   });
+  test("underline and highlight; bold given a tone shows the tone, not the accent", () => {
+    const html = render(TitleSlide as ComponentType<never>, { title: "[under]{u} [marked]{hl=accent} [**own**]{tone=muted} **plain**" });
+    expect(html).toContain('<u class="underline-offset-4">under</u>');
+    expect(html).toContain('<span data-text-highlight="accent" style="background-color:var(--brand-accent-soft, color-mix(in oklch, var(--brand-accent) 28%, var(--brand-bg)));border-radius:0.2em;padding:0 0.12em;box-decoration-break:clone;-webkit-box-decoration-break:clone">marked</span>');
+    expect(html).toContain('<span data-text-tone="muted" style="color:var(--brand-muted)"><strong class="font-semibold">own</strong></span>');
+    expect(html).toContain('<strong class="font-semibold text-accent">plain</strong>');
+  });
+  test("the wider tones: tints, shades and chart colours, each with a fallback", () => {
+    const html = render(TitleSlide as ComponentType<never>, { title: "[a]{tone=accent2-soft} [b]{tone=primary-deep} [c]{tone=viz-3}" });
+    expect(html).toContain("color:var(--brand-accent2-soft, var(--brand-accent-soft, color-mix(in oklch, var(--brand-accent) 28%, var(--brand-bg))))");
+    expect(html).toContain("color:var(--brand-primary-deep, color-mix(in oklch, var(--brand-primary) 60%, var(--brand-text)))");
+    expect(html).toContain("color:var(--brand-viz-3, var(--brand-accent))");
+  });
   test("unsafe links and unknown tones show as text", () => {
     const html = render(TitleSlide as ComponentType<never>, { title: "[x](javascript:alert(1)) [y]{tone=red} [z](data:text/html,hi)" });
     expect(html).not.toContain("<a");
     expect(html).toContain("[x](javascript:alert(1))");
     expect(html).toContain("[y]{tone=red}");
+    // A highlight takes only a brand colour that has a tint; an inherited key is no tone.
+    const odd = render(TitleSlide as ComponentType<never>, { title: "[p]{hl=text} [q]{tone=constructor} [r]{hl=accent-soft} [s]{u u}" });
+    expect(odd).not.toContain("data-text");
+    expect(odd).toContain("[p]{hl=text}");
+    expect(odd).toContain("[q]{tone=constructor}");
   });
   test("auto-sizing measures the text as it shows", () => {
     // Nine characters show; the markup around them would push the title down the ramp.
@@ -225,10 +243,13 @@ describe("the markup", () => {
     for (const s of ["Revenue grew 12%", "5 * 3 * 2", "a* b", "C++ and C#", "~/path", "[draft]", "x * y*", "**", "50% [estimate]", "a ~ b", "f(x)", "{braces}"]) expect(plainText(s)).toBe(s);
   });
   test("marks parse and write back", () => {
-    for (const s of ["Grow **fast**", "*really* new", "~~old~~ new", "[docs](https://example.com)", "[Vienna]{tone=accent}", "[big]{tone=primary size=xl}", "**bold *and italic***", "[**x**](mailto:a@b.c)", "a \\*literal\\* star"]) {
+    for (const s of ["Grow **fast**", "*really* new", "~~old~~ new", "[docs](https://example.com)", "[Vienna]{tone=accent}", "[big]{tone=primary size=xl}", "**bold *and italic***", "[**x**](mailto:a@b.c)", "a \\*literal\\* star", "[under]{u}", "[marked]{hl=primary}", "[all]{tone=accent-deep size=lg u hl=accent2}", "[a]{u} and [**b**]{tone=viz-5 hl=accent}"]) {
       expect(serialiseRich(parseRich(s))).toBe(s);
     }
     expect(plainText("Grow **fast**")).toBe("Grow fast");
+    // The attributes in any order read the same, and write back in one order.
+    expect(serialiseRich(parseRich("[x]{hl=accent u tone=muted}"))).toBe("[x]{tone=muted u hl=accent}");
+    expect(parseRich("[x]{u}")).toEqual([{ text: "x", marks: { underline: true } }]);
     expect(plainText("a \\*literal\\* \\[x\\]")).toBe("a *literal* [x]");
   });
   test("written text keeps markup characters as text", () => {
@@ -245,7 +266,7 @@ describe("the markup", () => {
   test("the markup module stays free of React, so an editor can use it alone", () => {
     const src = readFileSync(join(import.meta.dir, "..", "markup.ts"), "utf8");
     const imports = [...src.matchAll(/^import\s.*$/gm)].map((m) => m[0]);
-    expect(imports).toEqual(['import { LAYOUT_SCHEMA } from "./layout-schema";', 'import type { TextSize, TextTone } from "./text";']);
+    expect(imports).toEqual(['import { LAYOUT_SCHEMA } from "./layout-schema";']);
     // The generated schema it reads is data, importing only a type.
     const schema = readFileSync(join(import.meta.dir, "..", "layout-schema.ts"), "utf8");
     expect([...schema.matchAll(/^import\s.*$/gm)].map((m) => m[0])).toEqual(['import type { LayoutSchema } from "./markup";']);

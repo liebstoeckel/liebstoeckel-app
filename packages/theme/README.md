@@ -30,7 +30,7 @@ import * as tokens from "@liebstoeckel/theme/tokens";
 
 | Entry | What |
 |---|---|
-| `@liebstoeckel/theme` | JS surface: `defineTheme`, `themeToCss`, the `brands` array, and each brand (`liebstoeckel`, `acme`, `sunset`, `nocturne`) |
+| `@liebstoeckel/theme` | JS surface: `defineTheme`, `themeToCss`, `brandPalette` (every tone of a brand by name), the `brands` array, and each brand (`liebstoeckel`, `acme`, `sunset`, `nocturne`) |
 | `@liebstoeckel/theme/styles.css` | The Tailwind v4 theme stylesheet (drop-in) |
 | `@liebstoeckel/theme/tokens` | The `Theme` token-shape type |
 
@@ -44,7 +44,8 @@ A brand is one typed token object (`Theme` in `src/tokens.ts`), and it's the sin
 |---|---|
 | `src/tokens.ts` | The `Theme` interface: `colors`, `fonts`, and optional `border`/`accent2`/`viz`/`glow`. |
 | `src/brands/*.ts` | The shipped brands (`liebstoeckel` is the house default), collected in `brands/index.ts`. |
-| `src/defineTheme.ts` | `defineTheme` (a typed identity helper) and `themeToCss`, which emits a brand as a `[data-brand="name"]{--brand-*:…}` block. |
+| `src/defineTheme.ts` | `defineTheme` (a typed identity helper) and `themeToCss`, which emits a brand as a `[data-brand="name"]{--brand-*:…}` block, the derived tones included. |
+| `src/palette.ts` | The derived tones: a `soft` tint (toward the background) and a `deep` shade (toward the text colour) of `primary`, `accent` and `accent2`, mixed in OKLCH until they meet a 4.5:1 contrast, written as plain colours; and `brandPalette`. |
 | `src/gen.ts` | The build step (`bun run gen`). It runs `themeToCss` over every brand into `brands.generated.css`, keeping the TS tokens authoritative while shipping static CSS that Tailwind can process. |
 | `src/index.css` | The entry stylesheet. It pulls in `@import "tailwindcss"`, `fonts.css`, the generated brands, and `code.css`, then the `@theme inline` bridge maps the `--color-*` and `--font-*` utilities onto `var(--brand-*)`. `inline` is essential, because a plain `@theme` would resolve at `:root`, where `--brand-*` is undefined. |
 | `src/code.css` | Binds Shiki's `--shiki-token-*` (the css-variables theme) and the `.shiki`/`.pi-code` block chrome to brand variables, so build-time-highlighted code re-skins with `[data-brand]` and needs no per-brand syntax theme. |

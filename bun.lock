@@ -235,6 +235,7 @@
         "@electric-sql/pglite": "^0.5.3",
         "@electric-sql/pglite-socket": "^0.2.4",
         "@liebstoeckel/mail": "workspace:*",
+        "@liebstoeckel/theme": "workspace:*",
         "@storybook/react-vite": "10.6.2",
         "@tanstack/router-plugin": "1.168.42",
         "@types/react": "^19.2.17",

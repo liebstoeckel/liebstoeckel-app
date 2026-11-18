@@ -60,6 +60,12 @@ body {
   padding: 0.1em 0.45em; border-radius: 0.35em;
 }
 
+/* Bold is in the accent colour (the MDX map's strong), except where its words have a
+   colour of their own: inside a <Text tone="..."> the tone shows. */
+@layer utilities {
+  [data-text-tone] strong.text-accent { color: inherit; }
+}
+
 /* Keyboard focus on the deck's own chrome (help, overview, end card, share,
    menus, the presenter view): a visible brand-accent ring when a control is
    focused from the keyboard, never on a mouse click. Scoped to elements marked

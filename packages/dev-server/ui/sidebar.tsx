@@ -694,7 +694,7 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
         : v.on
           ? v.session
             ? v.layoutPart
-              ? `Enter to finish. Select words for bold, a link, a colour or a size. Drag the handle under the frame to move ${v.layoutPart.noun}; Esc to style all of it.`
+              ? `Enter to finish. Select words for bold, underline, a link, a colour, a highlight or a size. Drag the handle under the frame to move ${v.layoutPart.noun}; Esc to style all of it.`
               : "Enter to finish (in a bullet: a new bullet), Esc to stop."
             : v.layoutPart
               ? v.layoutPart.current.hidden
@@ -865,7 +865,7 @@ export function DevEditBar({ host }: { host: EditHost }) {
                 aria-label={text === item.title ? undefined : (item.hint ?? item.title)}
                 onClick={() => run(item.id)}
               >
-                {item.id === "bold" ? <b>B</b> : item.id === "italic" ? <i>I</i> : item.id === "strike" ? <s>S</s> : text}
+                {item.id === "bold" ? <b>B</b> : item.id === "italic" ? <i>I</i> : item.id === "strike" ? <s>S</s> : item.id === "underline" ? <u>U</u> : text}
               </button>
             );
           })}

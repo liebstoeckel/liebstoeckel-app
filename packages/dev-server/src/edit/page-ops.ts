@@ -64,7 +64,7 @@ function markOps(path: string, original: string, now: string, op: EditOp, at?: E
   if (now !== original) return null;
   const len = now.length;
   const r = op.a === undefined && op.b === undefined ? { path, from: 0, to: len, ...where } : { path, from: op.a ?? -1, to: op.b ?? -1, ...where };
-  if (op.op === "unwrap") return [op.mark === "link" ? { op: "mark", ...r, mark: "link", value: null } : { op: "mark", ...r, mark: op.mark, value: false }];
+  if (op.op === "unwrap") return [op.mark === "link" || op.mark === "tone" || op.mark === "highlight" ? { op: "mark", ...r, mark: op.mark, value: null } : { op: "mark", ...r, mark: op.mark, value: false }];
   return [{ op: "mark", ...r, mark: op.attr, value: op.value }];
 }
 

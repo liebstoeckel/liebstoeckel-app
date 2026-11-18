@@ -2027,13 +2027,15 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const brand = document.querySelector("[data-brand]");
     brandSeen = brand;
     const cs = getComputedStyle(brand ?? document.documentElement);
+    // Only the tones the brand sets: one it lacks (a second accent, chart colours) has
+    // no swatch, rather than repeating the colour it falls back to.
     const tones: Record<string, string> = {};
-    for (const t of ["text", "muted", "primary", "accent", "accent2"]) {
+    // The closed list of tones (components' TEXT_TONES; this function takes no imports).
+    const all = ["text", "muted", "primary", "accent", "accent2", "primary-soft", "accent-soft", "accent2-soft", "primary-deep", "accent-deep", "accent2-deep", "viz-0", "viz-1", "viz-2", "viz-3", "viz-4", "viz-5"];
+    for (const t of all) {
       const v = cs.getPropertyValue(`--brand-${t}`).trim();
       if (v) tones[t] = v;
     }
-    // A brand without a second accent shows its accent there (as the layouts do).
-    if (!tones.accent2 && tones.accent) tones.accent2 = tones.accent;
     const key = JSON.stringify(tones);
     if (!first && key === toldTones) return;
     toldTones = key;
@@ -2222,15 +2224,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         lastRich = { a: Math.min(x, y), b: Math.max(x, y), node: t.node };
       }
     }
-    const marks = { bold: false, italic: false, strike: false, link: false, tone: null as string | null, size: null as string | null };
+    const marks = { bold: false, italic: false, strike: false, underline: false, link: false, tone: null as string | null, size: null as string | null, highlight: null as string | null };
     for (let el: Element | null = p.an.parentElement; el && el !== deckRoot(); el = el.parentElement) {
       const tag = el.tagName;
       if (tag === "STRONG" || tag === "B") marks.bold = true;
       else if (tag === "EM" || tag === "I") marks.italic = true;
       else if (tag === "DEL" || tag === "S") marks.strike = true;
+      else if (tag === "U") marks.underline = true;
       else if (tag === "A") marks.link = true;
       marks.tone ??= el.getAttribute("data-text-tone");
       marks.size ??= el.getAttribute("data-text-size");
+      marks.highlight ??= el.getAttribute("data-text-highlight");
     }
     const range = document.createRange();
     try {

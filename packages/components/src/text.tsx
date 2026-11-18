@@ -1,31 +1,35 @@
 import type { ReactNode } from "react";
+import { highlightOf, highlightVar, TEXT_SIZE_PX, TONE_VAR, toneOf, type HighlightTone, type TextSize, type TextTone } from "./markup";
 
-/** Brand colours text can take: the active brand's tokens, nothing else. */
-export type TextTone = "text" | "muted" | "primary" | "accent" | "accent2";
-/** A small fixed type scale, in canvas pixels (the slide is 1280x720). */
-export type TextSize = "sm" | "md" | "lg" | "xl" | "2xl";
-
-const SIZES: Record<TextSize, number> = { sm: 18, md: 24, lg: 32, xl: 44, "2xl": 60 };
-const TONES: Record<TextTone, string> = {
-  text: "var(--brand-text)",
-  muted: "var(--brand-muted)",
-  primary: "var(--brand-primary)",
-  accent: "var(--brand-accent)",
-  // A brand without a second accent shows the first.
-  accent2: "var(--brand-accent2, var(--brand-accent))",
-};
+export type { HighlightTone, TextSize, TextTone };
 
 /**
- * Inline text in a brand colour and/or a size from a small fixed scale:
- * `Built with <Text tone="accent">Bun</Text>`. What the dashboard's text editing
- * writes for a colour or a size, so a hand edit never becomes inline styles. In
- * MDX it needs no import. Other props (`data-*`) go to the rendered span.
+ * Inline text in a brand colour, a size from a small fixed scale and/or a highlight:
+ * `Built with <Text tone="accent">Bun</Text>`, `<Text highlight="accent">today</Text>`.
+ * Tones are the brand's (`text`, `muted`, `primary`, `accent`, `accent2`, their
+ * `-soft` and `-deep` forms, `viz-0` to `viz-5`); a highlight is drawn behind the
+ * words in the soft tint of `primary`, `accent` or `accent2`. What the dashboard's
+ * text editing writes for a colour, a size or a highlight, so a hand edit never
+ * becomes inline styles. In MDX it needs no import. Other props (`data-*`) go to the
+ * rendered span. A value outside these sets is ignored.
  */
-export function Text({ tone, size, children, ...rest }: { tone?: TextTone; size?: TextSize; children?: ReactNode; [data: `data-${string}`]: string | undefined }) {
-  const color = tone ? TONES[tone] : undefined;
-  const fontSize = size ? `${SIZES[size]}px` : undefined;
+export function Text({ tone, size, highlight, children, ...rest }: { tone?: TextTone; size?: TextSize; highlight?: HighlightTone; children?: ReactNode; [data: `data-${string}`]: string | undefined }) {
+  const t = toneOf(tone);
+  const s = typeof size === "string" && Object.hasOwn(TEXT_SIZE_PX, size) ? size : null;
+  const hl = highlightOf(highlight);
   return (
-    <span data-text-tone={tone} data-text-size={size} style={{ color, fontSize, lineHeight: size ? 1.2 : undefined }} {...rest}>
+    <span
+      data-text-tone={t ?? undefined}
+      data-text-size={s ?? undefined}
+      data-text-highlight={hl ?? undefined}
+      style={{
+        color: t ? TONE_VAR[t] : undefined,
+        fontSize: s ? `${TEXT_SIZE_PX[s]}px` : undefined,
+        lineHeight: s ? 1.2 : undefined,
+        ...(hl ? { backgroundColor: highlightVar(hl), borderRadius: "0.2em", padding: "0 0.12em", boxDecorationBreak: "clone" as const, WebkitBoxDecorationBreak: "clone" as const } : {}),
+      }}
+      {...rest}
+    >
       {children}
     </span>
   );

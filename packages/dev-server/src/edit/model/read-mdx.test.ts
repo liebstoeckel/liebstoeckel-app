@@ -115,6 +115,15 @@ describe("hand state the reading marks", () => {
     ]);
     expect(textOpen(texts[1]!)).toBe('<Text tone="primary" size="lg">');
   });
+  test("a highlight on a Text and an underline are hand marks too", () => {
+    const src = `Grow <Text highlight="accent">fast</Text> in <u>Vienna</u>, <Text tone="accent-soft" highlight={x}>not this</Text>.\n`;
+    const texts = mdxTexts(readMdx("s.mdx", src), src);
+    expect(texts.map((t) => [t.tone, t.highlight, t.underline ?? false, src.slice(t.inside.from, t.inside.to)])).toEqual([
+      [null, "accent", false, "fast"],
+      [null, null, true, "Vienna"],
+    ]);
+    expect(textOpen({ tone: "accent-soft", highlight: "primary" })).toBe('<Text tone="accent-soft" highlight="primary">');
+  });
   test("a file with a Box or Text of its own has none of ours", () => {
     expect(componentIsOurs(SRC, "Text")).toBe(true);
     const own = `import { Text } from "./type"\n\n${SRC}`;

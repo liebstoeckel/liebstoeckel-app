@@ -5,7 +5,7 @@ import { boundKeys, isMac, keyLabel, keyName, pageKeeps, routeKey, type KeyConte
 import { barState, readFrameEdit } from "./messages";
 import { editFrameSource } from "./frame";
 
-const noMarks = { bold: false, italic: false, strike: false, link: false, tone: null, size: null };
+const noMarks = { bold: false, italic: false, strike: false, underline: false, link: false, tone: null, size: null, highlight: null };
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
 const TYPING: EditState = { ...NONE, text: barState(true, { marks: noMarks, range: true, whole: false }), movable: true, part: { noun: "the heading", text: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null } };
 const OBJECT: EditState = { ...NONE, part: { noun: "the heading", text: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null }, movable: true };
@@ -142,6 +142,13 @@ describe("routeKey: the table per state", () => {
     const caret = { ...TYPING, text: barState(true, { marks: noMarks, range: false, whole: false }) };
     const r = routeKey(ctrl("b"), { from: "editor", mac: false, state: caret });
     expect(r).toEqual({ command: "bold", key: "Mod+B", disabled: "Select some words first." });
+  });
+
+  test("Mod+U underlines the selected words, from the page as from the editor, and the page holds it back from the browser", () => {
+    const words = { ...TYPING, text: barState(true, { marks: noMarks, range: true, whole: false }) };
+    expect(routeKey(ctrl("u"), { from: "editor", mac: false, state: words })).toEqual({ command: "underline", key: "Mod+U" });
+    expect(routeKey(ctrl("u"), { from: "page", mac: false, state: words, typing: true })).toEqual({ command: "underline", key: "Mod+U" });
+    expect(boundKeys()).toContain("Mod+U");
   });
 
   test("the rail: undo, redo, Esc and the sheet; nothing of the slide's", () => {
