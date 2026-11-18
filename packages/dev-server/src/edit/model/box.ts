@@ -201,8 +201,8 @@ function boxSplices(src: string, el: JsxElement, next: BoxNumbers): Splice[] {
   return out;
 }
 
-/** The opening of a Box written around a block. */
-function boxOpen(attrs: BoxNumbers): string {
+/** The opening of a Box written around a block: `<Box x={40} y={-16}>`. */
+export function boxOpen(attrs: BoxNumbers): string {
   return `<Box${BOX_ATTRS.filter((k) => attrs[k] !== null).map((k) => ` ${k}={${attrs[k]}}`).join("")}>`;
 }
 

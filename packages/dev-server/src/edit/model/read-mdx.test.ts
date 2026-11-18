@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
-import { mdxListItems, mdxNodeAround, mdxNodeAt, mdxPathAt, readMdx } from "./read-mdx";
+import { boxOpen } from "./box";
+import { textOpen } from "./mdx-text";
+import { componentIsOurs, mdxListItems, mdxNodeAround, mdxNodeAt, mdxPathAt, mdxTexts, readMdx } from "./read-mdx";
 
 /** The ranges the compiler stamps: top-level elements (not code) as blocks, every
  *  `li` as an item. */
@@ -93,5 +95,32 @@ describe("the reading", () => {
     expect(mdxPathAt(doc, { kind: "item", from: one, to: one + 5 })).toBe("block.2.item.0");
     expect(mdxPathAt(doc, { kind: "block", from: one, to: one + 5 })).toBeNull();
     expect(mdxPathAt(doc, { kind: "item", from: one, to: one + 4 })).toBeNull();
+  });
+});
+
+describe("hand state the reading marks", () => {
+  const SRC = `## Revenue\n\n<Box x={40} y={-16}>\n\n## Where they come from\n\n</Box>\n\nMost of it from <Text tone="accent">the Nordics</Text> and <Text size={"lg"} tone='primary'>DACH</Text>.\n\n<Text tone={t}>code</Text> <Text>plain</Text>\n\n\`\`\`mdx\n<Text tone="accent">x</Text>\n\`\`\`\n`;
+  test("a Box knows the source it wraps", () => {
+    const doc = readMdx("s.mdx", SRC);
+    const box = doc.nodes.find((n) => n.box)!;
+    expect(box.box).toEqual({ x: 40, y: -16, w: null, h: null });
+    expect(SRC.slice(box.inside!.from, box.inside!.to).trim()).toBe("## Where they come from");
+    expect(boxOpen(box.box!)).toBe("<Box x={40} y={-16}>");
+  });
+  test("a Text of the components' with its colour and size as plain strings, outside code", () => {
+    const texts = mdxTexts(readMdx("s.mdx", SRC), SRC);
+    expect(texts.map((t) => [t.tone, t.size, SRC.slice(t.inside.from, t.inside.to)])).toEqual([
+      ["accent", null, "the Nordics"],
+      ["primary", "lg", "DACH"],
+    ]);
+    expect(textOpen(texts[1]!)).toBe('<Text tone="primary" size="lg">');
+  });
+  test("a file with a Box or Text of its own has none of ours", () => {
+    expect(componentIsOurs(SRC, "Text")).toBe(true);
+    const own = `import { Text } from "./type"\n\n${SRC}`;
+    expect(componentIsOurs(own, "Text")).toBe(false);
+    expect(componentIsOurs(own, "Box")).toBe(true);
+    expect(mdxTexts(readMdx("s.mdx", own), own)).toEqual([]);
+    expect(componentIsOurs("export const Box = () => null\n\nx\n", "Box")).toBe(false);
   });
 });

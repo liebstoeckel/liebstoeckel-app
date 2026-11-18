@@ -181,7 +181,12 @@ function wrapMarkers(w: Wrap): [string, string] | null {
   }
   if (w.attr === "tone" && !TONES.some((t) => t.value === w.value)) return null;
   if (w.attr === "size" && !SIZES.some((s) => s.value === w.value)) return null;
-  return [`<Text ${w.attr}="${w.value}">`, "</Text>"];
+  return [textOpen({ [w.attr]: w.value }), "</Text>"];
+}
+
+/** The opening of a `<Text>` as the editor writes it: `<Text tone="accent" size="lg">`. */
+export function textOpen(props: { tone?: string | null; size?: string | null }): string {
+  return `<Text${props.tone ? ` tone="${props.tone}"` : ""}${props.size ? ` size="${props.size}"` : ""}>`;
 }
 
 /** The text change of one stamped node, with an optional wrap of now[a, b). The

@@ -8,7 +8,8 @@
 // around a block is that block's place on the slide: its numbers are the node's
 // override. The build stamps blocks and items with their ranges in the file
 // (`data-lst-b`, `data-lst-i`); `mdxPathAt` turns such a range into a path, exactly
-// where an editor checks it. Pure and browser-safe.
+// where an editor checks it. A `<Text tone size>` of the components' around words is
+// their colour or size by hand: `mdxTexts` reads those. Pure and browser-safe.
 
 import { mdxBlocks, type Block, type BlockKind } from "../blocks";
 import { namedImports } from "../components";
@@ -32,6 +33,8 @@ export interface MdxNode {
   item?: { list: string; index: number };
   /** A `<Box>` of ours around this block: its numbers, or null when they are code. */
   box?: BoxNumbers | null;
+  /** A `<Box>` of ours: the source it wraps (between its tags). */
+  inside?: { from: number; to: number };
   /** Why it cannot be changed by hand, in words. */
   why?: string;
 }
@@ -48,12 +51,17 @@ export interface MdxDoc {
 
 const FIXED = new Set<BlockKind>(["esm", "code", "other"]);
 
-/** Whether `<Box>` in this MDX file is the components' Box, not one the file imports
- *  or defines. */
-export function boxIsOurs(src: string): boolean {
-  if (namedImports(src).some((b) => b.local === "Box")) return false;
-  return !/^(?:import|export)\b[^\n]*\bBox\b/m.test(src) && !/^(?:export\s+)?(?:const|let|var|function|class)\s+Box\b/m.test(src);
+/** Whether `<Name>` in this MDX file is the components' own (MDX slides get `Box`
+ *  and `Text` without an import), not one the file imports or defines. */
+export function componentIsOurs(src: string, name: "Box" | "Text"): boolean {
+  if (namedImports(src).some((b) => b.local === name)) return false;
+  const word = new RegExp(`^(?:import|export)\\b[^\\n]*\\b${name}\\b`, "m");
+  const defined = new RegExp(`^(?:export\\s+)?(?:const|let|var|function|class)\\s+${name}\\b`, "m");
+  return !word.test(src) && !defined.test(src);
 }
+
+/** Whether `<Box>` in this MDX file is the components' Box. */
+export const boxIsOurs = (src: string): boolean => componentIsOurs(src, "Box");
 
 const BOX_ATTRS = ["x", "y", "w", "h"] as const;
 const NUM_BRACED = /^\{\s*(-?\d+(?:\.\d+)?)\s*\}$/;
@@ -95,7 +103,10 @@ export function readMdx(file: string, src: string): MdxDoc {
     if (FIXED.has(b.kind)) node.why = MDX_WORDS.code;
     if (b.kind === "jsx" && ours) {
       const el = scanElementAt(src, b.from);
-      if (el && el.name === "Box" && el.to === b.to) node.box = boxNumbers(src, el);
+      if (el && el.name === "Box" && el.to === b.to) {
+        node.box = boxNumbers(src, el);
+        if (!el.selfClosing) node.inside = { from: el.childrenFrom, to: el.childrenTo };
+      }
     }
     nodes.push(node);
     if (b.kind === "list") items(b, path);
@@ -127,4 +138,46 @@ export function mdxNodeAround(doc: MdxDoc, from: number, to: number): MdxNode | 
 /** A list path's items (`block` for the slide's blocks, `block.3.item` for a list's). */
 export function mdxListItems(doc: MdxDoc, list: string): MdxNode[] {
   return doc.nodes.filter((n) => n.item?.list === list).sort((a, b) => a.item!.index - b.item!.index);
+}
+
+/** A `<Text>` of the components' on an MDX slide: the colour and size it gives the
+ *  words inside, as the editor writes them. */
+export interface MdxText {
+  tone: string | null;
+  size: string | null;
+  /** The element in the file, and the source between its tags. */
+  range: { from: number; to: number };
+  inside: { from: number; to: number };
+}
+
+const PLAIN_VALUE = /^(?:"([^"\\{}<>\n]*)"|'([^'\\{}<>\n]*)'|\{\s*"([^"\\{}<>\n]*)"\s*\})$/;
+const NO_TEXT: ReadonlySet<BlockKind> = new Set(["esm", "code"]);
+
+/** Every `<Text tone size>` of the components' outside code and imports, in file
+ *  order, whose colour and size are written as plain strings (one given as code, or
+ *  a spread, is the slide's code, not a hand edit). None when the file imports or
+ *  defines a `Text` of its own. */
+export function mdxTexts(doc: MdxDoc, src: string): MdxText[] {
+  if (!componentIsOurs(src, "Text")) return [];
+  const out: MdxText[] = [];
+  for (const b of doc.blocks) {
+    if (NO_TEXT.has(b.kind)) continue;
+    const re = /<Text[\s>]/g;
+    const part = src.slice(b.from, b.to);
+    for (let m = re.exec(part); m; m = re.exec(part)) {
+      const el = scanElementAt(src, b.from + m.index);
+      if (!el || el.name !== "Text" || el.selfClosing || el.attrs.some((a) => a.name === null)) continue;
+      const read = (name: "tone" | "size"): string | null | undefined => {
+        const a = attrOf(el, name);
+        if (!a) return null;
+        const v = a.value ? PLAIN_VALUE.exec(src.slice(a.value.from, a.value.to)) : null;
+        return v ? (v[1] ?? v[2] ?? v[3])! : undefined;
+      };
+      const tone = read("tone");
+      const size = read("size");
+      if (tone === undefined || size === undefined || (tone === null && size === null)) continue;
+      out.push({ tone, size, range: { from: el.from, to: el.to }, inside: { from: el.childrenFrom, to: el.childrenTo } });
+    }
+  }
+  return out;
 }
