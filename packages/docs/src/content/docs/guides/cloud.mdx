@@ -521,16 +521,26 @@ not edit it), or `/decks/<id>/edit`.
   tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
   slide, so it never covers a line you want to click next: **Undo** and **Redo**, **Insert**,
   then the marks for selected words (bold, italic, underline, strikethrough, a link, a colour from
-  the deck's brand, a highlight and a size), then what the selected part takes, and **Ask the assistant** at its
+  the deck's brand, a highlight and the size), then what the selected part takes, and **Ask the assistant** at its
   end. The marks keep their place whatever is selected; when they cannot act on it, they show
   off and say why when you hover or tab to them, as does any button that is off. Bold and the
-  other marks show pressed when the caret is in words that have them, and the colour, highlight
-  and size buttons show the current one. **Colour** opens a grid of swatches in the deck's own
+  other marks show pressed when the caret is in words that have them, and the colour and highlight
+  buttons show the current one. **Colour** opens a grid of swatches in the deck's own
   colours: its text colours, its brand colours, a strong shade of each, and its chart colours
   when the brand has them, with the current one ringed and its name on hover; **As
   the slide sets it** takes your colour off again. **Highlight** puts a soft tint of a brand colour
   behind the selected words (a shape's **Fill** and **Outline** offer the soft tints too), **None** takes it off, and **Underline** (Ctrl+U, Cmd+U on a Mac)
-  underlines them. A bold word you give a colour shows that colour. On a narrow stage, what does not fit goes under **...** (More
+  underlines them. A bold word you give a colour shows that colour. The size sits between
+  **Smaller** (A-, Ctrl+Shift+comma, Cmd+Shift+comma on a Mac) and **Larger** (A+, Ctrl+Shift+full
+  stop): the number is the size the selected words or part show at on the slide, in canvas pixels
+  (the slide is 1280 by 720), and a dash when the selection has more than one size. Each press
+  makes it one step larger or smaller, 12.5 percent each, from the size the slide gives the text,
+  a title the layout sized to its length included; with several sizes selected each goes one step
+  from its own. Each press is one step for **Undo**, and holding the key keeps stepping. A
+  selection goes up to eight steps larger and four smaller: at either end the button is off and
+  says so. Words that had one of the older named sizes (*Large*, *Huge*) keep it until you press
+  Larger or Smaller, which moves them to the next step past the size they show. The number opens
+  **As the slide sets it**, which takes the size off the words or the part again. On a narrow stage, what does not fit goes under **...** (More
   tools). The line under the slide says why something was not done, or *Saved*, and is
   otherwise empty. **Undo** (or Ctrl+Z, Cmd+Z on a Mac) takes back your own last edit, and
   says so when someone changed that text since. What you type into one text until you leave it
@@ -736,7 +746,7 @@ not edit it), or `/decks/<id>/edit`.
   at each end that you drag to draw it. The arrow keys nudge it, and an item always keeps at
   least 8 pixels of itself on the slide. Click into a text box to type, and format its words as
   in any text (bold, italic, colours and sizes of the brand); with the box selected, **Bold**,
-  **Italic**, **Colour** and **Align** go on all of it. A shape takes **Fill** and **Outline**
+  **Italic**, **Colour**, **Smaller**, **Larger** and **Align** go on all of it. A shape takes **Fill** and **Outline**
   from the brand's colours (or *None*), a **Line weight** (thin, regular, bold) and, for a
   rectangle, **Corners** (square, soft, round). **Bring forward**, **Send backward**, **Bring to
   front** and **Send to back** change which item is in front; all of them stay in front of the

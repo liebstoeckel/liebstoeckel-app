@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { plainText, type BulletsSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem } from "../layer";
-import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
 
 export interface Bullet {
   text: string;
@@ -48,7 +48,8 @@ export function BulletsSlide({
 
   const item = (b: Bullet, i: number) => {
     // A bullet's place goes on its item, its text styles on its text.
-    const look = partLook(parts, `bullets.${i}`, m);
+    const size = heavy ? "text-base" : dense ? "text-xl" : "text-2xl";
+    const look = partLook(parts, `bullets.${i}`, m, size);
     return (
       <motion.li
         key={i}
@@ -60,11 +61,11 @@ export function BulletsSlide({
       >
         <span className="mt-[0.65em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
         <div className="min-w-0">
-          <p className={`font-body ${heavy ? "text-base" : dense ? "text-xl" : "text-2xl"} break-words leading-snug text-text`} style={look.text} {...richMark(m)}>
+          <p className={`font-body ${size} break-words leading-snug text-text`} style={look.text} {...richMark(m)}>
             <RichText text={b.text} />
           </p>
           {b.detail && (
-            <p className={`mt-1 break-words font-body ${heavy ? "text-sm" : "text-lg"} leading-snug text-muted`} {...partAll(parts, `bullets.${i}.detail`, m)} {...richMark(m)}>
+            <p className={`mt-1 break-words font-body ${heavy ? "text-sm" : "text-lg"} leading-snug text-muted`} {...partAll(parts, `bullets.${i}.detail`, m, heavy ? "text-sm" : "text-lg")} {...richMark(m)}>
               <RichText text={b.detail} />
             </p>
           )}
@@ -76,11 +77,11 @@ export function BulletsSlide({
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
-        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+        <Kicker {...partAll(parts, "kicker", m, KICKER_SIZE)} text={richMark(m)}>
           <RichText text={kicker} />
         </Kicker>
       )}
-      <SlideHeading sizeClass={headingSize(plainText(title), heavy ? "medium" : "large")} {...partAll(parts, "title", m)} {...richMark(m)}>
+      <SlideHeading sizeClass={headingSize(plainText(title), heavy ? "medium" : "large")} {...partAll(parts, "title", m, headingSize(plainText(title), heavy ? "medium" : "large"))} {...richMark(m)}>
         <RichText text={title} />
       </SlideHeading>
       {heavy ? (

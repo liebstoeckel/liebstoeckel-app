@@ -168,7 +168,9 @@ describe("marks", () => {
     const r = recorder();
     expect(runCommand("colour", FIX.words, r.a)).toEqual({ input: "colour" });
     runCommand("colour", FIX.words, r.a, { value: "accent" });
-    runCommand("size", FIX.part, r.a, { value: null });
+    // A part with a size of its own: "as the slide sets it" takes it off; one without says so.
+    runCommand("size", { ...FIX.part, part: { ...FIX.part.part, current: { ...FIX.part.part.current, size: "lg" } } }, r.a, { value: null });
+    expect(runCommand("size", FIX.part, r.a, { value: null })).toEqual({ refused: "This has no size of its own: it is as the slide sets it." });
     runCommand("colour", FIX.words, r.a, { value: "neon" });
     expect(r.calls).toEqual([
       ["format", { restyle: "tone", value: "accent" }],
@@ -504,7 +506,7 @@ describe("several parts selected", () => {
     expect(view("align", many([it("title", { align: "center" }), it("kicker", { align: "center" })])).value).toBe("center");
     const { a, calls } = recorder();
     runCommand("colour", many([it("bullets.0"), it("bullets.2"), it("bullets.3")]), a, { value: "accent" });
-    runCommand("size", many([it("bullets.0"), it("title")]), a, { value: null });
+    runCommand("size", many([it("bullets.0", { step: 2 }), it("title")]), a, { value: null });
     expect(calls).toEqual([["many", { kind: "style", tone: "accent" }], ["many", { kind: "style", size: null }]]);
     expect(command("colour").options!(many([it("title"), it("kicker")])).some((o) => o.value === null)).toBe(true);
   });
@@ -632,5 +634,67 @@ describe("Align and Distribute", () => {
     expect(shown("arrange", FIX.words)).toBe(false);
     expect(shown("arrange", { ...FIX.words, text: null })).toBe(false);
     expect(shown("arrange", NONE)).toBe(false);
+  });
+});
+
+describe("sizes in steps: Smaller, the size shown, Larger", () => {
+  const title = (current: Record<string, unknown> = {}, box: { x: number; y: number; w: number; h: number; px?: number; own?: number } = { x: 0, y: 0, w: 600, h: 60, px: 52, own: 52 }): EditState => ({
+    ...NONE,
+    part: { noun: "the heading", text: true, current: { bold: false, italic: false, hidden: false, moved: false, ...current }, figure: null, path: "title" },
+    boxes: { title: box },
+    movable: true,
+  });
+  const words = (marks: Partial<typeof noMarks> & { step?: string | null }, px: number | undefined, own = 24) => ({ ...NONE, text: barState(true, { marks: { ...noMarks, ...marks }, range: true, whole: false, ...(px ? { px } : {}), own }) });
+
+  test("the keys, the titles, the size shown and a dash when the selection has several", () => {
+    expect(command("size.up").keys).toEqual(["Mod+Shift+."]);
+    expect(command("size.down").keys).toEqual(["Mod+Shift+,"]);
+    expect(view("size", title())).toMatchObject({ shown: true, value: "52", title: "Size: 52 (canvas pixels)" });
+    expect(view("size.up", title()).title).toBe("Larger (one step)");
+    const mixed = view("size", words({}, undefined));
+    expect(mixed).toMatchObject({ value: null, mixed: true });
+    expect(view("size.up", words({}, undefined)).title).toBe("Larger: each one step up");
+    expect(command("size").options!(title())).toEqual([{ value: null, label: "As the slide sets it" }]);
+  });
+
+  test("off with a reason at the ends of the range, on a shape and on a part without words", () => {
+    expect(view("size.up", title({ step: 8 })).disabled).toBe("Already as large as a size by hand goes (8 steps up).");
+    expect(view("size.down", title({ step: -4 })).disabled).toBe("Already as small as a size by hand goes (4 steps down).");
+    expect(view("size.down", title({ step: 8 })).disabled).toBeNull();
+    expect(view("size.up", words({ step: "8" }, 66)).disabled).toBe("Already as large as a size by hand goes (8 steps up).");
+    expect(view("size.up", FIX.frame).disabled).toContain("click a text inside it");
+    const shape = { ...NONE, part: { noun: "the rectangle", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null, path: "layer.r1", layer: { step: 0 } as never } };
+    expect(view("size.up", shape).disabled).toBe("A shape has no words to size. Its line is its Weight.");
+    // Pressed at the end anyway (its key): said in words, nothing changed.
+    const r = recorder();
+    expect(runCommand("size.up", title({ step: 8 }), r.a)).toEqual({ refused: "Already as large as a size by hand goes (8 steps up)." });
+    expect(r.calls).toEqual([]);
+  });
+
+  test("each press asks for one step: on the words with the text's own size, on a part with the size the layout gives it, on a text box by its own step, on several parts each from its own", () => {
+    const r = recorder();
+    runCommand("size.up", words({}, 24), r.a);
+    runCommand("size.down", title({ size: "xl" }), r.a);
+    runCommand("size.up", { ...title(), part: { ...title().part!, path: "layer.t1", layer: { step: 2 } as never } }, r.a);
+    runCommand("size.down", { ...title(), part: { ...title().part!, path: "layer.t1", layer: { step: 1 } as never } }, r.a);
+    const two: EditState = { ...NONE, many: { items: [{ path: "title", noun: "the heading", text: true, item: false, current: { bold: false, italic: false, hidden: false, moved: false } }, { path: "kicker", noun: "the kicker", text: true, item: false, current: { bold: false, italic: false, hidden: false, moved: false } }] }, boxes: { title: { x: 0, y: 0, w: 1, h: 1, own: 52 }, kicker: { x: 0, y: 0, w: 1, h: 1, own: 13 } }, movable: true };
+    runCommand("size.up", two, r.a);
+    expect(r.calls).toEqual([
+      ["format", { step: 1, own: 24 }],
+      ["partChange", { kind: "step", by: -1, own: 52 }],
+      [undefined, [{ op: "set", path: "layer.t1", value: { step: 3 } }]],
+      [undefined, [{ op: "set", path: "layer.t1", value: { step: null } }]],
+      ["many", { kind: "step", by: 1, own: { title: 52, kicker: 13 } }],
+    ]);
+  });
+
+  test("as the slide sets it takes the size off words, a part and several parts", () => {
+    const r = recorder();
+    runCommand("size", words({ step: "2" }, 30), r.a, { value: null });
+    runCommand("size", title({ step: 2 }), r.a, { value: null });
+    expect(r.calls).toEqual([
+      ["format", { unwrap: "size" }],
+      ["partChange", { kind: "style", size: null }],
+    ]);
   });
 });

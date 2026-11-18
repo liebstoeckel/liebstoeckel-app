@@ -32,6 +32,13 @@ describe("keyName", () => {
     expect(keyName(k("e"), false)).toBe("E");
     // A Mac's Option+letter types a character: the key is named by its place.
     expect(keyName(k("∫", { altKey: true, code: "KeyB" }), true)).toBe("Alt+B");
+    // Larger and Smaller: the comma and full-stop keys with Mod+Shift, on any keyboard.
+    expect(keyName(ctrl(">", { shiftKey: true, code: "Period" }), false)).toBe("Mod+Shift+.");
+    expect(keyName(ctrl(";", { shiftKey: true, code: "Comma" }), false)).toBe("Mod+Shift+,");
+    expect(keyName(cmd("<", { shiftKey: true, code: "Comma" }), true)).toBe("Mod+Shift+,");
+    expect(keyLabel("Mod+Shift+.", false)).toBe("Ctrl+Shift+.");
+    expect(route(ctrl(">", { shiftKey: true, code: "Period" }), OBJECT)).toBe("size.up");
+    expect(route(ctrl("<", { shiftKey: true, code: "Comma" }), TYPING)).toBe("size.down");
   });
 
   test("labels: symbols on a Mac, words elsewhere", () => {

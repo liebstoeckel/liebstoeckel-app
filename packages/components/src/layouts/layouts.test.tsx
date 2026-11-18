@@ -61,7 +61,7 @@ describe("edit markers", () => {
       marks(true);
       const on = render(C, props);
       marks(false);
-      expect(on.replace(/ data-lst-(part|rich|figure)="[^"]*"/g, "")).toBe(off);
+      expect(on.replace(/ data-lst-(part|rich|figure|size)="[^"]*"/g, "")).toBe(off);
     }
   });
   test("parts and texts are named", () => {
@@ -270,5 +270,79 @@ describe("the markup", () => {
     // The generated schema it reads is data, importing only a type.
     const schema = readFileSync(join(import.meta.dir, "..", "layout-schema.ts"), "utf8");
     expect([...schema.matchAll(/^import\s.*$/gm)].map((m) => m[0])).toEqual(['import type { LayoutSchema } from "./markup";']);
+  });
+});
+
+describe("sizes in steps", () => {
+  const sizeOf = (html: string, part: string): number | null => {
+    const m = new RegExp(`<[^>]*data-lst-part="${part.replace(/\./g, "\\.")}"[^>]*>`).exec(html);
+    const own = m ? /font-size:(\d+)px/.exec(m[0]) : null;
+    return own ? Number(own[1]) : null;
+  };
+  test("a title's step goes from the size the layout gives it, auto-size included", () => {
+    for (const [title, base] of [["Hello", 112], ["Revenue grew where we already win", 88], ["A very long generated title that keeps going well past sixty characters", 52]] as const) {
+      for (const step of [-4, -1, 1, 3, 8]) {
+        const html = render(TitleSlide as ComponentType<never>, { title, parts: { title: { step } } });
+        expect(html).toContain(`font-size:${Math.round(base * 1.125 ** step)}px`);
+      }
+    }
+    // 52 px, three steps up: 74 px.
+    expect(render(TitleSlide as ComponentType<never>, { title: "A very long generated title that keeps going well past sixty characters", parts: { title: { step: 3 } } })).toContain("font-size:74px");
+  });
+  test("a bullet's step goes from its size in that list (24, 20 or 16 px)", () => {
+    expect(render(BulletsSlide as ComponentType<never>, { title: "T", bullets: ["One", "Two"], parts: { "bullets.0": { step: 2 } } })).toContain(`font-size:${Math.round(24 * 1.125 ** 2)}px`);
+    expect(render(BulletsSlide as ComponentType<never>, { title: "T", bullets: ["1", "2", "3", "4", "5"], parts: { "bullets.0": { step: -1 } } })).toContain(`font-size:${Math.round(20 * 1.125 ** -1)}px`);
+  });
+  test("with a fixed size, the step goes from that size; without a step the fixed size renders as before", () => {
+    expect(render(TitleSlide as ComponentType<never>, { title: "Hello", parts: { title: { size: "lg", step: 1 } } })).toContain("font-size:36px;line-height:1.15");
+    expect(render(TitleSlide as ComponentType<never>, { title: "Hello", parts: { title: { size: "lg" } } })).toContain("font-size:32px;line-height:1.15");
+  });
+  test("a step outside -4 to 8, a fraction or a string does nothing", () => {
+    const plain = render(TitleSlide as ComponentType<never>, { title: "Hello" });
+    for (const step of [9, -5, 1.5, "2", 0, Number.NaN]) expect(render(TitleSlide as ComponentType<never>, { title: "Hello", parts: { title: { step } } })).toBe(plain);
+  });
+  test("every text part of every layout steps from the size its own class gives it", () => {
+    // The size each layout names for a part has to be the size its class sets: a step on
+    // each part renders 1.125 times that class's size, wherever the class says it.
+    const PX: Record<string, number> = { xs: 12, sm: 14, base: 16, lg: 18, xl: 20, "2xl": 24 };
+    marks(true);
+    for (const [name, C, props] of CASES) {
+      const plain = render(C, props);
+      const names = [...plain.matchAll(/data-lst-part="([^"]+)" data-lst-size="(\d+)"/g)].map((m) => [m[1]!, Number(m[2])] as const);
+      for (const [part, base] of names) {
+        const html = render(C, { ...props, parts: { [part]: { step: 1 } } });
+        const found = new RegExp(`<[^>]*data-lst-part="${part.replace(/\./g, "\\.")}"[^>]*>`).exec(plain)!;
+        // The element the class sits on: the part's own, or its text inside (a bullet's
+        // line, a figure's number), the first such element after it.
+        const sizeIn = (tag: string) => {
+          const cls = /class="([^"]*)"/.exec(tag)?.[1] ?? "";
+          return /text-\[(\d+)px\]/.exec(cls)?.[1] ?? PX[/(?:^|\s)text-(xs|sm|base|lg|xl|2xl)(?:\s|$)/.exec(cls)?.[1] ?? ""];
+        };
+        const inner = /<[^>]*data-lst-(?:rich|figure)="[^"]*"[^>]*>/.exec(plain.slice(found.index + found[0].length))?.[0] ?? "";
+        const own = sizeIn(found[0]) ?? sizeIn(inner);
+        expect(own).toBeDefined();
+        expect(`${name} ${part}: ${base}`).toBe(`${name} ${part}: ${Number(own)}`);
+        expect(html).toContain(`font-size:${Math.round(base * 1.125)}px`);
+        expect(sizeOf(html, part) ?? Math.round(base * 1.125)).toBe(Math.round(base * 1.125));
+      }
+    }
+    marks(false);
+  });
+  test("markup: [words]{step=2} renders the words two steps up from the text around them, and writes back as it was", () => {
+    const html = renderToStaticMarkup(createElement(RichText, { text: "Grew [fast]{step=2 tone=accent} and [small]{step=-1}" }));
+    expect(html).toContain('data-text-step="2"');
+    expect(html).toContain(`font-size:round(nearest, calc(1em * ${1.125 ** 2}), 1px)`);
+    expect(html).toContain('data-text-step="-1"');
+    expect(serialiseRich(parseRich("Grew [fast]{tone=accent step=2} and [small]{step=-1}"))).toBe("Grew [fast]{tone=accent step=2} and [small]{step=-1}");
+    // Out of range, a fraction, step=0 and twice: the brackets are text.
+    for (const bad of ["[x]{step=9}", "[x]{step=-5}", "[x]{step=1.5}", "[x]{step=0}", "[x]{step=1 step=2}", "[x]{step=+1}"]) expect(plainText(bad)).toBe(bad);
+  });
+  test("Text with a size and a step: the step goes from the fixed size", () => {
+    expect(renderToStaticMarkup(createElement(RichText, { text: "[x]{size=lg step=1}" }))).toContain("font-size:36px");
+  });
+  test("a text box's step goes from its 24 px", () => {
+    const html = renderToStaticMarkup(createElement(Layer, { items: [{ id: "t1", kind: "text", x: 0, y: 0, w: 300, text: "Note", step: 2 }] }));
+    expect(html).toContain(`font-size:${Math.round(24 * 1.125 ** 2)}px`);
+    expect(renderToStaticMarkup(createElement(Layer, { items: [{ id: "t1", kind: "text", x: 0, y: 0, w: 300, text: "Note", step: 12 as never }] }))).toContain("font-size:24px");
   });
 });

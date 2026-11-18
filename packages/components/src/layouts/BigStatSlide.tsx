@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { plainText, type BigStatSlidePart, type Parts } from "../markup";
 import { editMarks, figureMark, partAll, partLook, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem } from "../layer";
-import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
+import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
 
 export interface Stat {
   /** Numbers count up on entry; strings (like "24/7") render as-is.
@@ -73,12 +73,12 @@ export function BigStatSlide({
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
-        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+        <Kicker {...partAll(parts, "kicker", m, KICKER_SIZE)} text={richMark(m)}>
           <RichText text={kicker} />
         </Kicker>
       )}
       {title && (
-        <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m)} {...richMark(m)}>
+        <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m, headingSize(plainText(title), "medium"))} {...richMark(m)}>
           <RichText text={title} />
         </SlideHeading>
       )}
@@ -86,7 +86,7 @@ export function BigStatSlide({
         <div className={`grid ${gridClass(shown.length)} gap-x-12 ${heavy ? "gap-y-8" : "gap-y-14"} ${solo && aside ? "shrink-0" : ""}`} {...partPlace(parts, "stats", m)}>
           {shown.map((s, i) => {
             // A figure's place on the figure, its text styles on its number.
-            const look = partLook(parts, `stat.${i}`, m);
+            const look = partLook(parts, `stat.${i}`, m, valueClass);
             return (
               <motion.div
                 key={i}
@@ -98,11 +98,11 @@ export function BigStatSlide({
                 <div className={`font-heading ${valueClass} font-semibold leading-none tracking-[-0.03em] text-primary`} style={look.text} {...figureMark(m)}>
                   <AnimatedNumber value={s.value} prefix={s.prefix} suffix={s.suffix} decimals={s.decimals} />
                 </div>
-                <div className={`${labelClass} break-words font-body text-text`} {...partAll(parts, `stat.${i}.label`, m)} {...richMark(m)}>
+                <div className={`${labelClass} break-words font-body text-text`} {...partAll(parts, `stat.${i}.label`, m, labelClass)} {...richMark(m)}>
                   <RichText text={s.label} />
                 </div>
                 {s.note && (
-                  <div className={`${noteClass} break-words font-body text-muted`} {...partAll(parts, `stat.${i}.note`, m)} {...richMark(m)}>
+                  <div className={`${noteClass} break-words font-body text-muted`} {...partAll(parts, `stat.${i}.note`, m, noteClass)} {...richMark(m)}>
                     <RichText text={s.note} />
                   </div>
                 )}

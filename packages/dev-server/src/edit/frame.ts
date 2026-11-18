@@ -835,10 +835,14 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const named: Array<[string, Element]> = part ? [[part.name, part.el]] : group ? groupEls().map((el) => [el.getAttribute("data-lst-part") ?? "", el] as [string, Element]) : [];
     const parts = named.filter(([n]) => n).map(([n, el]) => {
       const c = canvasRect(el);
-      return { part: n, x: Math.round(c.left * 100) / 100, y: Math.round(c.top * 100) / 100, w: Math.round(c.width * 100) / 100, h: Math.round(c.height * 100) / 100 };
+      // Its words' size (a figure's number, or its first text), and the size the layout gives them.
+      const words = el.matches("[data-lst-rich]") ? el : (el.querySelector("[data-lst-figure],[data-lst-rich]") ?? el);
+      const px = fontPx(words);
+      const own = Number(el.getAttribute("data-lst-size"));
+      return { part: n, x: Math.round(c.left * 100) / 100, y: Math.round(c.top * 100) / 100, w: Math.round(c.width * 100) / 100, h: Math.round(c.height * 100) / 100, ...(px ? { px } : {}), ...(own > 0 ? { own } : {}) };
     });
     const sel = part ? `p${part.seq}` : sized ? `s${sized.seq}` : block ? `b${block.target.file}#${block.target.from}` : group ? `g${group.names.join(" ")}` : "";
-    const key = [sel, vw(), vh(), r.left, r.top, r.width, r.height, ...(h ? [h.left, h.top, h.width, h.height] : []), ...parts.flatMap((b) => [b.x, b.y, b.w, b.h])].map((v) => (typeof v === "number" ? Math.round(v) : v)).join(",");
+    const key = [sel, vw(), vh(), r.left, r.top, r.width, r.height, ...(h ? [h.left, h.top, h.width, h.height] : []), ...parts.flatMap((b) => [b.x, b.y, b.w, b.h, b.px ?? 0])].map((v) => (typeof v === "number" ? Math.round(v) : v)).join(",");
     if (key === lastBox) return;
     lastBox = key;
     post({ type: "edit-box", slide: slideIndex(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, vw: vw(), vh: vh(), ...(h ? { heading: rectOf(h) } : {}), ...(parts.length ? { parts } : {}) });
@@ -2206,6 +2210,31 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (m && s.tracked.includes(m.anchor.t) && s.tracked.includes(m.focus.t) && m.anchor.t.node.isConnected && m.focus.t.node.isConnected) return { an: m.anchor.t.node, ao: m.anchor.offset, fn: m.focus.t.node, fo: m.focus.offset };
     return null;
   };
+  /** A size as the slide shows it, in whole canvas pixels (a transform does not change it). */
+  const fontPx = (el: Element | null): number | null => {
+    if (!el) return null;
+    const v = parseFloat(getComputedStyle(el).fontSize);
+    return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+  };
+  /** The size the selected words show at (the whole text's with none selected; none when
+   *  they differ, for the bar's dash), and the size of the text without a size of its
+   *  own (the element around its outermost sized words): only for the bar to show, and
+   *  for the editor to turn a fixed size into steps. */
+  const textSizes = (s: Session, anchor: Node, range: Range): { px?: number; own?: number } => {
+    const sizes = new Set<number | null>();
+    const walker = document.createTreeWalker(s.root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n as Text).data.trim()) continue;
+      if (!range.collapsed && !range.intersectsNode(n)) continue;
+      sizes.add(fontPx(n.parentElement));
+      if (sizes.size > 1) break;
+    }
+    let outer: Element | null = null;
+    for (let el = anchor.parentElement; el && el !== s.root && s.root.contains(el); el = el.parentElement) if (el.hasAttribute("data-text-size") || el.hasAttribute("data-text-step")) outer = el;
+    const px = sizes.size === 1 ? [...sizes][0] : null;
+    const own = fontPx(outer ? outer.parentElement : s.root);
+    return { ...(px ? { px } : {}), ...(own ? { own } : {}) };
+  };
   /** Note the selection for the next mark, and say what the bar needs to know of it. */
   const measure = (s: Session): Record<string, unknown> | null => {
     const p = pointsOf(s);
@@ -2224,7 +2253,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         lastRich = { a: Math.min(x, y), b: Math.max(x, y), node: t.node };
       }
     }
-    const marks = { bold: false, italic: false, strike: false, underline: false, link: false, tone: null as string | null, size: null as string | null, highlight: null as string | null };
+    const marks = { bold: false, italic: false, strike: false, underline: false, link: false, tone: null as string | null, size: null as string | null, highlight: null as string | null, step: null as string | null };
     for (let el: Element | null = p.an.parentElement; el && el !== deckRoot(); el = el.parentElement) {
       const tag = el.tagName;
       if (tag === "STRONG" || tag === "B") marks.bold = true;
@@ -2235,6 +2264,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       marks.tone ??= el.getAttribute("data-text-tone");
       marks.size ??= el.getAttribute("data-text-size");
       marks.highlight ??= el.getAttribute("data-text-highlight");
+      marks.step ??= el.getAttribute("data-text-step");
     }
     const range = document.createRange();
     try {
@@ -2250,6 +2280,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       return null;
     }
     const box = range.collapsed ? s.root.getBoundingClientRect() : range.getBoundingClientRect();
+    const size = textSizes(s, p.an, range);
     const whole = !!lastSel && lastSel.start === 0 && lastSel.end === lastSel.node.data.length && lastSel.end > 0;
     const ranged = s.kind === "rich" ? !!lastRich && lastRich.b > lastRich.a : !!lastSel && b > a;
     const inMark = s.kind === "rich" ? !!lastRich && lastRich.a === lastRich.b && !!t && t.node.parentElement !== s.root : !!lastSel && a === b && !!t && t.node.parentElement !== s.root;
@@ -2257,7 +2288,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const ca = charsBefore(s.root, p.an, p.ao);
     const cf = charsBefore(s.root, p.fn, p.fo);
     const at = ca !== null && cf !== null ? { from: Math.min(ca, cf), to: Math.max(ca, cf) } : {};
-    return { type: "edit-text", phase: "caret", session: s.id, rect: rectOf(box), vw: vw(), vh: vh(), marks, range: ranged, whole: whole || inMark, ...at };
+    return { type: "edit-text", phase: "caret", session: s.id, rect: rectOf(box), vw: vw(), vh: vh(), marks, range: ranged, whole: whole || inMark, ...at, ...size };
   };
   let reportQueued = false;
   const report = () => {
@@ -2278,7 +2309,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  Nothing goes while a save is on its way; after a mark the slide has not shown yet,
    *  this waits for it. */
   /** The keys that put a mark on the selected words (what is typed after them waits). */
-  const MARK_KEYS = new Set(["Mod+B", "Mod+I", "Mod+U"]);
+  const MARK_KEYS = new Set(["Mod+B", "Mod+I", "Mod+U", "Mod+Shift+,", "Mod+Shift+."]);
   const holdTyping = (ms: number) => {
     const typed = markWait?.typed ?? "";
     if (markWait) clearTimeout(markWait.timer);
@@ -2305,6 +2336,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       return;
     }
     holdTyping(6000);
+    // The selection as it is now: a key pressed in the same frame as the selection
+    // changed comes before the next report.
+    measure(s);
     if (s.kind === "rich") {
       // Offsets into the whole of the layout's text; a run is one text node.
       const r = lastRich;

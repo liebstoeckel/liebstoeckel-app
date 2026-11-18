@@ -12,6 +12,7 @@ import { partNoun, partOptions, type PartFigure } from "./parts";
 import { checkTarget, opRefusal, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
 import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type Op, type OpSelection, type PartChange } from "./model";
 import { SELECT_MAX } from "./selection";
+import { stepOf } from "@liebstoeckel/components/markup";
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
@@ -45,7 +46,7 @@ function layerPartView(file: string, src: string, name: string): PartView | null
     name,
     noun: layerNoun(v.kind, v.shape),
     text: v.kind === "text",
-    current: { ...(v.tone ? { tone: v.tone } : {}), ...(v.align ? { align: v.align } : {}), bold: v.bold, italic: v.italic, hidden: false, moved: false },
+    current: { ...(v.tone ? { tone: v.tone } : {}), ...(v.step ? { step: v.step } : {}), ...(v.align ? { align: v.align } : {}), bold: v.bold, italic: v.italic, hidden: false, moved: false },
     figure: null,
     list: null,
     ...copyOf(file, src, name),
@@ -65,7 +66,7 @@ export function partView(file: string, src: string, name: string): PartView | nu
     name,
     noun: partNoun(name),
     text: o.text,
-    current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined },
+    current: { tone: c.tone, size: c.size, ...(stepOf(c.step) ? { step: c.step } : {}), align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined },
     figure: o.figure,
     list: doc ? listState(doc, name) : null,
     ...copyOf(file, src, name),
@@ -303,6 +304,20 @@ export function readManyChange(v: unknown): ManyChange | null {
     }
     return { kind: "place", moves };
   }
+  if (c.kind === "step") {
+    if (c.by !== 1 && c.by !== -1) return null;
+    const own: Record<string, number> = {};
+    const raw = c.own && typeof c.own === "object" && !Array.isArray(c.own) ? (c.own as Record<string, unknown>) : {};
+    const keys = Object.keys(raw);
+    if (keys.length > SELECT_MAX) return null;
+    for (const k of keys) {
+      const path = readPartName(k);
+      const v = raw[k];
+      if (!path || typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 2000) return null;
+      own[path] = v;
+    }
+    return { kind: "step", by: c.by, own };
+  }
   const p = readPartChange(c);
   return p && (p.kind === "style" || p.kind === "hide" || p.kind === "reset") ? p : null;
 }
@@ -340,6 +355,13 @@ export function markCommit(save: { commit: EditCommit; sel: TextSnapshot }, acti
   };
   const withOp = (op: EditOp): MarkPlan => ({ commit: { changes: changes.slice(), op }, mark: true, again: false });
   if ("wrap" in action) return b > a ? withOp({ op: "wrap", a, b, with: action.wrap }) : { commit: typing(), mark: false, again: false };
+  if ("step" in action) {
+    // On the selected words, or all of the text with none selected: its typing saved first.
+    if (rich ? !changes.every(unchanged) : !unchanged(first)) return { commit: typing(), mark: false, again: true };
+    const range = b > a ? { a, b } : { a: 0, b: len };
+    if (range.b <= range.a) return { commit: null, mark: false, again: false };
+    return withOp({ op: "step", by: action.step, ...(action.own !== null ? { own: action.own } : {}), ...range });
+  }
   // Taking a mark off or setting a colour on the whole text: its typing saved first.
   if (rich ? !changes.every(unchanged) : !unchanged(first)) return { commit: typing(), mark: false, again: true };
   if (rich) {

@@ -12,7 +12,7 @@
 // layout picture's is, and imported. Items keep at least 8 px of themselves on the
 // canvas. Pure and browser-safe.
 
-import { LAYER_ITEM_FIELDS, LAYOUT_SCHEMA, TEXT_TONES, plainText } from "@liebstoeckel/components/markup";
+import { LAYER_ITEM_FIELDS, LAYOUT_SCHEMA, TEXT_TONES, plainText, stepOf } from "@liebstoeckel/components/markup";
 import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
 import { literalText, quoteString, readLiteral, type Lit } from "../literal-value";
 import { layoutElement, MAX_RICH } from "../rich";
@@ -22,7 +22,7 @@ import { mdxBlocks } from "../blocks";
 import type { Splice } from "../splice";
 import { componentIsOurs } from "./read-mdx";
 import { entrySplices, insertSplices, quoteNear, removeSplices } from "./ops";
-import { applyRich, changeOf, type MarkOp, type RichChange, type TextOp } from "./text";
+import { applyRich, changeOf, richWords, type MarkOp, type RichChange, type TextOp } from "./text";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
 
 export const CANVAS = { w: 1280, h: 720 } as const;
@@ -223,6 +223,8 @@ export function cleanLayerItem(v: unknown): NewItem | null {
     f.text = o.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/g, "");
     const tone = enumOf(o.tone, TONES);
     if (tone) f.tone = tone;
+    const step = stepOf(o.step);
+    if (step) f.step = step;
     const align = enumOf(o.align, LAYER_ITEM_FIELDS.text.align.values);
     if (align) f.align = align;
     if (o.bold === true) f.bold = true;
@@ -282,7 +284,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "align", "bold", "italic", "fill", "stroke", "weight", "radius"];
+const KEY_ORDER = ["id", "kind", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source as the name of its import. */
@@ -519,6 +521,7 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
       const n = whole(v);
       c = n === null ? null : line ? n : Math.max(MIN_SIZE, n);
     } else if (k === "tone") c = enumOf(v, TONES);
+    else if (k === "step") c = stepOf(v);
     else if (k === "align" || k === "fit" || k === "weight" || k === "radius" || k === "fill" || k === "stroke") {
       const set = k === "align" ? LAYER_ITEM_FIELDS.text.align : k === "fit" ? LAYER_ITEM_FIELDS.image.fit : LAYER_ITEM_FIELDS.shape[k];
       c = enumOf(v, set.values);
@@ -529,8 +532,8 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
       c = typeof v === "string" && FOCUS.test(v) ? v : p && typeof p === "object" && typeof p.x === "number" && typeof p.y === "number" ? focusText(p.x, p.y) : null;
     }
     if (c === null || c === undefined) return refuse("invalid", LAYER_WORDS.value);
-    // A mark that is off is not written.
-    next[k] = (k === "bold" || k === "italic") && c === false ? null : c;
+    // A mark that is off is not written, nor a size of no steps.
+    next[k] = ((k === "bold" || k === "italic") && c === false) || (k === "step" && c === 0) ? null : c;
   }
   // The numbers afterwards, kept on the canvas.
   const geo = { x: num(next.x, item.value.x, 0), y: num(next.y, item.value.y, 0), w: num(next.w, item.value.w, item.kind === "text" ? 400 : item.kind === "image" ? 320 : 200) };
@@ -597,7 +600,7 @@ function planText(src: string, item: LayerEntry, op: TextOp | MarkOp): OpPlanned
   }
   if (!change) return refuse("invalid", OP_WORDS.invalid);
   const r = applyRich(value, change);
-  if (!r.ok) return refuse("invalid", OP_WORDS.invalid);
+  if (!r.ok) return refuse("invalid", richWords(r.why, change));
   if (r.value === value) return { ok: true, splices: [], selection: { path: `layer.${item.id}` } };
   const q = e.value.quote === "'" ? "'" : '"';
   return finish(src, [{ from: e.value.from, to: e.value.to, expect: src.slice(e.value.from, e.value.to), insert: quoteString(r.value, q) }], { path: `layer.${item.id}` });
@@ -656,6 +659,8 @@ export interface LayerView {
   handles: LayerHandles;
   /** Its settings as the file states them (null: as the renderer draws it by default). */
   tone: string | null;
+  /** A text box's size in steps from its own (0: none). */
+  step: number;
   align: string | null;
   bold: boolean;
   italic: boolean;
@@ -688,6 +693,7 @@ export function layerView(doc: LayerDoc, path: string): LayerView | null {
     count: doc.items.length,
     handles,
     tone: str(it.value.tone),
+    step: stepOf(it.value.step) ?? 0,
     align: str(it.value.align),
     bold: it.value.bold === true,
     italic: it.value.italic === true,

@@ -83,6 +83,8 @@ describe("drags and files", () => {
 // a layout's text (one change of all of it, a run per text node) and an MDX text (the
 // selected text node first, the others it changed after it).
 function oldOp(rich: boolean, now: string, original: string, a: number, b: number, run: { a: number; b: number }, action: BarAction): EditOp | "save-first" | "nothing" {
+  // Steps came later than this oracle: they have tests of their own.
+  if ("step" in action) return "nothing";
   if (rich) {
     if ("wrap" in action) return b <= a ? "nothing" : { op: "wrap", a, b, with: action.wrap };
     if (now !== original) return "save-first";
@@ -275,7 +277,8 @@ describe("the wider tones and the two marks from the page", () => {
     expect(op({ op: "restyle", attr: "tone", value: "viz-5" })).toEqual({ op: "restyle", attr: "tone", value: "viz-5" });
     expect(op({ op: "wrap", a: 0, b: 2, with: { kind: "format", format: "underline" } })).toEqual({ op: "wrap", a: 0, b: 2, with: { kind: "format", format: "underline" } });
     expect(op({ op: "restyle", attr: "highlight", value: "text" })).toBeNull();
-    expect(op({ op: "unwrap", mark: "size" })).toBeNull();
+    // A size comes off too ("as the slide sets it"), its steps with it.
+    expect(op({ op: "unwrap", mark: "size" })).toEqual({ op: "unwrap", mark: "size" });
     expect(op({ op: "restyle", attr: "style", value: "color:red" })).toBeNull();
   });
 });

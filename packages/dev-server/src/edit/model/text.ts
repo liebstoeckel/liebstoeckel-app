@@ -9,7 +9,7 @@
 // escaped for JavaScript and for the markup. Only strings in a layout's text props,
 // never code. Pure and browser-safe.
 
-import { highlightOf, parseRich, plainText, serialiseRich, TEXT_SIZES, toneOf, type CharMarks, type Mark, type RichRun } from "@liebstoeckel/components/markup";
+import { highlightOf, parseRich, plainText, serialiseRich, stepOf, stepPx, TEXT_SIZE_PX, TEXT_SIZES, toneOf, type CharMarks, type Mark, type RichRun, type TextSize } from "@liebstoeckel/components/markup";
 import { quoteString } from "../literal-value";
 import { layoutElement, layoutStrings, MAX_RICH, SAFE_HREF, type RichString } from "../rich";
 import { applySplices, diffSplices, minimalSplice } from "../splice";
@@ -25,6 +25,12 @@ export type RichChange =
   | { op: "mark"; a: number; b: number; mark: Mark; on: boolean }
   | { op: "link"; a: number; b: number; href: string | null }
   | { op: "style"; a: number; b: number; tone?: string | null; size?: string | null; highlight?: string | null }
+  /** [a, b) one step larger (1) or smaller (-1), each character from its own size;
+   *  `own`: the text's size without a size of its own, in canvas pixels, as the page
+   *  showed it (what a fixed size is turned into steps from). */
+  | { op: "step"; a: number; b: number; by: 1 | -1; own: number | null }
+  /** The size taken off [a, b): its fixed size and its steps. */
+  | { op: "unsize"; a: number; b: number }
   /** [a, b) replaced by marked text (a paste): its marks are its own, none inherited. */
   | { op: "splice"; a: number; b: number; markup: string };
 
@@ -41,7 +47,7 @@ function runsOf(chars: Chars): RichRun[] {
   return runs;
 }
 
-const KEYS = ["bold", "italic", "strike", "underline", "href", "tone", "size", "highlight"] as const;
+const KEYS = ["bold", "italic", "strike", "underline", "href", "tone", "size", "highlight", "step"] as const;
 const MARKS: readonly string[] = ["bold", "italic", "strike", "underline"];
 const STYLES = ["tone", "size", "highlight"] as const;
 /** A style's value: one of its closed set, or null (take it off). */
@@ -53,8 +59,35 @@ function clean(m: CharMarks): CharMarks {
   return out;
 }
 
+/** The marks of a character one step larger (`by` 1) or smaller (-1): its step moved
+ *  by one; a fixed size (`size="lg"`) turned into the first step past the size it shows
+ *  now, from `own` (the size the text has without a size of its own), and taken off.
+ *  "limit": it is as large (or small) as a step goes; "unseen": a fixed size, and the
+ *  page has not said the text's own size. */
+export function stepMarks(m: CharMarks, by: 1 | -1, own: number | null): CharMarks | "limit" | "unseen" {
+  const cur = stepOf(m.step) ?? 0;
+  let next: number;
+  if (!m.size || !Object.hasOwn(TEXT_SIZE_PX, m.size)) next = cur + by;
+  else {
+    if (own === null) return "unseen";
+    const shows = stepPx(TEXT_SIZE_PX[m.size as TextSize], cur);
+    // The first step whose size is past what the words show now.
+    if (by > 0) for (next = -4; next <= 8 && stepPx(own, next) <= shows; ) next++;
+    else for (next = 8; next >= -4 && stepPx(own, next) >= shows; ) next--;
+  }
+  if (next < -4 || next > 8) return "limit";
+  const out: CharMarks = { ...m };
+  delete out.size;
+  if (next === 0) delete out.step;
+  else out.step = next as CharMarks["step"];
+  return out;
+}
+
+/** Why a change to a text's characters cannot be made. */
+export type RichWhy = "invalid" | "cannot-write" | "limit" | "unseen";
+
 /** A change applied to a string's value: the new value, or why it cannot be made. */
-export function applyRich(value: string, change: RichChange): { ok: true; value: string } | { ok: false; why: "invalid" | "cannot-write" } {
+export function applyRich(value: string, change: RichChange): { ok: true; value: string } | { ok: false; why: RichWhy } {
   const chars = charsOf(parseRich(value)).map((c) => ({ ch: c.ch, marks: clean(c.marks) }));
   // Offsets count UTF-16 units as the page does; a mark must not split a character.
   const units: number[] = [];
@@ -102,12 +135,25 @@ export function applyRich(value: string, change: RichChange): { ok: true; value:
       const given = STYLES.filter((k) => change[k] !== undefined);
       if (given.length === 0 || given.some((k) => !styleOk(k, change[k]))) return { ok: false, why: "invalid" };
     }
+    if (change.op === "step") {
+      if ((change.by !== 1 && change.by !== -1) || (change.own !== null && !(typeof change.own === "number" && Number.isFinite(change.own) && change.own > 0 && change.own <= 10_000))) return { ok: false, why: "invalid" };
+      // Each character from its own size; one that is as large (or small) as a step
+      // goes keeps it, and the change is refused only when none of them moves.
+      const stepped = chars.map((c, i) => (i < ai || i >= bi ? c : { ch: c.ch, marks: stepMarks(c.marks, change.by, change.own) }));
+      // A fixed size the page gave no size for is never guessed at.
+      if (stepped.some((c) => c.marks === "unseen")) return { ok: false, why: "unseen" };
+      if (!stepped.some((c, i) => i >= ai && i < bi && typeof c.marks !== "string")) return { ok: false, why: "limit" };
+      next = stepped.map((c, i) => (typeof c.marks === "string" ? chars[i]! : (c as Chars[number])));
+    } else
     next = chars.map((c, i) => {
       if (i < ai || i >= bi) return c;
       const m: CharMarks = { ...c.marks };
       if (change.op === "mark") {
         if (change.on) m[change.mark] = true;
         else delete m[change.mark];
+      } else if (change.op === "unsize") {
+        delete m.size;
+        delete m.step;
       } else if (change.op === "link") {
         if (change.href === null) delete m.href;
         else m.href = change.href;
@@ -173,8 +219,8 @@ export function writeRichString(s: RichString, value: string): string {
 }
 
 
-/** What a mark op puts on or takes off. */
-export type TextMark = "bold" | "italic" | "strike" | "underline" | "link" | "tone" | "size" | "highlight";
+/** What a mark op puts on or takes off. `step`: one step larger or smaller. */
+export type TextMark = "bold" | "italic" | "strike" | "underline" | "link" | "tone" | "size" | "highlight" | "step";
 
 /** The whole text of a part as typed. `was`: the text the page showed before (the
  *  change is refused when the file does not show it any more). `at`: where the text is
@@ -186,8 +232,11 @@ export type TextOp = { op: "text"; path: string; value: string; was?: string; at
 export type PasteOp = { op: "text"; path: string; from: number; to: number; markup: string; at?: undefined; was?: undefined };
 /** A mark over [from, to) of a part's text, in characters as shown: bold, italic,
  *  strike and underline on (true) or off (false); a link's address (null takes it
- *  off); a brand colour, a size or a highlight by name (null takes it off). */
-export type MarkOp = { op: "mark"; path: string; from: number; to: number; mark: TextMark; value: boolean | string | null; at?: TextAt };
+ *  off); a brand colour, a size or a highlight by name (null takes it off; a size taken
+ *  off takes its steps too); one step larger (`step`, 1) or smaller (-1), with `own`,
+ *  the text's size without a size of its own as the page showed it (what a fixed size
+ *  is turned into steps from: it only ever picks a step of the closed set). */
+export type MarkOp = { op: "mark"; path: string; from: number; to: number; mark: TextMark; value: boolean | string | number | null; own?: number; at?: TextAt };
 
 export const TEXT_WORDS = {
   notText: "Only the words of a text take this. Click a text on the slide.",
@@ -195,6 +244,9 @@ export const TEXT_WORDS = {
   tooLong: "This text is too long to change by hand. Ask the assistant.",
   cannot: "This change cannot be written in this text. Ask the assistant.",
   link: "A link takes an address that starts with https://, http:// or mailto:.",
+  largest: "These words are as large as a size by hand goes here (8 steps up).",
+  smallest: "These words are as small as a size by hand goes here (4 steps down).",
+  unseen: "The slide has not shown this text's size yet. Try again in a moment.",
 } as const;
 
 /** A layout string's path in the document model: the layouts name a big-number
@@ -220,10 +272,19 @@ export function changeOf(op: MarkOp): RichChange | null {
   const { from: a, to: b } = op;
   if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike" || op.mark === "underline") return typeof op.value === "boolean" ? { op: "mark", a, b, mark: op.mark, on: op.value } : null;
   if (op.mark === "link") return op.value === null || typeof op.value === "string" ? { op: "link", a, b, href: op.value } : null;
-  // A colour or a highlight is taken off with null; a size is changed, not taken off.
+  // A colour or a highlight is taken off with null; a size with its steps.
   if (op.mark === "tone" || op.mark === "highlight") return typeof op.value === "string" || op.value === null ? { op: "style", a, b, [op.mark]: op.value } : null;
-  if (op.mark === "size") return typeof op.value === "string" ? { op: "style", a, b, size: op.value } : null;
+  if (op.mark === "size") return typeof op.value === "string" ? { op: "style", a, b, size: op.value } : op.value === null ? { op: "unsize", a, b } : null;
+  if (op.mark === "step") return op.value === 1 || op.value === -1 ? { op: "step", a, b, by: op.value, own: typeof op.own === "number" ? op.own : null } : null;
   return null;
+}
+
+/** Why a change to a text's characters was refused, in words. */
+export function richWords(why: RichWhy, change: RichChange): string {
+  if (why === "cannot-write") return TEXT_WORDS.cannot;
+  if (why === "limit") return change.op === "step" && change.by < 0 ? TEXT_WORDS.smallest : TEXT_WORDS.largest;
+  if (why === "unseen") return TEXT_WORDS.unseen;
+  return OP_WORDS.invalid;
 }
 
 /** Plan a text or mark op on a slide's file. */
@@ -247,7 +308,7 @@ export function planTextOp(file: string, src: string, op: TextOp | MarkOp): OpPl
     if (!change) return refuse("invalid", OP_WORDS.invalid);
   }
   const r = applyRich(s.value, change);
-  if (!r.ok) return refuse("invalid", r.why === "cannot-write" ? TEXT_WORDS.cannot : OP_WORDS.invalid);
+  if (!r.ok) return refuse("invalid", richWords(r.why, change));
   if (r.value.length > MAX_RICH) return refuse("invalid", TEXT_WORDS.tooLong);
   if (r.value === s.value) return { ok: true, splices: [], selection: { path: op.path } };
   const splice = minimalSplice(s.from, src.slice(s.from, s.to), writeRichString(s, r.value));

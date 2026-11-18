@@ -48,7 +48,7 @@ export function SectionSlide({
         transition={{ duration: 0.7, ease: layoutEase }}
         className="mb-8 h-px w-24 origin-left bg-accent"
       />
-      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} {...partAll(parts, "title", m)} {...richMark(m)}>
+      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} {...partAll(parts, "title", m, headingSize(plainText(title), "hero"))} {...richMark(m)}>
         <RichText text={title} />
       </SlideHeading>
       {subtitle && (
@@ -57,7 +57,7 @@ export function SectionSlide({
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.3 }}
           className="mt-6 max-w-xl break-words font-body text-xl leading-relaxed text-muted"
-          {...partAll(parts, "subtitle", m)}
+          {...partAll(parts, "subtitle", m, "text-xl")}
           {...richMark(m)}
         >
           <RichText text={subtitle} />

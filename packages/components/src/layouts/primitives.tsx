@@ -8,6 +8,9 @@ export const layoutEase = [0.22, 1, 0.36, 1] as const;
  *  and look (`style`, `hidden`) and an editor's markers (`data-*`). */
 export type PartElementProps = { style?: CSSProperties; hidden?: boolean; [data: `data-${string}`]: string | undefined };
 
+/** The kicker's text size, which a step on the kicker part goes from. */
+export const KICKER_SIZE = "text-[13px]";
+
 /** Small mono overline with the brand accent, announces the slide topic. Its text
  *  sits in a span of its own, apart from the rule before it. */
 export function Kicker({ children, text, ...rest }: { children: ReactNode; text?: PartElementProps } & PartElementProps) {
@@ -16,7 +19,7 @@ export function Kicker({ children, text, ...rest }: { children: ReactNode; text?
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: layoutEase }}
-      className="mb-5 flex items-center gap-3 font-mono text-[13px] uppercase tracking-[0.35em] text-accent"
+      className={`mb-5 flex items-center gap-3 font-mono ${KICKER_SIZE} uppercase tracking-[0.35em] text-accent`}
       {...rest}
     >
       <span className="h-px w-8 bg-accent" />

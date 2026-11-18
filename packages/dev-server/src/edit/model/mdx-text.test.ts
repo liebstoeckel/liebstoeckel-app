@@ -173,6 +173,40 @@ describe("MDX text by stamp", () => {
     expect(planCommit(c, { changes: [{ target: stamp(s7, line), now: line }], op: { op: "wrap", a: 2, b: 6, with: { kind: "text", attr: "highlight", value: "text" } } }).ok).toBe(false);
   });
 
+  test("sizes in steps: words wrapped in <Text step>, a Text's step moved, a fixed size turned into steps, all of it taken off", () => {
+    const c = ctx({ "slides/a.mdx": MDX });
+    const line = "A code-first deck engine.";
+    // Some words: a Text around them, which goes from the size around it.
+    run(c, { changes: [{ target: stamp(MDX, line), now: line }], op: { op: "step", by: 1, a: 13, b: 17 } });
+    expect(c.files["slides/a.mdx"]).toContain("A code-first <Text step={1}>deck</Text> engine.");
+    // All of a node in a Text: its step moves; back to none takes the Text away.
+    const s1 = c.files["slides/a.mdx"]!;
+    run(c, { changes: [{ target: stamp(s1, "deck", "slides/a.mdx", 1), now: "deck" }], op: { op: "step", by: 1, a: 0, b: 4 } });
+    expect(c.files["slides/a.mdx"]).toContain("<Text step={2}>deck</Text>");
+    for (let i = 0; i < 2; i++) {
+      const s = c.files["slides/a.mdx"]!;
+      run(c, { changes: [{ target: stamp(s, "deck", "slides/a.mdx", 1), now: "deck" }], op: { op: "step", by: -1, a: 0, b: 4 } });
+    }
+    expect(c.files["slides/a.mdx"]).toBe(MDX);
+    // A Text with a tone keeps it; a fixed size becomes the first step past it (32 px in 24 px text: step 3).
+    const sized = ctx({ "slides/a.mdx": 'Built with <Text tone="accent" size="lg">MDX</Text>.\n' });
+    run(sized, { changes: [{ target: stamp(sized.files["slides/a.mdx"]!, "MDX"), now: "MDX" }], op: { op: "step", by: 1, own: 24, a: 0, b: 3 } });
+    expect(sized.files["slides/a.mdx"]).toBe('Built with <Text tone="accent" step={3}>MDX</Text>.\n');
+    // As the slide sets it: the size comes off, the Text keeps its tone.
+    run(sized, { changes: [{ target: stamp(sized.files["slides/a.mdx"]!, "MDX"), now: "MDX" }], op: { op: "unwrap", mark: "size" } });
+    expect(sized.files["slides/a.mdx"]).toBe('Built with <Text tone="accent">MDX</Text>.\n');
+    // At the end of the range, or a fixed size without the page's size: refused in words.
+    const top = ctx({ "slides/a.mdx": "Built with <Text step={8}>MDX</Text>.\n" });
+    const p = planCommit(top, { changes: [{ target: stamp(top.files["slides/a.mdx"]!, "MDX"), now: "MDX" }], op: { op: "step", by: 1, a: 0, b: 3 } });
+    expect(p.ok ? null : p.refusal.words).toBe("These words are as large as a size by hand goes here (8 steps up).");
+    const unseen = ctx({ "slides/a.mdx": 'Built with <Text size="lg">MDX</Text>.\n' });
+    const q = planCommit(unseen, { changes: [{ target: stamp(unseen.files["slides/a.mdx"]!, "MDX"), now: "MDX" }], op: { op: "step", by: 1, a: 0, b: 3 } });
+    expect(q.ok ? null : q.refusal.words).toBe("The slide has not shown this text's size yet. Try again in a moment.");
+    // A step written as a string is not one `<Text>` takes: left alone.
+    const str = ctx({ "slides/a.mdx": 'Built with <Text step="2">MDX</Text>.\n' });
+    expect(planCommit(str, { changes: [{ target: stamp(str.files["slides/a.mdx"]!, "MDX"), now: "MDX" }], op: { op: "step", by: 1, a: 0, b: 3 } }).ok).toBe(false);
+  });
+
   test("undo is the inverse, refused once the text changed since", () => {
     const c = ctx({ "slides/a.mdx": MDX });
     const r = run(c, { changes: [{ target: stamp(MDX, "Hello deck"), now: "Hello slide" }] });

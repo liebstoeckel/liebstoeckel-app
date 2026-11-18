@@ -32,6 +32,8 @@ export interface ActiveMarks {
   tone: string | null;
   size: string | null;
   highlight: string | null;
+  /** Its size in steps from its own, as written (`"2"`, `"-1"`), or null. */
+  step?: string | null;
 }
 
 /** The modifier keys held with a click (Ctrl or Cmd as `mod`). */
@@ -95,7 +97,7 @@ export type FrameEditMessage =
    *  cannot be changed or saved (`miss`: built by code, typing that crossed formatting,
    *  someone else's change to it, or the text gone from the slide, with what the person
    *  had typed, so it is not lost). */
-  | { type: "edit-text"; phase: "caret"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean; from?: number; to?: number }
+  | { type: "edit-text"; phase: "caret"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean; from?: number; to?: number; px?: number; own?: number }
   | { type: "edit-text"; phase: "save"; seq: number; session: number; slide: number; commit: EditCommit; sel?: TextSnapshot }
   | { type: "edit-text"; phase: "end"; session: number }
   | { type: "edit-text"; phase: "miss"; slide: number; box: EditBox; why: MissReason; text?: string }
@@ -130,13 +132,19 @@ export interface PartBox {
   y: number;
   w: number;
   h: number;
+  /** The size its words show at, and the size the layout gives them without a size by
+   *  hand, in whole canvas pixels: only for the bar to show and for turning a fixed size
+   *  into steps (never what is written). */
+  px?: number;
+  own?: number;
 }
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
 
-/** A mark the editor puts on the selection in the text being edited. */
-export type BarAction = { wrap: Wrap } | { unwrap: Unwrap } | { restyle: TextAttr; value: string };
+/** A mark the editor puts on the selection in the text being edited; `step`: one step
+ *  larger (1) or smaller (-1), with the text's own size as the page showed it. */
+export type BarAction = { wrap: Wrap } | { unwrap: Unwrap } | { restyle: TextAttr; value: string } | { step: 1 | -1; own: number | null };
 
 /** Editor to page. */
 export type EditorEditMessage =
@@ -188,8 +196,8 @@ const FORMATS = new Set(["bold", "italic", "strike", "underline"]);
 const TONE_SET = new Set<string>(TONES.map((t) => t.value));
 const SIZE_SET = new Set<string>(SIZES.map((s) => s.value));
 const HIGHLIGHT_SET = new Set<string>(HIGHLIGHTS.map((h) => h.value));
-const UNWRAPS = new Set(["bold", "italic", "strike", "underline", "link", "tone", "highlight"]);
-const isAttr = (v: unknown): v is TextAttr => v === "tone" || v === "size" || v === "highlight";
+const UNWRAPS = new Set(["bold", "italic", "strike", "underline", "link", "tone", "highlight", "size"]);
+const isAttr = (v: unknown): v is TextAttr => v === "tone" || v === "size" || v === "highlight" || v === "step";
 
 /** A box from the page (viewport px and the viewport's size) as clamped fractions. */
 export function readBox(rect: unknown, vw: unknown, vh: unknown): EditBox | null {
@@ -325,6 +333,10 @@ function readOp(v: unknown): EditOp | null | undefined {
   const range = a !== undefined && b !== undefined ? { a, b } : {};
   if (o.op === "unwrap" && typeof o.mark === "string" && UNWRAPS.has(o.mark)) return { op: "unwrap", mark: o.mark as Unwrap, ...range };
   if (o.op === "restyle" && isAttr(o.attr) && textAttrOk(o.attr, o.value)) return { op: "restyle", attr: o.attr, value: o.value as string, ...range };
+  if (o.op === "step" && (o.by === 1 || o.by === -1) && a !== undefined && b !== undefined && b > a) {
+    const own = o.own === undefined ? undefined : sizeOf(o.own);
+    return own === null ? null : { op: "step", by: o.by, a, b, ...(own !== undefined ? { own } : {}) };
+  }
   return null;
 }
 
@@ -371,6 +383,7 @@ function readMarks(v: unknown): ActiveMarks {
     tone: typeof m.tone === "string" && TONE_SET.has(m.tone) ? m.tone : null,
     size: typeof m.size === "string" && SIZE_SET.has(m.size) ? m.size : null,
     highlight: typeof m.highlight === "string" && HIGHLIGHT_SET.has(m.highlight) ? m.highlight : null,
+    step: typeof m.step === "string" && /^-?[1-8]$/.test(m.step) && Number(m.step) >= -4 ? m.step : null,
   };
 }
 
@@ -485,7 +498,7 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         const from = int(d.from, MAX_TEXT);
         const to = int(d.to, MAX_TEXT);
         const at = from !== null && to !== null && from <= to ? { from, to } : {};
-        return { type: "edit-text", phase: "caret", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true, ...at };
+        return { type: "edit-text", phase: "caret", session, box, marks: readMarks(d.marks), range: d.range === true, whole: d.whole === true, ...at, ...readSizes(d) };
       }
       if (d.phase === "save") {
         const seq = int(d.seq);
@@ -559,6 +572,15 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
   }
 }
 
+/** A text size the page reports: whole canvas pixels, 1 to 2000. */
+const textPx = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 2000 ? v : null);
+/** The sizes a page reports with a selection, each left out unless it is one. */
+function readSizes(d: Record<string, unknown> | null): { px?: number; own?: number } {
+  const px = textPx(d?.px);
+  const own = textPx(d?.own);
+  return { ...(px !== null ? { px } : {}), ...(own !== null ? { own } : {}) };
+}
+
 /** The selected parts' boxes on the canvas as the page reports them: names as a layout
  *  writes them, each once, at most a selection's worth, finite numbers within twice the
  *  canvas (a part may stick out of it); null for anything else. */
@@ -574,7 +596,7 @@ export function readPartBoxes(v: unknown): PartBox[] | null {
     const w = b ? num(b.w, 0, 2 * CANVAS_W) : null;
     const h = b ? num(b.h, 0, 2 * CANVAS_H) : null;
     if (!part || x === null || y === null || w === null || h === null || out.some((o) => o.part === part)) return null;
-    out.push({ part, x, y, w, h });
+    out.push({ part, x, y, w, h, ...readSizes(b) });
   }
   return out;
 }
@@ -595,13 +617,18 @@ export interface BarState {
   active: ActiveMarks;
   /** Why the marks are off, in words for a tooltip. */
   hint: string | null;
+  /** The size the selected words show at (none: they differ, or the page has not said),
+   *  and the text's size without a size of its own, in whole canvas pixels. */
+  px?: number | null;
+  own?: number | null;
 }
 
-export function barState(allowedMarks: boolean, select: { marks: ActiveMarks; range: boolean; whole: boolean } | null): BarState {
+export function barState(allowedMarks: boolean, select: { marks: ActiveMarks; range: boolean; whole: boolean; px?: number; own?: number } | null): BarState {
   const active = select?.marks ?? { bold: false, italic: false, strike: false, underline: false, link: false, tone: null, size: null, highlight: null };
-  if (!allowedMarks) return { marks: false, range: false, active, hint: "Only the words of this text change here. For bold, underline, links, colours, highlights or sizes, ask the assistant." };
+  const sizes = { px: select?.px ?? null, own: select?.own ?? null };
+  if (!allowedMarks) return { marks: false, range: false, active, hint: "Only the words of this text change here. For bold, underline, links, colours, highlights or sizes, ask the assistant.", ...sizes };
   const range = !!select && (select.range || select.whole);
-  return { marks: true, range, active, hint: range ? null : "Select some words first." };
+  return { marks: true, range, active, hint: range ? null : "Select some words first.", ...sizes };
 }
 
 /** A whole-part change as an editor's bar sends it (restyle, hide, reset, a typed figure); the
@@ -614,6 +641,12 @@ export function readPartChange(v: unknown): PartChange | null {
   // Free text, so checked here as well as when it is planned: short, one line, no
   // control characters or direction overrides.
   if (c.kind === "figure") return typeof c.text === "string" && figureTextOk(c.text) ? { kind: "figure", text: c.text } : null;
+  // One step: the size the page showed only picks which step a fixed size becomes.
+  if (c.kind === "step") {
+    if (c.by !== 1 && c.by !== -1) return null;
+    const own = c.own === undefined ? undefined : textPx(c.own);
+    return own === null ? null : { kind: "step", by: c.by, ...(own !== undefined ? { own } : {}) };
+  }
   if (c.kind !== "style") return null;
   const out: Extract<PartChange, { kind: "style" }> = { kind: "style" };
   for (const k of ["tone", "size", "align"] as const) {

@@ -8,7 +8,7 @@
 // strike, underline, web and mail links, line breaks), read by a small tokenizer, never by a live
 // page; else plain text. Pure and browser-safe.
 
-import { parseRich, serialiseRich, type CharMarks, type LayoutList, type LayoutValue, type PartOverride, type RichRun } from "@liebstoeckel/components/markup";
+import { parseRich, serialiseRich, stepOf, type CharMarks, type LayoutList, type LayoutValue, type PartOverride, type RichRun } from "@liebstoeckel/components/markup";
 import { MAX_RICH, SAFE_HREF } from "../rich";
 import { cleanOverride } from "./override";
 import { nodeAt, readSlide, type SlideDoc } from "./read";
@@ -142,6 +142,9 @@ function cleanMarks(m: CharMarks): CharMarks {
   if (typeof m.href === "string" && m.href.length <= 2000 && SAFE_HREF.test(m.href)) out.href = m.href;
   if (m.tone) out.tone = m.tone;
   if (m.size) out.size = m.size;
+  // A step only as the markup reads one: a whole number from -4 to 8.
+  const step = stepOf(m.step);
+  if (step) out.step = step;
   if (m.highlight) out.highlight = m.highlight;
   return out;
 }

@@ -18,7 +18,8 @@ export interface KeyLike {
 /** A key in one normal form: `Mod+Shift+Z`, `ArrowLeft`, `Shift+ArrowLeft`, `?`,
  *  `Space`. `Mod` is Cmd on a Mac and Ctrl elsewhere; the other one is named
  *  (`Ctrl+` on a Mac, `Meta+` elsewhere). A letter is upper case with Shift named;
- *  any other character already carries Shift (`?`, not `Shift+/`). Self-contained:
+ *  any other character already carries Shift (`?`, not `Shift+/`), except Mod+Shift with
+ *  the comma or full-stop key (`Mod+Shift+,`, `Mod+Shift+.`). Self-contained:
  *  the deck's page runs it too. */
 export function keyName(e: KeyLike, mac: boolean): string {
   const k = typeof e.key === "string" ? e.key : "";
@@ -31,6 +32,9 @@ export function keyName(e: KeyLike, mac: boolean): string {
   if (k === " ") base = "Space";
   else if (e.altKey && /^Key[A-Z]$/.test(code)) base = code.slice(3);
   else if (e.altKey && /^Digit[0-9]$/.test(code)) base = code.slice(5);
+  // Mod+Shift with the comma or full-stop key names that key, whatever character
+  // Shift makes of it on this keyboard (`<` and `>` in the US, `;` and `:` in Germany).
+  else if (mod && shift && (code === "Comma" || code === "Period")) base = code === "Comma" ? "," : ".";
   else if (Array.from(k).length === 1) {
     if (/^[a-z]$/i.test(k)) base = k.toUpperCase();
     else shift = false;

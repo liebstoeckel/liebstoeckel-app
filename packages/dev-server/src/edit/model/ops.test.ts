@@ -403,3 +403,73 @@ describe("Align and Distribute: each part its own move, one change set", () => {
     expect(r.ok && r.text).toContain(`{ id: "s1", kind: "shape", shape: "rect", x: 1272, y: 120, w: 200, h: 100 }`);
   });
 });
+
+describe("sizes in steps (A- and A+)", () => {
+  const TITLE = (title: string, parts = "") => `${imp("TitleSlide")}export default function S() {
+  return <TitleSlide title=${JSON.stringify(title)}${parts ? ` parts={${parts}}` : ""} />;
+}
+`;
+  const apply = (src: string, op: Op): string => {
+    const p = planOp("slides/s.tsx", src, op);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(src, p.splices);
+    if (!r.ok) throw new Error("splices do not fit");
+    expect(readSlide("slides/s.tsx", r.text)?.problems).toEqual([]);
+    return r.text;
+  };
+  const step = (from: number, to: number, by: 1 | -1, own?: number): Op => ({ op: "mark", path: "title", from, to, mark: "step", value: by, ...(own ? { own } : {}) });
+
+  test("A+ on plain words: one step up, then another; A- back leaves no step", () => {
+    const one = apply(TITLE("Revenue grew"), step(0, 7, 1));
+    expect(one).toContain('title="[Revenue]{step=1} grew"');
+    const two = apply(one, step(0, 7, 1));
+    expect(two).toContain('title="[Revenue]{step=2} grew"');
+    expect(apply(apply(two, step(0, 7, -1)), step(0, 7, -1))).toBe(TITLE("Revenue grew"));
+  });
+
+  test("A+ on words with a fixed size: the first step past the size they show, the name gone in the same change", () => {
+    // 32 px words in a 24 px text: step 3 shows 34 px, the first past 32.
+    expect(apply(TITLE("[Revenue]{size=lg} grew"), step(0, 7, 1, 24))).toContain('title="[Revenue]{step=3} grew"');
+    // A- goes to the first step under it: step 2 shows 30 px.
+    expect(apply(TITLE("[Revenue]{size=lg} grew"), step(0, 7, -1, 24))).toContain('title="[Revenue]{step=2} grew"');
+    // Other marks on the words stay.
+    expect(apply(TITLE("[Revenue]{tone=accent size=lg} grew"), step(0, 7, 1, 24))).toContain('title="[Revenue]{tone=accent step=3} grew"');
+    // Without the text's own size from the page, a fixed size is not guessed at.
+    const p = planOp("slides/s.tsx", TITLE("[Revenue]{size=lg} grew"), step(0, 7, 1));
+    expect(p.ok ? null : p.words).toBe("The slide has not shown this text's size yet. Try again in a moment.");
+  });
+
+  test("at the ends of the range the change is refused in words", () => {
+    const big = TITLE("[Revenue]{step=8} grew");
+    const p = planOp("slides/s.tsx", big, step(0, 7, 1));
+    expect(p.ok ? null : p.words).toBe("These words are as large as a size by hand goes here (8 steps up).");
+    const small = planOp("slides/s.tsx", TITLE("[Revenue]{step=-4} grew"), step(0, 7, -1));
+    expect(small.ok ? null : small.words).toBe("These words are as small as a size by hand goes here (4 steps down).");
+    // A range where some words are at the end: the others still move, those stay.
+    expect(apply(TITLE("[Revenue]{step=8} grew"), step(0, 12, 1))).toContain('title="[Revenue]{step=8}[ grew]{step=1}"');
+  });
+
+  test("on a range inside a part that has a step of its own: the words step from the part's size", () => {
+    const src = TITLE("Revenue grew", '{ title: { step: 2 } }');
+    const out = apply(src, step(8, 12, 1));
+    expect(out).toContain('title="Revenue [grew]{step=1}"');
+    expect(out).toContain("parts={{ title: { step: 2 } }}");
+  });
+
+  test("a whole part: steps from its own, a fixed size turned into steps from the page's own size, as the slide sets it takes both off", () => {
+    const over = (patch: unknown): Op => ({ op: "override", path: "title", patch } as Op);
+    const up = apply(TITLE("Revenue grew"), over({ kind: "step", by: 1 }));
+    expect(up).toContain("parts={{ title: { step: 1 } }}");
+    const three = apply(apply(up, over({ kind: "step", by: 1 })), over({ kind: "step", by: 1 }));
+    expect(three).toContain("parts={{ title: { step: 3 } }}");
+    // Back down three times: no step, and no parts prop, left.
+    let back = three;
+    for (let i = 0; i < 3; i++) back = apply(back, over({ kind: "step", by: -1 }));
+    expect(back).toBe(TITLE("Revenue grew"));
+    // A 52 px title set to size lg (32 px): A+ is the first step past 32 from 52 (step -3 shows 37).
+    expect(apply(TITLE("Revenue grew", '{ title: { size: "lg", bold: true } }'), over({ kind: "step", by: 1, own: 52 }))).toContain("parts={{ title: { step: -3, bold: true } }}");
+    expect(apply(TITLE("Revenue grew", '{ title: { size: "lg", step: 2 } }'), over({ kind: "style", size: null }))).toBe(TITLE("Revenue grew"));
+    const top = planOp("slides/s.tsx", TITLE("Revenue grew", "{ title: { step: 8 } }"), over({ kind: "step", by: 1 }));
+    expect(top.ok ? null : top.words).toBe("This is as large as a size by hand goes here (8 steps up).");
+  });
+});

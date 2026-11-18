@@ -14,6 +14,10 @@ export interface CanvasBox {
   y: number;
   w: number;
   h: number;
+  /** The size its words show at, and the size the layout gives them, in whole canvas
+   *  pixels, as the page reported them (for the size control only). */
+  px?: number;
+  own?: number;
 }
 
 /** A selected part and where it shows now. */

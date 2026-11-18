@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { ChartSlidePart, Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem } from "../layer";
-import { Caption, Kicker, SlideHeading, layoutEase } from "./primitives";
+import { Caption, Kicker, SlideHeading, layoutEase, KICKER_SIZE } from "./primitives";
 
 /**
  * ChartSlide: the standard data slide, a heading column on the left and the
@@ -42,15 +42,15 @@ export function ChartSlide({
     <div className="flex h-full w-full items-center gap-12">
       <div className="w-[33%] shrink-0">
         {kicker && (
-          <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+          <Kicker {...partAll(parts, "kicker", m, KICKER_SIZE)} text={richMark(m)}>
             <RichText text={kicker} />
           </Kicker>
         )}
-        <SlideHeading sizeClass="text-[52px]" {...partAll(parts, "title", m)} {...richMark(m)}>
+        <SlideHeading sizeClass="text-[52px]" {...partAll(parts, "title", m, "text-[52px]")} {...richMark(m)}>
           <RichText text={title} />
         </SlideHeading>
         {insight && (
-          <Caption className="max-w-md" {...partAll(parts, "insight", m)} {...richMark(m)}>
+          <Caption className="max-w-md" {...partAll(parts, "insight", m, "text-xl")} {...richMark(m)}>
             <RichText text={insight} />
           </Caption>
         )}

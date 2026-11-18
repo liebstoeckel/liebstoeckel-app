@@ -9,7 +9,8 @@
 // to the slide; tones, sizes and alignments come from closed sets. Pure and
 // browser-safe.
 
-import { TEXT_SIZES, TEXT_TONES, type PartOverride } from "@liebstoeckel/components/markup";
+import { stepOf, TEXT_SIZES, TEXT_TONES, type PartOverride } from "@liebstoeckel/components/markup";
+import { stepMarks, TEXT_WORDS } from "./text";
 import { attrOf, type JsxElement } from "../jsx-scan";
 import { findPart, type PartRefusal } from "../parts";
 import type { Splice } from "../splice";
@@ -18,7 +19,12 @@ import { finish, refuse, type OpPlanned, type OpRefusal } from "./result";
 /** A change to a whole part. Offsets and sizes in canvas pixels, whole numbers. */
 export type OverridePatch =
   | { kind: "move"; dx: number; dy: number; w?: number; h?: number }
+  /** `size: null` takes the part's size off, its steps too. */
   | { kind: "style"; tone?: string | null; size?: string | null; align?: string | null; bold?: boolean; italic?: boolean }
+  /** One step larger (1) or smaller (-1), from the step the file states; a fixed size
+   *  is turned into steps from `own`, the part's size without a size by hand as the
+   *  page showed it (it only picks which step of the closed set is written). */
+  | { kind: "step"; by: 1 | -1; own?: number }
   | { kind: "hide"; hidden: boolean }
   | { kind: "reset" }
   /** The whole override at once, as a pasted or duplicated item brings its own: every
@@ -49,6 +55,12 @@ const REFUSED: Record<PartRefusal, [OpRefusal, string]> = {
   invalid: ["invalid", OVERRIDE_WORDS.invalid],
 };
 const no = (why: PartRefusal): OpPlanned => refuse(REFUSED[why][0], REFUSED[why][1]);
+
+/** Why a part cannot be one step larger or smaller, in words. */
+export const STEP_WORDS = {
+  largest: "This is as large as a size by hand goes here (8 steps up).",
+  smallest: "This is as small as a size by hand goes here (4 steps down).",
+} as const;
 
 const CANVAS_W = 1280;
 const CANVAS_H = 720;
@@ -103,12 +115,23 @@ export function planOverride(file: string, src: string, op: OverrideOp): OpPlann
       return true;
     };
     if (!pick(change.tone, TEXT_TONES, "tone") || !pick(change.size, TEXT_SIZES, "size") || !pick(change.align, ALIGNS, "align")) return no("invalid");
+    if (change.size === null) delete next.step;
     for (const k of ["bold", "italic"] as const) {
       const v = change[k];
       if (v === true) next[k] = true;
       else if (v === false) delete next[k];
       else if (v !== undefined) return no("invalid");
     }
+  } else if (change.kind === "step") {
+    if (!info.text) return no("not-text");
+    if (change.by !== 1 && change.by !== -1) return no("invalid");
+    const own = typeof change.own === "number" && Number.isFinite(change.own) && change.own > 0 && change.own <= 10_000 ? change.own : null;
+    const m = stepMarks({ ...(typeof prev.size === "string" && (TEXT_SIZES as readonly string[]).includes(prev.size) ? { size: prev.size } : {}), ...(stepOf(prev.step) ? { step: prev.step } : {}) }, change.by, own);
+    if (m === "unseen") return refuse("invalid", TEXT_WORDS.unseen);
+    if (m === "limit") return refuse("invalid", change.by > 0 ? STEP_WORDS.largest : STEP_WORDS.smallest);
+    delete next.size;
+    delete next.step;
+    if (m.step) next.step = m.step;
   } else if (change.kind === "hide") {
     if (change.hidden === true) next.hidden = true;
     else if (change.hidden === false) delete next.hidden;
@@ -152,6 +175,8 @@ export function cleanOverride(v: unknown, text = true): PartOverride | null {
   if (text) {
     if (typeof o.tone === "string" && (TEXT_TONES as readonly string[]).includes(o.tone)) out.tone = o.tone as PartOverride["tone"];
     if (typeof o.size === "string" && (TEXT_SIZES as readonly string[]).includes(o.size)) out.size = o.size as PartOverride["size"];
+    const step = stepOf(o.step);
+    if (step) out.step = step;
     if (typeof o.align === "string" && (ALIGNS as readonly string[]).includes(o.align)) out.align = o.align as PartOverride["align"];
     if (o.bold === true) out.bold = true;
     if (o.italic === true) out.italic = true;
@@ -160,7 +185,7 @@ export function cleanOverride(v: unknown, text = true): PartOverride | null {
   return Object.keys(out).length ? out : null;
 }
 
-const KEY_ORDER = ["x", "y", "w", "h", "tone", "size", "align", "bold", "italic", "hidden"] as const;
+const KEY_ORDER = ["x", "y", "w", "h", "tone", "size", "step", "align", "bold", "italic", "hidden"] as const;
 
 /** `{ title: { x: 40, y: -12 }, "bullets.2": { tone: "accent" } }`, or null when empty. */
 export function writeParts(parts: Record<string, PartOverride>): string | null {

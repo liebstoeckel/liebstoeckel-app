@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, type PartAlign } from "./markup";
+import { LAYER_ITEM_FIELDS, stepOf, stepPx, type PartAlign, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage } from "./layouts/image-place";
@@ -35,6 +35,9 @@ export interface LayerText extends LayerItemBase {
   kind: "text";
   text: string;
   tone?: TextTone;
+  /** A size in steps from the text box's own size: a whole number from -4 to 8, each
+   *  step 1.125 times the one below. */
+  step?: TextStep;
   align?: PartAlign;
   bold?: boolean;
   italic?: boolean;
@@ -123,6 +126,8 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       const item: LayerText = { kind: "text", id, x, y, w: size(o.w) ?? 400, text: o.text };
       const t = tone(o.tone);
       if (t) item.tone = t;
+      const st = stepOf(o.step);
+      if (st) item.step = st;
       if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
       if (o.bold === true) item.bold = true;
       if (o.italic === true) item.italic = true;
@@ -164,7 +169,7 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
 const color = (t: TextTone | "none" | undefined): string => (t && t !== "none" ? TONE_VAR[t] : "none");
 
 function TextItem({ item, editable }: { item: LayerText; editable: boolean }) {
-  const style: CSSProperties = { fontSize: TEXT_PX, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"], whiteSpace: "pre-line", overflowWrap: "anywhere" };
+  const style: CSSProperties = { fontSize: item.step ? stepPx(TEXT_PX, item.step) : TEXT_PX, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"], whiteSpace: "pre-line", overflowWrap: "anywhere" };
   if (item.align) style.textAlign = item.align;
   if (item.bold) style.fontWeight = 700;
   if (item.italic) style.fontStyle = "italic";

@@ -300,7 +300,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
       // Where the selected parts are on the canvas: only read for the parts this shell
       // selected (Align and Distribute look them up by path).
-      boxes = m.parts?.length ? { slide: m.slide, at: Object.fromEntries(m.parts.map((b) => [b.part, { x: b.x, y: b.y, w: b.w, h: b.h }])) } : null;
+      boxes = m.parts?.length ? { slide: m.slide, at: Object.fromEntries(m.parts.map((b) => [b.part, { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.px ? { px: b.px } : {}), ...(b.own ? { own: b.own } : {}) }])) } : null;
     }
   };
 

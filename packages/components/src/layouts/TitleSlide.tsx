@@ -3,7 +3,7 @@ import { plainText, type Parts, type TitleSlidePart } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
-import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
 
 /**
  * TitleSlide, the deck opener: kicker, oversized display title, subtitle and an
@@ -43,11 +43,11 @@ export function TitleSlide({
   const content = (
     <>
       {kicker && (
-        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+        <Kicker {...partAll(parts, "kicker", m, KICKER_SIZE)} text={richMark(m)}>
           <RichText text={kicker} />
         </Kicker>
       )}
-      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} delay={0.1} {...partAll(parts, "title", m)} {...richMark(m)}>
+      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} delay={0.1} {...partAll(parts, "title", m, headingSize(plainText(title), "hero"))} {...richMark(m)}>
         <RichText text={title} />
       </SlideHeading>
       {subtitle && (
@@ -56,7 +56,7 @@ export function TitleSlide({
           animate={{ opacity: 1 }}
           transition={{ duration: 0.7, delay: 0.4 }}
           className="mt-8 max-w-2xl break-words font-body text-2xl leading-relaxed text-muted"
-          {...partAll(parts, "subtitle", m)}
+          {...partAll(parts, "subtitle", m, "text-2xl")}
           {...richMark(m)}
         >
           <RichText text={subtitle} />
@@ -68,7 +68,7 @@ export function TitleSlide({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, ease: layoutEase, delay: 0.55 }}
           className="mt-14 flex items-center gap-4 font-mono text-sm uppercase tracking-[0.2em] text-muted"
-          {...partAll(parts, "byline", m)}
+          {...partAll(parts, "byline", m, "text-sm")}
         >
           {byline && (
             <span {...richMark(m)}>

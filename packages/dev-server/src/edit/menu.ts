@@ -37,7 +37,7 @@ export interface MenuSection {
 
 /** What a selection's menu offers, in the toolbar's order. */
 const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[] }> = [
-  { id: "text", ids: ["bold", "italic", "underline", "strike", "link", "colour", "highlight", "size"] },
+  { id: "text", ids: ["bold", "italic", "underline", "strike", "link", "colour", "highlight", "size.down", "size.up"] },
   { id: "list", ids: ["item.add", "item.up", "item.down", "item.otherColumn", "item.delete"] },
   { id: "part", ids: ["align", "hide", "reset", "figure"] },
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },

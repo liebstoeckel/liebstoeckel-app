@@ -13,9 +13,9 @@
 import { findLiterals, literalSplices } from "../literals";
 import { scanOpeningTag, setAttrSplice } from "../jsx-tag";
 import { minimalSplice, orderedSplices, splicesFit, type Splice } from "../splice";
-import { HIGHLIGHT_TONES, TEXT_TONES, type TextTone } from "@liebstoeckel/components/markup";
+import { HIGHLIGHT_TONES, stepOf, TEXT_TONES, type CharMarks, type TextTone } from "@liebstoeckel/components/markup";
 import { refuse, type OpPlanned } from "./result";
-import type { MarkOp, TextOp } from "./text";
+import { stepMarks, TEXT_WORDS, type MarkOp, type TextOp } from "./text";
 
 /** How a colour control groups the tones: the text colours, the brand's colours, their
  *  soft tints, their strong shades, the chart colours. */
@@ -69,8 +69,9 @@ const MARK_ALT: Record<Format, [string, string][]> = {
   underline: [["<u>", "</u>"]],
 };
 
-/** What a `<Text>` sets on the words it holds. */
-export type TextAttr = "tone" | "size" | "highlight";
+/** What a `<Text>` sets on the words it holds (`step` only as the editor writes it:
+ *  a whole number from -4 to 8, never 0). */
+export type TextAttr = "tone" | "size" | "highlight" | "step";
 export type Wrap = { kind: "format"; format: Format } | { kind: "link"; href: string } | { kind: "text"; attr: TextAttr; value: string };
 
 /** The longest text changed by hand at once. */
@@ -209,6 +210,7 @@ export function textAttrOk(attr: unknown, value: unknown): boolean {
   if (attr === "tone") return TONES.some((t) => t.value === value);
   if (attr === "size") return SIZES.some((s) => s.value === value);
   if (attr === "highlight") return HIGHLIGHTS.some((h) => h.value === value);
+  if (attr === "step") return /^-?[1-8]$/.test(value) && stepOf(Number(value)) !== null;
   return false;
 }
 
@@ -222,9 +224,10 @@ function wrapMarkers(w: Wrap): [string, string] | null {
   return [textOpen({ [w.attr]: w.value }), "</Text>"];
 }
 
-/** The opening of a `<Text>` as the editor writes it: `<Text tone="accent" size="lg" highlight="primary">`. */
-export function textOpen(props: { tone?: string | null; size?: string | null; highlight?: string | null }): string {
-  return `<Text${props.tone ? ` tone="${props.tone}"` : ""}${props.size ? ` size="${props.size}"` : ""}${props.highlight ? ` highlight="${props.highlight}"` : ""}>`;
+/** The opening of a `<Text>` as the editor writes it: `<Text tone="accent" size="lg" step={2} highlight="primary">`. */
+export function textOpen(props: { tone?: string | null; size?: string | null; step?: string | number | null; highlight?: string | null }): string {
+  const step = props.step === null || props.step === undefined ? null : stepOf(Number(props.step));
+  return `<Text${props.tone ? ` tone="${props.tone}"` : ""}${props.size ? ` size="${props.size}"` : ""}${step ? ` step={${step}}` : ""}${props.highlight ? ` highlight="${props.highlight}"` : ""}>`;
 }
 
 /** The text change of one stamped node, with an optional wrap of now[a, b). The
@@ -331,10 +334,77 @@ function restyleSplices(source: string, range: { from: number; to: number }, att
   const markers = wrapMarkers({ kind: "text", attr, value });
   if (!markers) return null;
   const tag = textAround(source, range);
-  if (tag) return [setAttrSplice(source, tag, attr, value)];
+  if (tag) return [setAttrSplice(source, tag, attr, attr === "step" ? Number(value) : value)];
   return [
     { from: range.from, to: range.from, expect: "", insert: markers[0] },
     { from: range.to, to: range.to, expect: "", insert: markers[1] },
+  ];
+}
+
+/** A `<Text>`'s size as it states it: its fixed size and its step (null when it writes
+ *  either in a way the editor does not read: an expression, a value out of its set). */
+function textSize(source: string, tag: NonNullable<ReturnType<typeof textAround>>): Pick<CharMarks, "size" | "step"> | null {
+  const out: Pick<CharMarks, "size" | "step"> = {};
+  for (const a of tag.attrs) {
+    if (a.name !== "size" && a.name !== "step") continue;
+    const raw = a.value ? source.slice(a.value.from, a.value.to) : "";
+    const m = /^(?:"([^"]*)"|'([^']*)'|\{\s*(-?\d{1,2})\s*\})$/.exec(raw);
+    if (!m) return null;
+    const v = m[1] ?? m[2] ?? m[3]!;
+    if (a.name === "size") {
+      if (!SIZES.some((x) => x.value === v)) return null;
+      out.size = v as CharMarks["size"];
+    } else {
+      // `step="2"` is a string, which `<Text>` does not take: only `step={2}` counts.
+      if (m[3] === undefined) return null;
+      const n = stepOf(Number(v));
+      if (n === null) return null;
+      if (n) out.step = n;
+    }
+  }
+  return out;
+}
+
+/** The opening of a `<Text>` written again with its size attributes replaced: the
+ *  others kept as they are written. Null when the tag holds anything else (a spread). */
+function retagSize(source: string, tag: NonNullable<ReturnType<typeof textAround>>, step: number | null): { open: string; empty: boolean } | null {
+  // Only named attributes between the name and the end: a spread or a comment is left alone.
+  let rest = source.slice(tag.nameEnd, tag.end);
+  for (const a of [...tag.attrs].sort((x, y) => y.from - x.from)) rest = rest.slice(0, a.from - tag.nameEnd) + rest.slice(a.to - tag.nameEnd);
+  if (rest.replace(/\s+/g, "") !== ">") return null;
+  const kept = tag.attrs.filter((a) => a.name !== "size" && a.name !== "step").map((a) => source.slice(a.from, a.to));
+  if (kept.length === 0 && !step) return { open: "", empty: true };
+  return { open: `<Text${kept.map((k) => ` ${k}`).join("")}${step ? ` step={${step}}` : ""}>`, empty: false };
+}
+
+/** The whole of a node one step larger or smaller: the `<Text>` that wraps exactly it
+ *  takes its step from its own (a fixed size turned into steps from `own`), the `<Text>`
+ *  gone when nothing is left on it; a node without one is wrapped in `<Text step={1}>`. */
+function restepSplices(source: string, range: { from: number; to: number }, by: 1 | -1, own: number | null): Splice[] | { refused: string } | null {
+  const tag = textAround(source, range);
+  if (!tag) {
+    return [
+      { from: range.from, to: range.from, expect: "", insert: textOpen({ step: by }) },
+      { from: range.to, to: range.to, expect: "", insert: "</Text>" },
+    ];
+  }
+  const now = textSize(source, tag);
+  if (!now) return null;
+  const m = stepMarks(now, by, own);
+  if (m === "unseen") return { refused: TEXT_WORDS.unseen };
+  if (m === "limit") return { refused: by > 0 ? TEXT_WORDS.largest : TEXT_WORDS.smallest };
+  return sizeTag(source, tag, range, m.step ?? null);
+}
+
+/** The `<Text>` around a node with its size set to `step` (null: no size at all). */
+function sizeTag(source: string, tag: NonNullable<ReturnType<typeof textAround>>, range: { from: number; to: number }, step: number | null): Splice[] | null {
+  const t = retagSize(source, tag, step);
+  if (!t) return null;
+  const old = source.slice(tag.from, tag.end);
+  if (!t.empty) return t.open === old ? [] : [{ from: tag.from, to: tag.end, expect: old, insert: t.open }];
+  return [
+    { from: tag.from, to: tag.end, expect: old, insert: "" },
+    { from: range.to, to: range.to + 7, expect: "</Text>", insert: "" },
   ];
 }
 
@@ -361,7 +431,7 @@ function unstyleSplices(source: string, range: { from: number; to: number }, att
 /** The mark a mark op puts on an MDX text: a wrap around [from, to) of the typed text,
  *  or, on the whole of it, a mark taken off, a colour, size or highlight set, or a
  *  colour or highlight taken off. */
-function markOf(op: MarkOp, len: number): { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: TextAttr; value: string } | { unstyle: "tone" | "highlight" } | null {
+function markOf(op: MarkOp, len: number): { wrap: Wrap } | { unwrap: Format | "link" } | { restyle: TextAttr; value: string } | { unstyle: "tone" | "highlight" } | { restep: 1 | -1; own: number | null } | { unsize: true } | null {
   if (op.mark === "bold" || op.mark === "italic" || op.mark === "strike" || op.mark === "underline") {
     if (op.value === true) return { wrap: { kind: "format", format: op.mark } };
     return op.value === false ? { unwrap: op.mark } : null;
@@ -371,6 +441,14 @@ function markOf(op: MarkOp, len: number): { wrap: Wrap } | { unwrap: Format | "l
     return op.value === null ? { unwrap: "link" } : null;
   }
   if ((op.mark === "tone" || op.mark === "highlight") && op.value === null) return { unstyle: op.mark };
+  // A size taken off: on the whole text only (the `<Text>` around exactly it).
+  if (op.mark === "size" && op.value === null) return op.from === 0 && op.to === len ? { unsize: true } : null;
+  if (op.mark === "step" && (op.value === 1 || op.value === -1)) {
+    // On the whole text: the step of the `<Text>` around exactly it; on some of its
+    // words: a `<Text step>` around them, which goes from the size around it.
+    if (op.from === 0 && op.to === len) return { restep: op.value, own: typeof op.own === "number" && Number.isFinite(op.own) && op.own > 0 && op.own <= 10_000 ? op.own : null };
+    return { wrap: { kind: "text", attr: "step", value: String(op.value) } };
+  }
   if ((op.mark === "tone" || op.mark === "size" || op.mark === "highlight") && typeof op.value === "string") {
     // On the whole text: on the `<Text>` around exactly it, or a new one.
     if (op.from === 0 && op.to === len) return { restyle: op.mark, value: op.value };
@@ -411,7 +489,12 @@ export function planAtOps(src: string, ops: ReadonlyArray<TextOp | MarkOp>): OpP
     if (mark && !m) return refuse("invalid", PAGE_WORDS.invalid);
     if (m && !("wrap" in m)) {
       if (now !== was) return refuse("invalid", PAGE_WORDS.invalid);
-      const s = "unwrap" in m ? unwrapSplices(src, range, m.unwrap) : "unstyle" in m ? unstyleSplices(src, range, m.unstyle) : restyleSplices(src, range, m.restyle, m.value);
+      const unsize = () => {
+        const tag = textAround(src, range);
+        return tag && textSize(src, tag) ? sizeTag(src, tag, range, null) : null;
+      };
+      const s = "unwrap" in m ? unwrapSplices(src, range, m.unwrap) : "unstyle" in m ? unstyleSplices(src, range, m.unstyle) : "restep" in m ? restepSplices(src, range, m.restep, m.own) : "unsize" in m ? unsize() : restyleSplices(src, range, m.restyle, m.value);
+      if (s && "refused" in s) return refuse("invalid", s.refused);
       if (!s) return refuse("invalid", PAGE_WORDS.invalid);
       splices.push(...s);
       continue;

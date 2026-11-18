@@ -17,13 +17,17 @@ import type { BarAction, BarState } from "./messages";
 import type { PartFigure } from "./parts";
 import type { ManyChange, Op, PartChange } from "./model";
 import type { LayerView } from "./model/layer";
-import { HIGHLIGHTS, SIZES, TONES } from "./plan";
+import { HIGHLIGHTS, TONES } from "./plan";
+import { stepMarks } from "./model/text";
+import type { CharMarks } from "@liebstoeckel/components/markup";
 import { alignBoxes, distributeBoxes, type AlignKind, type CanvasBox, type PlaceMove } from "./arrange";
 
 /** The hand styles a selected layout part has now. */
 export interface PartCurrent {
   tone?: string;
   size?: string;
+  /** Its size in steps from its own (none: 0). */
+  step?: number;
   align?: string;
   bold: boolean;
   italic: boolean;
@@ -158,6 +162,8 @@ export type CommandId =
   | "colour"
   | "highlight"
   | "size"
+  | "size.up"
+  | "size.down"
   | "align"
   | "hide"
   | "reset"
@@ -404,48 +410,186 @@ const TONE_OPTIONS: CommandOption[] = TONES.map((t) => ({ value: t.value, label:
  *  may still name one. */
 const WORD_TONES: CommandOption[] = TONE_OPTIONS.filter((t) => t.group !== "soft");
 
-/** Colour and size: of the selected words (or the whole text) while typing, of all of
- *  a selected part's text otherwise. "As the slide sets it" takes the colour or size
- *  off (the words' colour while typing, a part's style otherwise). */
-function style(id: "colour" | "size"): Command {
-  const attr = id === "colour" ? "tone" : "size";
-  const values: ReadonlyArray<{ value: string; label: string }> = id === "colour" ? TONES : SIZES;
+/** Colour: of the selected words (or the whole text) while typing, of all of a
+ *  selected part's text otherwise. "As the slide sets it" takes the colour off (the
+ *  words' colour while typing, a part's style otherwise). */
+const COLOUR: Command = {
+  id: "colour",
+  title: (s) => {
+    const t = manyText(s);
+    return !s.text && s.many && t.length ? `Colour: ${appliesTo(t.length, s.many.items.length)}` : "Colour";
+  },
+  group: "text",
+  icon: "palette",
+  keys: [],
+  changes: true,
+  when(s) {
+    if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
+    if (s.part) return s.part.text ? "shown" : { disabled: s.part.layer ? "Colours of a shape are its Fill and Outline." : NO_TEXT_STYLE };
+    if (s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
+    return "hidden";
+  },
+  state: (s) => ({ value: s.text ? s.text.active.tone : s.many ? common(manyText(s), "tone") : (s.part?.current.tone ?? null) }),
+  options: (s) => [...WORD_TONES, ...(s.text || s.part || s.many ? [AS_SET] : [])],
+  run(s, a, arg) {
+    if (!arg || arg.value === undefined) return { input: "colour" };
+    const v = arg.value;
+    if (s.text) {
+      if (v === null) return s.text.active.tone ? edit({ mark: { unwrap: "tone" } }) : null;
+      if (!TONES.some((t) => t.value === v)) return null;
+      return edit({ mark: { restyle: "tone", value: v } });
+    }
+    if (s.part) return edit({ part: { kind: "style", tone: v } });
+    if (s.many) return edit({ many: { kind: "style", tone: v } });
+    return null;
+  },
+};
+
+// ---- sizes in steps: Smaller, the size shown, Larger ----
+
+const SIZE_WORDS = {
+  shape: "A shape has no words to size. Its line is its Weight.",
+  largest: "Already as large as a size by hand goes (8 steps up).",
+  smallest: "Already as small as a size by hand goes (4 steps down).",
+  noSize: "This has no size of its own: it is as the slide sets it.",
+} as const;
+
+/** What the size control acts on now: the words being edited, a part (a layout's, a
+ *  text box), or several parts; with the size it shows (null: they differ, or the
+ *  slide has not said yet) and whether a step up or down is still in the range. */
+interface SizeTarget {
+  px: number | null;
+  /** The sizes differ (the bar shows a dash). */
+  mixed: boolean;
+  up: boolean;
+  down: boolean;
+  /** It has a size of its own that "as the slide sets it" takes off. */
+  own: boolean;
+}
+
+/** Whether a text with this fixed size and step can still go one step `by`. */
+function canStep(size: string | null | undefined, step: number | null | undefined, by: 1 | -1, own: number | null | undefined): boolean {
+  const m = stepMarks({ ...(size ? { size: size as CharMarks["size"] } : {}), ...(step ? { step: step as CharMarks["step"] } : {}) }, by, own ?? null);
+  // Without the text's own size a fixed size cannot be turned into steps yet: the run says so.
+  return m !== "limit";
+}
+
+function sizeTarget(s: EditState): SizeTarget | { disabled: string } | null {
+  if (s.text) {
+    if (!s.text.marks) return { disabled: s.text.hint ?? "Only the words of this text change here." };
+    const a = s.text.active;
+    const step = a.step ? Number(a.step) : 0;
+    const px = s.text.px ?? null;
+    const mixed = px === null && s.text.range;
+    // Words of several sizes: each goes from its own, so the run says when none can.
+    return { px, mixed, up: mixed || canStep(a.size, step, 1, s.text.own), down: mixed || canStep(a.size, step, -1, s.text.own), own: !!a.size || !!step || s.text.range };
+  }
+  if (s.part) {
+    if (!s.part.text) return { disabled: s.part.layer ? SIZE_WORDS.shape : NO_TEXT_STYLE };
+    const c = s.part.current;
+    const box = s.part.path ? s.boxes?.[s.part.path] : undefined;
+    const step = s.part.layer ? s.part.layer.step : (c.step ?? 0);
+    const size = s.part.layer ? null : c.size;
+    return { px: box?.px ?? null, mixed: false, up: canStep(size, step, 1, box?.own), down: canStep(size, step, -1, box?.own), own: !!size || !!step };
+  }
+  if (s.many) {
+    const t = manyText(s);
+    if (!t.length) return { disabled: NO_WORDS_MANY };
+    const sizes = new Set(t.map((i) => s.boxes?.[i.path]?.px ?? null));
+    const px = sizes.size === 1 ? [...sizes][0]! : null;
+    const can = (by: 1 | -1) => t.some((i) => canStep(i.current.size, i.current.step, by, s.boxes?.[i.path]?.own));
+    return { px, mixed: sizes.size > 1, up: can(1), down: can(-1), own: t.some((i) => !!i.current.size || !!i.current.step) };
+  }
+  return null;
+}
+
+/** Larger (A+) and Smaller (A-): one step (12.5 percent) from the size the words or
+ *  the part show now, each of several from its own; a fixed size becomes the first step
+ *  past it. One change, one Undo, per press. */
+function stepCommand(id: "size.up" | "size.down", by: 1 | -1): Command {
+  const word = by > 0 ? "Larger" : "Smaller";
   return {
     id,
-    title: (s) => {
-      const base = id === "colour" ? "Colour" : "Size";
+    title(s) {
       const t = manyText(s);
-      return !s.text && s.many && t.length ? `${base}: ${appliesTo(t.length, s.many.items.length)}` : base;
+      if (!s.text && s.many && t.length) return `${word}: ${appliesTo(t.length, s.many.items.length)}, each one step`;
+      const z = sizeTarget(s);
+      return z && "mixed" in z && z.mixed ? `${word}: each one step ${by > 0 ? "up" : "down"}` : `${word} (one step)`;
     },
     group: "text",
-    icon: id === "colour" ? "palette" : "a-large-small",
-    keys: [],
+    icon: by > 0 ? "a-arrow-up" : "a-arrow-down",
+    keys: [by > 0 ? "Mod+Shift+." : "Mod+Shift+,"],
+    keyWhen: "with words selected, or a part with words",
     changes: true,
     when(s) {
-      if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
-      if (s.part?.layer && id === "size") return { disabled: "Sizes go on a text box's words: click into it and select them." };
-      if (s.part) return s.part.text ? "shown" : { disabled: s.part.layer ? "Colours of a shape are its Fill and Outline." : NO_TEXT_STYLE };
-      if (s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
-      return "hidden";
+      const z = sizeTarget(s);
+      if (!z) return "hidden";
+      if ("disabled" in z) return z;
+      if (!(by > 0 ? z.up : z.down)) return { disabled: by > 0 ? SIZE_WORDS.largest : SIZE_WORDS.smallest };
+      return "shown";
     },
-    state: (s) => ({ value: s.text ? s.text.active[attr] : s.many ? common(manyText(s), attr) : (s.part?.current[attr] ?? null) }),
-    // A colour can be taken off words too; a size only off a part (a size on words is
-    // changed, not removed, until sizes are steps).
-    options: (s) => [...(id === "colour" ? WORD_TONES : SIZES.map((t) => ({ value: t.value as string, label: t.label as string }))), ...(!s.text && (s.part || s.many) ? [AS_SET] : s.text && id === "colour" ? [AS_SET] : [])],
-    run(s, a, arg) {
-      if (!arg || arg.value === undefined) return { input: id };
-      const v = arg.value;
-      if (s.text) {
-        if (v === null) return id === "colour" && s.text.active.tone ? edit({ mark: { unwrap: "tone" } }) : null;
-        if (!values.some((t) => t.value === v)) return null;
-        return edit({ mark: { restyle: attr, value: v } });
+    run(s) {
+      const z = sizeTarget(s);
+      if (!z || "disabled" in z) return z ? { refused: z.disabled } : null;
+      if (!(by > 0 ? z.up : z.down)) return { refused: by > 0 ? SIZE_WORDS.largest : SIZE_WORDS.smallest };
+      if (s.text) return edit({ mark: { step: by, own: s.text.own ?? null } });
+      if (s.part?.layer && s.part.path) {
+        const next = s.part.layer.step + by;
+        return edit({ ops: [{ op: "set", path: s.part.path, value: { step: next === 0 ? null : next } }] });
       }
-      if (s.part) return edit({ part: { kind: "style", [attr]: v } });
-      if (s.many) return edit({ many: { kind: "style", [attr]: v } });
+      if (s.part) {
+        const own = s.part.path ? s.boxes?.[s.part.path]?.own : undefined;
+        return edit({ part: { kind: "step", by, ...(own ? { own } : {}) } });
+      }
+      if (s.many) {
+        const own: Record<string, number> = {};
+        for (const i of manyText(s)) {
+          const o = s.boxes?.[i.path]?.own;
+          if (o) own[i.path] = o;
+        }
+        return edit({ many: { kind: "step", by, own } });
+      }
       return null;
     },
   };
 }
+
+/** The size the words or the part show now, in canvas pixels (a dash when they
+ *  differ), between Smaller and Larger; its one choice takes the size off. */
+const SIZE: Command = {
+  id: "size",
+  title(s) {
+    const z = sizeTarget(s);
+    if (!z || "disabled" in z) return "Size";
+    return z.px !== null ? `Size: ${z.px} (canvas pixels)` : z.mixed ? "Size: the selection has more than one size" : "Size";
+  },
+  group: "text",
+  icon: "a-large-small",
+  keys: [],
+  changes: true,
+  when(s) {
+    const z = sizeTarget(s);
+    if (!z) return "hidden";
+    return "disabled" in z ? z : "shown";
+  },
+  state(s) {
+    const z = sizeTarget(s);
+    if (!z || "disabled" in z) return { value: null };
+    return { value: z.px !== null ? String(z.px) : null, mixed: z.mixed };
+  },
+  options: () => [AS_SET],
+  run(s, _a, arg) {
+    if (!arg || arg.value === undefined) return { input: "size" };
+    if (arg.value !== null) return null;
+    const z = sizeTarget(s);
+    if (!z || "disabled" in z) return z ? { refused: z.disabled } : null;
+    if (!z.own) return { refused: SIZE_WORDS.noSize };
+    if (s.text) return edit({ mark: { unwrap: "size" } });
+    if (s.part) return edit({ part: { kind: "style", size: null } });
+    if (s.many) return edit({ many: { kind: "style", size: null } });
+    return null;
+  },
+};
 
 /** Highlight: the selected words (or the whole text) drawn on a brand colour's soft
  *  tint while typing; None takes it off. */
@@ -933,9 +1077,11 @@ export const COMMANDS: readonly Command[] = [
       return edit({ mark: { wrap: { kind: "link", href: arg.value } } });
     },
   },
-  style("colour"),
+  COLOUR,
   HIGHLIGHT,
-  style("size"),
+  stepCommand("size.down", -1),
+  SIZE,
+  stepCommand("size.up", 1),
   {
     id: "align",
     title: (s) => (s.many && manyText(s).length ? `Align: ${appliesTo(manyText(s).length, s.many.items.length)}` : `Align ${s.part?.noun ?? "the part"}`),

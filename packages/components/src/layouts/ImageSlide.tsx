@@ -3,7 +3,7 @@ import { plainText, type ImageSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
-import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
 
 /**
  * ImageSlide: one picture as the slide, with an optional heading above it and a
@@ -36,12 +36,12 @@ export function ImageSlide({
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col">
       {kicker && (
-        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+        <Kicker {...partAll(parts, "kicker", m, KICKER_SIZE)} text={richMark(m)}>
           <RichText text={kicker} />
         </Kicker>
       )}
       {title && (
-        <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m)} {...richMark(m)}>
+        <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m, headingSize(plainText(title), "medium"))} {...richMark(m)}>
           <RichText text={title} />
         </SlideHeading>
       )}
@@ -53,7 +53,7 @@ export function ImageSlide({
       >
         {hasImage(image) && <PlacedImage image={image} className="min-h-0 flex-1 rounded-2xl" place={partPlace(parts, "image", m)} />}
         {caption && (
-          <figcaption className="mt-4 break-words font-body text-lg text-muted" {...partAll(parts, "caption", m)} {...richMark(m)}>
+          <figcaption className="mt-4 break-words font-body text-lg text-muted" {...partAll(parts, "caption", m, "text-lg")} {...richMark(m)}>
             <RichText text={caption} />
           </figcaption>
         )}

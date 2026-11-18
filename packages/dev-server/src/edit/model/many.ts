@@ -17,6 +17,7 @@ import { chainOps } from "./text";
 import { SELECT_MAX } from "../selection";
 import { applySplices, diffSplices, type Splice } from "../splice";
 import { LAYER_PATH, layerItem, readLayer } from "./layer";
+import { stepOf } from "@liebstoeckel/components/markup";
 
 /** What a command asks of every selected part. */
 export type ManyChange =
@@ -26,7 +27,10 @@ export type ManyChange =
   /** Each part its own move (Align, Distribute), in canvas pixels: one for every path. */
   | { kind: "place"; moves: ReadonlyArray<{ path: string; dx: number; dy: number }> }
   | { kind: "delete" }
-  | { kind: "duplicate" };
+  | { kind: "duplicate" }
+  /** Each part one step larger (1) or smaller (-1) from its own size; `own`: each
+   *  part's size without a size by hand as the page showed it, by path. */
+  | { kind: "step"; by: 1 | -1; own?: Readonly<Record<string, number>> };
 
 export type ManyPlanned =
   | {
@@ -118,10 +122,15 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
         const m = deltaOf(p);
         if (m && (m.dx !== 0 || m.dy !== 0)) layerOps.push({ op: "set", path: p, value: { x: Number(it.value.x ?? 0) + m.dx, y: Number(it.value.y ?? 0) + m.dy } });
       }
-      else if (change.kind === "style" && it.kind === "text" && change.size === undefined) {
+      else if (change.kind === "style" && it.kind === "text") {
         const v: Record<string, unknown> = {};
         for (const k of ["tone", "align", "bold", "italic"] as const) if (change[k] !== undefined) v[k] = change[k];
+        // A text box's size is its step: "as the slide sets it" takes it off.
+        if (change.size === null && it.value.step !== undefined) v.step = null;
         if (Object.keys(v).length) layerOps.push({ op: "set", path: p, value: v });
+      } else if (change.kind === "step" && it.kind === "text") {
+        const next = (stepOf(it.value.step) ?? 0) + change.by;
+        if (next >= -4 && next <= 8) layerOps.push({ op: "set", path: p, value: { step: next === 0 ? null : next } });
       }
     }
     if (change.kind === "duplicate") {
@@ -166,6 +175,21 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
     const plan = chainSkipping(file, src, ops);
     if (!plan.ok) return plan;
     return { ok: true, splices: plan.splices, selection: known, applied: plan.applied, skipped: ops.length - plan.applied + gone };
+  } else if (change.kind === "step") {
+    if (change.by !== 1 && change.by !== -1) return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
+    targets = known.filter((p) => {
+      const o = partOptions(file, src, p);
+      return o.ok && o.text;
+    });
+    if (targets.length === 0) return refuse("invalid", MANY_WORDS.noText) as ManyPlanned;
+    // Each part from its own size; one as large (or small) as a step goes stays as it is.
+    const ops: Op[] = targets.map((path) => {
+      const own = change.own && Object.hasOwn(change.own, path) ? change.own[path] : undefined;
+      return { op: "override", path, patch: { kind: "step", by: change.by, ...(typeof own === "number" ? { own } : {}) } };
+    });
+    const plan = chainSkipping(file, src, ops);
+    if (!plan.ok) return plan;
+    return { ok: true, splices: plan.splices, selection: known, applied: plan.applied, skipped: known.length - plan.applied + gone };
   } else if (change.kind === "style") {
     // Text styles go on parts with words only.
     targets = known.filter((p) => {

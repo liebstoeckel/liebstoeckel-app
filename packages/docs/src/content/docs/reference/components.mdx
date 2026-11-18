@@ -7,11 +7,11 @@ description: Themed MDX elements, slide components, and the plugin-ui primitives
 
 `mdxComponents` (from `@liebstoeckel/components`, wired by the engine's `MDXProvider`) maps Markdown to themed elements: `h1` (display serif), `h2` (`text-primary`), `p` (`font-body text-muted`), `ul`/`li` (accent bullets), `strong` (`text-accent`, or the colour of a `<Text tone>` around it), links (`text-accent`, underlined), inline `code` (themed pill), images (never wider than their column or taller than 480 pixels), and fenced code (Shiki, brand-bound). Just write Markdown. No imports needed for these. Underline words with `<u>words</u>`.
 
-`<Text tone? size? highlight?>` is in the map too: inline text in a brand colour, a size and/or
+`<Text tone? step? size? highlight?>` is in the map too: inline text in a brand colour, a size and/or
 a highlight, with no import in MDX (from TSX: `import { Text } from "@liebstoeckel/components"`).
 
 ```mdx
-Built with <Text tone="accent">Bun</Text>, set in <Text size="lg">one file</Text>, shipped <Text highlight="primary">today</Text>.
+Built with <Text tone="accent">Bun</Text>, set in <Text step={2}>one file</Text>, shipped <Text highlight="primary">today</Text>.
 ```
 
 - `tone`: one of the active brand's tones:
@@ -21,8 +21,14 @@ Built with <Text tone="accent">Bun</Text>, set in <Text size="lg">one file</Text
     colour (the theme works them out for every brand, see
     [Derived tones](/guides/theming/#derived-tones));
   - `viz-0` to `viz-5`: the brand's chart colours (a brand without a chart palette shows `accent`).
+- `step`: a size in steps from the size around the words, a whole number from `-4` to `8`. Each
+  step is 1.125 times the one below (12.5 percent larger), rounded to a whole canvas pixel: `1` on
+  24 px body text is 27 px, `3` on a 52 px heading is 74 px, `-2` is about four fifths. It goes
+  from whatever the layout worked out for the text, a heading sized to its length included, and
+  the line height follows. This is what editing by hand writes for a size.
 - `size`: `sm` (18 px), `md` (24), `lg` (32), `xl` (44), `2xl` (60), in canvas pixels on the
-  1280x720 slide.
+  1280x720 slide: a fixed size, whatever the text around it is. Decks written before steps use
+  it and render as they did; with both, the `step` goes from the fixed size.
 - `highlight`: `primary`, `accent` or `accent2`, drawn behind the words in that colour's soft
   tint.
 
@@ -142,7 +148,8 @@ lines) takes a small inline markup, the same marks the editor's formatting bar w
 | `*italic*` | italic |
 | `~~strike~~` | struck through |
 | `[text](https://example.com)` | a link (`http`, `https` and `mailto` only; anything else shows as written) |
-| `[text]{tone=accent}`, `[text]{size=lg}`, `[text]{tone=accent size=lg}` | a tone (any of [`Text`'s tones](#mdx-element-map): `accent`, `accent-soft`, `primary-deep`, `viz-2`, ...) and/or a size from `Text`'s scale (`sm`, `md`, `lg`, `xl`, `2xl`) |
+| `[text]{tone=accent}`, `[text]{step=2}`, `[text]{tone=accent step=-1}` | a tone (any of [`Text`'s tones](#mdx-element-map): `accent`, `accent-soft`, `primary-deep`, `viz-2`, ...) and/or a size in [steps](#mdx-element-map) from the text's own size (a whole number from `-4` to `8`, not `0`) |
+| `[text]{size=lg}` | a fixed size from `Text`'s scale (`sm`, `md`, `lg`, `xl`, `2xl`), as older decks write it |
 | `[text]{u}` | underlined |
 | `[text]{hl=accent}` | highlighted in the soft tint of `primary`, `accent` or `accent2` |
 | `[text]{tone=accent-deep u hl=primary}` | any of these together, each once, in one `{...}` |
@@ -182,7 +189,9 @@ remove yourself.
 | --- | --- |
 | `x`, `y` | shift the part from the place the layout gives it, in canvas pixels (as `Box` does) |
 | `w`, `h` | its width and height in canvas pixels; a height holds also where the layout would otherwise stretch or shrink the part (a picture filling a column) |
-| `tone`, `size` | a brand colour and a size from `Text`'s scale for its text |
+| `tone` | a brand colour for its text |
+| `step` | its text one or more steps larger (up to `8`) or smaller (down to `-4`) than the layout makes it, each step 1.125 times the one below, from the size the layout worked out (a heading sized to its length included) |
+| `size` | a fixed size from `Text`'s scale for its text, as older decks write it (with `step`, the step goes from it) |
 | `align` | `start`, `center` or `end` for its text |
 | `bold`, `italic` | its whole text bold or italic |
 | `hidden` | take the part off the slide (an editor still shows it, dimmed, while editing) |
@@ -204,8 +213,8 @@ figure, `right.bullets.0` the first bullet of the right column. When you add, re
 move items (also from one column to the other), renumber their keys so each override stays with its
 item; the editors do this themselves when they add, delete or move an item. `list`, `stats`, `left`,
 `right`, `chart`, `aside`, `image` and `index` hold other content: they move,
-resize and hide, and their text is styled through its own parts. A `size` override replaces the
-layout's own sizing for that part. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
+resize and hide, and their text is styled through its own parts. A `step` scales the layout's own
+size for that part; a `size` override replaces it. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
 `PartOverride`).
 
 ### Free layer
@@ -260,7 +269,7 @@ item is in front of an earlier one, and fade in with the slide.
 
 | Kind | Fields | Defaults and notes |
 | --- | --- | --- |
-| `text` | `text` (the [marks](#marks-in-layout-text) of layout text), `tone`, `align` (`start`, `center`, `end`), `bold`, `italic` | 24 px body text in the `text` tone, 400 px wide; the height follows the text, a line break in the string starts a new line. Size words with the markup: `[Big]{size=xl}`. |
+| `text` | `text` (the [marks](#marks-in-layout-text) of layout text), `tone`, `step` (a size in steps from its 24 px, `-4` to `8`), `align` (`start`, `center`, `end`), `bold`, `italic` | 24 px body text in the `text` tone, 400 px wide; the height follows the text, a line break in the string starts a new line. Size some of its words with the markup: `[Big]{step=3}`. |
 | `image` | `src`, `alt`, `fit` (`cover` or `contain`), `focus` | as [`Image`](#image): `src` is the value an import of the file gives, `alt` what it shows (`""` when decorative). Without `h` the picture keeps its proportions at its width. |
 | `shape` | `shape` (`rect`, `ellipse`, `line`, `arrow`), `fill`, `stroke`, `weight` (`thin` 2 px, `regular` 4 px, `bold` 8 px), `radius` (`none`, `soft` 12 px, `round` 32 px; rectangles only) | `fill` and `stroke` are brand colours (`text`, `muted`, `primary`, `accent`, `accent2`) or `none`. Without a fill a shape is outlined in `accent`; with a fill it has no outline unless you give one. A rectangle or an ellipse without `h` is as high as it is wide. A line or an arrow runs from `(x, y)` to `(x + w, y + h)`, its head at the end; without `h` it is level. |
 

@@ -6,6 +6,7 @@
 //
 //   **bold**   *italic*   ~~strike~~   [text](https://...)   [text]{tone=accent size=lg}
 //   [text]{u} (underline)   [text]{hl=accent} (highlight in the tone's soft tint)
+//   [text]{step=2} (a size in steps from the text's own size, -4 to 8)
 //
 // A backslash keeps a marker character literal (`\*`, `\[`). Markers follow
 // CommonMark's flanking rule (an opener is followed by a non-space, a closer is
@@ -45,6 +46,19 @@ export type TextTone = (typeof TEXT_TONES)[number];
 export type TextSize = "sm" | "md" | "lg" | "xl" | "2xl";
 /** Each size of the scale in canvas pixels. */
 export const TEXT_SIZE_PX: Readonly<Record<TextSize, number>> = { sm: 18, md: 24, lg: 32, xl: 44, "2xl": 60 };
+
+/** A size in steps from a text's own size: a whole number from -4 to 8, each step
+ *  1.125 times the one below (0.62 to 2.57 times the size the layout gives it). */
+export const TEXT_STEPS = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
+export type TextStep = (typeof TEXT_STEPS)[number];
+/** How much larger one step is than the one below. */
+const STEP_RATIO = 1.125;
+/** A step when it is one: a whole number in the range; null for anything else. */
+export const stepOf = (v: unknown): TextStep | null => (typeof v === "number" && Number.isInteger(v) && v >= -4 && v <= 8 ? (v as TextStep) : null);
+/** What a step multiplies a size by. */
+export const stepScale = (step: number): number => STEP_RATIO ** step;
+/** A size `step` steps from `base`, in whole canvas pixels. */
+export const stepPx = (base: number, step: number): number => Math.round(base * stepScale(step));
 
 /** The tones a highlight takes: drawn behind the words in that colour's soft tint. */
 export const HIGHLIGHT_TONES = ["primary", "accent", "accent2"] as const;
@@ -96,6 +110,8 @@ export interface CharMarks {
   tone?: TextTone;
   size?: TextSize;
   highlight?: HighlightTone;
+  /** A size in steps from the size around the words (applied to `size` when both). */
+  step?: TextStep;
 }
 
 /** A run of equally marked text. */
@@ -114,7 +130,7 @@ const ESCAPABLE = /[\\*~[\]{}()]/;
 const MAX_DEPTH = 6;
 
 const same = (a: CharMarks, b: CharMarks) =>
-  a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.underline === b.underline && a.href === b.href && a.tone === b.tone && a.size === b.size && a.highlight === b.highlight;
+  a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.underline === b.underline && a.href === b.href && a.tone === b.tone && a.size === b.size && a.highlight === b.highlight && a.step === b.step;
 
 function push(runs: RichRun[], text: string, marks: CharMarks): void {
   if (!text) return;
@@ -223,17 +239,26 @@ function findBracket(src: string, open: number): number {
   return -1;
 }
 
-type Attrs = Pick<CharMarks, "tone" | "size" | "underline" | "highlight">;
+type Attrs = Pick<CharMarks, "tone" | "size" | "underline" | "highlight" | "step">;
 
-/** `{tone=accent size=lg u hl=primary}`: each at most once, in any order. Anything
- *  else (an unknown tone, a word it does not know) and the brackets are text. */
+/** `{tone=accent size=lg u hl=primary step=2}`: each at most once, in any order.
+ *  Anything else (an unknown tone, a step out of range, a word it does not know) and
+ *  the brackets are text. */
 function parseAttrs(s: string): Attrs | null {
   const out: Attrs = {};
   const parts = s.trim().split(/\s+/);
-  if (parts.length === 0 || parts.length > 4) return null;
+  if (parts.length === 0 || parts.length > 5) return null;
   for (const p of parts) {
     if (p === "u" && !out.underline) {
       out.underline = true;
+      continue;
+    }
+    const st = /^step=(-?\d{1,2})$/.exec(p);
+    if (st) {
+      const v = stepOf(Number(st[1]));
+      // `step=0` and `step=-0` say nothing: they stay text, as any word it does not know.
+      if (v === null || v === 0 || out.step !== undefined || st[1] === "-0") return null;
+      out.step = v;
       continue;
     }
     const m = /^(tone|size|hl)=([\w-]+)$/.exec(p);
@@ -261,11 +286,11 @@ function escapeRich(text: string): string {
 }
 
 /** Runs written back as markup. Marks nest in a fixed order (link; tone, size,
- *  underline and highlight in one `{...}`; bold, italic, strike); neighbouring runs
+ *  underline, highlight and step in one `{...}`; bold, italic, strike); neighbouring runs
  *  that share an outer mark share its markers. Characters that would start markup are
  *  escaped. */
 export function serialiseRich(runs: readonly RichRun[]): string {
-  const attrs = (m: CharMarks) => [m.tone ? `tone=${m.tone}` : "", m.size ? `size=${m.size}` : "", m.underline ? "u" : "", m.highlight ? `hl=${m.highlight}` : ""].filter(Boolean).join(" ");
+  const attrs = (m: CharMarks) => [m.tone ? `tone=${m.tone}` : "", m.size ? `size=${m.size}` : "", m.underline ? "u" : "", m.highlight ? `hl=${m.highlight}` : "", m.step ? `step=${m.step}` : ""].filter(Boolean).join(" ");
   const layers: { of: (m: CharMarks) => string | undefined; open: string; close: (m: CharMarks) => string }[] = [
     { of: (m) => m.href, open: "[", close: (m) => `](${m.href})` },
     { of: (m) => attrs(m) || undefined, open: "[", close: (m) => `]{${attrs(m)}}` },
@@ -297,7 +322,7 @@ export type PartAlign = "start" | "center" | "end";
 
 /** A hand edit of one part of a layout: `x`/`y` shift it from the place the layout
  *  gives it and `w`/`h` size it, in canvas pixels (the slide is 1280x720), as `Box`
- *  does; `tone`, `size`, `align`, `bold` and `italic` style its text; `hidden`
+ *  does; `tone`, `size`, `step`, `align`, `bold` and `italic` style its text; `hidden`
  *  takes it off the slide. */
 export interface PartOverride {
   x?: number;
@@ -306,6 +331,8 @@ export interface PartOverride {
   h?: number;
   tone?: TextTone;
   size?: TextSize;
+  /** A size in steps from the part's own size (from `size` when both): -4 to 8. */
+  step?: TextStep;
   align?: PartAlign;
   bold?: boolean;
   italic?: boolean;
@@ -373,7 +400,8 @@ export type LayoutValue =
 export const LAYER_ITEM_FIELDS = {
   /** Every item. */
   common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" } },
-  text: { text: { kind: "text" }, tone: { kind: "enum", values: TEXT_TONES }, align: { kind: "enum", values: ["start", "center", "end"] }, bold: { kind: "boolean" }, italic: { kind: "boolean" } },
+  /** `step`: a size in steps from the text box's own, a whole number from -4 to 8. */
+  text: { text: { kind: "text" }, tone: { kind: "enum", values: TEXT_TONES }, step: { kind: "step", min: -4, max: 8 }, align: { kind: "enum", values: ["start", "center", "end"] }, bold: { kind: "boolean" }, italic: { kind: "boolean" } },
   /** `src`: the binding of an imported picture of the deck. */
   image: { src: { kind: "picture" }, alt: { kind: "text" }, fit: { kind: "enum", values: ["cover", "contain"] }, focus: { kind: "focus" } },
   shape: {

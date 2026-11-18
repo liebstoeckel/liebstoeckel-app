@@ -136,11 +136,13 @@ Add the user's pictures with `liebstoeckel image add`: see `images.md`.
 ## Layout slides formatted by hand
 
 The layouts' text props take the same marks as a small inline markup: `**bold**`, `*italic*`,
-`~~strike~~`, `[text](https://...)` and `[text]{tone=accent size=lg}` (a backslash keeps a marker
-character as it is: `\*` in a JSX attribute string, `"\\*"` in a JavaScript string). Each layout
-also takes `parts`, per-part overrides keyed by the part names it documents (`title`, `kicker`,
-`bullets.2`, `stat.1.label`, `left.bullets.0`, ...): `x`/`y` (an offset, as `Box`), `w`/`h`, `tone`, `size`,
-`align`, `bold`, `italic`, `hidden`:
+`~~strike~~`, `[text](https://...)` and `[text]{tone=accent step=2}` (a backslash keeps a marker
+character as it is: `\*` in a JSX attribute string, `"\\*"` in a JavaScript string). A `step` is a
+size in steps from the text's own size, a whole number from -4 to 8, each 1.125 times the one below
+(what the editors write for a size; older decks also have `size=lg`). Each layout also takes `parts`,
+per-part overrides keyed by the part names it documents (`title`, `kicker`, `bullets.2`,
+`stat.1.label`, `left.bullets.0`, ...): `x`/`y` (an offset, as `Box`), `w`/`h`, `tone`, `step`,
+`size`, `align`, `bold`, `italic`, `hidden`:
 
 ```tsx
 <BulletsSlide title="**Eighteen** owners shared how they work" bullets={bullets}

@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
-import { parseRich, TEXT_SIZE_PX, TONE_VAR, type PartOverride, type Parts, type RichRun } from "../markup";
+import { parseRich, stepOf, stepPx, TEXT_SIZE_PX, TONE_VAR, type PartOverride, type Parts, type RichRun } from "../markup";
 import { Text } from "../text";
 
 export { TONE_VAR };
@@ -36,7 +36,7 @@ function renderRun(r: RichRun): ReactNode {
   // unless the words have a colour of their own.
   if (m.bold) node = <strong className={m.tone ? "font-semibold" : "font-semibold text-accent"}>{node}</strong>;
   if (m.underline) node = <u className="underline-offset-4">{node}</u>;
-  if (m.tone || m.size || m.highlight) node = <Text tone={m.tone} size={m.size} highlight={m.highlight}>{node}</Text>;
+  if (m.tone || m.size || m.highlight || m.step) node = <Text tone={m.tone} size={m.size} step={m.step} highlight={m.highlight}>{node}</Text>;
   if (m.href) node = <a href={m.href} className="text-accent underline decoration-accent underline-offset-4">{node}</a>;
   return node;
 }
@@ -44,8 +44,8 @@ function renderRun(r: RichRun): ReactNode {
 /**
  * A string with the layouts' inline markup, rendered as elements:
  * `**bold**`, `*italic*`, `~~strike~~`, `[text](https://...)`,
- * `[text]{tone=accent size=lg}`, `[text]{u}` (underline) and `[text]{hl=accent}`
- * (highlight), a backslash before a marker to keep it as it is.
+ * `[text]{tone=accent size=lg}`, `[text]{step=2}` (a size in steps from the text's
+ * own), `[text]{u}` (underline) and `[text]{hl=accent}` (highlight), a backslash before a marker to keep it as it is.
  * A string without markup renders as the string itself. Links other than http,
  * https and mailto show as their text.
  */
@@ -60,6 +60,23 @@ export function RichText({ text }: { text: string | undefined | null }): ReactNo
 // ---- parts ----
 
 const SIZE_PX = TEXT_SIZE_PX;
+// Tailwind's named text sizes in canvas pixels (a rem is 16 px on the canvas).
+const NAMED_PX: Readonly<Record<string, number>> = { xs: 12, sm: 14, base: 16, lg: 18, xl: 20, "2xl": 24, "3xl": 30, "4xl": 36, "5xl": 48 };
+
+/** The text size a class list sets, in canvas pixels (`text-[52px]`, `text-2xl`);
+ *  null when it sets none. What a part's step multiplies: CSS cannot scale an
+ *  element's own size from its class, so each layout names the class it sizes the
+ *  part's text with. */
+export function classPx(cls: string | undefined): number | null {
+  if (!cls) return null;
+  for (const c of cls.split(/\s+/)) {
+    const px = /^text-\[(\d+(?:\.\d+)?)px\]$/.exec(c);
+    if (px) return Number(px[1]);
+    const named = /^text-([a-z0-9]+)$/.exec(c);
+    if (named && Object.hasOwn(NAMED_PX, named[1]!)) return NAMED_PX[named[1]!]!;
+  }
+  return null;
+}
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end" } as const;
 
 const LIMIT = 2560;
@@ -68,8 +85,9 @@ export const num = (v: unknown): number | null => (typeof v === "number" && Numb
 
 /** A part's override, split into its place (offset, size) and its text styles. */
 export interface PartLook {
-  /** On the part's own element: its marker, its place, hidden. */
-  place: { "data-lst-part"?: string; "data-lst-hidden"?: string; style?: CSSProperties; hidden?: boolean };
+  /** On the part's own element: its marker (and, for an editor, the size its text has
+   *  without a size set by hand, `data-lst-size`), its place, hidden. */
+  place: { "data-lst-part"?: string; "data-lst-hidden"?: string; "data-lst-size"?: string; style?: CSSProperties; hidden?: boolean };
   /** On the element that holds its text. */
   text: CSSProperties | undefined;
 }
@@ -81,11 +99,15 @@ function overrideOf(parts: Parts | undefined, name: string): PartOverride | null
 }
 
 /** The look of part `name`: nothing at all when it has no override and no marker
- *  is asked for, so a slide without hand edits renders as it always did. */
-export function partLook(parts: Parts | undefined, name: string, marks: boolean): PartLook {
+ *  is asked for, so a slide without hand edits renders as it always did. `sizeClass`:
+ *  the classes the layout sizes the part's text with, which a `step` multiplies. */
+export function partLook(parts: Parts | undefined, name: string, marks: boolean, sizeClass?: string): PartLook {
   const o = overrideOf(parts, name);
+  const base = classPx(sizeClass);
   const place: PartLook["place"] = marks ? { "data-lst-part": name } : {};
-  if (!o) return { place, text: undefined };
+  // For an editor: the size the part's text has without a size set by hand.
+  const sized = (): PartLook["place"] => (marks && base ? { ...place, "data-lst-size": String(base) } : place);
+  if (!o) return { place: sized(), text: undefined };
   const style: CSSProperties = {};
   const x = num(o.x) ?? 0;
   const y = num(o.y) ?? 0;
@@ -109,9 +131,14 @@ export function partLook(parts: Parts | undefined, name: string, marks: boolean)
   }
   const text: CSSProperties = {};
   if (typeof o.tone === "string" && Object.hasOwn(TONE_VAR, o.tone)) text.color = TONE_VAR[o.tone];
+  const step = stepOf(o.step) || null;
   if (typeof o.size === "string" && Object.hasOwn(SIZE_PX, o.size)) {
-    text.fontSize = SIZE_PX[o.size];
+    // A step on a fixed size goes from that size.
+    text.fontSize = step ? stepPx(SIZE_PX[o.size], step) : SIZE_PX[o.size];
     text.lineHeight = 1.15;
+  } else if (step && base) {
+    // From the size the layout gives the text (its own line height keeps its ratio).
+    text.fontSize = stepPx(base, step);
   }
   if (o.align === "start" || o.align === "center" || o.align === "end") {
     text.textAlign = o.align;
@@ -119,12 +146,12 @@ export function partLook(parts: Parts | undefined, name: string, marks: boolean)
   }
   if (o.bold === true) text.fontWeight = 700;
   if (o.italic === true) text.fontStyle = "italic";
-  return { place, text: Object.keys(text).length ? text : undefined };
+  return { place: sized(), text: Object.keys(text).length ? text : undefined };
 }
 
 /** A part whose own element holds its text: place and text styles on one element. */
-export function partAll(parts: Parts | undefined, name: string, marks: boolean): PartLook["place"] {
-  const { place, text } = partLook(parts, name, marks);
+export function partAll(parts: Parts | undefined, name: string, marks: boolean, sizeClass?: string): PartLook["place"] {
+  const { place, text } = partLook(parts, name, marks, sizeClass);
   if (!text) return place;
   return { ...place, style: { ...place.style, ...text } };
 }

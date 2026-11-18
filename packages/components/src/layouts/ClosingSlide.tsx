@@ -37,7 +37,7 @@ export function ClosingSlide({
         transition={{ duration: 0.7, ease: layoutEase }}
         className="mb-8 h-px w-24 origin-left bg-accent"
       />
-      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} {...partAll(parts, "title", m)} {...richMark(m)}>
+      <SlideHeading sizeClass={headingSize(plainText(title), "hero")} {...partAll(parts, "title", m, headingSize(plainText(title), "hero"))} {...richMark(m)}>
         <RichText text={title} />
       </SlideHeading>
       {subtitle && (
@@ -46,7 +46,7 @@ export function ClosingSlide({
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.3 }}
           className="mt-8 max-w-2xl break-words font-body text-2xl leading-relaxed text-muted"
-          {...partAll(parts, "subtitle", m)}
+          {...partAll(parts, "subtitle", m, "text-2xl")}
           {...richMark(m)}
         >
           <RichText text={subtitle} />
@@ -58,7 +58,7 @@ export function ClosingSlide({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, ease: layoutEase, delay: 0.5 }}
           className="mt-14 flex items-center gap-4 font-mono text-sm uppercase tracking-[0.2em] text-accent"
-          {...partAll(parts, "contact", m)}
+          {...partAll(parts, "contact", m, "text-sm")}
         >
           {contact && (
             <span {...richMark(m)}>

@@ -124,7 +124,6 @@ describe("hostile values", () => {
       mark("title", 0, 4, "tone", "red"),
       mark("title", 0, 4, "tone", "accent} [x](javascript:1)"),
       mark("title", 0, 4, "size", "9xl"),
-      mark("title", 0, 4, "size", null),
       mark("title", 0, 4, "link", true),
     ];
     for (const c of bad) expect(planOp(FILE, BULLETS, c).ok).toBe(false);

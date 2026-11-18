@@ -3,7 +3,7 @@ import "@fontsource-variable/schibsted-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
 import { MAX_FIGURE, figureHint } from "../src/edit/figure";
-import { command, shortcutSheet, type CommandId } from "../src/edit/commands";
+import { command, commandView, shortcutSheet, type CommandId } from "../src/edit/commands";
 import { barMenu, slideMenu, type MenuSection } from "../src/edit/menu";
 import { isMac, keyLabel } from "../src/edit/keys";
 import type { EditHost, EditView } from "./edit-host";
@@ -764,6 +764,8 @@ const BAR_LABELS: Partial<Record<CommandId, string>> = {
   "block.up": "Up",
   "block.down": "Down",
   "block.delete": "Delete",
+  "size.down": "A\u2212",
+  "size.up": "A+",
 };
 
 /** What is selected, in the bar's words. */
@@ -851,7 +853,10 @@ export function DevEditBar({ host }: { host: EditHost }) {
                 </select>
               );
             const text = label(item.id, item.title);
-            return (
+            // Smaller, the size the words show now (a dash when they differ), Larger.
+            const size = item.id === "size.up" ? commandView("size", s) : null;
+            const shown = size?.shown ? <span key="size" className="lst-dockbar-size" title={size.title} data-command="size">{size.value ?? "\u2013"}</span> : null;
+            const button = (
               <button
                 key={item.id}
                 type="button"
@@ -868,6 +873,7 @@ export function DevEditBar({ host }: { host: EditHost }) {
                 {item.id === "bold" ? <b>B</b> : item.id === "italic" ? <i>I</i> : item.id === "strike" ? <s>S</s> : item.id === "underline" ? <u>U</u> : text}
               </button>
             );
+            return shown ? [shown, button] : button;
           })}
         </div>
       ))}

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { plainText, type Parts, type TwoColumnSlidePart } from "../markup";
 import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem } from "../layer";
-import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
 import type { Bullet } from "./BulletsSlide";
 
 export interface Column {
@@ -29,7 +29,7 @@ function ColumnBody({ column, side, parts, delay, marks }: { column: Column; sid
         <ul className={`${column.text ? "mt-6" : ""} space-y-3.5`}>
           {items.map((b, i) => {
             // A bullet's place goes on its item, its text styles on its text.
-            const look = partLook(parts, `${side}.bullets.${i}`, marks);
+            const look = partLook(parts, `${side}.bullets.${i}`, marks, "text-lg");
             return (
               <motion.li
                 key={i}
@@ -45,7 +45,7 @@ function ColumnBody({ column, side, parts, delay, marks }: { column: Column; sid
                     <RichText text={b.text} />
                   </p>
                   {b.detail && (
-                    <p className="mt-0.5 break-words font-body text-base leading-snug text-muted" {...partAll(parts, `${side}.bullets.${i}.detail`, marks)} {...richMark(marks)}>
+                    <p className="mt-0.5 break-words font-body text-base leading-snug text-muted" {...partAll(parts, `${side}.bullets.${i}.detail`, marks, "text-base")} {...richMark(marks)}>
                       <RichText text={b.detail} />
                     </p>
                   )}
@@ -90,11 +90,11 @@ export function TwoColumnSlide({
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
-        <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
+        <Kicker {...partAll(parts, "kicker", m, KICKER_SIZE)} text={richMark(m)}>
           <RichText text={kicker} />
         </Kicker>
       )}
-      <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m)} {...richMark(m)}>
+      <SlideHeading sizeClass={headingSize(plainText(title), "medium")} {...partAll(parts, "title", m, headingSize(plainText(title), "medium"))} {...richMark(m)}>
         <RichText text={title} />
       </SlideHeading>
       <div className="mt-12 grid grid-cols-2 gap-12">

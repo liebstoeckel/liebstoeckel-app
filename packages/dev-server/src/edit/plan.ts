@@ -20,7 +20,8 @@ import type { Splice } from "./splice";
 export { escapeMdx, HIGHLIGHTS, MAX_TEXT, SIZES, textAttrOk, TONES, type Format, type Size, type TextAttr, type Tone, type ToneGroup, type Wrap } from "./model/mdx-text";
 
 /** What taking a mark off names: a format, a link, or a colour or highlight. */
-export type Unwrap = Format | "link" | "tone" | "highlight";
+/** A mark taken off; `size`: the words' size, fixed or in steps. */
+export type Unwrap = Format | "link" | "tone" | "highlight" | "size";
 
 
 /** Where the changed text is: an MDX text node by its edit stamp, text the slide's
@@ -47,6 +48,9 @@ export type EditOp =
   | { op: "wrap"; a: number; b: number; with: Wrap }
   | { op: "unwrap"; mark: Unwrap; a?: number; b?: number }
   | { op: "restyle"; attr: TextAttr; value: string; a?: number; b?: number }
+  /** [a, b) of the typed text one step larger (1) or smaller (-1); `own`: the text's
+   *  size without a size of its own, as the page showed it. */
+  | { op: "step"; by: 1 | -1; own?: number; a: number; b: number }
   /** Lines of marked text (the layouts' markup) put over [a, b) of the typed text: a
    *  paste, decided by the editor from what the clipboard held. */
   | { op: "paste"; a: number; b: number; lines: string[] };

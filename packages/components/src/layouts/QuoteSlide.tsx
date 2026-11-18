@@ -35,8 +35,10 @@ export function QuoteSlide({
   layer?: LayerItem[];
 }) {
   const m = editMarks();
-  // The attribution row's place on the row, its text styles on both names.
-  const by = partLook(parts, "attribution", m);
+  // The attribution row's place on the row, its text styles on both names (a step
+  // from each name's own size).
+  const by = partLook(parts, "attribution", m, "text-xl");
+  const byRole = partLook(parts, "attribution", m, "text-lg").text;
   const row = by.text?.justifyContent ? { ...by.place, style: { ...by.place.style, justifyContent: by.text.justifyContent } } : by.place;
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
@@ -54,7 +56,7 @@ export function QuoteSlide({
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, ease: layoutEase, delay: 0.12 }}
         className={`mt-10 max-w-4xl font-heading ${quoteSize(plainText(quote))} break-words font-medium leading-[1.15] tracking-[-0.01em] text-text`}
-        {...partAll(parts, "quote", m)}
+        {...partAll(parts, "quote", m, quoteSize(plainText(quote)))}
         {...richMark(m)}
       >
         <RichText text={quote} />
@@ -72,7 +74,7 @@ export function QuoteSlide({
             <RichText text={attribution} />
           </span>
           {role && (
-            <span className="font-body text-lg text-muted" style={by.text} {...richMark(m)}>
+            <span className="font-body text-lg text-muted" style={byRole} {...richMark(m)}>
               <RichText text={role} />
             </span>
           )}

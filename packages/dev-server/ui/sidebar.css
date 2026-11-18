@@ -714,6 +714,15 @@
   color: var(--lst-fg-muted);
 }
 
+/* The size the selected words show at, between Smaller and Larger. */
+.lst-dockbar-size {
+  min-width: 2.25rem;
+  text-align: center;
+  font-size: var(--lst-text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--lst-fg);
+}
+
 .lst-dockbar-group {
   display: flex;
   flex: none;

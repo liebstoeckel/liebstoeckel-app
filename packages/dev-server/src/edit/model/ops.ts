@@ -327,10 +327,12 @@ export function planOps(file: string, src: string, ops: readonly Op[], opts: OpO
 export function partChangeOps(path: string, change: PartChange): Op[] {
   if (change && change.kind === "figure") return [{ op: "set", path: `${path}.figure`, value: change.text }];
   if (LAYER_PATH.test(path) && change) {
-    // A text box's look is its own settings; a size goes on its words, not on it.
-    if (change.kind === "style" && change.size === undefined) {
+    // A text box's look is its own settings; its size is its step ("as the slide sets
+    // it" takes that off), a fixed size goes on its words, not on it.
+    if (change.kind === "style" && typeof change.size !== "string") {
       const v: Record<string, unknown> = {};
       for (const k of ["tone", "align", "bold", "italic"] as const) if (change[k] !== undefined) v[k] = change[k];
+      if (change.size === null) v.step = null;
       if (Object.keys(v).length) return [{ op: "set", path, value: v }];
     }
     if (change.kind === "move") return [{ op: "set", path, value: { dx: change.dx } }];

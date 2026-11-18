@@ -154,6 +154,8 @@ export interface MdxText {
   tone: string | null;
   size: string | null;
   highlight: string | null;
+  /** Its size in steps (`step={2}`), or null. */
+  step?: number | null;
   /** An underline (`<u>`) rather than a `<Text>`. */
   underline?: true;
   /** The element in the file, and the source between its tags. */
@@ -192,8 +194,12 @@ export function mdxTexts(doc: MdxDoc, src: string): MdxText[] {
       const tone = read("tone");
       const size = read("size");
       const highlight = read("highlight");
-      if (tone === undefined || size === undefined || highlight === undefined || (tone === null && size === null && highlight === null)) continue;
-      out.push({ tone, size, highlight, range: { from: el.from, to: el.to }, inside: { from: el.childrenFrom, to: el.childrenTo } });
+      // A step is a number in braces, as the editor writes it (`step={2}`).
+      const sa = attrOf(el, "step");
+      const sv = sa?.value ? /^\{\s*(-?\d{1,2})\s*\}$/.exec(src.slice(sa.value.from, sa.value.to)) : null;
+      const step = !sa ? null : sv ? Number(sv[1]) : undefined;
+      if (tone === undefined || size === undefined || highlight === undefined || step === undefined || (tone === null && size === null && highlight === null && !step)) continue;
+      out.push({ tone, size, highlight, ...(step ? { step } : {}), range: { from: el.from, to: el.to }, inside: { from: el.childrenFrom, to: el.childrenTo } });
     }
   }
   return out;
