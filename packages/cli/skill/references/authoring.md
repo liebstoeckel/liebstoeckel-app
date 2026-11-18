@@ -153,6 +153,16 @@ you rewrite a text, keep `parts`, and renumber `bullets.N` / `left.bullets.N` / 
 so each entry stays with its item. The part names per layout are in the
 components reference ("Parts").
 
+Each layout also takes `layer`, a list of items placed freely on the 1280x720 canvas, in front of
+its content: `{ id, kind: "text" | "image" | "shape", x, y, w, h?, ... }` (text with the marks
+above and a `tone`; an image's `src` from an import plus `alt`; a shape `rect`, `ellipse`, `line`
+or `arrow` in brand tones, a line running from `(x, y)` to `(x + w, y + h)`). An MDX slide writes
+it as one `<Layer items={[...]} />` at its top level, no import. Use it only for a callout, a logo,
+a box around a number or an arrow, never in place of a layout. Keep a slide's `layer` when you
+rewrite the slide (its items do not move with the text, so check they still sit where they make
+sense), give a new item a short lowercase `id` unique on the slide (`t1`, `logo`), and see the
+components reference ("Free layer") for every field.
+
 ## Animated code (code files)
 
 Fenced code blocks in MDX are highlighted at build time. For code that changes

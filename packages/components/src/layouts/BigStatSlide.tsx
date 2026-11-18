@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { plainText, type BigStatSlidePart, type Parts } from "../markup";
 import { editMarks, figureMark, partAll, partLook, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 export interface Stat {
@@ -39,6 +40,7 @@ export function BigStatSlide({
   stats,
   aside,
   parts,
+  layer,
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
@@ -50,6 +52,8 @@ export function BigStatSlide({
    *  @part aside */
   aside?: ReactNode;
   parts?: Parts<BigStatSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
   const shown = stats.slice(0, 4);
@@ -66,7 +70,7 @@ export function BigStatSlide({
         : "text-[72px]";
   const labelClass = heavy ? "mt-3 text-lg" : "mt-4 text-xl";
   const noteClass = heavy ? "mt-1 text-sm" : "mt-1 text-base";
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
         <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
@@ -119,5 +123,5 @@ export function BigStatSlide({
         )}
       </div>
     </div>
-  );
+  ));
 }

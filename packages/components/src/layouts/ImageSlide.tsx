@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { plainText, type ImageSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
 import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
@@ -17,6 +18,7 @@ export function ImageSlide({
   title,
   caption,
   parts,
+  layer,
 }: {
   /** @part image @role picture */
   image: SlideImage;
@@ -27,9 +29,11 @@ export function ImageSlide({
   /** @part caption */
   caption?: string;
   parts?: Parts<ImageSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full flex-col">
       {kicker && (
         <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
@@ -55,5 +59,5 @@ export function ImageSlide({
         )}
       </motion.figure>
     </div>
-  );
+  ));
 }

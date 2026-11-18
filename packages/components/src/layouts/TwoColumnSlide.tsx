@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { plainText, type Parts, type TwoColumnSlidePart } from "../markup";
 import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 import type { Bullet } from "./BulletsSlide";
 
@@ -71,6 +72,7 @@ export function TwoColumnSlide({
   left,
   right,
   parts,
+  layer,
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
@@ -81,9 +83,11 @@ export function TwoColumnSlide({
   /** @part right */
   right: Column;
   parts?: Parts<TwoColumnSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
         <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
@@ -113,5 +117,5 @@ export function TwoColumnSlide({
         ))}
       </div>
     </div>
-  );
+  ));
 }

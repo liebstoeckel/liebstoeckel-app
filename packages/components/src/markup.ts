@@ -286,7 +286,10 @@ export type LayoutValue =
   /** Content a deck writes as JSX (a chart, a legend). */
   | { kind: "slot" }
   /** The per-part overrides. */
-  | { kind: "parts" };
+  | { kind: "parts" }
+  /** The free layer: text boxes, pictures and shapes placed by numbers on the canvas
+   *  (`{ id, kind, x, y, w, h?, ... }`, kinds `text`, `image` and `shape`). */
+  | { kind: "layer" };
 
 /** A prop of a layout, or a field of an object or an item: its value, whether it must
  *  be there, the part it renders as (relative to what holds it) and its role. */

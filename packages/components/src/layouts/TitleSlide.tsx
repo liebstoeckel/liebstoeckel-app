@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type TitleSlidePart } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
 import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
@@ -20,6 +21,7 @@ export function TitleSlide({
   date,
   image,
   parts,
+  layer,
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
@@ -34,6 +36,8 @@ export function TitleSlide({
    *  @part image @role picture */
   image?: SlideImage & { placement?: "beside" | "background" };
   parts?: Parts<TitleSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
   const content = (
@@ -82,12 +86,12 @@ export function TitleSlide({
     </>
   );
   // Without a picture the slide is exactly as it always was.
-  if (!hasImage(image)) return <div className="flex h-full w-full flex-col justify-center">{content}</div>;
+  if (!hasImage(image)) return withLayer(layer, <div className="flex h-full w-full flex-col justify-center">{content}</div>);
   const text = <div className="flex h-full min-w-0 flex-1 flex-col justify-center">{content}</div>;
   if (image.placement === "background") {
     // Behind everything, to the slide's edges (past the stage's padding), with the
     // brand's background laid over the side the text is on.
-    return (
+    return withLayer(layer, (
       <div className="relative flex h-full w-full flex-col justify-center">
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.9 }} className="absolute -top-20 -right-24 -bottom-20 -left-24">
           <PlacedImage image={image} place={partPlace(parts, "image", m)} />
@@ -95,9 +99,9 @@ export function TitleSlide({
         </motion.div>
         <div className="relative flex h-full flex-col justify-center">{text}</div>
       </div>
-    );
+    ));
   }
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full items-stretch gap-12">
       {text}
       <motion.div
@@ -109,5 +113,5 @@ export function TitleSlide({
         <PlacedImage image={image} className="rounded-2xl" place={partPlace(parts, "image", m)} />
       </motion.div>
     </div>
-  );
+  ));
 }

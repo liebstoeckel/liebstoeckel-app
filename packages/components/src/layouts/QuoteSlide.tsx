@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type QuoteSlidePart } from "../markup";
 import { editMarks, partAll, partLook, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { layoutEase } from "./primitives";
 
 /** Size ramp for the quote body so short punches go big and long quotes stay set. */
@@ -22,6 +23,7 @@ export function QuoteSlide({
   attribution,
   role,
   parts,
+  layer,
 }: {
   /** @part quote @role title */
   quote: string;
@@ -29,12 +31,14 @@ export function QuoteSlide({
   attribution?: string;
   role?: string;
   parts?: Parts<QuoteSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
   // The attribution row's place on the row, its text styles on both names.
   const by = partLook(parts, "attribution", m);
   const row = by.text?.justifyContent ? { ...by.place, style: { ...by.place.style, justifyContent: by.text.justifyContent } } : by.place;
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       <motion.span
         aria-hidden
@@ -75,5 +79,5 @@ export function QuoteSlide({
         </motion.footer>
       )}
     </div>
-  );
+  ));
 }

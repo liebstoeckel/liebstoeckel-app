@@ -55,7 +55,8 @@ export function RichText({ text }: { text: string | undefined | null }): ReactNo
 // ---- parts ----
 
 const SIZE_PX: Record<TextSize, number> = { sm: 18, md: 24, lg: 32, xl: 44, "2xl": 60 };
-const TONE_VAR: Record<TextTone, string> = {
+/** A brand tone as the CSS colour it stands for. Only these values reach a style. */
+export const TONE_VAR: Record<TextTone, string> = {
   text: "var(--brand-text)",
   muted: "var(--brand-muted)",
   primary: "var(--brand-primary)",
@@ -65,7 +66,8 @@ const TONE_VAR: Record<TextTone, string> = {
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end" } as const;
 
 const LIMIT = 2560;
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.max(-LIMIT, Math.min(LIMIT, v)) : null);
+/** A finite number clamped to the range a hand edit may write; null for anything else. */
+export const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.max(-LIMIT, Math.min(LIMIT, v)) : null);
 
 /** A part's override, split into its place (offset, size) and its text styles. */
 export interface PartLook {

@@ -11,7 +11,7 @@
 import { BLOCK_WORDS, type Block } from "../blocks";
 import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } from "../splice";
 import { blockStartAt } from "./mdx-text";
-import { mdxListItems, mdxNodeAt, readMdx, type MdxDoc, type MdxNode } from "./read-mdx";
+import { MDX_WORDS, mdxListItems, mdxNodeAt, readMdx, type MdxDoc, type MdxNode } from "./read-mdx";
 import { refuse, type OpPlanned, type OpSelection } from "./result";
 
 
@@ -79,6 +79,7 @@ export function planMdxMove(file: string, src: string, path: string, to: { list:
   let doc = readMdx(file, src);
   const node = movable(doc, path);
   if (!node) return refuse("stale", BLOCK_WORDS.stale);
+  if (node.why === MDX_WORDS.layer) return refuse("code", node.why);
   if (!to || to.list !== node.item!.list || !Number.isInteger(to.index) || to.index < 0) return refuse("invalid", BLOCK_WORDS.invalid);
   const from = node.item!.index;
   if (to.index === from) return { ok: true, splices: [], selection: { path, at: { kind: node.kind === "item" ? "item" : "block", ...node.range } } };
@@ -109,6 +110,7 @@ export function planMdxRemove(file: string, src: string, path: string): OpPlanne
   const doc = readMdx(file, src);
   const node = movable(doc, path);
   if (!node) return refuse("stale", BLOCK_WORDS.stale);
+  if (node.why === MDX_WORDS.layer) return refuse("code", node.why);
   const siblings = mdxListItems(doc, node.item!.list).map((n) => n.block);
   const at = node.item!.index;
   const self = node.block;

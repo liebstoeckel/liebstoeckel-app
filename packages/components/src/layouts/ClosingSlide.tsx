@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { plainText, type ClosingSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { SlideHeading, headingSize, layoutEase } from "./primitives";
 
 /**
@@ -14,6 +15,7 @@ export function ClosingSlide({
   contact,
   url,
   parts,
+  layer,
 }: {
   /** @part title @role title */
   title: string;
@@ -23,9 +25,11 @@ export function ClosingSlide({
   contact?: string;
   url?: string;
   parts?: Parts<ClosingSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       <motion.div
         initial={{ scaleX: 0 }}
@@ -70,5 +74,5 @@ export function ClosingSlide({
         </motion.div>
       )}
     </div>
-  );
+  ));
 }

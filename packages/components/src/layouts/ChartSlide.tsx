@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import type { ChartSlidePart, Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { Caption, Kicker, SlideHeading, layoutEase } from "./primitives";
 
 /**
@@ -16,6 +17,7 @@ export function ChartSlide({
   insight,
   aside,
   parts,
+  layer,
   children,
 }: {
   /** @part kicker @role kicker */
@@ -29,12 +31,14 @@ export function ChartSlide({
    *  @part aside */
   aside?: ReactNode;
   parts?: Parts<ChartSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
   /** The chart.
    *  @part chart @role figure */
   children: ReactNode;
 }) {
   const m = editMarks();
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full items-center gap-12">
       <div className="w-[33%] shrink-0">
         {kicker && (
@@ -66,5 +70,5 @@ export function ChartSlide({
         {children}
       </motion.div>
     </div>
-  );
+  ));
 }

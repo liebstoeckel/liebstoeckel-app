@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Box } from "./box";
 import { Image } from "./image";
+import { Layer } from "./layer";
 import { Text } from "./text";
 
 // Maps MDX/Markdown elements → themed components. Authors write plain Markdown;
@@ -41,4 +42,5 @@ export const mdxComponents = {
   Text,
   Box,
   Image,
+  Layer,
 };

@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type SectionSlidePart } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { SlideHeading, headingSize, layoutEase } from "./primitives";
 
 /**
@@ -14,6 +15,7 @@ export function SectionSlide({
   title,
   subtitle,
   parts,
+  layer,
 }: {
   /** @part index */
   index?: number;
@@ -22,9 +24,11 @@ export function SectionSlide({
   /** @part subtitle @role lede */
   subtitle?: string;
   parts?: Parts<SectionSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
-  return (
+  return withLayer(layer, (
     <div className="relative flex h-full w-full flex-col justify-center">
       {typeof index === "number" && (
         <motion.span
@@ -60,5 +64,5 @@ export function SectionSlide({
         </motion.p>
       )}
     </div>
-  );
+  ));
 }

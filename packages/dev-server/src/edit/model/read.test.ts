@@ -160,3 +160,16 @@ export default () => <BulletsSlide title="x" bullets={["a"]} parts={look} />;
     }
   });
 });
+
+describe("readSlide and the free layer", () => {
+  test("a slide with a layer reads as it does without one: the layer is no node and no problem", () => {
+    const body = 'title="Hello" bullets={["One"]}';
+    const plain = `import { BulletsSlide } from "@liebstoeckel/components";\nexport default () => <BulletsSlide ${body} />;\n`;
+    const layered = `import { BulletsSlide } from "@liebstoeckel/components";\nexport default () => <BulletsSlide ${body} layer={[{ id: "t1", kind: "text", x: 900, y: 40, w: 300, text: "Callout" }]} />;\n`;
+    const a = readSlide("s.tsx", plain)!;
+    const b = readSlide("s.tsx", layered)!;
+    expect(b.problems).toEqual([]);
+    expect(b.nodes.map((n) => n.path)).toEqual(a.nodes.map((n) => n.path));
+    expect(b.nodes.some((n) => n.path.startsWith("layer"))).toBe(false);
+  });
+});

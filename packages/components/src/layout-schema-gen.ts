@@ -14,7 +14,7 @@
  *
  * Syntactic only (no type checker): a prop's type must be a keyword, a string literal
  * union, an array, a union of string and one object type, an interface of a layout
- * file, `SlideImage` (with a placement), `ReactNode` or `Parts<...>`. Anything else
+ * file, `SlideImage` (with a placement), `ReactNode`, `Parts<...>` or `LayerItem[]`. Anything else
  * throws, so the generator fails instead of writing a vague schema.
  *
  * Runs in the repository (it needs `typescript`):
@@ -143,6 +143,11 @@ export function deriveLayoutSchema(dir = LAYOUTS_DIR): Record<string, LayoutSche
     let inner = t;
     while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
     const isArray = ts.isArrayTypeNode(inner);
+    // The free layer: a list of items placed by numbers, read by its own closed rules.
+    if (isArray && refName((inner as ts.ArrayTypeNode).elementType) === "LayerItem") {
+      if (part || role || Object.keys(tags).length) throw new Unsupported(`${where(m)}: the layer takes no tags`);
+      return { kind: "layer", required };
+    }
     if (!isArray) {
       if ("min" in tags || "max" in tags || "newItem" in tags || "container" in tags) throw new Unsupported(`${where(m)}: list tags on a prop that is not a list`);
       return { ...valueOf(inner), ...extra } as LayoutField;

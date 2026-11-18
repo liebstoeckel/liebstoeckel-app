@@ -10,6 +10,7 @@ import CodeSlide from "./slides/04-code";
 import StaticCode from "./slides/05-static-code.mdx";
 import Closing from "./slides/03-closing";
 import Travel from "./slides/06-travel";
+import Layered from "./slides/07-layer";
 
 // Hot-module boundary: a slide edit re-runs this entry into the SAME React root,
 // so the deck keeps its state (current slide, step) across dev-server hot
@@ -20,7 +21,7 @@ root.render(
   <StrictMode>
     <Present
       brands={["acme", "sunset"]}
-      slides={[Title, Agenda, CodeSlide, StaticCode, Closing, Travel]}
+      slides={[Title, Agenda, CodeSlide, StaticCode, Closing, Travel, Layered]}
       persistent={[{ id: "live", render: () => <LiveIframe /> }]}
     />
   </StrictMode>,

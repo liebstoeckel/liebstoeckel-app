@@ -2,6 +2,7 @@ export { mdxComponents } from "./mdx";
 export { Text, type TextSize, type TextTone } from "./text";
 export { Box } from "./box";
 export { Image, type ImageProps } from "./image";
+export { Layer, type LayerItem, type LayerText, type LayerImage, type LayerShape, type LayerShapeKind } from "./layer";
 export { Magic } from "./Magic";
 export { Atmosphere } from "./Atmosphere";
 export * from "./layouts";

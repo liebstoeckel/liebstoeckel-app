@@ -18,6 +18,7 @@ import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
 export const MDX_WORDS = {
   code: "This is the slide's code. Ask the assistant to change it.",
   unread: "This part is written in a way that cannot be changed by hand. Ask the assistant.",
+  layer: "The free layer's items cannot be changed by hand here. Ask the assistant.",
 } as const;
 
 /** Where a `<Box>` puts its block, as the file states it (null: not stated). */
@@ -53,7 +54,7 @@ const FIXED = new Set<BlockKind>(["esm", "code", "other"]);
 
 /** Whether `<Name>` in this MDX file is the components' own (MDX slides get `Box`
  *  and `Text` without an import), not one the file imports or defines. */
-export function componentIsOurs(src: string, name: "Box" | "Text"): boolean {
+export function componentIsOurs(src: string, name: "Box" | "Text" | "Layer"): boolean {
   if (namedImports(src).some((b) => b.local === name)) return false;
   const word = new RegExp(`^(?:import|export)\\b[^\\n]*\\b${name}\\b`, "m");
   const defined = new RegExp(`^(?:export\\s+)?(?:const|let|var|function|class)\\s+${name}\\b`, "m");
@@ -86,6 +87,7 @@ export function boxNumbers(src: string, el: JsxElement): BoxNumbers | null {
 export function readMdx(file: string, src: string): MdxDoc {
   const blocks = mdxBlocks(src);
   const ours = boxIsOurs(src);
+  const layerOurs = componentIsOurs(src, "Layer");
   const nodes: MdxNode[] = [];
   const items = (list: Block, base: string) => {
     list.children?.forEach((it, m) => {
@@ -101,6 +103,11 @@ export function readMdx(file: string, src: string): MdxDoc {
     const path = `block.${n}`;
     const node: MdxNode = { path, kind: b.kind, range: { from: b.from, to: b.to }, block: b, item: { list: "block", index: n } };
     if (FIXED.has(b.kind)) node.why = MDX_WORDS.code;
+    if (b.kind === "jsx" && layerOurs) {
+      // The components' free layer: a list of items, not a block to move or delete.
+      const el = scanElementAt(src, b.from);
+      if (el && el.name === "Layer" && el.to === b.to) node.why = MDX_WORDS.layer;
+    }
     if (b.kind === "jsx" && ours) {
       const el = scanElementAt(src, b.from);
       if (el && el.name === "Box" && el.to === b.to) {

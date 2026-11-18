@@ -44,6 +44,10 @@ describe("layout schema", () => {
     }
   });
 
+  test("every layout takes the free layer", () => {
+    for (const [layout, schema] of Object.entries(LAYOUT_SCHEMA)) expect(schema.props.layer, layout).toEqual({ kind: "layer", required: false });
+  });
+
   test("every list has bounds, a new item that fits its item kind, and a part around it", () => {
     for (const layout of Object.keys(LAYOUT_SCHEMA)) {
       for (const l of layoutLists(layout)) {

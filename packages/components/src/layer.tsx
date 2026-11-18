@@ -1,0 +1,299 @@
+import type { CSSProperties, ReactNode } from "react";
+import { motion } from "motion/react";
+import type { PartAlign } from "./markup";
+import type { TextTone } from "./text";
+import { editMarks, num, RichText, TONE_VAR } from "./layouts/edit";
+import { PlacedImage } from "./layouts/image-place";
+import { layoutEase } from "./layouts/primitives";
+
+// The free layer: text boxes, pictures and shapes placed on the slide's canvas by
+// numbers, in front of the layout's own content. A literal list, so an editor or an
+// agent reads and writes one line per item. Whatever a deck wrote is read through
+// closed sets here: an unknown kind or field is ignored, a number is clamped, a
+// colour is a brand tone looked up in a table, and a picture's source is an import's
+// URL. Nothing an item holds reaches a style or a link unchecked.
+
+interface LayerItemBase {
+  /** A short name unique on the slide (`t1`, `logo`): letters, digits and hyphens. */
+  id: string;
+  /** Left edge, in canvas pixels from the slide's left (the slide is 1280x720). A
+   *  line or an arrow starts here. */
+  x: number;
+  /** Top edge, in canvas pixels from the slide's top. A line or an arrow starts here. */
+  y: number;
+  /** Width in canvas pixels. A line or an arrow ends at `x + w`, so it may be negative. */
+  w: number;
+  /** Height in canvas pixels. A text's height follows its text; a picture without it keeps
+   *  its proportions; a rectangle or an ellipse without it is as high as it is wide; a
+   *  line or an arrow ends at `y + h` (without it, it is level). */
+  h?: number;
+}
+
+/** A text box: the layouts' inline markup (`**bold**`, `[words]{tone=accent}`), 24 px
+ *  body text unless the markup sizes it, in a brand tone. */
+export interface LayerText extends LayerItemBase {
+  kind: "text";
+  text: string;
+  tone?: TextTone;
+  align?: PartAlign;
+  bold?: boolean;
+  italic?: boolean;
+}
+
+/** A picture, by the URL an import of the file gives, with `Image`'s fit and focus. */
+export interface LayerImage extends LayerItemBase {
+  kind: "image";
+  src: string;
+  /** What the picture shows, read out by screen readers. `""` marks it decorative. */
+  alt: string;
+  fit?: "cover" | "contain";
+  /** The point a crop keeps, as CSS `object-position`: `"50% 30%"`. */
+  focus?: string;
+}
+
+export type LayerShapeKind = "rect" | "ellipse" | "line" | "arrow";
+
+/** A shape drawn in brand tones: a rectangle, an ellipse, a line or an arrow (its head
+ *  at the end, `x + w`, `y + h`). */
+export interface LayerShape extends LayerItemBase {
+  kind: "shape";
+  shape: LayerShapeKind;
+  /** A brand tone or `"none"`. Default: none. */
+  fill?: TextTone | "none";
+  /** A brand tone or `"none"`. Default: `accent` without a fill, none with one. */
+  stroke?: TextTone | "none";
+  /** `thin` 2 px, `regular` 4 px (default), `bold` 8 px. */
+  weight?: "thin" | "regular" | "bold";
+  /** A rectangle's corners: `none` (default), `soft` 12 px, `round` 32 px. */
+  radius?: "none" | "soft" | "round";
+}
+
+/** One item of a slide's free layer. */
+export type LayerItem = LayerText | LayerImage | LayerShape;
+
+// ---- reading an item ----
+
+const MIN_SIZE = 8;
+const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
+const FOCUS = /^[\w\s.%-]{1,40}$/;
+const ALIGNS = new Set(["start", "center", "end"]);
+const SHAPES = new Set(["rect", "ellipse", "line", "arrow"]);
+const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
+const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
+const TEXT_PX = 24;
+
+/** A picture's source an import gives: a path on the deck's own server, a picture
+ *  inlined as a data URL, or a blob. Never an outside address (a built deck works
+ *  offline and tells no other server who is watching) and never a script. */
+export function layerSrc(v: unknown): string | null {
+  if (typeof v !== "string" || v.length === 0 || v.length > 20_000_000) return null;
+  // Browsers drop tabs and newlines from a URL, and leading spaces, and read a
+  // backslash as a slash: such a string is refused rather than read the way a browser
+  // might. An inlined SVG holds spaces and markup after its prefix, which is fine.
+  if (/[\x00-\x1f\x7f]/.test(v)) return null;
+  if (/^data:image\/(png|jpeg|gif|webp|avif|svg\+xml)[;,]/i.test(v)) return v;
+  if (/^blob:/i.test(v)) return v;
+  if (/[\s\\]/.test(v) || v.startsWith("//")) return null;
+  if (v.startsWith("/") || v.startsWith("./") || v.startsWith("../")) return v;
+  // A relative path: no scheme before its first slash.
+  return /^[^:/?#]+(?:[/?#]|$)/.test(v) ? v : null;
+}
+
+const tone = (v: unknown): TextTone | null => (typeof v === "string" && Object.hasOwn(TONE_VAR, v) ? (v as TextTone) : null);
+const pick = <K extends string>(v: unknown, table: Readonly<Record<K, unknown>>): K | null => (typeof v === "string" && Object.hasOwn(table, v) ? (v as K) : null);
+const size = (v: unknown): number | null => {
+  const n = num(v);
+  return n === null ? null : Math.max(MIN_SIZE, n);
+};
+
+/** The items a layer draws, read from whatever a deck wrote: anything else is left out. */
+function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ item: LayerItem; marker: string | null }> = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+    const o = r as Record<string, unknown>;
+    const x = num(o.x) ?? 0;
+    const y = num(o.y) ?? 0;
+    const id = typeof o.id === "string" && ID.test(o.id) ? o.id : "";
+    const marker = id ? `layer.${id}` : null;
+    if (o.kind === "text") {
+      if (typeof o.text !== "string") continue;
+      const item: LayerText = { kind: "text", id, x, y, w: size(o.w) ?? 400, text: o.text };
+      const t = tone(o.tone);
+      if (t) item.tone = t;
+      if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
+      if (o.bold === true) item.bold = true;
+      if (o.italic === true) item.italic = true;
+      out.push({ item, marker });
+    } else if (o.kind === "image") {
+      const src = layerSrc(o.src);
+      if (!src) continue;
+      const item: LayerImage = { kind: "image", id, x, y, w: size(o.w) ?? 320, src, alt: typeof o.alt === "string" ? o.alt : "" };
+      const h = size(o.h);
+      if (h !== null) item.h = h;
+      if (o.fit === "contain" || o.fit === "cover") item.fit = o.fit;
+      if (typeof o.focus === "string" && FOCUS.test(o.focus)) item.focus = o.focus;
+      out.push({ item, marker });
+    } else if (o.kind === "shape") {
+      if (typeof o.shape !== "string" || !SHAPES.has(o.shape)) continue;
+      const shape = o.shape as LayerShapeKind;
+      const line = shape === "line" || shape === "arrow";
+      // A line runs from (x, y) to (x + w, y + h): either may be negative or zero.
+      const w = line ? (num(o.w) ?? 200) : (size(o.w) ?? 200);
+      const item: LayerShape = { kind: "shape", id, x, y, w, shape };
+      const h = line ? num(o.h) : size(o.h);
+      if (h !== null) item.h = h;
+      const fill = o.fill === "none" ? "none" : tone(o.fill);
+      if (fill && !line) item.fill = fill;
+      const stroke = o.stroke === "none" ? "none" : tone(o.stroke);
+      if (stroke) item.stroke = stroke;
+      const weight = pick(o.weight, WEIGHT_PX);
+      if (weight) item.weight = weight;
+      const radius = pick(o.radius, RADIUS_PX);
+      if (radius && shape === "rect") item.radius = radius;
+      out.push({ item, marker });
+    }
+  }
+  return out;
+}
+
+// ---- drawing an item ----
+
+const color = (t: TextTone | "none" | undefined): string => (t && t !== "none" ? TONE_VAR[t] : "none");
+
+function TextItem({ item }: { item: LayerText }) {
+  const style: CSSProperties = { fontSize: TEXT_PX, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"], whiteSpace: "pre-line", overflowWrap: "anywhere" };
+  if (item.align) style.textAlign = item.align;
+  if (item.bold) style.fontWeight = 700;
+  if (item.italic) style.fontStyle = "italic";
+  return (
+    <div className="font-body" style={style}>
+      <RichText text={item.text} />
+    </div>
+  );
+}
+
+function ShapeItem({ item }: { item: LayerShape }) {
+  const sw = WEIGHT_PX[item.weight ?? "regular"];
+  const fill = item.fill ?? "none";
+  const stroke = color(item.stroke ?? (fill === "none" ? "accent" : "none"));
+  if (item.shape === "line" || item.shape === "arrow") return null;
+  const w = item.w;
+  const h = item.h ?? item.w;
+  const inset = stroke === "none" ? 0 : sw / 2;
+  const common = { fill: color(fill), stroke, strokeWidth: stroke === "none" ? undefined : sw };
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", overflow: "visible" }} aria-hidden="true">
+      {item.shape === "ellipse" ? (
+        <ellipse cx={w / 2} cy={h / 2} rx={Math.max(0, w / 2 - inset)} ry={Math.max(0, h / 2 - inset)} {...common} />
+      ) : (
+        <rect x={inset} y={inset} width={Math.max(0, w - 2 * inset)} height={Math.max(0, h - 2 * inset)} rx={Math.min(RADIUS_PX[item.radius ?? "none"], w / 2, h / 2)} {...common} />
+      )}
+    </svg>
+  );
+}
+
+/** A line or an arrow, in an SVG around both its ends (with room for the head). */
+function LineItem({ item, place }: { item: LayerShape; place: Record<string, string | undefined> }) {
+  const sw = WEIGHT_PX[item.weight ?? "regular"];
+  const stroke = color(item.stroke ?? "accent");
+  const dx = item.w;
+  const dy = item.h ?? 0;
+  const head = item.shape === "arrow" ? Math.max(12, sw * 3 + 6) : 0;
+  const pad = head + sw;
+  const left = Math.min(0, dx) - pad;
+  const top = Math.min(0, dy) - pad;
+  const W = Math.abs(dx) + 2 * pad;
+  const H = Math.abs(dy) + 2 * pad;
+  const sx = -left;
+  const sy = -top;
+  const ex = dx - left;
+  const ey = dy - top;
+  const len = Math.hypot(dx, dy);
+  let line = { x2: ex, y2: ey };
+  let tip: string | null = null;
+  if (head && len > 0) {
+    const ux = dx / len;
+    const uy = dy / len;
+    const back = Math.min(head, len);
+    const bx = ex - ux * back;
+    const by = ey - uy * back;
+    const half = back * 0.55;
+    tip = `${ex},${ey} ${bx - uy * half},${by + ux * half} ${bx + uy * half},${by - ux * half}`;
+    line = { x2: ex - ux * back * 0.6, y2: ey - uy * back * 0.6 };
+  }
+  return (
+    <motion.svg
+      {...place}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.5, ease: layoutEase }}
+      width={W}
+      height={H}
+      viewBox={`0 0 ${W} ${H}`}
+      aria-hidden="true"
+      style={{ position: "absolute", left: item.x + left, top: item.y + top, overflow: "visible", pointerEvents: "none" }}
+    >
+      {stroke !== "none" && <line x1={sx} y1={sy} {...line} stroke={stroke} strokeWidth={sw} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
+      {stroke !== "none" && tip && <polygon points={tip} fill={stroke} strokeLinejoin="round" style={{ pointerEvents: "fill" }} />}
+    </motion.svg>
+  );
+}
+
+function ItemBody({ item }: { item: LayerItem }): ReactNode {
+  if (item.kind === "text") return <TextItem item={item} />;
+  // Without a height a picture keeps its own proportions at its width.
+  if (item.kind === "image") return <PlacedImage image={item} style={item.h === undefined ? { height: "auto" } : undefined} />;
+  return <ShapeItem item={item} />;
+}
+
+/**
+ * A slide's free layer: text boxes, pictures and shapes at places of their own on the
+ * 1280x720 canvas, in list order (a later item is in front), in front of the slide's
+ * content. Every layout takes the list as its `layer` prop; an MDX slide writes
+ * `<Layer items={[...]} />` (no import), at the top level of the slide so it covers the
+ * whole canvas. Items fade in with the slide.
+ *
+ * ```tsx
+ * layer={[
+ *   { id: "t1", kind: "text", x: 880, y: 96, w: 300, text: "**New** since May", tone: "accent" },
+ *   { id: "s1", kind: "shape", shape: "rect", x: 860, y: 80, w: 340, h: 80, radius: "soft" },
+ *   { id: "a1", kind: "shape", shape: "arrow", x: 860, y: 200, w: -120, h: 90 },
+ *   { id: "p1", kind: "image", src: logo, alt: "Our logo", x: 1100, y: 600, w: 120, fit: "contain" },
+ * ]}
+ * ```
+ */
+export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
+  const read = readItems(items);
+  if (read.length === 0) return null;
+  const marks = editMarks();
+  return (
+    <div data-lst-layer="" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+      {read.map(({ item, marker }, i) => {
+        const place: Record<string, string | undefined> = marks && marker ? { "data-lst-part": marker } : {};
+        if (item.kind === "shape" && (item.shape === "line" || item.shape === "arrow")) return <LineItem key={i} item={item} place={place} />;
+        const style: CSSProperties = { position: "absolute", left: item.x, top: item.y, width: item.w, pointerEvents: "auto" };
+        if (item.kind === "image" && item.h !== undefined) style.height = item.h;
+        return (
+          <motion.div key={i} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
+            <ItemBody item={item} />
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A layout's content with its free layer beside it: the layout's root unchanged when
+ *  there is no layer, so a slide without one renders exactly as before. The layer is a
+ *  sibling of the layout's root, inside the slide frame, so it covers the whole canvas. */
+export function withLayer(layer: readonly LayerItem[] | null | undefined, content: ReactNode): ReactNode {
+  if (!Array.isArray(layer) || layer.length === 0) return content;
+  return (
+    <>
+      {content}
+      <Layer items={layer} />
+    </>
+  );
+}

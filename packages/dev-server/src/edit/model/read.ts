@@ -80,7 +80,8 @@ export function readSlide(file: string, text: string): SlideDoc | null {
 
   /** A field's node and its children, from its literal (null: code), as the schema says. */
   const walk = (f: LayoutField, path: string, part: boolean, range: Range | null, lit: Lit | null | "absent", why?: string) => {
-    if (f.kind === "parts") return;
+    // The overrides are read on their own below; the free layer is not edited by hand here.
+    if (f.kind === "parts" || f.kind === "layer") return;
     if (why) return add({ path, kind: f.kind, range, why, part: part && f.kind !== "list" });
     if (lit === "absent") {
       // Not written: a list or an object can still be filled in by hand.
@@ -137,7 +138,7 @@ export function readSlide(file: string, text: string): SlideDoc | null {
   };
 
   for (const [key, f] of Object.entries(schema.props)) {
-    if (f.kind === "parts") continue;
+    if (f.kind === "parts" || f.kind === "layer") continue;
     const path = f.kind === "list" ? f.part : (f.part ?? key);
     const part = f.kind !== "list" && !!f.part;
     const named = el.attrs.filter((a) => a.name === key);

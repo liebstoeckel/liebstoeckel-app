@@ -1,0 +1,134 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Layer, layerSrc, type LayerItem } from "./layer";
+import { mdxComponents } from "./mdx";
+
+const render = (items: unknown) => renderToStaticMarkup(createElement(Layer, { items: items as LayerItem[] }));
+const marks = (on: boolean) => {
+  (globalThis as { __lstEditMarks?: unknown }).__lstEditMarks = on ? true : undefined;
+};
+afterEach(() => marks(false));
+
+const TEXT: LayerItem = { id: "t1", kind: "text", x: 880, y: 96, w: 300, text: "**New** since May", tone: "accent", align: "center", italic: true };
+const IMAGE: LayerItem = { id: "p1", kind: "image", x: 1100, y: 600, w: 120, h: 80, src: "/assets/logo.webp", alt: "Our logo", fit: "contain", focus: "50% 30%" };
+const RECT: LayerItem = { id: "s1", kind: "shape", shape: "rect", x: 860, y: 80, w: 340, h: 80, radius: "soft" };
+const ARROW: LayerItem = { id: "a1", kind: "shape", shape: "arrow", x: 860, y: 200, w: -120, h: 90, weight: "bold" };
+
+describe("Layer", () => {
+  test("nothing to draw renders nothing", () => {
+    for (const v of [undefined, null, [], "x", 5, { kind: "text" }]) expect(render(v)).toBe("");
+  });
+
+  test("covers the canvas, passes clicks through, and draws each item at its place", () => {
+    const html = render([TEXT, IMAGE, RECT, ARROW]);
+    expect(html).toContain('<div data-lst-layer="" style="position:absolute;inset:0;pointer-events:none">');
+    expect(html).toContain('style="position:absolute;left:880px;top:96px;width:300px;pointer-events:auto;opacity:0"');
+    expect(html).toContain('<strong class="font-semibold text-accent">New</strong> since May');
+    expect(html).toContain("color:var(--brand-accent)");
+    expect(html).toContain("text-align:center");
+    expect(html).toContain("font-style:italic");
+    expect(html).toContain('style="position:absolute;left:1100px;top:600px;width:120px;pointer-events:auto;height:80px;opacity:0"');
+    expect(html).toMatch(/<img src="\/assets\/logo\.webp" alt="Our logo" style="display:block;width:100%;height:100%;object-fit:contain;object-position:50% 30%"/);
+    // A rectangle without a fill is outlined in the accent, its stroke inside the box.
+    expect(html).toContain('<rect x="2" y="2" width="336" height="76" rx="12" fill="none" stroke="var(--brand-accent)" stroke-width="4"></rect>');
+    // The arrow runs from (860, 200) left and down to (740, 290), its head at the end.
+    expect(html).toContain("<line");
+    expect(html).toContain("<polygon");
+    expect(html).toContain('stroke-width="8"');
+  });
+
+  test("a later item is in front: items keep their order", () => {
+    const html = render([RECT, TEXT, IMAGE]);
+    expect(html.indexOf("<rect")).toBeLessThan(html.indexOf("since May"));
+    expect(html.indexOf("since May")).toBeLessThan(html.indexOf("<img"));
+  });
+
+  test("an arrow's ends: from its point by its width and height, the head on the end", () => {
+    const html = render([{ id: "a", kind: "shape", shape: "arrow", x: 100, y: 100, w: 200, h: 0, weight: "regular" }]);
+    // Head 18 px, padding 22 px: the SVG spans the line plus room on every side.
+    expect(html).toContain('width="244" height="44"');
+    expect(html).toContain("left:78px;top:78px");
+    expect(html).toMatch(/<line x1="22" y1="22" x2="[\d.]+" y2="22"/);
+    expect(html).toContain('points="222,22 ');
+    // A line has no head.
+    expect(render([{ id: "l", kind: "shape", shape: "line", x: 0, y: 0, w: 0, h: 300 }])).not.toContain("<polygon");
+  });
+
+  test("defaults: a shape as high as it is wide, a filled shape without an outline, a level line", () => {
+    expect(render([{ id: "e", kind: "shape", shape: "ellipse", x: 0, y: 0, w: 100 }])).toContain('<ellipse cx="50" cy="50" rx="48" ry="48" fill="none" stroke="var(--brand-accent)"');
+    expect(render([{ id: "r", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 40, fill: "primary" }])).toContain('<rect x="0" y="0" width="100" height="40" rx="0" fill="var(--brand-primary)" stroke="none"></rect>');
+    expect(render([{ id: "r", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 40, radius: "round" }])).toContain('rx="20"');
+    const text = render([{ id: "t", kind: "text", x: 10, y: 20, text: "Plain" }]);
+    expect(text).toContain("width:400px");
+    expect(text).toContain("font-size:24px;line-height:1.3;color:var(--brand-text)");
+  });
+
+  test("numbers are clamped, sizes have a floor, and odd numbers fall back", () => {
+    const html = render([
+      { id: "a", kind: "text", x: 1e9, y: -1e9, w: -50, text: "far" },
+      { id: "b", kind: "shape", shape: "rect", x: Number.NaN, y: "10", w: Infinity, h: 3 },
+    ]);
+    expect(html).toContain("left:2560px;top:-2560px;width:8px");
+    expect(html).toContain("left:0;top:0;width:200px");
+    expect(html).toContain('height="8"');
+  });
+
+  test("unknown kinds and fields are ignored; values outside the closed sets do nothing", () => {
+    const plain = render([{ id: "t", kind: "text", x: 0, y: 0, w: 100, text: "Hi" }]);
+    const odd = render([
+      { id: "t", kind: "text", x: 0, y: 0, w: 100, text: "Hi", tone: "red; background:url(x)", align: "left", bold: "yes", style: { color: "red" }, className: "evil", onClick: "alert(1)", href: "javascript:alert(1)" },
+      { id: "v", kind: "video", src: "/a.mp4", x: 0, y: 0, w: 100 },
+      { id: "s", kind: "shape", shape: "star", x: 0, y: 0, w: 100 },
+    ]);
+    expect(odd).toBe(plain);
+    const shape = render([{ id: "s", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 100, fill: "url(#x)", stroke: "#f00", weight: "huge", radius: "pill", rotate: 45, opacity: 0.2 }]);
+    expect(shape).toBe(render([{ id: "s", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 100 }]));
+  });
+
+  test("a hostile item is harmless", () => {
+    const html = render([
+      { id: "x", kind: "text", x: 0, y: 0, w: 300, text: "[click](javascript:alert(1)) [y]{tone=red} <script>alert(1)</script>" },
+      { id: "y", kind: "text", x: 0, y: 0, w: 300, text: { toString: () => "boom" } },
+      { id: "z", kind: "image", x: 0, y: 0, w: 300, src: "javascript:alert(1)", alt: "x" },
+      { id: "n", kind: "text", x: { valueOf: () => 5 }, y: [1], w: { nested: { deep: true } }, text: "nested" },
+      JSON.parse('{"__proto__": {"kind": "text", "text": "proto"}, "x": 0, "y": 0}'),
+    ]);
+    expect(html).not.toContain("<a");
+    expect(html).not.toContain("<script");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("boom");
+    expect(html).not.toContain("href");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("proto");
+    expect(html).toContain("left:0;top:0;width:400px");
+  });
+
+  test("a picture's source is an import's URL, never an outside address or a script", () => {
+    for (const ok of ["/@fs/deck/assets/logo.webp", "./logo.png", "../assets/a.webp", "assets/a.webp", "logo.svg", "blob:https://x/1", "data:image/png;base64,AAAA", "data:image/svg+xml,%3Csvg%3E", 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>']) expect(layerSrc(ok), ok).toBe(ok);
+    for (const bad of ["https://tracker.example/p.gif", "http://x/a.png", "//evil.example/a.png", "JaVaScRiPt:alert(1)", "java\tscript:alert(1)", " javascript:alert(1)", "data:text/html,<b>", "/\\evil.example/a.png", "vbscript:x", " /a.png", "a b.png", "data:image/png,\tx", "file:///etc/passwd", "", 5, null]) expect(layerSrc(bad), String(bad)).toBeNull();
+    expect(render([{ id: "p", kind: "image", x: 0, y: 0, w: 100, src: "https://tracker.example/p.gif", alt: "" }])).toBe("");
+  });
+
+  test("a picture without a height keeps its proportions; a picture's alt is text", () => {
+    const html = render([{ id: "p", kind: "image", x: 0, y: 0, w: 200, src: "/a.webp", alt: 5 }]);
+    expect(html).toContain("width:100%;height:auto;");
+    expect(html).toContain('alt=""');
+  });
+
+  test("markers only while an editor's preview asks for them, and only with a usable id", () => {
+    const items = [TEXT, IMAGE, RECT, ARROW, { ...TEXT, id: "has.dot" }, { ...TEXT, id: undefined }];
+    const off = render(items);
+    expect(off).not.toContain("data-lst-part");
+    marks(true);
+    const on = render(items);
+    for (const p of ["layer.t1", "layer.p1", "layer.s1", "layer.a1"]) expect(on).toContain(`data-lst-part="${p}"`);
+    expect(on.match(/data-lst-part=/g)?.length).toBe(4);
+    marks(false);
+    expect(on.replace(/ data-lst-part="[^"]*"/g, "")).toBe(off);
+  });
+
+  test("in the MDX map, so an MDX slide writes it without an import", () => {
+    expect(mdxComponents.Layer).toBe(Layer);
+  });
+});

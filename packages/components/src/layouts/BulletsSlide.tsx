@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { plainText, type BulletsSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
+import { withLayer, type LayerItem } from "../layer";
 import { Kicker, SlideHeading, headingSize, layoutEase } from "./primitives";
 
 export interface Bullet {
@@ -23,6 +24,7 @@ export function BulletsSlide({
   title,
   bullets,
   parts,
+  layer,
 }: {
   /** @part kicker @role kicker */
   kicker?: string;
@@ -31,6 +33,8 @@ export function BulletsSlide({
   /** @part bullets @container list @min 1 @max 12 @newItem "New point" @role items */
   bullets: (string | Bullet)[];
   parts?: Parts<BulletsSlidePart>;
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  layer?: LayerItem[];
 }) {
   const m = editMarks();
   const items = bullets.map((b) => (typeof b === "string" ? { text: b } : b));
@@ -69,7 +73,7 @@ export function BulletsSlide({
     );
   };
 
-  return (
+  return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
         <Kicker {...partAll(parts, "kicker", m)} text={richMark(m)}>
@@ -89,5 +93,5 @@ export function BulletsSlide({
         </ul>
       )}
     </div>
-  );
+  ));
 }

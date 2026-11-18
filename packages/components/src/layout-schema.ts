@@ -74,6 +74,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       "parts": {
         "kind": "parts",
         "required": false
+      },
+      "layer": {
+        "kind": "layer",
+        "required": false
       }
     }
   },
@@ -119,6 +123,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       "parts": {
         "kind": "parts",
         "required": false
+      },
+      "layer": {
+        "kind": "layer",
+        "required": false
       }
     }
   },
@@ -149,6 +157,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       },
       "parts": {
         "kind": "parts",
+        "required": false
+      },
+      "layer": {
+        "kind": "layer",
         "required": false
       },
       "children": {
@@ -185,6 +197,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       "parts": {
         "kind": "parts",
         "required": false
+      },
+      "layer": {
+        "kind": "layer",
+        "required": false
       }
     }
   },
@@ -216,6 +232,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       "parts": {
         "kind": "parts",
         "required": false
+      },
+      "layer": {
+        "kind": "layer",
+        "required": false
       }
     }
   },
@@ -238,6 +258,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       },
       "parts": {
         "kind": "parts",
+        "required": false
+      },
+      "layer": {
+        "kind": "layer",
         "required": false
       }
     }
@@ -263,6 +287,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       },
       "parts": {
         "kind": "parts",
+        "required": false
+      },
+      "layer": {
+        "kind": "layer",
         "required": false
       }
     }
@@ -308,6 +336,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       },
       "parts": {
         "kind": "parts",
+        "required": false
+      },
+      "layer": {
+        "kind": "layer",
         "required": false
       }
     }
@@ -414,6 +446,10 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
       },
       "parts": {
         "kind": "parts",
+        "required": false
+      },
+      "layer": {
+        "kind": "layer",
         "required": false
       }
     }

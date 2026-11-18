@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
 import { boxOpen } from "./box";
 import { textOpen } from "./mdx-text";
-import { componentIsOurs, mdxListItems, mdxNodeAround, mdxNodeAt, mdxPathAt, mdxTexts, readMdx } from "./read-mdx";
+import { MDX_WORDS, componentIsOurs, mdxListItems, mdxNodeAround, mdxNodeAt, mdxPathAt, mdxTexts, readMdx } from "./read-mdx";
 
 /** The ranges the compiler stamps: top-level elements (not code) as blocks, every
  *  `li` as an item. */
@@ -122,5 +122,24 @@ describe("hand state the reading marks", () => {
     expect(componentIsOurs(own, "Box")).toBe(true);
     expect(mdxTexts(readMdx("s.mdx", own), own)).toEqual([]);
     expect(componentIsOurs("export const Box = () => null\n\nx\n", "Box")).toBe(false);
+  });
+});
+
+describe("the free layer in an MDX slide", () => {
+  const src = '# Title\n\n<Layer items={[{ id: "t1", kind: "text", x: 900, y: 40, w: 300, text: "Callout" }]} />\n\nAfter.\n';
+  test("is a block that is not changed, moved or deleted by hand here", async () => {
+    const { planMdxMove, planMdxRemove } = await import("./mdx-blocks");
+    const doc = readMdx("s.mdx", src);
+    const node = mdxNodeAt(doc, "block.1")!;
+    expect(node.kind).toBe("jsx");
+    expect(node.why).toBe(MDX_WORDS.layer);
+    expect(planMdxRemove("s.mdx", src, "block.1")).toMatchObject({ ok: false, words: MDX_WORDS.layer });
+    expect(planMdxMove("s.mdx", src, "block.1", { list: "block", index: 0 })).toMatchObject({ ok: false, words: MDX_WORDS.layer });
+    // The blocks around it still move as before.
+    expect(planMdxMove("s.mdx", src, "block.2", { list: "block", index: 0 }).ok).toBe(true);
+  });
+  test("a Layer of the file's own is the file's", () => {
+    const own = 'import { Layer } from "./layer"\n\n' + src;
+    expect(readMdx("s.mdx", own).nodes.some((n) => n.why === MDX_WORDS.layer)).toBe(false);
   });
 });

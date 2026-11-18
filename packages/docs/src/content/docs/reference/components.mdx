@@ -43,6 +43,9 @@ Box to resize it: its own `width` and `height` change instead, so it stays sharp
 this package is changed by hand: an MDX file that imports or defines a `Box` of its own keeps its
 places as they are written.
 
+`<Layer items={[...]} />` is in the map too: the slide's [free layer](#free-layer) of text boxes,
+pictures and shapes placed by numbers, the same list the layouts take as `layer`.
+
 ## Image
 
 `<Image src alt width? height? fit? focus? rounded?>` shows a picture in a frame of the size you
@@ -112,8 +115,8 @@ import counter from "../assets/counter.webp";
 <TitleSlide title="Fresh from the oven" image={{ src: counter, alt: "Loaves on the counter", placement: "background" }} />
 ```
 
-Every layout also takes `parts?` (see [Parts](#parts)), and their text props take
-[marks](#marks-in-layout-text).
+Every layout also takes `parts?` (see [Parts](#parts)) and `layer?` (see
+[Free layer](#free-layer)), and their text props take [marks](#marks-in-layout-text).
 
 ### Marks in layout text
 
@@ -188,11 +191,75 @@ resize and hide, and their text is styled through its own parts. A `size` overri
 layout's own sizing for that part. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
 `PartOverride`).
 
+### Free layer
+
+Every layout takes `layer`: text boxes, pictures and shapes placed freely on the slide, in
+front of the layout's own content. It is a plain list, one item per line, so a person, an
+editor or an agent reads and changes it easily. Use it for a callout, a logo, a box around a
+number or an arrow, not in place of a layout: items have fixed places and do not move when the
+layout's content changes.
+
+```tsx
+import { BulletsSlide } from "@liebstoeckel/components";
+import logo from "../assets/logo.svg";
+
+<BulletsSlide
+  title="Where we already win"
+  bullets={["Same-day delivery in Vienna", "Two more depots"]}
+  layer={[
+    { id: "box", kind: "shape", shape: "rect", x: 880, y: 430, w: 320, h: 104, radius: "soft" },
+    { id: "note", kind: "text", x: 904, y: 452, w: 272, text: "**Up 12%** since May", tone: "accent" },
+    { id: "arrow", kind: "shape", shape: "arrow", x: 870, y: 470, w: -110, h: -70 },
+    { id: "logo", kind: "image", src: logo, alt: "Our logo", x: 1104, y: 72, w: 96, fit: "contain" },
+  ]}
+/>
+```
+
+An MDX slide writes the same list in one `<Layer items={[...]} />` block, without an import
+(the pictures still need theirs). Put it at the top level of the slide, not inside a `Box`, so
+its numbers count from the slide's corner.
+
+```mdx
+import logo from "../assets/logo.svg";
+
+## Where we already win
+
+<Layer items={[
+  { id: "logo", kind: "image", src: logo, alt: "Our logo", x: 1104, y: 72, w: 96, fit: "contain" },
+]} />
+```
+
+Every item has these fields. Numbers are canvas pixels on the 1280x720 slide, from its top left
+corner (not from the layout's padded content area). Items are drawn in list order, so a later
+item is in front of an earlier one, and fade in with the slide.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | a short name unique on the slide (`t1`, `logo`, `arrow-2`): letters, digits and hyphens. Editors use it to find the item. |
+| `kind` | `text`, `image` or `shape` |
+| `x`, `y` | the left and top edge (a line or an arrow starts here) |
+| `w` | the width (a line or an arrow ends at `x + w`, so it may be negative) |
+| `h` | the height, optional: see each kind |
+
+| Kind | Fields | Defaults and notes |
+| --- | --- | --- |
+| `text` | `text` (the [marks](#marks-in-layout-text) of layout text), `tone`, `align` (`start`, `center`, `end`), `bold`, `italic` | 24 px body text in the `text` tone, 400 px wide; the height follows the text, a line break in the string starts a new line. Size words with the markup: `[Big]{size=xl}`. |
+| `image` | `src`, `alt`, `fit` (`cover` or `contain`), `focus` | as [`Image`](#image): `src` is the value an import of the file gives, `alt` what it shows (`""` when decorative). Without `h` the picture keeps its proportions at its width. |
+| `shape` | `shape` (`rect`, `ellipse`, `line`, `arrow`), `fill`, `stroke`, `weight` (`thin` 2 px, `regular` 4 px, `bold` 8 px), `radius` (`none`, `soft` 12 px, `round` 32 px; rectangles only) | `fill` and `stroke` are brand colours (`text`, `muted`, `primary`, `accent`, `accent2`) or `none`. Without a fill a shape is outlined in `accent`; with a fill it has no outline unless you give one. A rectangle or an ellipse without `h` is as high as it is wide. A line or an arrow runs from `(x, y)` to `(x + w, y + h)`, its head at the end; without `h` it is level. |
+
+Anything else is left out rather than guessed at: an unknown kind or field, a colour outside the
+brand's tones, a number that is not a number (others are kept within the canvas's reach). A
+picture's `src` must be what an import gives (a path on the deck's own server, an inlined
+`data:image/...` URL or a `blob:` URL); an outside address such as `https://...` is not drawn, as
+the built deck works offline and tells no other server who is watching. Text in an item takes
+links like other layout text (`http`, `https` and `mailto`). There is no rotation, opacity or free
+colour. TypeScript knows the item types (`LayerItem`, `LayerText`, `LayerImage`, `LayerShape`).
+
 ### Layout schema
 
 `LAYOUT_SCHEMA` describes every layout for tools that read or change a slide without rendering
 it, such as an editor or a check: each prop's kind (`text`, `number`, `number-or-text`, `enum`,
-`picture`, `object`, `list`, `slot` for JSX content, `parts`), whether it is required, the part it
+`picture`, `object`, `list`, `slot` for JSX content, `parts`, `layer`), whether it is required, the part it
 renders as, and a role (`title`, `kicker`, `lede`, `items`, `picture`, `figure`). A list also says
 what its items are called as parts, the part around them, how many items an editor keeps it to by
 hand, and what a new item starts as. It is generated from the layouts' own TypeScript types, so it

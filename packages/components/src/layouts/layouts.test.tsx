@@ -5,6 +5,7 @@ import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BigStatSlide, ImageSlide, BulletsSlide, ChartSlide, ClosingSlide, QuoteSlide, SectionSlide, TitleSlide, TwoColumnSlide } from "./index";
 import { RichText } from "./edit";
+import { Layer } from "../layer";
 import { LAYOUT_PARTS, parseRich, plainText, serialiseRich } from "../markup";
 
 const LONG = "The readout focuses on flour ordering, operating concerns, adoption barriers and the cost of switching suppliers mid season";
@@ -90,6 +91,33 @@ describe("edit markers", () => {
     marks(true);
     const html = render(BigStatSlide as ComponentType<never>, { stats: [{ value: 40, suffix: "%", label: "more" }] });
     expect(html).toMatch(/data-lst-part="stat\.0"[^>]*><div class="[^"]*text-primary" data-lst-figure=""><span class="tabular-nums">/);
+  });
+});
+
+describe("the free layer", () => {
+  const layer = [
+    { id: "t1", kind: "text", x: 900, y: 40, w: 300, text: "Callout" },
+    { id: "s1", kind: "shape", shape: "rect", x: 880, y: 30, w: 340, h: 60 },
+  ];
+  test("every layout renders its layer beside its content, which stays as it was", () => {
+    const own = renderToStaticMarkup(createElement(Layer, { items: layer as never }));
+    for (const [name, C, props] of CASES) {
+      const before = render(C, props);
+      expect(render(C, { ...props, layer }), name).toBe(before + own);
+    }
+    expect(new Set(CASES.map(([, C]) => C)).size).toBe(Object.keys(LAYOUT_PARTS).length);
+  });
+  test("an empty or broken layer changes nothing", () => {
+    for (const [name, C, props] of CASES) {
+      const before = render(C, props);
+      for (const v of [[], undefined, "x", { 0: layer[0] }]) expect(render(C, { ...props, layer: v }), name).toBe(before);
+    }
+  });
+  test("an editor's preview names each item as a part of the layer", () => {
+    marks(true);
+    const html = render(BulletsSlide as ComponentType<never>, { title: "T", bullets: ["A"], layer });
+    expect(html).toContain('data-lst-part="layer.t1"');
+    expect(html).toContain('data-lst-part="layer.s1"');
   });
 });
 
