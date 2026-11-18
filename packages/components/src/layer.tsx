@@ -225,22 +225,22 @@ function LineItem({ item, place }: { item: LayerShape; place: Record<string, str
     line = { x2: ex - ux * back * 0.6, y2: ey - uy * back * 0.6 };
   }
   return (
-    <motion.svg
+    // The place on a plain element (an SVG's position updates late under motion), the
+    // drawing inside it.
+    <motion.div
       {...place}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.5, ease: layoutEase }}
-      width={W}
-      height={H}
-      viewBox={`0 0 ${W} ${H}`}
-      aria-hidden="true"
-      style={{ position: "absolute", left: item.x + left, top: item.y + top, overflow: "visible", pointerEvents: "none" }}
+      style={{ position: "absolute", left: item.x + left, top: item.y + top, width: W, height: H, pointerEvents: "none" }}
     >
-      {stroke !== "none" && <line x1={sx} y1={sy} {...line} stroke={stroke} strokeWidth={sw} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
-      {/* In an editor's preview a wider, unseen stroke makes a thin line easy to pick. */}
-      {place["data-lst-part"] && <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="transparent" strokeWidth={Math.max(16, sw)} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
-      {stroke !== "none" && tip && <polygon points={tip} fill={stroke} strokeLinejoin="round" style={{ pointerEvents: "fill" }} />}
-    </motion.svg>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ display: "block", overflow: "visible", pointerEvents: "none" }}>
+        {stroke !== "none" && <line x1={sx} y1={sy} {...line} stroke={stroke} strokeWidth={sw} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
+        {/* In an editor's preview a wider, unseen stroke makes a thin line easy to pick. */}
+        {place["data-lst-part"] && <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="transparent" strokeWidth={Math.max(16, sw)} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
+        {stroke !== "none" && tip && <polygon points={tip} fill={stroke} strokeLinejoin="round" style={{ pointerEvents: "fill" }} />}
+      </svg>
+    </motion.div>
   );
 }
 

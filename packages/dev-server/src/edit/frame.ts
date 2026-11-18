@@ -835,7 +835,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** A line's or an arrow's two ends where the slide shows them (screen px): the start
    *  of its line, and the tip of its head (or the end of its line). */
   const lineEnds = (el: Element): [{ x: number; y: number }, { x: number; y: number }] | null => {
-    const svg = el instanceof SVGSVGElement ? el : null;
+    const svg = el instanceof SVGSVGElement ? el : el.querySelector("svg");
     const ln = svg?.querySelector("line");
     if (!svg || !ln) return null;
     const r = svg.getBoundingClientRect();
