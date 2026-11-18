@@ -89,7 +89,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     tracked: Tracked[];
     marks: boolean;
     timer: ReturnType<typeof setTimeout> | null;
-    inflight: { seq: number; sent: Map<Tracked, string>; endAfter: boolean; list?: boolean } | null;
+    inflight: { seq: number; sent: Map<Tracked, string>; endAfter: boolean; list?: boolean; snap?: boolean } | null;
     /** A mark was saved and the slide has not shown it yet: the next one waits for it. */
     rebuild: ReturnType<typeof setTimeout> | null;
     /** A refusal or an outside change: wait for the person (or the slide) first. */
@@ -157,6 +157,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  types until the text the editor selects next opens is kept here and typed there
    *  (`\n` another Enter, `\b` a Backspace at its start). */
   let listWait: { typed: string; until: number } | null = null;
+  /** A key held back for the editor (Ctrl/Cmd with a key it binds, a mark most of the
+   *  time) or the text sent for its mark: what the person types until the mark is on
+   *  the slide is kept here and typed then, after it, so no letter goes missing in the
+   *  slide's rebuild. Typed as it is if nothing comes of it. */
+  let markWait: { typed: string; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Text nodes the page put into an empty layout text to type in: the slide has none
    *  there. Once the slide draws its own, the typing moves onto it and these go. */
   const ours = new WeakSet<Text>();
@@ -1300,7 +1305,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const each = s.kind === "rich" ? s.tracked : list;
     for (const t of each) sent.set(t, typed(t));
     const id = ++seq;
-    s.inflight = { seq: id, sent, endAfter, ...(key ? { list: true } : {}) };
+    s.inflight = { seq: id, sent, endAfter, ...(key ? { list: true } : {}), ...(sel ? { snap: true } : {}) };
     const changes =
       s.kind === "rich"
         ? [{ target: { kind: "rich", original: s.tracked.map((t) => t.original).join(""), nth: s.nth ?? 0, of: s.of ?? 1, ...(s.part ? { part: s.part } : {}) }, now: s.tracked.map(typed).join("") }]
@@ -1343,6 +1348,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const settle = (s: Session) => {
     if (s.rebuild) clearTimeout(s.rebuild);
     s.rebuild = null;
+    // What was typed while the mark was on its way goes in after it.
+    if (session === s) releaseTyping();
     const q = s.queued;
     s.queued = null;
     if (q && session === s) q();
@@ -1966,25 +1973,51 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  goes on after it, with the same words selected once the slide shows the mark.
    *  Nothing goes while a save is on its way; after a mark the slide has not shown yet,
    *  this waits for it. */
+  /** The keys that put a mark on the selected words (what is typed after them waits). */
+  const MARK_KEYS = new Set(["Mod+B", "Mod+I", "Mod+U"]);
+  const holdTyping = (ms: number) => {
+    const typed = markWait?.typed ?? "";
+    if (markWait) clearTimeout(markWait.timer);
+    markWait = { typed, timer: setTimeout(releaseTyping, ms) };
+  };
+  const releaseTyping = () => {
+    const w = markWait;
+    if (!w) return;
+    clearTimeout(w.timer);
+    markWait = null;
+    const s = session;
+    if (!s || !w.typed) return;
+    // Typed after the mark, as it would have been without the wait: at the end of the
+    // marked words, not over them.
+    try {
+      const sel = getSelection();
+      if (sel && sel.rangeCount > 0 && !sel.isCollapsed && s.root.contains(sel.focusNode)) sel.collapseToEnd();
+    } catch {
+      // a node that went away
+    }
+    remember(s);
+    replay(s, w.typed);
+  };
   const snapshot = (keep: number) => {
     const s = session;
-    if (!s || !s.marks || s.inflight || s.blocked === "broken") return;
+    if (!s || !s.marks || s.inflight || s.blocked === "broken") return releaseTyping();
     if (s.rebuild) {
       s.queued = () => snapshot(keep);
       return;
     }
+    holdTyping(6000);
     if (s.kind === "rich") {
       // Offsets into the whole of the layout's text; a run is one text node.
       const r = lastRich;
       const t = r ? s.tracked.find((x) => x.node === r.node) : undefined;
-      if (!r || !t) return;
+      if (!r || !t) return releaseTyping();
       const at = offsetIn(s, t);
       sendCommit(s, s.tracked, { for: keep, a: r.a, b: r.b, run: { a: at, b: at + typed(t).length } });
       return;
     }
     const sel = lastSel;
     const t = sel ? s.tracked.find((x) => x.node === sel.node) : undefined;
-    if (!sel || !t) return;
+    if (!sel || !t) return releaseTyping();
     sendCommit(s, [t, ...changed(s).filter((x) => x !== t)], { for: keep, a: sel.start, b: sel.end });
   };
 
@@ -2145,9 +2178,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         s.blocked = null;
         // A mark drawn before its answer came: the text is read again now; else the
         // next mark waits until the slide shows this one (or a moment has passed).
+        const marked = (d as { mark?: unknown }).mark === true;
         if (structureChanged(s) && !s.tracked.some((t) => unsaved(s, t))) {
           if (!rederive(s)) return end(s);
-        } else if ((d as { mark?: unknown }).mark === true) s.rebuild = setTimeout(() => settle(s), 1500);
+          if (done.snap) releaseTyping();
+        } else if (marked) s.rebuild = setTimeout(() => settle(s), 1500);
+        // The editor put no mark on the text it asked for: what was typed meanwhile goes in now.
+        else if (done.snap) releaseTyping();
         const q = s.queued;
         s.queued = null;
         if (done.endAfter || s.endAfter) {
@@ -2162,6 +2199,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         s.queued = null;
         s.endAfter = false;
         listWait = null;
+        if (done.snap) releaseTyping();
       }
     } else if (d.type === "edit-stop") {
       const keep = (d as { keep?: unknown }).keep;
@@ -2323,6 +2361,19 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
           return;
         }
       }
+      // While a mark is on its way: what is typed is kept, and typed after it.
+      if (markWait && session && !e.isComposing) {
+        const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (e.key === "Escape") releaseTyping();
+        else if (plain && (e.key === "Enter" || e.key === "Backspace" || e.key === " " || startsTyping(e))) {
+          e.preventDefault();
+          const w = markWait;
+          if (e.key === "Enter") w.typed += "\n";
+          else if (e.key === "Backspace") w.typed = w.typed && !/[\n\b]$/.test(w.typed) ? Array.from(w.typed).slice(0, -1).join("") : w.typed + "\b";
+          else w.typed += e.key;
+          return;
+        }
+      }
       const s = session;
       const here = !!s && (inSession(e.target) || inSession(document.activeElement));
       const unsaved = !!s && (changed(s).length > 0 || !!s.inflight);
@@ -2366,7 +2417,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
           return;
         }
       }
-      if (bound.has(keys.name(e, mac))) e.preventDefault();
+      if (bound.has(keys.name(e, mac))) {
+        e.preventDefault();
+        // A shortcut held back for the editor while typing (a mark, most likely): what
+        // is typed until it answers waits, so it lands after the mark, not under it.
+        if (s && here && s.marks && MARK_KEYS.has(keys.name(e, mac))) holdTyping(400);
+      }
       post({ type: "edit-key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, typing: here, unsaved });
     },
     true,
