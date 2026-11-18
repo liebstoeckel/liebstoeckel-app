@@ -69,7 +69,7 @@ describe("reading the JSON form", () => {
     const item: Clip = { kind: "item", noun: "bullet", value: { text: "Two", detail: "More" }, parts: { "": { x: 10 }, detail: { tone: "accent" } } };
     expect(roundTrip(item)).toEqual(item);
     expect(roundTrip({ kind: "text", lines: ["**Bold** words", "two"] })).toEqual({ kind: "text", lines: ["**Bold** words", "two"] });
-    expect(roundTrip({ kind: "slide", token: "abcdef0123456789" })).toEqual({ kind: "slide", token: "abcdef0123456789" });
+    expect(roundTrip({ kind: "slide", token: "copied-slide-one" })).toEqual({ kind: "slide", token: "copied-slide-one" });
   });
   test("unknown kinds, wrong shapes and other versions are not ours: read as text", () => {
     expect(readClipJson({ liebstoeckel: 1, kind: "code", value: "x" })).toBeNull();
