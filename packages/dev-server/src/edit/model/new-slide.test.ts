@@ -124,6 +124,8 @@ describe("a new slide's file", () => {
       const title = newSlideTitle(l.layout)!;
       expect(html, l.layout).toContain(title.text);
       if (l.chart) expect(html).toContain('data-chart="bar"');
+      // A picture place with no picture shows where one goes.
+      if (l.layout === "ImageSlide") expect(html).toContain("data-empty-picture");
       // The document model reads every node it wrote, with nothing it could not.
       const doc = readSlide(file, text);
       expect(doc, l.layout).not.toBeNull();

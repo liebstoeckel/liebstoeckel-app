@@ -54,7 +54,18 @@ export function ImageSlide({
         transition={{ duration: 0.7, ease: layoutEase, delay: title ? 0.2 : 0 }}
         className={`${title || kicker ? "mt-8" : ""} flex min-h-0 flex-1 flex-col`}
       >
-        {hasImage(image) && <PlacedImage image={image} className="min-h-0 flex-1 rounded-2xl" place={partPlace(parts, "image", m)} />}
+        {hasImage(image) ? (
+          <PlacedImage image={image} className="min-h-0 flex-1 rounded-2xl" place={partPlace(parts, "image", m)} />
+        ) : (
+          // No picture yet: its place shows as an empty frame, so the slide says where one goes.
+          <div data-empty-picture="" aria-hidden className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border-2 border-dashed border-border text-muted">
+            <svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="9" cy="9" r="2" />
+              <path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" />
+            </svg>
+          </div>
+        )}
         {caption && (
           <figcaption className="mt-4 break-words font-body text-lg text-muted" {...partAll(parts, "caption", m, "text-lg")} {...richMark(m)}>
             <RichText text={caption} />
