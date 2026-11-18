@@ -159,8 +159,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   let listWait: { typed: string; until: number } | null = null;
   /** A key held back for the editor (Ctrl/Cmd with a key it binds, a mark most of the
    *  time) or the text sent for its mark: what the person types until the mark is on
-   *  the slide is kept here and typed then, after it, so no letter goes missing in the
-   *  slide's rebuild. Typed as it is if nothing comes of it. */
+   *  the slide is kept here and typed then, so no letter goes missing in the slide's
+   *  rebuild. Typed as it is if nothing comes of it. */
   let markWait: { typed: string; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Text nodes the page put into an empty layout text to type in: the slide has none
    *  there. Once the slide draws its own, the typing moves onto it and these go. */
@@ -1987,14 +1987,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     markWait = null;
     const s = session;
     if (!s || !w.typed) return;
-    // Typed after the mark, as it would have been without the wait: at the end of the
-    // marked words, not over them.
-    try {
-      const sel = getSelection();
-      if (sel && sel.rangeCount > 0 && !sel.isCollapsed && s.root.contains(sel.focusNode)) sel.collapseToEnd();
-    } catch {
-      // a node that went away
-    }
+    // Typed where the selection is once the mark shows (the same words, selected again),
+    // as the same keys typed a moment later would be.
     remember(s);
     replay(s, w.typed);
   };
