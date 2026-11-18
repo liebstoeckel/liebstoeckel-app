@@ -399,6 +399,10 @@ function mark(id: "bold" | "italic" | "strike" | "underline", title: string, ico
 }
 
 const TONE_OPTIONS: CommandOption[] = TONES.map((t) => ({ value: t.value, label: t.label, group: t.group }));
+/** The colours words take by hand: not the soft tints, which sit close to the background
+ *  and do not read as text there (they are a highlight's and a shape's fill). A file
+ *  may still name one. */
+const WORD_TONES: CommandOption[] = TONE_OPTIONS.filter((t) => t.group !== "soft");
 
 /** Colour and size: of the selected words (or the whole text) while typing, of all of
  *  a selected part's text otherwise. "As the slide sets it" takes the colour or size
@@ -427,7 +431,7 @@ function style(id: "colour" | "size"): Command {
     state: (s) => ({ value: s.text ? s.text.active[attr] : s.many ? common(manyText(s), attr) : (s.part?.current[attr] ?? null) }),
     // A colour can be taken off words too; a size only off a part (a size on words is
     // changed, not removed, until sizes are steps).
-    options: (s) => [...(id === "colour" ? TONE_OPTIONS : SIZES.map((t) => ({ value: t.value as string, label: t.label as string }))), ...(!s.text && (s.part || s.many) ? [AS_SET] : s.text && id === "colour" ? [AS_SET] : [])],
+    options: (s) => [...(id === "colour" ? WORD_TONES : SIZES.map((t) => ({ value: t.value as string, label: t.label as string }))), ...(!s.text && (s.part || s.many) ? [AS_SET] : s.text && id === "colour" ? [AS_SET] : [])],
     run(s, a, arg) {
       if (!arg || arg.value === undefined) return { input: id };
       const v = arg.value;

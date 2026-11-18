@@ -156,8 +156,10 @@ describe("marks", () => {
   });
 
   test("colour and size: brand tones while typing, plus 'as the slide sets it' on a part; off on a part without text", () => {
-    expect(command("colour").options!(FIX.words).map((o) => o.value)).toEqual(["text", "muted", "primary", "accent", "accent2", "primary-soft", "accent-soft", "accent2-soft", "primary-deep", "accent-deep", "accent2-deep", "viz-0", "viz-1", "viz-2", "viz-3", "viz-4", "viz-5", null]);
-    expect(command("colour").options!(FIX.words).map((o) => o.group ?? null)).toEqual(["text", "text", "brand", "brand", "brand", "soft", "soft", "soft", "strong", "strong", "strong", "chart", "chart", "chart", "chart", "chart", "chart", null]);
+    // Words take no soft tint (it does not read as text on the background); a shape's fill does.
+    expect(command("colour").options!(FIX.words).map((o) => o.value)).toEqual(["text", "muted", "primary", "accent", "accent2", "primary-deep", "accent-deep", "accent2-deep", "viz-0", "viz-1", "viz-2", "viz-3", "viz-4", "viz-5", null]);
+    expect(command("colour").options!(FIX.words).map((o) => o.group ?? null)).toEqual(["text", "text", "brand", "brand", "brand", "strong", "strong", "strong", "chart", "chart", "chart", "chart", "chart", "chart", null]);
+    expect(command("layer.fill").options!(FIX.words).map((o) => o.value)).toContain("accent-soft");
     expect(command("colour").options!(FIX.words).find((o) => o.value === "accent2-deep")?.label).toBe("Second accent, strong");
     expect(command("colour").options!(FIX.words).find((o) => o.value === "viz-0")?.label).toBe("Chart colour 1");
     expect(command("colour").options!(FIX.part).at(-1)).toEqual({ value: null, label: "As the slide sets it" });

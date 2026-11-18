@@ -116,7 +116,9 @@ read (a colour name, a `var()`) gets none; the components then mix one in the br
 
 Words take them by name as tones (`<Text tone="accent-soft">`, `[words]{tone=primary-deep}` in a
 layout's text), and a highlight is drawn in a soft tint (`<Text highlight="accent">`). The hand
-editor's colour grid shows them with the brand's own colours and chart colours. `brandPalette(theme)`
+editor's colour grid offers the deep shades for words (a soft tint is too close to the background
+to read as text) and the soft tints for highlights and shapes, with the brand's own colours and
+chart colours. `brandPalette(theme)`
 from `@liebstoeckel/theme` returns every tone a brand has, by name, with its colour.
 
 ## How it works (the bridge)
