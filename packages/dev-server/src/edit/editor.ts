@@ -10,7 +10,8 @@ import { blockOptions, type BlockAction, type BlockTarget } from "./blocks";
 import { layoutOptions, type LayoutContext, type LayoutOptions, type LayoutTarget } from "./layout";
 import { partNoun, partOptions, type PartFigure } from "./parts";
 import { checkTarget, opRefusal, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
-import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type OpSelection, type PartChange } from "./model";
+import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type OpSelection, type PartChange } from "./model";
+import { SELECT_MAX } from "./selection";
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
@@ -113,7 +114,9 @@ export type EditRequest =
   /** What the clipboard held, pasted onto the selected part (after it, in a list). */
   | { kind: "paste"; path: string; clip: Clip }
   /** A copy of the selected bullet or figure, right after it. */
-  | { kind: "duplicate"; path: string };
+  | { kind: "duplicate"; path: string }
+  /** One change to several selected parts of a layout slide, as one change set. */
+  | { kind: "many"; paths: string[]; change: ManyChange };
 
 export type RequestPlanned =
   | {
@@ -130,6 +133,8 @@ export type RequestPlanned =
       list?: ListKeyResult;
       /** What to say once it is applied (a paste that joined lines, a text replaced). */
       words?: string;
+      /** A change to several parts: what is selected afterwards, and how many took it. */
+      many?: { selection: string[]; applied: number; skipped: number };
     }
   | { ok: false; refusal: Refusal };
 
@@ -146,6 +151,14 @@ export function planRequest(ctx: LayoutContext, req: EditRequest): RequestPlanne
       return planSlideOps(ctx, [req.op]);
     case "block":
       return planBlockAction(ctx, req.target, req.action);
+    case "many": {
+      const file = ctx.slide.file;
+      const src = file ? ctx.read(file) : null;
+      if (!file || src === null) return { ok: false, refusal: { code: "not-on-slide", words: WORDS["not-on-slide"] } };
+      const p = planMany(file, src, req.paths, req.change);
+      if (!p.ok) return { ok: false, refusal: opRefusal(p) };
+      return { ok: true, file, splices: p.splices, many: { selection: p.selection, applied: p.applied, skipped: p.skipped }, ...(p.words ? { words: p.words } : {}) };
+    }
     case "paste":
     case "duplicate": {
       const file = ctx.slide.file;
@@ -188,12 +201,31 @@ export function readRequest(v: unknown): EditRequest | null {
     const clip = r.clip && typeof r.clip === "object" ? readClipJson({ ...(r.clip as object), liebstoeckel: 1 }) : null;
     return clip ? { kind: "paste", path, clip } : null;
   }
+  if (r.kind === "many") {
+    const paths = Array.isArray(r.paths) && r.paths.length > 0 && r.paths.length <= SELECT_MAX ? r.paths.map(readPartName) : null;
+    const change = readManyChange(r.change);
+    return paths && paths.every((p): p is string => p !== null) && change ? { kind: "many", paths, change } : null;
+  }
   if (r.kind === "block") {
     const target = readBlockTarget(r.target);
     const action = r.action === "up" || r.action === "down" || r.action === "delete" ? r.action : null;
     return target && action ? { kind: "block", target, action } : null;
   }
   return null;
+}
+
+/** A change to several parts as a shell sends it: only the closed kinds, values read
+ *  as a part's change is (their sets are checked again when it is planned). */
+export function readManyChange(v: unknown): ManyChange | null {
+  const c = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  if (!c) return null;
+  if (c.kind === "delete" || c.kind === "duplicate") return { kind: c.kind };
+  if (c.kind === "move") {
+    const ok = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && Math.abs(n) <= 2560;
+    return ok(c.dx) && ok(c.dy) ? { kind: "move", dx: c.dx, dy: c.dy } : null;
+  }
+  const p = readPartChange(c);
+  return p && (p.kind === "style" || p.kind === "hide" || p.kind === "reset") ? p : null;
 }
 
 /** What the editor does with a save that answers its request for the text and its

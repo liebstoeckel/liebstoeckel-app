@@ -49,6 +49,26 @@ export type Pick =
 /** Text on a slide that is in no part (text a code slide states by value). */
 export const LOOSE_TEXT: Path = "@text";
 
+/** At most this many parts are selected at once, and changed in one change set. */
+export const SELECT_MAX = 16;
+
+// A part name as the editor reads it (parts.ts PART_NAME; a test keeps them equal),
+// and a piece of an item (`bullets.2.detail`).
+export const SELECT_PART = /^[a-z]{1,20}(\.[a-z]{1,20})?(\.\d{1,2}(\.[a-z]{1,20})?)?$/;
+const PIECE = /\.\d{1,2}\.[a-z]{1,20}$/;
+
+/** What a box drawn over the slide (or Select all) selects of the part names the page
+ *  found in it, decided here: each name once, only names as a layout writes them; a
+ *  piece of an item is left out (the item around it is in the box too, and is what a
+ *  box takes), and a part around other parts in the box (the list around its bullets,
+ *  a column) gives way to them. At most SELECT_MAX, in the page's order. Whether the
+ *  slide's file has each one is the host's to check. */
+export function marqueeItems(names: readonly unknown[]): Path[] {
+  const all = [...new Set(names.filter((n): n is string => typeof n === "string" && n.length <= 60 && SELECT_PART.test(n)))].slice(0, 64);
+  const kept = all.filter((p) => !PIECE.test(p) && !all.some((q) => q !== p && !PIECE.test(q) && q.startsWith(`${p}.`)));
+  return kept.slice(0, SELECT_MAX);
+}
+
 export function pickPath(p: Pick): Path {
   if (p.kind === "part") return p.part;
   if (p.kind === "sized") return `@s:${p.width}x${p.height}:${p.nth}:${p.of}`;
@@ -93,6 +113,11 @@ export type SelectionEvent =
   | { type: "press"; slide: number; item: Path | null; text: { value: string; offset: number } | null; clicks: number }
   /** The page selected an item and the editor accepted it. */
   | { type: "picked"; slide: number; item: Path }
+  /** Shift, Ctrl or Cmd with a click on a part: it joins the selection, or leaves it. */
+  | { type: "toggle"; slide: number; item: Path }
+  /** A box drawn over the slide, or Select all: the parts in it (marqueeItems), in
+   *  place of what was selected, or added to it (`add`: Shift held). */
+  | { type: "marquee"; slide: number; items: Path[]; add?: boolean }
   /** Editing a text began, or its caret or selected words moved. */
   | { type: "text"; slide: number; range: TextRange }
   /** Editing the text stopped; its item stays selected. */
@@ -108,7 +133,8 @@ export type SelectionEvent =
 export function reduceSelection(sel: Selection | null, e: SelectionEvent): { selection: Selection | null; leave?: true } {
   switch (e.type) {
     case "press": {
-      const selected = !!sel && sel.slide === e.slide && e.item !== null && sel.items.includes(e.item);
+      // A click on one part of several selected selects that one alone.
+      const selected = !!sel && sel.slide === e.slide && e.item !== null && sel.items.length === 1 && sel.items.includes(e.item);
       const intent = pressIntent({ inObject: e.item !== null, selected, onText: e.text !== null, clicks: e.clicks });
       if (intent === "none") return { selection: null };
       const items = e.item ? [e.item] : [];
@@ -120,6 +146,18 @@ export function reduceSelection(sel: Selection | null, e: SelectionEvent): { sel
     }
     case "picked":
       return { selection: { slide: e.slide, items: [e.item] } };
+    case "toggle": {
+      if (e.item === LOOSE_TEXT) return { selection: sel };
+      // What was selected on this slide stays (the text being typed is let go first).
+      const held = sel && sel.slide === e.slide ? sel.items.filter((p) => p !== LOOSE_TEXT) : [];
+      const items = held.includes(e.item) ? held.filter((p) => p !== e.item) : held.length >= SELECT_MAX ? held : [...held, e.item];
+      return { selection: items.length ? { slide: e.slide, items } : null };
+    }
+    case "marquee": {
+      const held = e.add && sel && sel.slide === e.slide ? sel.items.filter((p) => p !== LOOSE_TEXT) : [];
+      const items = [...new Set([...held, ...e.items])].slice(0, SELECT_MAX);
+      return { selection: items.length ? { slide: e.slide, items } : null };
+    }
     case "text": {
       const items = sel && sel.slide === e.slide ? sel.items : [];
       return { selection: { slide: e.slide, items: e.range.path === LOOSE_TEXT || items.includes(e.range.path) ? items : [e.range.path], text: e.range } };

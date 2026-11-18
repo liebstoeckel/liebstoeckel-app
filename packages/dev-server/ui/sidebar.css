@@ -460,6 +460,13 @@
   border-color: var(--lst-accent);
 }
 
+/* Some of several selected parts have it: half pressed, dashed. */
+.lst-btn[data-mixed] {
+  background: color-mix(in oklab, var(--lst-accent) 8%, transparent);
+  border-color: var(--lst-accent);
+  border-style: dashed;
+}
+
 .lst-btn[data-primary="true"] {
   background: var(--lst-accent);
   border-color: var(--lst-accent);

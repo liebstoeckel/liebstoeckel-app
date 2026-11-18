@@ -629,6 +629,23 @@ not edit it), or `/decks/<id>/edit`.
   the toolbar; there **Paste** uses the last thing you copied in this tab, since a page cannot
   read your clipboard without asking you (Ctrl+V reads it). On slides written in MDX, copy and
   paste the words while you type; pasted text goes in as plain words there.
+- **Several parts at once.** On slides the assistant writes, **Shift+click** (or Ctrl+click,
+  Cmd+click on a Mac) adds a part to the selection, and again takes it out. Drag from an empty
+  spot of the slide to draw a box: the bullets, headings and texts it touches are selected (with
+  Shift held, they are added to what is selected). **Ctrl+A** selects every part of the slide
+  (Cmd+A on a Mac; while you type in a text, it selects all of that text instead). Each selected
+  part shows its frame, and the line under the stage says how many are selected. Bold, italic,
+  colour, size, alignment, Hide and Reset then change all of them as one step for **Undo**; a
+  part without words of its own (a picture, a chart) is left out of a colour or size, and the
+  toolbar's tooltip says how many parts a button applies to. When some of them are bold and
+  some not, **Bold** shows half pressed with a bar under it; a click makes all of them bold.
+  **Delete** takes the selected bullets and figures out of their lists and hides the other parts
+  (a title stays in the slide, hidden; Show brings it back), and the line under the stage says
+  which went and which were hidden; a list keeps the bullets its layout needs, and says how many
+  you may take out. **Ctrl+D** puts a copy of each selected bullet or figure right after it. The
+  arrow keys move all of them by the same amount. Copy, Cut and Paste, dragging with the pointer,
+  and resizing take one part at a time for now. A click on one of the selected parts selects that
+  one alone, and **Esc** lets go of all of them. Selecting several needs a mouse or a trackpad.
 - **Drag and resize by hand.** Press anywhere on a part and drag to move it (while you type in
   its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
   or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the place the

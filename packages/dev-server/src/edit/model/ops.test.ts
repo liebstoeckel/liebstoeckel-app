@@ -276,3 +276,23 @@ describe("one entry for every op: refusals in words", () => {
     expect(partChangeOps("title", { kind: "hide", hidden: true })).toEqual([{ op: "override", path: "title", patch: { kind: "hide", hidden: true } }]);
   });
 });
+
+describe("several ops as one change set", () => {
+  test("N overrides: one splice, one undo step", () => {
+    const ops: Op[] = ["bullets.0", "bullets.2", "title"].map((path) => ({ op: "override", path, patch: { kind: "style", tone: "accent" } }));
+    const p = planOps("slides/s.tsx", BULLETS, ops);
+    if (!p.ok) throw new Error(p.words);
+    expect(p.splices.length).toBe(1);
+    const r = applySplices(BULLETS, p.splices);
+    expect(r.ok && r.text).toContain(`parts={{ "bullets.1": { x: 10 }, "bullets.1.detail": { tone: "accent" }, "bullets.2": { tone: "accent", bold: true }, title: { tone: "accent", size: "lg" }, "bullets.0": { tone: "accent" } }}`);
+  });
+
+  test("N removals from one list, highest first: the keys of the rest renumbered once, onto their items", () => {
+    const p = planOps("slides/s.tsx", BULLETS, [{ op: "remove", path: "bullets.2" }, { op: "remove", path: "bullets.0" }]);
+    if (!p.ok) throw new Error(p.words);
+    expect(p.splices.length).toBe(1);
+    const r = applySplices(BULLETS, p.splices);
+    expect(r.ok && r.text).toContain(`bullets={[\n        { text: "Two", detail: "More" },\n      ]}`);
+    expect(r.ok && r.text).toContain(`parts={{ "bullets.0": { x: 10 }, "bullets.0.detail": { tone: "accent" }, title: { size: "lg" } }}`);
+  });
+});

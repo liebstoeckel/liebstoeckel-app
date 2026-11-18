@@ -15,7 +15,7 @@ import type { SlideAction } from "./entry";
 import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
 import type { BarAction, BarState } from "./messages";
 import type { PartFigure } from "./parts";
-import type { PartChange } from "./model";
+import type { ManyChange, PartChange } from "./model";
 import { SIZES, TONES } from "./plan";
 
 /** The hand styles a selected layout part has now. */
@@ -27,6 +27,17 @@ export interface PartCurrent {
   italic: boolean;
   hidden: boolean;
   moved: boolean;
+}
+
+/** One of several selected parts of a layout slide, as the editor read it from the file. */
+export interface ManyItem {
+  path: string;
+  noun: string;
+  /** It has words of its own (text styles go on it). */
+  text: boolean;
+  current: PartCurrent;
+  /** An item of a list (a bullet, a figure): Delete takes it out, Duplicate copies it. */
+  item: boolean;
 }
 
 /** What the editor knows when a command is drawn or started: what is selected (in
@@ -46,6 +57,9 @@ export interface EditState {
   block: { noun: string; options: { up: boolean; down: boolean; remove: boolean } | null; why: string | null } | null;
   /** A picked chart (a part sized by its props). */
   sized: { why: string | null } | null;
+  /** Two or more parts of a layout slide selected together (`part` is null then);
+   *  `deleteWhy`: why Delete takes none of them (a list keeps its minimum). */
+  many?: { items: ManyItem[]; deleteWhy?: string | null } | null;
   /** A picked picture the host offers its tools for. */
   picture: PictureState | null;
   /** Something selected on the slide moves with the arrow keys. */
@@ -57,7 +71,7 @@ export interface EditState {
   /** The editor holds a copied slide, for Paste on the rail. */
   slideCopied?: boolean;
   /** What the host offers at all. */
-  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean };
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean };
 }
 
 /** A change a command asks for on what is selected now: a mark on the words being
@@ -75,7 +89,9 @@ export type EditAsk =
   /** Paste what the clipboard held onto the selection (at the caret while typing). */
   | { paste: Clip }
   /** A copy of the selected bullet or figure, right after it. */
-  | { duplicate: true };
+  | { duplicate: true }
+  /** One change to all of several selected parts, as one change set. */
+  | { many: ManyChange };
 
 /** The host's own functions, which commands call. */
 export interface EditActions {
@@ -108,6 +124,8 @@ export interface EditActions {
   railGo?(index: number): void;
   /** The rail: put the focus on the stage, on the slide shown there. */
   toStage?(): void;
+  /** Select every part of the slide on the stage. */
+  selectAll?(): void;
   point?(): void;
   shortcuts?(): void;
 }
@@ -147,6 +165,7 @@ export type CommandId =
   | "nudge.up"
   | "nudge.down"
   | "escape"
+  | "select.all"
   | "slide.prev"
   | "slide.next"
   | "mode.point"
@@ -223,7 +242,8 @@ export interface Command {
   /** When its keys work, in the shortcut sheet's words ("with a part selected"). */
   keyWhen?: string;
   when(s: EditState): When;
-  state?(s: EditState): { pressed?: boolean; value?: string | null };
+  /** `mixed`: some of several selected parts have it, some do not. */
+  state?(s: EditState): { pressed?: boolean; value?: string | null; mixed?: boolean };
   options?(s: EditState): CommandOption[];
   /** Changes the deck's source: started from the deck's page, it is rate limited. */
   changes?: boolean;
@@ -253,7 +273,7 @@ export function blockNoun(tag: string): string {
 /** How far out of the selection Esc is: typing, a part, nothing. */
 export function selectionLevel(s: EditState): "text" | "object" | "none" {
   if (s.text) return "text";
-  if (s.part || s.block || s.sized || s.picture) return "object";
+  if (s.part || s.block || s.sized || s.picture || s.many) return "object";
   return "none";
 }
 
@@ -273,6 +293,23 @@ const NO_TEXT_ALIGN = "Alignment goes on its words: click a text inside it.";
 const SLIDE_IN_CODE = "This slide is built in code in the deck's main file. The assistant can change it.";
 
 const refused = (why: string | null | void): RunResult => (why ? { refused: why } : null);
+
+const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const counted = (n: number) => COUNTS[n] ?? String(n);
+const NO_WORDS_MANY = "None of the selected parts has words to format.";
+const ONE_AT_A_TIME = "Copy, cut and paste take one part at a time: click one part first.";
+
+/** The selected parts with words of their own, when several are selected. */
+const manyText = (s: EditState) => (s.many ? s.many.items.filter((i) => i.text) : []);
+/** How many of the selected parts a command applies to, in words: "3 parts", "2 of 3 parts". */
+export function appliesTo(n: number, total: number): string {
+  return n === total ? `${counted(n)} parts` : `${counted(n)} of ${counted(total)} selected parts`;
+}
+/** One value all of several parts share, else null (they differ, or none sets it). */
+function common(items: readonly ManyItem[], key: "tone" | "size" | "align"): string | null {
+  const v = items[0]?.current[key] ?? null;
+  return items.every((i) => (i.current[key] ?? null) === v) ? v : null;
+}
 const edit = (ask: EditAsk, done?: string): RunOut => ({ edit: ask, ...(done ? { done } : {}) });
 
 /** Bold, italic, strike: on the words of the text being edited (a toggle), and bold
@@ -280,7 +317,11 @@ const edit = (ask: EditAsk, done?: string): RunOut => ({ edit: ask, ...(done ? {
 function mark(id: "bold" | "italic" | "strike", title: string, icon: string, keys: string[]): Command {
   return {
     id,
-    title: (s) => (s.text || id === "strike" || !s.part ? title : s.part.current[id as "bold" | "italic"] ? `${title} off for all of ${s.part.noun}` : `${title}, all of ${s.part.noun}`),
+    title(s) {
+      const t = manyText(s);
+      if (!s.text && id !== "strike" && s.many && t.length) return t.every((i) => i.current[id as "bold" | "italic"]) ? `${title} off: ${appliesTo(t.length, s.many.items.length)}` : `${title}: ${appliesTo(t.length, s.many.items.length)}`;
+      return s.text || id === "strike" || !s.part ? title : s.part.current[id as "bold" | "italic"] ? `${title} off for all of ${s.part.noun}` : `${title}, all of ${s.part.noun}`;
+    },
     group: "text",
     icon,
     keys,
@@ -293,11 +334,23 @@ function mark(id: "bold" | "italic" | "strike", title: string, icon: string, key
         return "shown";
       }
       if (id !== "strike" && s.part?.text) return "shown";
+      if (id !== "strike" && s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
       return "hidden";
     },
-    state: (s) => ({ pressed: s.text ? s.text.active[id] : id !== "strike" && !!s.part?.current[id as "bold" | "italic"] }),
+    state(s) {
+      if (!s.text && id !== "strike" && s.many) {
+        const t = manyText(s);
+        const on = t.filter((i) => i.current[id as "bold" | "italic"]).length;
+        return { pressed: t.length > 0 && on === t.length, mixed: on > 0 && on < t.length };
+      }
+      return { pressed: s.text ? s.text.active[id] : id !== "strike" && !!s.part?.current[id as "bold" | "italic"] };
+    },
     run(s, a) {
       if (s.text) return edit({ mark: s.text.active[id] ? { unwrap: id } : { wrap: { kind: "format", format: id } } });
+      if (s.many && id !== "strike") {
+        const t = manyText(s);
+        return edit({ many: { kind: "style", [id]: !t.every((i) => i.current[id as "bold" | "italic"]) } });
+      }
       if (s.part && id !== "strike") return edit({ part: { kind: "style", [id]: !s.part.current[id] } });
       return null;
     },
@@ -311,7 +364,11 @@ function style(id: "colour" | "size"): Command {
   const attr = id === "colour" ? "tone" : "size";
   return {
     id,
-    title: () => (id === "colour" ? "Colour" : "Size"),
+    title: (s) => {
+      const base = id === "colour" ? "Colour" : "Size";
+      const t = manyText(s);
+      return !s.text && s.many && t.length ? `${base}: ${appliesTo(t.length, s.many.items.length)}` : base;
+    },
     group: "text",
     icon: id === "colour" ? "palette" : "a-large-small",
     keys: [],
@@ -319,10 +376,11 @@ function style(id: "colour" | "size"): Command {
     when(s) {
       if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
       if (s.part) return s.part.text ? "shown" : { disabled: NO_TEXT_STYLE };
+      if (s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
       return "hidden";
     },
-    state: (s) => ({ value: s.text ? s.text.active[attr] : (s.part?.current[attr] ?? null) }),
-    options: (s) => [...list.map((t) => ({ value: t.value as string, label: t.label as string })), ...(!s.text && s.part ? [AS_SET] : [])],
+    state: (s) => ({ value: s.text ? s.text.active[attr] : s.many ? common(manyText(s), attr) : (s.part?.current[attr] ?? null) }),
+    options: (s) => [...list.map((t) => ({ value: t.value as string, label: t.label as string })), ...(!s.text && (s.part || s.many) ? [AS_SET] : [])],
     run(s, a, arg) {
       if (!arg || arg.value === undefined) return { input: id };
       const v = arg.value;
@@ -331,6 +389,7 @@ function style(id: "colour" | "size"): Command {
         return edit({ mark: { restyle: attr, value: v } });
       }
       if (s.part) return edit({ part: { kind: "style", [attr]: v } });
+      if (s.many) return edit({ many: { kind: "style", [attr]: v } });
       return null;
     },
   };
@@ -405,6 +464,7 @@ function railWalk(id: "rail.prev" | "rail.next" | "rail.first" | "rail.last", ti
 }
 
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const styledNow = (c: PartCurrent) => c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
 
 const COPY_LAYOUT = "Copy and paste of whole parts work on slides made from a layout. Click into a text to copy its words.";
 const COPY_NOT = "Only texts, bullets and figures can be copied by hand.";
@@ -412,6 +472,7 @@ const PASTE_KEYS = "Nothing copied here yet. To paste from another app, press Ct
 
 /** Why the selection has nothing to copy, cut or paste onto, or null when it has. */
 function clipWhy(s: EditState): string | null | "hidden" {
+  if (s.many) return ONE_AT_A_TIME;
   if (s.part) return null;
   if (s.block) return COPY_LAYOUT;
   if (s.sized || s.picture) return COPY_NOT;
@@ -508,19 +569,20 @@ const CLIPBOARD: readonly Command[] = [
   },
   {
     id: "duplicate",
-    title: (s) => `Duplicate ${s.part?.noun ?? "it"}`,
+    title: (s) => (s.many ? `Duplicate them: each of the ${counted(s.many.items.filter((i) => i.item).length)} bullets or figures right after itself` : `Duplicate ${s.part?.noun ?? "it"}`),
     group: "clipboard",
     icon: "copy-plus",
     keys: ["Mod+D"],
     keyWhen: "with a bullet or a figure selected",
     changes: true,
     when(s) {
+      if (s.many && !s.text) return s.many.items.some((i) => i.item) ? "shown" : { disabled: "Only bullets and figures can be duplicated." };
       if (s.text || !s.part) return "hidden";
       const l = s.list && s.list.index !== null ? s.list : null;
       if (!l) return "hidden";
       return l.why ? { disabled: l.why } : l.full ? { disabled: l.full } : "shown";
     },
-    run: () => edit({ duplicate: true }),
+    run: (s) => (s.many ? edit({ many: { kind: "duplicate" } }) : edit({ duplicate: true })),
   },
 ];
 
@@ -573,46 +635,63 @@ export const COMMANDS: readonly Command[] = [
   style("size"),
   {
     id: "align",
-    title: (s) => `Align ${s.part?.noun ?? "the part"}`,
+    title: (s) => (s.many && manyText(s).length ? `Align: ${appliesTo(manyText(s).length, s.many.items.length)}` : `Align ${s.part?.noun ?? "the part"}`),
     group: "part",
     icon: "align-left",
     keys: [],
     changes: true,
-    when: (s) => (!s.part ? "hidden" : s.part.text ? "shown" : { disabled: NO_TEXT_ALIGN }),
-    state: (s) => ({ value: s.part?.current.align ?? null }),
+    when: (s) => (s.many ? (manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY }) : !s.part ? "hidden" : s.part.text ? "shown" : { disabled: NO_TEXT_ALIGN }),
+    state: (s) => ({ value: s.many ? common(manyText(s), "align") : (s.part?.current.align ?? null) }),
     options: () => [...ALIGNS.map((x) => ({ value: x.value as string, label: x.label as string })), AS_SET],
     run(s, a, arg) {
-      if (!s.part) return null;
+      if (!s.part && !s.many) return null;
       if (!arg || arg.value === undefined) return { input: "align" };
+      if (s.many) return edit({ many: { kind: "style", align: arg.value } });
       return edit({ part: { kind: "style", align: arg.value } });
     },
   },
   {
     id: "hide",
-    title: (s) => (s.part?.current.hidden ? `Show ${s.part.noun} on the slide again` : `Hide ${s.part?.noun ?? "the part"}: it stays in the slide and shows again with Show, here in Edit mode`),
+    title(s) {
+      if (s.many) {
+        const n = s.many.items.length;
+        return s.many.items.every((i) => i.current.hidden) ? `Show the ${counted(n)} parts on the slide again` : `Hide the ${counted(n)} parts: they stay in the slide and show again with Show, here in Edit mode`;
+      }
+      return s.part?.current.hidden ? `Show ${s.part.noun} on the slide again` : `Hide ${s.part?.noun ?? "the part"}: it stays in the slide and shows again with Show, here in Edit mode`;
+    },
     group: "part",
     icon: "eye-off",
     keys: [],
     changes: true,
-    when: (s) => (s.part ? "shown" : "hidden"),
-    state: (s) => ({ pressed: !!s.part?.current.hidden }),
-    run: (s) => (s.part ? edit({ part: { kind: "hide", hidden: !s.part.current.hidden } }) : null),
+    when: (s) => (s.part || s.many ? "shown" : "hidden"),
+    state(s) {
+      if (s.many) {
+        const on = s.many.items.filter((i) => i.current.hidden).length;
+        return { pressed: on === s.many.items.length, mixed: on > 0 && on < s.many.items.length };
+      }
+      return { pressed: !!s.part?.current.hidden };
+    },
+    run(s) {
+      if (s.many) return edit({ many: { kind: "hide", hidden: !s.many.items.every((i) => i.current.hidden) } });
+      return s.part ? edit({ part: { kind: "hide", hidden: !s.part.current.hidden } }) : null;
+    },
   },
   {
     id: "reset",
-    title: (s) => `Put ${s.part?.noun ?? "the part"} back where the slide places it, as it looks there`,
+    title: (s) => (s.many ? `Put the ${counted(s.many.items.length)} parts back where the slide places them, as they look there` : `Put ${s.part?.noun ?? "the part"} back where the slide places it, as it looks there`),
     group: "part",
     icon: "rotate-ccw",
     keys: [],
     changes: true,
     when(s) {
+      if (s.many) return s.many.items.some((i) => styledNow(i.current)) ? "shown" : { disabled: "Nothing to reset: the parts are as the slide places them." };
       const p = s.part;
       if (!p) return "hidden";
       const c = p.current;
       const styled = c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
       return styled ? "shown" : { disabled: `Nothing to reset: ${p.noun} is as the slide places it.` };
     },
-    run: (s) => (s.part ? edit({ part: { kind: "reset" } }) : null),
+    run: (s) => (s.many ? edit({ many: { kind: "reset" } }) : s.part ? edit({ part: { kind: "reset" } }) : null),
   },
   {
     id: "figure",
@@ -669,13 +748,14 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     id: "item.delete",
-    title: (s) => (s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
+    title: (s) => (s.many ? `Delete the ${counted(s.many.items.length)} parts: bullets and figures go, other parts are hidden` : s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
     group: "list",
     icon: "trash-2",
     keys: ["Delete", "Backspace"],
     keyWhen: "with a part selected",
     changes: true,
     when(s) {
+      if (s.many && !s.text) return s.many.deleteWhy ? { disabled: s.many.deleteWhy } : "shown";
       if (s.text || !s.part) return "hidden";
       const l = s.list;
       if (l && l.index !== null && !l.piece) return l.why ? { disabled: l.why } : l.last ? { disabled: l.last } : "shown";
@@ -683,6 +763,7 @@ export const COMMANDS: readonly Command[] = [
       return s.part.current.hidden ? { disabled: `${capital(s.part.noun)} is hidden already. Show brings it back.` } : "shown";
     },
     run(s) {
+      if (s.many) return edit({ many: { kind: "delete" } });
       const l = s.list;
       if (l && l.index !== null && !l.piece) return edit({ list: { op: "remove", path: `${l.list}.${l.index}` } });
       if (!s.part) return null;
@@ -794,7 +875,7 @@ export const COMMANDS: readonly Command[] = [
     id: "escape",
     title: (s) => {
       const l = selectionLevel(s);
-      return l === "text" ? "Stop typing, keep the part selected" : l === "object" ? "Let go of the part" : "Leave Edit mode";
+      return l === "text" ? "Stop typing, keep the part selected" : l === "object" ? (s.many ? "Let go of the parts" : "Let go of the part") : "Leave Edit mode";
     },
     group: "select",
     icon: "x",
@@ -808,6 +889,16 @@ export const COMMANDS: readonly Command[] = [
       else a.leave();
       return null;
     },
+  },
+  {
+    id: "select.all",
+    title: () => "Select every part of the slide",
+    group: "select",
+    icon: "box-select",
+    keys: ["Mod+A"],
+    keyWhen: "with no text being typed (while typing: all of its text)",
+    when: (s) => (s.on && !s.text && s.host.selectAll ? "shown" : "hidden"),
+    run: (_s, a) => (a.selectAll?.(), null),
   },
   {
     id: "slide.prev",
@@ -866,7 +957,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "sparkles",
     keys: [],
     editorOnly: true,
-    when: (s) => (s.host.assistant && selectionLevel(s) !== "none" ? "shown" : "hidden"),
+    when: (s) => (s.host.assistant && !s.many && selectionLevel(s) !== "none" ? "shown" : "hidden"),
     run: (_s, a) => (a.ask?.(), null),
   },
   railCommand("slide.duplicate", () => "Duplicate", "copy", ["Mod+D"], (index) => ({ kind: "duplicate", index })),
@@ -958,11 +1049,11 @@ export function command(id: CommandId): Command {
 
 /** A command as a host draws it now: its title, whether it shows, why it is off,
  *  and its pressed state or value. */
-export function commandView(id: CommandId, s: EditState): { id: CommandId; title: string; shown: boolean; disabled: string | null; pressed: boolean; value: string | null } {
+export function commandView(id: CommandId, s: EditState): { id: CommandId; title: string; shown: boolean; disabled: string | null; pressed: boolean; mixed: boolean; value: string | null } {
   const c = command(id);
   const w = c.when(s);
   const st = c.state?.(s) ?? {};
-  return { id, title: c.title(s), shown: w !== "hidden", disabled: typeof w === "object" ? w.disabled : null, pressed: st.pressed === true, value: st.value ?? null };
+  return { id, title: c.title(s), shown: w !== "hidden", disabled: typeof w === "object" ? w.disabled : null, pressed: st.pressed === true, mixed: st.mixed === true, value: st.value ?? null };
 }
 
 /** Run a command if it applies now: null when it ran (or was not for this selection),
@@ -995,16 +1086,27 @@ export const TYPING_KEYS = {
   ],
 } as const;
 
-export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (typeof TYPING_KEYS.entries)[number]["id"]; title: string; keys: readonly string[]; when?: string }> };
+/** Selecting several parts: a click with a key held and a box drawn on the slide,
+ *  which the deck's page reports (they are no keys of a command); for the sheet. */
+export const SELECT_KEYS = {
+  entries: [
+    { id: "select.add", title: "Add a part to the selection, or take it out", keys: ["Shift+Click", "Mod+Click"] },
+    { id: "select.box", title: "Select the parts in a box", keys: ["Drag"], when: "from empty slide" },
+  ],
+} as const;
+
+export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (typeof TYPING_KEYS.entries)[number]["id"] | (typeof SELECT_KEYS.entries)[number]["id"]; title: string; keys: readonly string[]; when?: string }> };
 
 export function shortcutSheet(): SheetGroup[] {
   // Titles as they read with nothing in particular selected.
   const neutral: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: {} };
-  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part, then Edit mode", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure" };
+  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part (or all the selected parts), then Edit mode", "select.all": "Select every part of the slide", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure" };
   const groups: SheetGroup[] = GROUPS.map((g) => ({
     group: g.title,
     entries: COMMANDS.filter((c) => c.group === g.id && c.keys.length > 0).map((c) => ({ id: c.id, title: titles[c.id] ?? c.title(neutral), keys: c.keys, ...(c.keyWhen ? { when: c.keyWhen } : {}) })),
   })).filter((g) => g.entries.length > 0);
+  const sel = groups.find((g) => g.group === GROUPS.find((x) => x.id === "select")!.title);
+  sel?.entries.push(...SELECT_KEYS.entries.map((e) => ({ ...e })));
   // Right after the list's own commands.
   const at = groups.findIndex((g) => g.group === GROUPS.find((x) => x.id === "list")!.title);
   groups.splice(at < 0 ? groups.length : at + 1, 0, { group: TYPING_KEYS.group, entries: TYPING_KEYS.entries.map((e) => ({ ...e })) });

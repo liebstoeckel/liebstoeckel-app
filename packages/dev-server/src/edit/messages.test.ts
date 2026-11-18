@@ -159,3 +159,34 @@ describe("requests the shell sends the dev server", () => {
     expect(readRequest({ kind: "list", op: { op: "insert", list: "bullets", index: 1, value: "<script>" } })).toEqual({ kind: "list", op: { op: "insert", list: "bullets", index: 1 } });
   });
 });
+
+describe("several parts", () => {
+  test("a box over the slide: its place and the part names it touched, read as names only", () => {
+    expect(read({ type: "edit-hit", how: "marquee", seq: 4, slide: 2, ...RECT, parts: ["title", "bullets.0"], mods: { shift: true } })).toEqual({ type: "edit-hit", how: "marquee", seq: 4, slide: 2, box: { x: 0.25, y: 0.5, w: 0.5, h: 0.25 }, parts: ["title", "bullets.0"], mods: { shift: true, alt: false, mod: false } });
+    expect(read({ type: "edit-hit", how: "marquee", seq: 4, slide: 2, ...RECT, parts: [] })).toMatchObject({ parts: [] });
+    for (const parts of [["title", "__proto__"], ["Title"], "title", [1], Array.from({ length: 65 }, () => "title")]) expect(read({ type: "edit-hit", how: "marquee", seq: 4, slide: 2, ...RECT, parts })).toBeNull();
+  });
+
+  test("several parts moved together: names and whole canvas pixels, never a size", () => {
+    expect(read({ type: "edit-drag", phase: "group", seq: 5, slide: 1, parts: ["title", "bullets.1"], change: { dx: 8, dy: -1 } })).toEqual({ type: "edit-drag", phase: "group", seq: 5, slide: 1, parts: ["title", "bullets.1"], change: { dx: 8, dy: -1 } });
+    expect(read({ type: "edit-drag", phase: "group", seq: 5, slide: 1, parts: ["title"], change: { dx: 8, dy: 0, w: 100 } })).toBeNull();
+    expect(read({ type: "edit-drag", phase: "group", seq: 5, slide: 1, parts: [], change: { dx: 8, dy: 0 } })).toBeNull();
+    expect(read({ type: "edit-drag", phase: "group", seq: 5, slide: 1, parts: Array.from({ length: 17 }, (_, i) => `bullets.${i}`), change: { dx: 1, dy: 0 } })).toBeNull();
+    expect(read({ type: "edit-drag", phase: "group", seq: 5, slide: 1, parts: ["title"], change: { dx: 0.5, dy: 0 } })).toBeNull();
+  });
+
+  test("the dev route's request for several: part names, capped, and only the closed kinds of change", () => {
+    expect(readRequest({ kind: "many", paths: ["bullets.0", "title"], change: { kind: "style", tone: "accent" } })).toEqual({ kind: "many", paths: ["bullets.0", "title"], change: { kind: "style", tone: "accent" } });
+    expect(readRequest({ kind: "many", paths: ["bullets.0"], change: { kind: "delete" } })).toEqual({ kind: "many", paths: ["bullets.0"], change: { kind: "delete" } });
+    expect(readRequest({ kind: "many", paths: ["title"], change: { kind: "move", dx: 3, dy: 4 } })).toEqual({ kind: "many", paths: ["title"], change: { kind: "move", dx: 3, dy: 4 } });
+    for (const bad of [
+      { kind: "many", paths: ["../x"], change: { kind: "delete" } },
+      { kind: "many", paths: [], change: { kind: "delete" } },
+      { kind: "many", paths: Array.from({ length: 17 }, (_, i) => `bullets.${i}`), change: { kind: "delete" } },
+      { kind: "many", paths: ["title"], change: { kind: "figure", text: "4" } },
+      { kind: "many", paths: ["title"], change: { kind: "put", value: {} } },
+      { kind: "many", paths: ["title"], change: { kind: "move", dx: 1e9, dy: 0 } },
+      { kind: "many", paths: ["title"], change: { kind: "style", tone: { x: 1 } } },
+    ]) expect(readRequest(bad), JSON.stringify(bad)).toBeNull();
+  });
+});

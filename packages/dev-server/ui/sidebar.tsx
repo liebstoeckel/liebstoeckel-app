@@ -771,6 +771,7 @@ function selectedWords(v: EditView, host: EditHost): string {
   const s = host.state();
   const noun = s.part?.noun ?? s.block?.noun ?? (s.sized ? "the chart" : null);
   const cap = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+  if (s.many) return `${s.many.items.length} parts selected`;
   if (v.session) return noun ? `Typing in ${noun}` : "Typing";
   return noun ? cap(noun) : "Click a part of the slide";
 }
@@ -791,7 +792,7 @@ export function DevEditBar({ host }: { host: EditHost }) {
     void host.run(id, value === undefined ? undefined : { value }).then((r) => {
       if (r && "input" in r && r.input === "link") setLink("");
     });
-  const label = (id: CommandId, title: string) => (id === "hide" ? (s.part?.current.hidden ? "Show" : "Hide") : (BAR_LABELS[id] ?? title));
+  const label = (id: CommandId, title: string) => (id === "hide" ? ((s.many ? s.many.items.every((i) => i.current.hidden) : s.part?.current.hidden) ? "Show" : "Hide") : (BAR_LABELS[id] ?? title));
   return (
     <div
       className="lst-dockbar"
@@ -856,10 +857,11 @@ export function DevEditBar({ host }: { host: EditHost }) {
                 type="button"
                 className="lst-btn"
                 data-command={item.id}
-                aria-pressed={item.pressed}
+                aria-pressed={item.mixed ? "mixed" : item.pressed}
                 data-active={String(item.pressed)}
+                data-mixed={item.mixed ? "" : undefined}
                 disabled={!!item.disabled}
-                title={title}
+                title={item.mixed ? `${title}. Mixed: some of the selected parts have it, some do not.` : title}
                 aria-label={text === item.title ? undefined : (item.hint ?? item.title)}
                 onClick={() => run(item.id)}
               >

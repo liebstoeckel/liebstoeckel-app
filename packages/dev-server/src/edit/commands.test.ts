@@ -2,7 +2,7 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, TYPING_KEYS, type CommandId, type EditActions, type EditState } from "./commands";
+import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, SELECT_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -48,7 +48,7 @@ function recorder() {
   };
   // A change is recorded by what it asks for: a mark, a part change, a block move, a list
   // change, a picture change.
-  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate" } as const;
+  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate", many: "many" } as const;
   const a: EditActions = {
     edit: (ask) => {
       const [k, v] = Object.entries(ask)[0]!;
@@ -84,7 +84,7 @@ describe("every command", () => {
       expect(c.icon.length).toBeGreaterThan(0);
     }
     const sheet = shortcutSheet();
-    const listed = sheet.filter((g) => g.group !== TYPING_KEYS.group).flatMap((g) => g.entries.flatMap((e) => e.keys));
+    const listed = sheet.filter((g) => g.group !== TYPING_KEYS.group).flatMap((g) => g.entries.filter((e) => !SELECT_KEYS.entries.some((x) => x.id === e.id)).flatMap((e) => e.keys));
     expect(listed.sort()).toEqual(COMMANDS.flatMap((c) => c.keys).sort());
     // The keys a bullet's text takes while typing come right after the list's commands.
     const names = sheet.map((g) => g.group);
@@ -434,5 +434,92 @@ describe("copy, cut, paste and duplicate", () => {
     expect(command("paste").pasteKey).toBe(true);
     expect(command("slide.paste").pasteKey).toBe(true);
     expect(command("cut").changes && command("paste").changes && command("duplicate").changes).toBe(true);
+  });
+});
+
+describe("several parts selected", () => {
+  const plain = { bold: false, italic: false, hidden: false, moved: false };
+  const it = (path: string, current: Partial<ManyItem["current"]> = {}, more: Partial<ManyItem> = {}): ManyItem => ({ path, noun: path.startsWith("bullets.") ? `bullet ${Number(path.split(".")[1]) + 1}` : "the heading", text: true, item: path.startsWith("bullets."), current: { ...plain, ...current }, ...more });
+  const many = (items: ManyItem[], deleteWhy: string | null = null): EditState => ({ ...NONE, many: { items, deleteWhy }, movable: true });
+
+  test("Bold shows pressed when all have it, mixed when one of two has it, and sets the one value for all", () => {
+    expect(view("bold", many([it("bullets.0", { bold: true }), it("bullets.1", { bold: true })]))).toMatchObject({ pressed: true, mixed: false });
+    const mixed = many([it("bullets.0", { bold: true }), it("bullets.1")]);
+    expect(view("bold", mixed)).toMatchObject({ shown: true, pressed: false, mixed: true, disabled: null });
+    const { a, calls } = recorder();
+    runCommand("bold", mixed, a);
+    // Mixed: Bold puts it on all of them; with all bold, it takes it off all.
+    runCommand("bold", many([it("bullets.0", { bold: true }), it("title", { bold: true })]), a);
+    expect(calls).toEqual([["many", { kind: "style", bold: true }], ["many", { kind: "style", bold: false }]]);
+  });
+
+  test("a part without words is skipped, and the title says how many it applies to", () => {
+    const s = many([it("bullets.0"), it("bullets.1"), it("image", {}, { text: false, noun: "the picture" })]);
+    expect(view("italic", s).title).toBe("Italic: two of three selected parts");
+    expect(view("colour", s).title).toBe("Colour: two of three selected parts");
+    expect(view("bold", many([it("bullets.0"), it("bullets.1")])).title).toBe("Bold: two parts");
+    expect(view("colour", many([it("image", {}, { text: false }), it("chart", {}, { text: false })])).disabled).toBe("None of the selected parts has words to format.");
+    expect(appliesTo(3, 3)).toBe("three parts");
+  });
+
+  test("Colour, Size and Align show the value all share, else none; a choice goes to all", () => {
+    expect(view("colour", many([it("bullets.0", { tone: "accent" }), it("bullets.1", { tone: "accent" })])).value).toBe("accent");
+    expect(view("colour", many([it("bullets.0", { tone: "accent" }), it("bullets.1")])).value).toBeNull();
+    expect(view("align", many([it("title", { align: "center" }), it("kicker", { align: "center" })])).value).toBe("center");
+    const { a, calls } = recorder();
+    runCommand("colour", many([it("bullets.0"), it("bullets.2"), it("bullets.3")]), a, { value: "accent" });
+    runCommand("size", many([it("bullets.0"), it("title")]), a, { value: null });
+    expect(calls).toEqual([["many", { kind: "style", tone: "accent" }], ["many", { kind: "style", size: null }]]);
+    expect(command("colour").options!(many([it("title"), it("kicker")])).some((o) => o.value === null)).toBe(true);
+  });
+
+  test("Hide: pressed when all are hidden, mixed when some; shows them all again from there", () => {
+    expect(view("hide", many([it("title", { hidden: true }), it("kicker")]))).toMatchObject({ pressed: false, mixed: true });
+    const { a, calls } = recorder();
+    runCommand("hide", many([it("title", { hidden: true }), it("kicker", { hidden: true })]), a);
+    runCommand("hide", many([it("title", { hidden: true }), it("kicker")]), a);
+    expect(calls).toEqual([["many", { kind: "hide", hidden: false }], ["many", { kind: "hide", hidden: true }]]);
+  });
+
+  test("Delete takes them all (Delete and Backspace), or says why a list keeps its items", () => {
+    const { a, calls } = recorder();
+    runCommand("item.delete", many([it("bullets.0"), it("bullets.2")]), a);
+    expect(calls).toEqual([["many", { kind: "delete" }]]);
+    expect(view("item.delete", many([it("bullets.0"), it("bullets.1")], "This list keeps at least one bullet.")).disabled).toBe("This list keeps at least one bullet.");
+    expect(command("item.delete").keys).toEqual(["Delete", "Backspace"]);
+  });
+
+  test("Duplicate copies the items; Copy, Cut and Paste take one part at a time", () => {
+    const s = many([it("bullets.0"), it("title")]);
+    const { a, calls } = recorder();
+    runCommand("duplicate", s, a);
+    expect(calls).toEqual([["many", { kind: "duplicate" }]]);
+    expect(view("duplicate", many([it("title"), it("kicker", {}, { item: false })])).disabled).toBe("Only bullets and figures can be duplicated.");
+    for (const id of ["copy", "cut", "paste"] as const) expect(view(id, s).disabled, id).toContain("one part at a time");
+  });
+
+  test("what does not apply to several stays out: strike, links, the figure, list moves, the assistant", () => {
+    const s = many([it("bullets.0"), it("bullets.1")]);
+    for (const id of ["strike", "link", "figure", "item.add", "item.up", "item.down", "item.otherColumn", "ask"] as const) expect(shown(id, s), id).toBe(false);
+    // The arrows nudge them all, Esc lets go of all of them.
+    expect(shown("nudge.left", s)).toBe(true);
+    expect(view("escape", s).title).toBe("Let go of the parts");
+    expect(selectionLevel(s)).toBe("object");
+  });
+
+  test("Select all: Ctrl/Cmd+A where the host offers it, not while typing (that is all of the text)", () => {
+    expect(shown("select.all", NONE)).toBe(false);
+    const host = { ...NONE, host: { ...NONE.host, selectAll: true } };
+    expect(shown("select.all", host)).toBe(true);
+    expect(shown("select.all", { ...FIX.caret, host: host.host })).toBe(false);
+    const { a, calls } = recorder();
+    runCommand("select.all", host, { ...a, selectAll: () => void calls.push(["selectAll"]) });
+    expect(calls).toEqual([["selectAll"]]);
+    expect(command("select.all").keys).toEqual(["Mod+A"]);
+  });
+
+  test("the sheet lists Shift+click and the box", () => {
+    const sel = shortcutSheet().find((g) => g.group === "Selection")!;
+    expect(sel.entries.map((e) => e.id)).toEqual(["escape", "select.all", "select.add", "select.box"]);
   });
 });

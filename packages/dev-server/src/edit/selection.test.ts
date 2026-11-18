@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { LOOSE_TEXT, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
+import { PART_NAME } from "./parts";
+import { LOOSE_TEXT, SELECT_MAX, SELECT_PART, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
 
 const press = (sel: Selection | null, item: string | null, clicks = 1, text: { value: string; offset: number } | null = { value: "Revenue grew in Q3", offset: 9 }) =>
   reduceSelection(sel, { type: "press", slide: 2, item, text, clicks }).selection;
@@ -92,6 +93,85 @@ describe("the editor's side", () => {
     expect(pickPath({ kind: "item", file: "slides/02.mdx", from: 40, to: 70 })).toBe("@i:slides/02.mdx#40-70");
     expect(pickPath({ kind: "block", file: "slides/02.mdx", from: 0, to: 12 })).toBe("@b:slides/02.mdx#0-12");
     expect(pickPath({ kind: "sized", width: 620, height: 440, nth: 0, of: 1 })).toBe("@s:620x440:0:1");
+  });
+});
+
+describe("several parts at once", () => {
+  const toggle = (sel: Selection | null, item: string, slide = 2) => reduceSelection(sel, { type: "toggle", slide, item }).selection;
+
+  test("Shift+click adds a part, and again takes it out; the last one out leaves nothing", () => {
+    const one = press(null, "bullets.0");
+    const two = toggle(one, "bullets.2");
+    expect(two).toEqual({ slide: 2, items: ["bullets.0", "bullets.2"] });
+    const three = toggle(two, "title");
+    expect(three?.items).toEqual(["bullets.0", "bullets.2", "title"]);
+    expect(toggle(three, "bullets.2")?.items).toEqual(["bullets.0", "title"]);
+    expect(toggle(toggle({ slide: 2, items: ["title"] }, "title"), "title")).toEqual({ slide: 2, items: ["title"] });
+    expect(toggle({ slide: 2, items: ["title"] }, "title")).toBeNull();
+  });
+
+  test("with nothing selected, or on another slide, Shift+click starts a selection of its own", () => {
+    expect(toggle(null, "title")).toEqual({ slide: 2, items: ["title"] });
+    expect(toggle({ slide: 5, items: ["bullets.1"] }, "title")).toEqual({ slide: 2, items: ["title"] });
+  });
+
+  test("while typing, Shift+click keeps the part being typed in and adds the other; the text is let go", () => {
+    const typing: Selection = { slide: 2, items: ["bullets.1"], text: { path: "bullets.1", from: 3, to: 3 } };
+    expect(toggle(typing, "bullets.3")).toEqual({ slide: 2, items: ["bullets.1", "bullets.3"] });
+    // A code slide's loose text is no part to keep.
+    expect(toggle({ slide: 2, items: [], text: { path: LOOSE_TEXT, from: 0, to: 0 } }, "title")).toEqual({ slide: 2, items: ["title"] });
+  });
+
+  test("never more than SELECT_MAX", () => {
+    let sel: Selection | null = null;
+    for (let i = 0; i < SELECT_MAX + 4; i++) sel = toggle(sel, `bullets.${i}`);
+    expect(sel?.items.length).toBe(SELECT_MAX);
+  });
+
+  test("a plain click on one of several selected selects that one alone, and does not start typing", () => {
+    const group: Selection = { slide: 2, items: ["bullets.0", "bullets.1"] };
+    expect(press(group, "bullets.1")).toEqual({ slide: 2, items: ["bullets.1"] });
+  });
+
+  test("Esc lets go of all of them at once", () => {
+    expect(reduceSelection({ slide: 2, items: ["bullets.0", "title"] }, { type: "escape" })).toEqual({ selection: null });
+  });
+
+  test("a box over the slide: its parts in place of the selection, or added with Shift", () => {
+    const held: Selection = { slide: 2, items: ["kicker"] };
+    expect(reduceSelection(held, { type: "marquee", slide: 2, items: ["title", "bullets.0"] }).selection).toEqual({ slide: 2, items: ["title", "bullets.0"] });
+    expect(reduceSelection(held, { type: "marquee", slide: 2, items: ["title", "kicker"], add: true }).selection).toEqual({ slide: 2, items: ["kicker", "title"] });
+    expect(reduceSelection(held, { type: "marquee", slide: 2, items: [] }).selection).toBeNull();
+  });
+
+  test("what a box takes of the names the page found: items, not their pieces or the list around them", () => {
+    // Two bullets and the title in the box: the page finds the list around them, the
+    // second line of one of them, and the bullets themselves.
+    expect(marqueeItems(["title", "bullets", "bullets.0", "bullets.0.detail", "bullets.1"])).toEqual(["title", "bullets.0", "bullets.1"]);
+    // A column with its heading and bullets gives way to them.
+    expect(marqueeItems(["left", "left.heading", "left.bullets", "left.bullets.0"])).toEqual(["left.heading", "left.bullets.0"]);
+    // A list alone in the box (no bullet touched) is what it selects.
+    expect(marqueeItems(["bullets"])).toEqual(["bullets"]);
+  });
+
+  test("a box's names are read as untrusted: only part names, each once, capped", () => {
+    expect(marqueeItems(["title", "title", "@b:x#1-2", "../x", 5, null, "Title", "bullets.100"])).toEqual(["title"]);
+    expect(marqueeItems(Array.from({ length: 80 }, (_, i) => `stat.${i % 99}`)).length).toBe(SELECT_MAX);
+  });
+
+  test("Select all is a box over the whole slide", () => {
+    const all = marqueeItems(["kicker", "title", "bullets", "bullets.0", "bullets.1", "bullets.2", "bullets.2.detail"]);
+    expect(reduceSelection({ slide: 2, items: ["title"], text: { path: "title", from: 0, to: 2 } }, { type: "marquee", slide: 2, items: all }).selection).toEqual({ slide: 2, items: ["kicker", "title", "bullets.0", "bullets.1", "bullets.2"] });
+  });
+
+  test("across a change that renumbers: the editor names the parts after it (two bullets duplicated)", () => {
+    const before: Selection = { slide: 2, items: ["bullets.1", "bullets.3"] };
+    // The copies land at 2 and 5 (the second after the first copy), and are selected.
+    expect(reduceSelection(before, { type: "changed", selection: { slide: 2, items: ["bullets.2", "bullets.5"] } }).selection).toEqual({ slide: 2, items: ["bullets.2", "bullets.5"] });
+  });
+
+  test("the part pattern here is the editor's own", () => {
+    expect(SELECT_PART.source).toBe(PART_NAME.source);
   });
 });
 

@@ -21,6 +21,8 @@ export interface MenuItem {
   /** Why it is off now, in words; null when it can be used. */
   disabled: string | null;
   pressed: boolean;
+  /** Some of several selected parts have it, some do not. */
+  mixed?: boolean;
   /** The current value (a colour, a size, an alignment). */
   value: string | null;
   /** A choice to make first (colour, size, alignment): a submenu. */
@@ -67,13 +69,13 @@ function sections(s: EditState, layout: typeof SELECTION, where: "slide" | "rail
       const v = commandView(id, s);
       if (!v.shown) continue;
       // Delete on a part that is no item only hides it, which Hide already offers: its key does that.
-      if (id === "item.delete" && (!s.list || s.list.index === null || s.list.piece)) continue;
+      if (id === "item.delete" && !s.many && (!s.list || s.list.index === null || s.list.piece)) continue;
       const c = command(id);
       const options = c.options?.(s);
       // A rail key does nothing on the slide: the slide's menu does not show it.
       const keys = c.rail && where !== "rail" ? [] : c.keys;
       const title = short(id, v.title);
-      items.push({ id, title, ...(title !== v.title ? { hint: v.title } : {}), icon: c.icon, keys, disabled: v.disabled, pressed: v.pressed, value: v.value, ...(options ? { options } : {}) });
+      items.push({ id, title, ...(title !== v.title ? { hint: v.title } : {}), icon: c.icon, keys, disabled: v.disabled, pressed: v.pressed, ...(v.mixed ? { mixed: true } : {}), value: v.value, ...(options ? { options } : {}) });
     }
     if (items.length > 0) out.push({ id: g.id, items });
   }

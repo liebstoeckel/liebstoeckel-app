@@ -11,6 +11,7 @@ import { PART_NAME } from "./parts";
 import type { PartChange } from "./model";
 import { figureTextOk } from "./figure";
 import { CLIP_LIMITS, LIST_KEYS, cleanMarkup, type ClipStrings, type ListKey, type ListText } from "./model";
+import { SELECT_MAX } from "./selection";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -71,6 +72,11 @@ export type FrameEditMessage =
   | { type: "edit-hit"; how: "pick"; seq: number; slide: number; what: HitWhat; box: EditBox; mods: HitMods }
   | { type: "edit-hit"; how: "none"; seq: number; slide: number; of: "part" | "block" }
   | { type: "edit-hit"; how: "context"; slide: number; at: { x: number; y: number }; mods: HitMods }
+  /** A box drawn over the slide from empty slide (or the page's answer to Select all,
+   *  over all of it): where it is, and the names of the layout's parts it touches. The
+   *  editor decides what of it is selected (marqueeItems) and checks each against the
+   *  slide's file. */
+  | { type: "edit-hit"; how: "marquee"; seq: number; slide: number; box: EditBox; parts: string[]; mods: HitMods }
   /** A key the page did not keep for the text being edited, for the editor's key
    *  router. `typing`: it went to that text; `unsaved`: its typing is not saved yet.
    *  The page is deck code's window, so this can only start what a key of the
@@ -99,6 +105,9 @@ export type FrameEditMessage =
   | { type: "edit-drag"; phase: "end"; box?: EditBox }
   | { type: "edit-drag"; phase: "drop"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
   | { type: "edit-drag"; phase: "order"; seq: number; slide: number; part: string; to: number }
+  /** Several selected parts moved by the same amount (the arrow keys): the parts the
+   *  editor selected, by name, and how far, in whole canvas pixels. */
+  | { type: "edit-drag"; phase: "group"; seq: number; slide: number; parts: string[]; change: { dx: number; dy: number } }
   /** Files are dragged over the page (the editor raises its own drop zone over the stage,
    *  so the drop lands outside deck code's window), or a picture was pasted on it while no
    *  text was being edited: only an offer, the editor asks the person before it adds it. */
@@ -132,6 +141,11 @@ export type EditorEditMessage =
    *  once the slide is rebuilt (a new item's), so the page does not open the part that
    *  had that name before. */
   | { type: "edit-select"; slide: number; pick: Pick; text?: { from: number; to: number }; expect?: string }
+  /** Several parts selected (two or more, by name): the page draws a frame on each it
+   *  finds and lets go of what it had selected. `every`: the page answers with a box
+   *  over all of the slide (Select all). */
+  | { type: "edit-select"; slide: number; items: string[] }
+  | { type: "edit-select"; slide: number; every: true }
   /** Select the block at [from, to) once the slide shows it (after a move). */
   | { type: "edit-select"; follow: { file: string; from: number; to: number; kind: "block" | "item" } }
   /** Let go of the selected block and part; `all`: the picked chart too (Esc). */
@@ -416,6 +430,12 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       }
       const seq = int(d.seq);
       if (seq === null) return null;
+      if (d.how === "marquee") {
+        const box = readBox(d.rect, d.vw, d.vh);
+        // Names only as a layout writes them, at most a box's worth; the rest is the editor's.
+        const parts = Array.isArray(d.parts) && d.parts.length <= MARQUEE_NAMES ? d.parts.map(readPartName) : null;
+        return box && parts && parts.every((p): p is string => p !== null) ? { type: "edit-hit", how: "marquee", seq, slide, box, parts, mods: MOD_KEYS(d.mods) } : null;
+      }
       if (d.how === "none") return d.of === "part" || d.of === "block" ? { type: "edit-hit", how: "none", seq, slide, of: d.of } : null;
       if (d.how !== "pick") return null;
       const what = readHitWhat(d.what);
@@ -485,6 +505,12 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         const to = int(d.to, 99);
         return part && to !== null ? { type: "edit-drag", phase: "order", seq, slide, part, to } : null;
       }
+      if (d.phase === "group") {
+        const parts = Array.isArray(d.parts) && d.parts.length > 0 && d.parts.length <= SELECT_MAX ? d.parts.map(readPartName) : null;
+        const c = readLayoutChange(d.change);
+        // A move only: a group is never resized.
+        return parts && parts.every((p): p is string => p !== null) && c && c.w === undefined && c.h === undefined ? { type: "edit-drag", phase: "group", seq, slide, parts, change: { dx: c.dx, dy: c.dy } } : null;
+      }
       return null;
     }
     case "edit-file": {
@@ -506,6 +532,10 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       return null;
   }
 }
+
+/** At most this many part names in a box the page reports (the parts around and inside
+ *  the ones it selects count too). */
+export const MARQUEE_NAMES = 64;
 
 /** The largest picture a page may offer from a paste (what an upload takes). */
 export const MAX_PASTE_BYTES = 25 * 1024 * 1024;

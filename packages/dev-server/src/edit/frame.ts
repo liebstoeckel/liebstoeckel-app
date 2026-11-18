@@ -495,6 +495,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (!blocksOn && !layoutOn && b) return;
     if (block?.el !== b?.el) block?.el.removeAttribute("data-lst-block");
     block = b;
+    if (b) group = null;
     b?.el.setAttribute("data-lst-block", "");
     if (b && sized) unpickSized(false);
     if (b && part) selectPart(null);
@@ -577,15 +578,26 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     }
     if (block) selectBlock(null, false);
     if (sized) unpickSized(false);
+    group = null;
     const id = ++seq;
     part = { el, name: el.getAttribute("data-lst-part")!, seq: id, allow: null };
     el.setAttribute("data-lst-block", "");
-    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "part", part: part.name }, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
+    // A pick that replaces the selection: a part added with Shift goes as its own hit (addHit).
+    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "part", part: part.name }, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods: NO_MODS });
     draw();
     keepDrawing();
   }
   /** The editor offers drag and resize (it said so with Edit mode). */
   let layoutOn = false;
+  const NO_MODS = { shift: false, alt: false, mod: false };
+  /** Several parts the editor selected, by name (found on the slide at each draw):
+   *  a frame on each, no handles. Only the editor sets it; the page reports what the
+   *  person does with Shift, Ctrl or Cmd, or a box drawn on empty slide. */
+  let group: { slide: number; names: string[] } | null = null;
+  const groupEls = (): HTMLElement[] => (group && on && layoutOn && slideIndex() === group.slide ? group.names.map(partNamed).filter((e): e is HTMLElement => !!e && e.isConnected) : []);
+  const inGroup = (el: Element | null): boolean => !!el && !!group && groupEls().some((g) => g === el);
+  /** The arrow keys on a group: one move for all, sent once the keys rest. */
+  let groupNudge: { dx: number; dy: number; timer: ReturnType<typeof setTimeout>; saved: Saved[]; items: Array<{ el: HTMLElement; off: [number, number] }>; names: string[] } | null = null;
   /** A part sized by its props the person picked, and what the editor allows with it. */
   let sized: { el: Element; target: SizedTarget; seq: number; allow: { move: boolean; resize: boolean } | null } | null = null;
   /** A part to pick again once the slide shows it at its new size. */
@@ -748,6 +760,35 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const dropLine = document.createElement("div");
   dropLine.style.cssText = "position:fixed;display:none;border-radius:2px;background:#c8a96a;box-shadow:0 0 0 1px #10140e";
   layer.append(guideX, guideY, label, dropLine);
+  /** The frames of a group, one per part, made as needed. */
+  const groupFrames: HTMLDivElement[] = [];
+  const marqueeBox = document.createElement("div");
+  marqueeBox.style.cssText = "position:fixed;display:none;border:1px dashed #c8a96a;background:rgba(200,169,106,0.12);box-sizing:border-box";
+  layer.appendChild(marqueeBox);
+  const drawGroup = () => {
+    const els = groupEls();
+    while (groupFrames.length < els.length) {
+      const f = document.createElement("div");
+      f.setAttribute("data-lst-group-frame", "");
+      f.style.cssText = "position:fixed;border:1.5px solid #c8a96a;border-radius:2px;box-sizing:border-box;display:none";
+      layer.appendChild(f);
+      groupFrames.push(f);
+    }
+    if (els.length) mountLayer();
+    groupFrames.forEach((f, i) => {
+      const el = els[i];
+      if (!el) {
+        f.style.display = "none";
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      f.style.display = "block";
+      f.style.left = `${r.left - 2}px`;
+      f.style.top = `${r.top - 2}px`;
+      f.style.width = `${r.width + 4}px`;
+      f.style.height = `${r.height + 4}px`;
+    });
+  };
   const mountLayer = () => {
     if (!layer.isConnected) document.documentElement.appendChild(layer);
   };
@@ -775,6 +816,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     drawQueued = true;
     requestAnimationFrame(() => {
       drawQueued = false;
+      drawGroup();
+      if (groupNudge || (group && inflightLayout)) draw();
       const p = layoutPart();
       if (!p) {
         frameBox.style.display = "none";
@@ -824,7 +867,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     ticking = true;
     const tick = () => {
       draw();
-      if (layoutPart()) setTimeout(tick, 250);
+      if (layoutPart() || group) setTimeout(tick, 250);
       else ticking = false;
     };
     tick();
@@ -1114,6 +1157,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     selectPart(null);
     unpickSized(false);
     const id = ++seq;
+    group = null;
     sized = { el, target, seq: id, allow: null };
     el.setAttribute("data-lst-sized", "");
     post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: target, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
@@ -1173,6 +1217,87 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     }, 400);
   };
 
+  /** The arrow keys with several parts selected: each moves by the same amount at once
+   *  (a part inside another selected one moves with it), and one change goes to the
+   *  editor once the keys rest; on a refusal they go back. */
+  const groupNudgeBy = (dx: number, dy: number) => {
+    if (inflightLayout || !group) return;
+    if (!groupNudge) {
+      const els = groupEls();
+      const top = els.filter((el) => !els.some((o) => o !== el && o.contains(el)));
+      if (top.length === 0) return;
+      groupNudge = { dx: 0, dy: 0, timer: setTimeout(() => {}, 0), saved: top.map(save), items: top.map((el) => ({ el, off: offsetOf(el) })), names: group.names.slice() };
+    }
+    const n = groupNudge;
+    clearTimeout(n.timer);
+    n.dx += dx;
+    n.dy += dy;
+    for (const it of n.items) it.el.style.translate = `${it.off[0] + n.dx}px ${it.off[1] + n.dy}px`;
+    draw();
+    n.timer = setTimeout(() => {
+      groupNudge = null;
+      if (n.dx === 0 && n.dy === 0) {
+        restore(n.saved);
+        draw();
+        return;
+      }
+      const id = ++seq;
+      inflightLayout = { seq: id, saved: n.saved, sizeEl: null, scaleSize: false, until: Date.now() + 8000 };
+      post({ type: "edit-drag", phase: "group", seq: id, slide: slideIndex(), parts: n.names, change: { dx: n.dx, dy: n.dy } });
+      draw();
+    }, 400);
+  };
+  const stopGroupNudge = () => {
+    if (!groupNudge) return;
+    clearTimeout(groupNudge.timer);
+    restore(groupNudge.saved);
+    groupNudge = null;
+  };
+
+  // ---- a box drawn on empty slide: the parts it touches go to the editor ----
+
+  let marquee: { pointer: number; x0: number; y0: number; x: number; y: number; add: boolean } | null = null;
+  const marqueeRect = (m: NonNullable<typeof marquee>) => ({ left: Math.min(m.x0, m.x), top: Math.min(m.y0, m.y), right: Math.max(m.x0, m.x), bottom: Math.max(m.y0, m.y) });
+  const showMarquee = () => {
+    const m = marquee;
+    if (!m) {
+      marqueeBox.style.display = "none";
+      return;
+    }
+    mountLayer();
+    const r = marqueeRect(m);
+    Object.assign(marqueeBox.style, { display: "block", left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });
+  };
+  /** The names of the layout's parts that show inside a box (viewport px), in page
+   *  order: the parts around and inside them too; the editor decides what it takes. */
+  const partsIn = (r: { left: number; top: number; right: number; bottom: number }): string[] => {
+    const root = deckRoot();
+    if (!root) return [];
+    const out: string[] = [];
+    for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) {
+      const name = el.getAttribute("data-lst-part") ?? "";
+      if (!PART_NAME.test(name)) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width <= 0 && b.height <= 0) continue;
+      if (b.right >= r.left && b.left <= r.right && b.bottom >= r.top && b.top <= r.bottom) out.push(name);
+      if (out.length >= 64) break;
+    }
+    return out;
+  };
+  const reportBox = (r: { left: number; top: number; right: number; bottom: number }, add: boolean) => {
+    post({ type: "edit-hit", how: "marquee", seq: ++seq, slide: slideIndex(), rect: { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }, vw: vw(), vh: vh(), parts: partsIn(r), mods: { ...NO_MODS, shift: add } });
+  };
+  const endMarquee = (cancel: boolean) => {
+    const m = marquee;
+    marquee = null;
+    showMarquee();
+    if (!m) return;
+    swallowUntil = Date.now() + 400;
+    if (!cancel) reportBox(marqueeRect(m), m.add);
+  };
+  /** Nothing of the slide under a press: no part, block, chart or text there. */
+  const emptyAt = (x: number, y: number, el: Element): boolean => !sizedAround(el) && !blockAround(el) && !partAround(el) && !textNear(x, y);
+
   /** After a drag the browser's click is not a click on the slide. */
   let swallowUntil = 0;
   const endGesture = (cancel: boolean) => {
@@ -1223,6 +1348,15 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "pointermove",
     (e) => {
       if (!on) return;
+      const mq = marquee;
+      if (mq && e.pointerId === mq.pointer) {
+        e.stopImmediatePropagation();
+        if (e.buttons === 0) return endMarquee(false);
+        mq.x = e.clientX;
+        mq.y = e.clientY;
+        showMarquee();
+        return;
+      }
       const g = gesture;
       if (g && e.pointerId === g.pointer) {
         e.stopImmediatePropagation();
@@ -1243,7 +1377,19 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       } else {
         const b = blockAround(p.el);
         const pe = b ? null : partAround(p.el);
-        if (!b && !pe) return;
+        if (!b && !pe) {
+          // From empty slide: a box that selects the parts it touches.
+          if (!emptyAt(p.x, p.y, p.el) || !leaveText()) return;
+          marquee = { pointer: e.pointerId, x0: p.x, y0: p.y, x: e.clientX, y: e.clientY, add: e.shiftKey };
+          try {
+            document.documentElement.setPointerCapture(e.pointerId);
+          } catch {
+            // a pointer that went away
+          }
+          e.stopImmediatePropagation();
+          showMarquee();
+          return;
+        }
         if (session) finish(session);
         if (session) return;
         if (b && block?.el !== b.el) selectBlock(b);
@@ -1267,6 +1413,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "pointerup",
     (e) => {
       press = null;
+      if (on && marquee && e.pointerId === marquee.pointer) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        marquee.x = e.clientX;
+        marquee.y = e.clientY;
+        return endMarquee(false);
+      }
       const g = gesture;
       if (!on || !g || e.pointerId !== g.pointer) return;
       e.stopImmediatePropagation();
@@ -1280,6 +1433,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "pointercancel",
     (e) => {
       press = null;
+      if (marquee && e.pointerId === marquee.pointer) endMarquee(true);
       if (gesture && e.pointerId === gesture.pointer) endGesture(true);
     },
     true,
@@ -2087,6 +2241,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       layoutOn = on && (d as { layout?: unknown }).layout === true;
       if (!layoutOn) {
         endGesture(true);
+        endMarquee(true);
+        stopGroupNudge();
+        group = null;
         if (nudge) {
           clearTimeout(nudge.timer);
           restore(nudge.g.saved);
@@ -2208,7 +2365,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (session) finish(session);
     } else if (d.type === "edit-preview") {
       const n = ((d as { nudge?: unknown }).nudge ?? {}) as { dx?: unknown; dy?: unknown };
-      if (on && !session && typeof n.dx === "number" && typeof n.dy === "number" && Math.abs(n.dx) <= 10 && Math.abs(n.dy) <= 10) nudgeBy(Math.round(n.dx), Math.round(n.dy));
+      if (on && !session && typeof n.dx === "number" && typeof n.dy === "number" && Math.abs(n.dx) <= 10 && Math.abs(n.dy) <= 10) (group ? groupNudgeBy : nudgeBy)(Math.round(n.dx), Math.round(n.dy));
     } else if (d.type === "edit-select" && (d as { follow?: unknown }).follow) {
       // The moved block, selected where the slide shows it.
       const w = (d as { follow: { file?: unknown; from?: unknown; to?: unknown; kind?: unknown } }).follow;
@@ -2220,10 +2377,34 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     } else if (d.type === "edit-select" && (d as { pick?: unknown }).pick === null) {
       wantBlock = null;
       want = null;
+      stopGroupNudge();
+      group = null;
+      draw();
       selectBlock(null, false);
       selectPart(null, false);
       // Esc from the editor: the picked chart is let go too.
       if ((d as { all?: unknown }).all === true) unpickSized();
+    } else if (d.type === "edit-select" && Array.isArray((d as { items?: unknown }).items)) {
+      // Several parts, as the editor decided: a frame on each; what the page had selected goes.
+      const w = d as { slide?: unknown; items: unknown[] };
+      const names = w.items.filter((x): x is string => typeof x === "string" && PART_NAME.test(x)).slice(0, 16);
+      if (typeof w.slide !== "number" || names.length < 2) return;
+      wantBlock = null;
+      want = null;
+      stopGroupNudge();
+      selectBlock(null, false);
+      selectPart(null, false);
+      unpickSized();
+      if (session) finish(session);
+      group = { slide: w.slide, names };
+      draw();
+      keepDrawing();
+    } else if (d.type === "edit-select" && (d as { every?: unknown }).every === true) {
+      // Select all: a box over all of the slide, reported as one the person drew.
+      const w = d as { slide?: unknown };
+      const r = deckRoot()?.getBoundingClientRect();
+      if (!on || !layoutOn || session || w.slide !== slideIndex() || !r) return;
+      reportBox({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }, false);
     } else if (d.type === "edit-select") {
       const w = d as { slide?: unknown; pick?: unknown; text?: unknown };
       const pick = w.pick as Record<string, unknown> | null | undefined;
@@ -2507,7 +2688,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (e.shiftKey) return;
       e.preventDefault();
       if (!e.isTrusted) return;
-      if (!inSession(e.target) && leaveText()) pickUnder(e.clientX, e.clientY, e.target);
+      // On one of several selected parts, the menu is for all of them.
+      const member = group ? inGroup(partUnder(e.clientX, e.clientY, e.target)) : false;
+      if (!member && !inSession(e.target) && leaveText()) pickUnder(e.clientX, e.clientY, e.target);
       // The person's own right click: the page has the focus, which the editor asks for
       // before it opens a menu the page asked for.
       window.focus();
@@ -2577,7 +2760,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const b = blocksOn || layoutOn ? blockAround(at) : null;
       const pe = b || !layoutOn ? null : partAround(at);
       const obj = b?.el ?? pe;
-      const selected = b ? block?.el === b.el : !!pe && part?.el === pe;
+      const selected = b ? block?.el === b.el : !!pe && (part?.el === pe || inGroup(pe));
       // A part a click selects (not the selected one); in the selected part, its text.
       if (obj && !selected) return setHover(obj);
       if (!hit) return setHover(null);
@@ -2599,6 +2782,21 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     } else end(s);
     return true;
   };
+  /** The layout's part under a press, as a click with Shift would add it: a part hidden
+   *  by hand whole, else the part around the text or element there; null on an MDX
+   *  block, a chart or empty slide (those are selected one at a time). */
+  const partUnder = (x: number, y: number, target: EventTarget | null): HTMLElement | null => {
+    if (!layoutOn) return null;
+    const el = target instanceof Element ? target : null;
+    if (sizedAround(el)) return null;
+    const under = document.elementFromPoint(x, y);
+    const hiddenPart = under?.closest("[data-lst-hidden][data-lst-part]");
+    if (hiddenPart instanceof HTMLElement && deckRoot()?.contains(hiddenPart)) return hiddenPart;
+    const hit = textNear(x, y);
+    const at = hit ? hit.node.parentElement : under;
+    if (blockAround(at)) return null;
+    return partAround(at);
+  };
   /** Select what is under a press at (x, y), as a click selects it: a chart whole, a
    *  part hidden by hand whole, else the block or the layout's part around what is
    *  there (nothing on empty slide). Null when that was all (a chart, a hidden part);
@@ -2607,6 +2805,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     staleClick = null;
     wantBlock = null;
     wantSized = null;
+    const hadGroup = !!group;
+    if (group) {
+      stopGroupNudge();
+      group = null;
+      draw();
+    }
     const el = target instanceof Element ? target : null;
     // A chart (a part sized by its props): picked whole, for its frame and Properties.
     const chart = layoutOn ? sizedAround(el) : null;
@@ -2639,6 +2843,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       selectBlock(b);
       if (!b) selectPart(pe);
     }
+    // Several were selected and the press is on none: the editor lets go of all.
+    if (!b && !pe && hadGroup) post({ type: "edit-hit", how: "none", seq: ++seq, slide: slideIndex(), of: "part" });
     return { hit, figure, inObject: !!(b || pe), selected };
   };
 
@@ -2667,6 +2873,14 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       }
       e.preventDefault();
       if (!leaveText()) return;
+      // Shift, Ctrl or Cmd on a part of a layout: it joins the selection or leaves it,
+      // as the editor decides; nothing changes here until it says.
+      const add = layoutOn && (e.shiftKey || (mac ? e.metaKey : e.ctrlKey));
+      const pa = add ? partUnder(e.clientX, e.clientY, e.target) : null;
+      if (pa) {
+        post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { kind: "part", part: pa.getAttribute("data-lst-part") }, rect: rectOf(pa.getBoundingClientRect()), vw: vw(), vh: vh(), mods: { shift: e.shiftKey, alt: e.altKey, mod: mac ? e.metaKey : e.ctrlKey } });
+        return;
+      }
       const p = pickUnder(e.clientX, e.clientY, e.target);
       if (!p) return;
       // Object first: a click selects the part; a click on the selected part's text,

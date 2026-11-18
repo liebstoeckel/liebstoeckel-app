@@ -379,6 +379,8 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
       ...(plan.size ? { size: plan.size } : {}),
       // What to say once it is applied (a paste that joined lines, a text replaced).
       ...(plan.words ? { words: plan.words } : {}),
+      // A change to several parts: what is selected after it, and how many took it.
+      ...(plan.many ? { many: plan.many } : {}),
     };
     const shifts = req.kind === "text" ? { shifts: plan.splices.map((sp) => [sp.from, sp.to, sp.insert.length]) } : {};
     if (plan.splices.length === 0) return { ok: true, file: plan.file, inverse: [], ...(req.kind === "text" ? { shifts: [] } : {}), ...extra };
