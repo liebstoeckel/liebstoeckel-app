@@ -543,7 +543,8 @@ Properties, slides, Undo, and what goes to the assistant. Every key is in the
 
 ### Edit mode and selecting
 
-**Edit** under the stage (or the E key) switches Edit mode on: select a part of the slide,
+**Edit** under the stage (or the E key, with the focus outside the slide: in Look mode the slide's
+own keys are the deck's) switches Edit mode on: select a part of the slide,
 then click its text and type. What you type is saved after a short
 pause, on Enter (in a bullet, Enter starts a new bullet: see [Bullets](#bullets)), Esc or a click elsewhere, as a small change to the slide's source (the Code
 tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
@@ -555,6 +556,8 @@ off and say why when you hover or tab to them, as does any button that is off. O
 tools). The line under the slide says why something was not done, or *Saved*, and is
 otherwise empty. Editing by hand needs the preview in your browser, so it is off for decks our servers
 build, and on phones.
+
+![Edit mode: the toolbar above the slide with Bold pressed and the size 20, while a word of a bullet is selected](../../../assets/editing/toolbar.png)
 
 In Edit mode a click selects the part it lands on, as in other
 slide editors: a heading, one bullet, the quote, a paragraph, an image. The part gets a frame
@@ -574,6 +577,8 @@ the same menu for the selected words; hold **Shift** for the browser's own menu 
 paste). **Esc** closes the menu and keeps you in Edit mode; it also closes when the slide
 changes. Entries that need more (a link's address, a picture's description, a new file) open
 that tool in the toolbar.
+
+![The menu of a right click on a bullet: its marks, the bullet's own commands with their keys, alignment, Hide and Copy](../../../assets/editing/context-menu.png)
 
 ### Typing and formatting
 
@@ -676,12 +681,12 @@ paste the words while you type; pasted text goes in as plain words there.
 
 ### Adding to a slide
 
-**Insert** starts with what goes on the slide in front of you,
+**Insert** has **New slide...** first (see [Slides](#slides)), then what goes on the slide in front of you,
 placed freely over its content: a **Text box**, a **Picture...** and a **Shape** (rectangle,
 ellipse, line or arrow). It lands in the middle of the slide and is selected; a text box has
 its word *Text* selected, so what you type replaces it. A right click on an empty spot of the
-slide offers the same as **Add here**, at that spot, with **Paste** for a copied text box or
-shape. On a title or picture slide with an empty picture place, **Picture...** fills that
+slide offers the same at that spot (**Text box**, **Picture...**, **Rectangle**, **Ellipse**, **Line** and
+**Arrow**), with **Paste** for a copied text box or shape. On a title or picture slide with an empty picture place, **Picture...** fills that
 place first, and *Picture, placed freely...* comes after it. Drag an item anywhere; its
 corners and sides resize it: a text box takes its width and grows downwards with its words, a
 picture keeps its proportions from a corner (hold Shift to change them) while a side crops it
@@ -702,6 +707,8 @@ an MDX slide, with one line per item (`{ id: "t1", kind: "text", x: 480, y: 344,
 "Text" }`): each change by hand is one change of that line, and one Undo takes it back. A
 picture is imported as the slide's other pictures are. The fields and what they draw are in
 [Free layer](/reference/components/#free-layer).
+
+![A rectangle placed on the slide, selected with its handles; the More tools menu of the toolbar shows its fill, outline, weight, corners and order](../../../assets/editing/shape.png)
 
 **Insert** in the toolbar also adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
 question and options come first). On a slide written in MDX, or one the assistant did not
@@ -795,7 +802,8 @@ colour, size, alignment, Hide and Reset then change all of them as one step for 
 part without words of its own (a picture, a chart) is left out of a colour or size, and the
 toolbar's tooltip says how many parts a button applies to. When some of them are bold and
 some not, **Bold** shows half pressed with a bar under it; a click makes all of them bold.
-**Delete** takes the selected bullets and figures out of their lists and hides the other parts
+**Delete** takes the selected bullets and figures out of their lists, deletes text boxes, pictures
+and shapes you placed, and hides the other parts
 (a title stays in the slide, hidden; Show brings it back), and the line under the stage says
 which went and which were hidden; a list keeps the bullets its layout needs, and says how many
 you may take out. **Ctrl+D** puts a copy of each selected bullet or figure right after it. The
@@ -838,9 +846,10 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   read the same data (bars, horizontal bars and donut), and the other settings (its size,
   choices such as a direction) are fields. The arrow at the top goes back to the slide.
   Colours always come from the deck's brand: to change one, ask the assistant.
-- **A picture, a text box or shape you placed, several parts:** the tab says where their
-  tools are (the toolbar above the slide: replace, fit, focus and description for a picture;
-  colour, outline and order for a shape; Align and distribute for several parts).
+- **A picture, a text box or shape you placed, several parts:** the tab says that their tools
+  are in the toolbar above the slide (a picture's fill, fit and description, a shape's colour,
+  outline and order, Align and distribute for several parts; some under **...** on a narrow
+  stage).
 
 A field saves when you press Enter or leave it; **Esc** takes back what you typed. Each save
 is a small change to the slide's source, one step of Undo, which the Code tab shows and the
@@ -868,8 +877,9 @@ sample data that opens in **Properties**; a picture slide starts with an empty p
 that **Insert**, then **Picture...**, fills. The new slide opens in Edit mode with its heading's
 placeholder words selected, so you type over them; the other placeholder words (the points, a
 caption) are there to be replaced the same way, and bullets and figures are added and removed
-as on any slide. **Ctrl+M** opens the gallery too, with a slide in the list focused or nothing
-selected on the slide (on a Mac: Control+M, since Cmd+M minimizes the window). In the
+as on any slide. **Ctrl+M** opens the gallery too, with a slide in the list focused, or with nothing
+selected and the focus on the toolbar or the page around the slide, not inside the slide (on a Mac:
+Control+M, since Cmd+M minimizes the window). In the
 slide's source the new slide is one file next to the slide before it, named for its layout
 (`04-two-column.tsx`), with the layout's import and its words as plain text, and one line in
 the deck's main file; a chart also brings its files and packages the first time. It is one
@@ -1048,7 +1058,7 @@ the slide list, the assistant or the gallery of layouts, which `liebstoeckel dev
 | --- | --- | --- | --- |
 | Previous slide | <kbd>←</kbd> or <kbd>Page Up</kbd> | <kbd>←</kbd> or <kbd>Page Up</kbd> | With nothing selected that moves |
 | Next slide | <kbd>→</kbd> or <kbd>Page Down</kbd> | <kbd>→</kbd> or <kbd>Page Down</kbd> | With nothing selected that moves |
-| New slide... | <kbd>Ctrl+M</kbd> | <kbd>⌃M</kbd> | With a slide in the rail focused, or nothing selected on the slide. Dashboard only. |
+| New slide... | <kbd>Ctrl+M</kbd> | <kbd>⌃M</kbd> | With a slide in the rail focused, or nothing selected and the page around the slide in focus. Dashboard only. |
 | Duplicate | <kbd>Ctrl+D</kbd> | <kbd>⌘D</kbd> | With a slide in the rail focused. Dashboard only. |
 | Copy slide | <kbd>Ctrl+C</kbd> | <kbd>⌘C</kbd> | With a slide in the rail focused. Dashboard only. |
 | Paste slide after this one | <kbd>Ctrl+V</kbd> | <kbd>⌘V</kbd> | With a slide in the rail focused. Dashboard only. |

@@ -1032,7 +1032,7 @@ const CLIPBOARD: readonly Command[] = [
   },
   {
     id: "duplicate",
-    title: (s) => (s.many ? `Duplicate them: each of the ${counted(s.many.items.filter((i) => i.item).length)} bullets or figures right after itself` : `Duplicate ${s.part?.noun ?? "it"}`),
+    title: (s) => (s.many ? (s.many.items.some((i) => i.item) ? `Duplicate them: each of the ${counted(s.many.items.filter((i) => i.item).length)} bullets or figures right after itself` : "Duplicate them") : `Duplicate ${s.part?.noun ?? "it"}`),
     group: "clipboard",
     icon: "copy-plus",
     keys: ["Mod+D"],
@@ -1217,7 +1217,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     id: "item.delete",
-    title: (s) => (s.many ? `Delete the ${counted(s.many.items.length)} parts: bullets and figures go, other parts are hidden` : s.part?.layer ? `Delete ${s.part.noun}` : s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
+    title: (s) => (s.many ? `Delete the ${counted(s.many.items.length)} parts: bullets, figures, text boxes, pictures and shapes go, other parts are hidden` : s.part?.layer ? `Delete ${s.part.noun}` : s.list && s.list.index !== null && !s.list.piece ? `Delete ${s.list.noun} ${s.list.index + 1}` : `Delete: hides ${s.part?.noun ?? "the part"}, Show brings it back`),
     group: "list",
     icon: "trash-2",
     keys: ["Delete", "Backspace"],
@@ -1443,7 +1443,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "plus",
     // Ctrl+M everywhere; Cmd+M too, except on a Mac, which keeps it for minimizing.
     keys: ["Ctrl+M", "Mod+M"],
-    keyWhen: "with a slide in the rail focused, or nothing selected on the slide",
+    keyWhen: "with a slide in the rail focused, or nothing selected and the page around the slide in focus",
     editorOnly: true,
     when(s) {
       if (!s.host.slides || !s.host.newSlide) return "hidden";
