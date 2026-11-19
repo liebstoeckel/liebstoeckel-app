@@ -261,7 +261,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const revealHidden = (show: boolean) => {
     const root = deckRoot();
     if (!root) return;
-    for (const el of Array.from(root.querySelectorAll(show ? "[data-lst-hidden]" : "[data-lst-hidden]:not([hidden])"))) {
+    // A layout may hide what holds a hidden part too (a picture's column): `data-lst-hides`
+    // names the part, and it is shown and hidden with it, without the dimming.
+    for (const el of Array.from(root.querySelectorAll(show ? "[data-lst-hidden],[data-lst-hides]" : "[data-lst-hidden]:not([hidden]),[data-lst-hides]:not([hidden])"))) {
       // A part placed freely stays out of the layout in Edit mode too: its text box
       // shows instead, and the space it took stays closed.
       const free = show && placedFreely(el);
@@ -272,7 +274,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   /** A hidden part whose slide has a free layer item of its name: the part placed freely. */
   const placedFreely = (el: Element): boolean => {
-    const name = el.getAttribute("data-lst-part");
+    const name = el.getAttribute("data-lst-part") ?? el.getAttribute("data-lst-hides");
     if (!name || !/^[a-z]+$/.test(name)) return false;
     // The layer is a sibling of the layout's root: look in the nearest box that holds one.
     for (let n = el.parentElement; n; n = n.parentElement) {

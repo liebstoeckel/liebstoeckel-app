@@ -1169,7 +1169,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     id: "part.free",
-    title: (s) => `Place ${s.part?.noun ?? "the part"} freely: it leaves the layout, the space it took closes up, and it moves anywhere on the slide`,
+    title: (s) => `Place ${s.part?.noun ?? "the part"} freely: it leaves the layout (the slide is laid out without it, as with Hide) and moves anywhere on the slide`,
     group: "part",
     icon: "move",
     keys: [],

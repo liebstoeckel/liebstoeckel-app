@@ -106,6 +106,9 @@ export function TitleSlide({
       </div>
     ), looks);
   }
+  // A picture hidden by hand (or placed freely) takes its column with it, so the text
+  // has the slide's width; an editor's preview marks the column for Edit mode.
+  const pictureAway = parts?.image?.hidden === true ? { hidden: true, ...(m ? { "data-lst-hides": "image" } : {}) } : {};
   return withLayer(layer, (
     <div className="flex h-full w-full items-stretch gap-12">
       {text}
@@ -114,6 +117,7 @@ export function TitleSlide({
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.7, ease: layoutEase, delay: 0.2 }}
         className="w-[42%] shrink-0"
+        {...pictureAway}
       >
         <PlacedImage image={image} className="rounded-2xl" place={partPlace(parts, "image", m)} />
       </motion.div>

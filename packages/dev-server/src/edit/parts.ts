@@ -65,6 +65,8 @@ const NOUNS: Record<string, string> = {
   chart: "the chart",
   insight: "the takeaway",
   contact: "the contact line",
+  image: "the picture",
+  caption: "the caption",
 };
 
 export type PartRefusal = "no-layout" | "unknown-part" | "not-literal" | "not-text" | "invalid";

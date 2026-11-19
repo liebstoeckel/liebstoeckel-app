@@ -199,4 +199,16 @@ describe("Layer: a text box in a layout's look", () => {
     }
     expect(checked).toBeGreaterThanOrEqual(15);
   });
+
+  test("a title slide's picture hidden (or placed freely) takes its column with it", async () => {
+    const { TitleSlide } = await import("./layouts");
+    const image = { src: "/a.webp", alt: "A" };
+    const shown = renderToStaticMarkup(createElement(TitleSlide, { title: "T", image }));
+    expect(shown).toContain('class="w-[42%] shrink-0"');
+    expect(shown).not.toContain("hidden");
+    const away = renderToStaticMarkup(createElement(TitleSlide, { title: "T", image, parts: { image: { hidden: true } } }));
+    expect(away).toMatch(/class="w-\[42%\] shrink-0" hidden=""/);
+    marks(true);
+    expect(renderToStaticMarkup(createElement(TitleSlide, { title: "T", image, parts: { image: { hidden: true } } }))).toContain('data-lst-hides="image"');
+  });
 });
