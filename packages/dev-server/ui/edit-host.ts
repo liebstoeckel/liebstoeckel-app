@@ -120,7 +120,7 @@ type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; 
 
 const MISS: Record<string, string> = {
   code: "This text comes from the slide's code or data. Ask your agent to change it.",
-  mixed: "This change crosses formatting, so it cannot be saved by hand. Undo it with Ctrl+Z, or ask your agent.",
+  mixed: "This text cannot be changed by typing across its formatting. Press Esc to put it back as saved, then change one part at a time, or ask your agent.",
   changed: "This text changed on disk just now. Your text is kept; press Enter to save yours instead.",
   lost: "The slide changed while you typed, and your text could not stay on it. Here is what you typed:",
 };

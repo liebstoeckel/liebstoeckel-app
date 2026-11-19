@@ -114,6 +114,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     list?: "item" | "detail";
     /** The layout part it is in (`bullets.2`): names it to the editor when it is empty. */
     part?: string;
+    /** Typing the page could not follow: the element tree as it was before, so Esc can
+     *  put the text back as saved. */
+    revert?: Map<Node, Node[]>;
   }
   /** A place in the text being edited, in characters as shown (anchor and focus). */
   type Chars = { a: number; f: number };
@@ -1665,7 +1668,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (s.timer) clearTimeout(s.timer);
     s.timer = setTimeout(() => {
       s.timer = null;
-      if (session === s && !s.blocked) commit(s);
+      // Not while an input method is composing: the slide drawn anew under it would
+      // end the composition. Its end schedules the save.
+      if (session === s && !s.blocked && !composing) commit(s);
     }, 300);
   };
 
@@ -1683,6 +1688,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (q && session === s) q();
   };
   const end = (s: Session) => {
+    shapeBefore = null;
     for (const t of s.tracked) if (ours.has(t.node)) leftOver.add(t.node);
     if (leftOver.size) sweep();
     if (s.timer) clearTimeout(s.timer);
@@ -1709,6 +1715,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** Stop editing: save what is there first; a text that cannot be saved keeps
    *  the session open (the editor says why). */
   const finish = (s: Session) => {
+    // Typing the page could not follow: the text goes back to what was saved, and the
+    // edit ends, so the person is never held in a text that cannot be saved.
+    if (s.blocked === "broken" && s.revert && s.root.isConnected && !s.inflight) {
+      for (const [el, kids] of s.revert) if (el.nodeType === Node.ELEMENT_NODE) (el as Element).replaceChildren(...kids);
+      for (const t of s.tracked) if (t.node.data !== t.original) t.node.data = t.original;
+      return end(s);
+    }
     if (changed(s).length === 0 && !s.inflight) return end(s);
     if (s.blocked) {
       post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
@@ -1820,6 +1833,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     listWait = null;
     if (!root.isConnected) return;
     makeEditable(root);
+    shapeBefore = null;
+    composing = false;
     const { single, others } = shapeOf(root, b.tracked);
     const shown = root.textContent ?? "";
     const part = b.kind === "rich" ? partNameOf(root) : undefined;
@@ -2079,6 +2094,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
+    // The tree noted before an input is the slide's only until the slide or the page
+    // changes it: the next input notes it again (without one, nothing is put back).
+    if (!typing && !composing) shapeBefore = null;
     if (leftOver.size) sweep();
     // (Also while its colours are not there yet: its stylesheet can come after it.
     // And when the deck names another brand: its colours are told again.)
@@ -2118,6 +2136,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       return;
     }
     if (!s || typing || composing) return;
+    // Typing the page could not follow changed the text's nodes: that is not the slide
+    // drawing it anew. The text stays as typed until Esc puts it back.
+    if (s.blocked === "broken" && s.revert) return;
     // A list key is on its way with this text: the session ends with its answer, and
     // the slide drawing the changed list meanwhile is not a change to what was typed.
     if (s.inflight?.list) return;
@@ -2518,6 +2539,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     } else if (d.type === "edit-result" && inflightLayout && inflightLayout.seq === d.seq) {
       layoutResult(d as Parameters<typeof layoutResult>[0]);
     } else if (d.type === "edit-result") {
+      // A save answered while an input method composes: the slide may be drawn anew
+      // under it, so the tree noted when it started is no longer the slide's.
+      if (composing) answeredInComposition = true;
       const s = session;
       if (!s || !s.inflight || s.inflight.seq !== d.seq) return;
       const done = s.inflight;
@@ -2661,7 +2685,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  key itself ended Edit mode (Esc), so the deck never hears half a key. */
   const downInEdit = new Set<string>();
   // A key released while the page had no focus never reaches it.
-  window.addEventListener("blur", () => downInEdit.clear());
+  window.addEventListener("blur", () => {
+    downInEdit.clear();
+    // An input method cut off with the window: its end may never come.
+    composing = false;
+  });
   const stop = (e: Event) => {
     if (e.type === "keyup" && downInEdit.delete((e as KeyboardEvent).code)) return void e.stopImmediatePropagation();
     if (!on) return;
@@ -2677,16 +2705,37 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     (e) => {
       if (!on) return;
       e.stopImmediatePropagation();
-      if (inSession(e.target)) typing = true;
+      if (inSession(e.target)) {
+        typing = true;
+        // (The tree noted when a composition started is kept until it ends: some
+        // browsers end it before its last input.)
+        if (!composing && !composeShape) noteShape(session!);
+      }
     },
     true,
   );
-  window.addEventListener("compositionstart", () => (composing = true), true);
+  window.addEventListener(
+    "compositionstart",
+    (e) => {
+      if (session && inSession(e.target)) noteShape(session);
+      composeShape = !!shapeBefore;
+      answeredInComposition = false;
+      composing = true;
+    },
+    true,
+  );
   window.addEventListener(
     "compositionend",
     (e) => {
       composing = false;
-      if (session && inSession(e.target)) schedule(session);
+      const s = session;
+      if (!s || !inSession(e.target)) return;
+      // What the input method left in the text is read now (its own inputs were not).
+      const ok = readTyped(s);
+      composeShape = false;
+      if (!ok) return unfollowed(s);
+      remember(s);
+      schedule(s);
     },
     true,
   );
@@ -2710,15 +2759,110 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       t.latest = now;
       return true;
     }
-    // Several text nodes (prose with marks): typing that removed one, or made a
-    // new one, or went into text that is not the source's crossed formatting.
-    for (const t of s.tracked) if (!t.node.isConnected || !s.root.contains(t.node)) return false;
+    // Several text nodes (prose with marks). Typing into text that is not the source's
+    // (inline code) crosses formatting.
     for (const [n, v] of s.others) if (!n.isConnected || n.data !== v) return false;
     const known = new Set<Node>([...s.tracked.map((t) => t.node), ...s.others.keys()]);
+    let same = s.tracked.every((t) => t.node.isConnected && s.root.contains(t.node));
     const walker = document.createTreeWalker(s.root, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!known.has(n) && (n as Text).data.length > 0) return false;
-    for (const t of s.tracked) t.latest = t.node.data;
+    for (let n = walker.nextNode(); n && same; n = walker.nextNode()) if (!known.has(n) && (n as Text).data.length > 0) same = false;
+    if (same) {
+      for (const t of s.tracked) t.latest = t.node.data;
+      return true;
+    }
+    // The browser removed a node or made a new one (typing over a selection that
+    // crosses a mark, deleting the last letter of a bold word). A layout's text goes
+    // as one string, its marks kept by the editor from the file: the slide's own nodes
+    // are put back as they were before the input, with the text as it reads now, so
+    // the slide's code finds its nodes where it left them when it draws the saved text.
+    // An MDX text, whose nodes each map to their own place in the file, cannot be.
+    return s.kind === "rich" && reshape(s);
+  };
+  /** The element tree of the text being edited before the browser applies an input:
+   *  each element's children (a layout text with marks). */
+  let shapeBefore: { root: HTMLElement; kids: Map<Node, Node[]> } | null = null;
+  /** The noted tree is the one from the start of a composition, and whether a save was
+   *  answered since (the slide may have drawn the text anew). */
+  let composeShape = false;
+  let answeredInComposition = false;
+  const noteShape = (s: Session) => {
+    if (s.single) return;
+    const kids = new Map<Node, Node[]>();
+    const walk = (n: Node) => {
+      kids.set(n, Array.from(n.childNodes));
+      for (const c of Array.from(n.childNodes)) if (c.nodeType === Node.ELEMENT_NODE) walk(c);
+    };
+    walk(s.root);
+    shapeBefore = { root: s.root, kids };
+  };
+  /** Put the noted tree back and the text as it reads now into its text nodes: what was
+   *  typed goes into the node of the character before it (the one after it at the
+   *  start), as the editor gives typed characters that character's marks. */
+  const reshape = (s: Session): boolean => {
+    const shape = shapeBefore;
+    if (!shape || shape.root !== s.root || s.others.size > 0 || !s.root.isConnected || (composeShape && answeredInComposition)) return false;
+    // While an input method composes, its text stays as the browser shows it; the
+    // end of the composition reads it again.
+    if (composing) return true;
+    const now = s.root.textContent ?? "";
+    const sel = getSelection();
+    const inside = !!sel && sel.rangeCount > 0 && !!sel.anchorNode && !!sel.focusNode && s.root.contains(sel.anchorNode) && s.root.contains(sel.focusNode);
+    const ca = inside ? charsBefore(s.root, sel!.anchorNode!, sel!.anchorOffset) : null;
+    const cf = inside ? charsBefore(s.root, sel!.focusNode!, sel!.focusOffset) : null;
+    for (const [el, kids] of shape.kids) if (el.nodeType === Node.ELEMENT_NODE) (el as Element).replaceChildren(...kids);
+    const before = s.tracked.map((t) => t.latest);
+    const was = before.join("");
+    let pre = 0;
+    while (pre < was.length && pre < now.length && was[pre] === now[pre]) pre++;
+    let suf = 0;
+    while (suf < was.length - pre && suf < now.length - pre && was[was.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
+    // Never between the two halves of a character outside the basic plane.
+    const low = (str: string, i: number) => i > 0 && i < str.length && /[\udc00-\udfff]/.test(str[i]!);
+    while (pre > 0 && (low(was, pre) || low(now, pre))) pre--;
+    while (suf > 0 && (low(was, was.length - suf) || low(now, now.length - suf))) suf--;
+    const put = now.slice(pre, now.length - suf);
+    const cutTo = was.length - suf;
+    // The node of the character before the change (the first node at the very start).
+    let home = 0;
+    for (let i = 0, at = 0; i < before.length; at += before[i]!.length, i++) {
+      if (pre > at && pre <= at + before[i]!.length) {
+        home = i;
+        break;
+      }
+    }
+    let at = 0;
+    s.tracked.forEach((t, i) => {
+      const from = at;
+      const v = before[i]!;
+      at += v.length;
+      const keep = (x: number, y: number) => v.slice(Math.max(0, x - from), Math.max(0, y - from));
+      const head = keep(from, Math.min(from + v.length, pre));
+      const tail = keep(Math.max(from, cutTo), from + v.length);
+      const next = head + (i === home ? put : "") + tail;
+      if (t.node.data !== next) t.node.data = next;
+      t.latest = next;
+    });
+    if (ca !== null && cf !== null) {
+      const pa = pointAt(s.root, ca, ca > cf);
+      const pf = pointAt(s.root, cf, cf > ca);
+      try {
+        if (pa && pf) sel!.setBaseAndExtent(pa.node, pa.offset, pf.node, pf.offset);
+      } catch {
+        // a node that went away
+      }
+    }
     return true;
+  };
+
+  /** Typing the page cannot follow: the editor says so, nothing more is saved, and the
+   *  tree from before it is kept for Esc to put the text back. */
+  const unfollowed = (s: Session) => {
+    if (s.blocked !== "broken") {
+      post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
+      // (Not a tree from before a save was answered: the slide may have drawn anew.)
+      if (shapeBefore?.root === s.root && !(composeShape && answeredInComposition)) s.revert = shapeBefore.kids;
+    }
+    s.blocked = "broken";
   };
 
   document.addEventListener(
@@ -2727,11 +2871,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       typing = false;
       const s = session;
       if (!s || !inSession(e.target)) return;
-      if (!readTyped(s)) {
-        if (s.blocked !== "broken") post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
-        s.blocked = "broken";
-        return;
-      }
+      if (!readTyped(s)) return unfollowed(s);
       if (s.blocked) s.blocked = null;
       remember(s);
       if (!composing) schedule(s);
