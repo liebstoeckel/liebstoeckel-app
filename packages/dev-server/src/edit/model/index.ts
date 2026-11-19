@@ -19,3 +19,6 @@ export { MANY_WORDS, nounList, outermost, planMany, manyListBounds, withoutConta
 export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, planLayerOp, planLayerPaste, readLayer, type LayerDoc, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
 export { galleryLayouts, layoutHint, layoutSlideText, layoutSuffix, newSlideTitle, type GalleryLayout } from "./new-slide";
 export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout, type LayoutChangePlanned } from "./map-layout";
+// The words of a layout text as the slide shows them (its marks left out), for editors
+// that show a text in a field of their own.
+export { plainText } from "@liebstoeckel/components/markup";
