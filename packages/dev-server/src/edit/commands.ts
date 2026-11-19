@@ -343,7 +343,7 @@ export function selectionLevel(s: EditState): "text" | "object" | "none" {
 
 // With a part that has text selected on the slide, a letter typed there goes into
 // its text: these keys are shortcuts only with nothing like that selected.
-const LETTER_KEYS = "when no text or part with text is selected on the slide (Esc first: there a letter is typed into it)";
+const LETTER_KEYS = "with no text selected on the slide (Esc first: a letter goes into a selected text)";
 
 export const ALIGNS = [
   { value: "start", label: "Left" },
@@ -1630,7 +1630,7 @@ export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (type
 export function shortcutSheet(): SheetGroup[] {
   // Titles as they read with nothing in particular selected.
   const neutral: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: {} };
-  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part (or all the selected parts), then Edit mode", "select.all": "Select every part of the slide", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure" };
+  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part (or all the selected parts), then Edit mode", "select.all": "Select every part of the slide", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure", "item.delete": "Delete a bullet or a figure (another part is hidden, Show brings it back)" };
   const groups: SheetGroup[] = GROUPS.map((g) => ({
     group: g.title,
     entries: COMMANDS.filter((c) => c.group === g.id && c.keys.length > 0).map((c) => ({ id: c.id, title: titles[c.id] ?? c.title(neutral), keys: c.keys, ...(c.keyWhen ? { when: c.keyWhen } : {}) })),

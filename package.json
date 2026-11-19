@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "gen": "bun run packages/theme/src/gen.ts",
+    "gen:shortcuts": "bun run packages/dev-server/scripts/gen-shortcuts.ts",
     "demo:dev": "bun packages/cli/src/cli.ts dev --dir presentations/demo",
     "demo:build": "bun packages/cli/src/cli.ts build presentations/demo --trust",
     "showcase:dev": "bun packages/cli/src/cli.ts dev --dir presentations/visx-showcase --port 3001",

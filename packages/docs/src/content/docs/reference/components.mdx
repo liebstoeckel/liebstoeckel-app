@@ -271,7 +271,7 @@ item is in front of an earlier one, and fade in with the slide.
 | --- | --- | --- |
 | `text` | `text` (the [marks](#marks-in-layout-text) of layout text), `tone`, `step` (a size in steps from its 24 px, `-4` to `8`), `align` (`start`, `center`, `end`), `bold`, `italic` | 24 px body text in the `text` tone, 400 px wide; the height follows the text, a line break in the string starts a new line. Size some of its words with the markup: `[Big]{step=3}`. |
 | `image` | `src`, `alt`, `fit` (`cover` or `contain`), `focus` | as [`Image`](#image): `src` is the value an import of the file gives, `alt` what it shows (`""` when decorative). Without `h` the picture keeps its proportions at its width. |
-| `shape` | `shape` (`rect`, `ellipse`, `line`, `arrow`), `fill`, `stroke`, `weight` (`thin` 2 px, `regular` 4 px, `bold` 8 px), `radius` (`none`, `soft` 12 px, `round` 32 px; rectangles only) | `fill` and `stroke` are brand colours (`text`, `muted`, `primary`, `accent`, `accent2`) or `none`. Without a fill a shape is outlined in `accent`; with a fill it has no outline unless you give one. A rectangle or an ellipse without `h` is as high as it is wide. A line or an arrow runs from `(x, y)` to `(x + w, y + h)`, its head at the end; without `h` it is level. |
+| `shape` | `shape` (`rect`, `ellipse`, `line`, `arrow`), `fill`, `stroke`, `weight` (`thin` 2 px, `regular` 4 px, `bold` 8 px), `radius` (`none`, `soft` 12 px, `round` 32 px; rectangles only) | `fill` and `stroke` are any of [`Text`'s tones](#mdx-element-map) (`accent`, `primary-soft`, `viz-2`, ...) or `none`. Without a fill a shape is outlined in `accent`; with a fill it has no outline unless you give one. A rectangle or an ellipse without `h` is as high as it is wide. A line or an arrow runs from `(x, y)` to `(x + w, y + h)`, its head at the end; without `h` it is level. |
 
 Anything else is left out rather than guessed at: an unknown kind or field, a colour outside the
 brand's tones, a number that is not a number (others are kept within the canvas's reach). A
@@ -281,7 +281,7 @@ the built deck works offline and tells no other server who is watching. Text in 
 links like other layout text (`http`, `https` and `mailto`). There is no rotation, opacity or free
 colour. TypeScript knows the item types (`LayerItem`, `LayerText`, `LayerImage`, `LayerShape`).
 In the dashboard's Edit mode and in `liebstoeckel dev` the items are added, moved, sized,
-ordered and styled by hand (see [The deck workspace](/guides/cloud/#the-deck-workspace) and
+ordered and styled by hand (see [Editing by hand](/guides/cloud/#adding-to-a-slide) and
 [Text boxes and shapes](/guides/dev-mode/#text-boxes-and-shapes)); each change by hand is one
 change of the item's line.
 
@@ -323,8 +323,8 @@ values come from, the same the renderer draws from.
 ```ts
 import { LAYER_ITEM_FIELDS } from "@liebstoeckel/components/markup";
 
-LAYER_ITEM_FIELDS.shape.fill;
-// { kind: "enum", values: ["text", "muted", "primary", "accent", "accent2", "none"] }
+LAYER_ITEM_FIELDS.shape.weight;
+// { kind: "enum", values: ["thin", "regular", "bold"] }
 ```
 
 `LAYOUT_PARTS`, the table of part names per layout, is still exported and now derived from the
