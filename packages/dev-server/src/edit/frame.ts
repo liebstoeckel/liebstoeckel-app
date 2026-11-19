@@ -2297,12 +2297,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const report = () => {
     if (reportQueued) return;
     reportQueued = true;
-    requestAnimationFrame(() => {
-      reportQueued = false;
-      const s = session;
-      const m = s ? measure(s) : null;
-      if (m) post(m);
-    });
+    requestAnimationFrame(flushReport);
+  };
+  /** Send the report waiting for the next frame now: a key pressed before that frame
+   *  (a double-click on a word, then Ctrl+B at once, or while the slide is busy
+   *  redrawing) must reach the editor after the selection it acts on. */
+  const flushReport = () => {
+    if (!reportQueued) return;
+    reportQueued = false;
+    const s = session;
+    const m = s ? measure(s) : null;
+    if (m) post(m);
   };
 
   /** The editor asked for the text with where its selection is (it puts a mark on
@@ -2623,7 +2628,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const altGr = !mac && e.ctrlKey && e.altKey && !e.metaKey;
     return altGr || (!e.metaKey && !e.ctrlKey);
   };
+  /** Keys pressed down in Edit mode: their release is the editor's too, also when the
+   *  key itself ended Edit mode (Esc), so the deck never hears half a key. */
+  const downInEdit = new Set<string>();
+  // A key released while the page had no focus never reaches it.
+  window.addEventListener("blur", () => downInEdit.clear());
   const stop = (e: Event) => {
+    if (e.type === "keyup" && downInEdit.delete((e as KeyboardEvent).code)) return void e.stopImmediatePropagation();
     if (!on) return;
     e.stopImmediatePropagation();
   };
@@ -2716,6 +2727,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     (e) => {
       // Keys the editor sends the deck (its previous and next buttons) are not typing.
       if (!on || !e.isTrusted) return;
+      downInEdit.add(e.code);
+      flushReport();
       e.stopImmediatePropagation();
       // After a list key, until the text it selects opens: what is typed is kept for it.
       if (listWait && Date.now() > listWait.until) listWait = null;
@@ -2930,8 +2943,14 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       (e) => {
         if (!on) return;
         e.stopImmediatePropagation();
-        // A press lets go of keys kept after a list key: the person went elsewhere.
-        if (type === "pointerdown" && e.isTrusted) listWait = null;
+        // A press lets go of keys kept after a list key, and of what a change asked to
+        // select once the slide shows it: the person went elsewhere, and their own
+        // click decides what is selected.
+        if (type === "pointerdown" && e.isTrusted) {
+          listWait = null;
+          want = null;
+          wantBlock = null;
+        }
         // Inside the text being edited the browser places the caret; elsewhere nothing
         // of the page reacts (no focus, no selection of other parts).
         if (!inSession(e.target)) e.preventDefault();
