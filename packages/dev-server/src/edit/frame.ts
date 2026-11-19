@@ -2051,9 +2051,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   // there or change: when the deck shows up, and when Edit mode is switched on.
   let toldTones: string | null = null;
   let brandSeen: Element | null = null;
+  let brandNamed: string | null = null;
   function announce(first = false): void {
     const brand = document.querySelector("[data-brand]");
     brandSeen = brand;
+    brandNamed = brand?.getAttribute("data-brand") ?? null;
     const cs = getComputedStyle(brand ?? document.documentElement);
     // Only the tones the brand sets: one it lacks (a second accent, chart colours) has
     // no swatch, rather than repeating the colour it falls back to.
@@ -2070,12 +2072,18 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     post({ type: "edit-ready", tones });
   }
 
+  // A stylesheet came or changed (a deck's own brand theme is injected as one, maybe
+  // after the brand is named): the colours may be others now.
+  const isStyle = (n: Node | null) => n?.nodeName === "STYLE" || n?.nodeName === "LINK";
+  const stylesChanged = (r: MutationRecord) => isStyle(r.target) || isStyle(r.target.parentNode) || Array.from(r.addedNodes).some(isStyle);
+
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
   const onMutations = (records: MutationRecord[]) => {
     if (leftOver.size) sweep();
-    // (Also while its colours are not there yet: its stylesheet can come after it.)
+    // (Also while its colours are not there yet: its stylesheet can come after it.
+    // And when the deck names another brand: its colours are told again.)
     const brand = document.querySelector("[data-brand]");
-    if (brand && (brand !== brandSeen || toldTones === "{}")) announce();
+    if (brand && (brand !== brandSeen || toldTones === "{}" || brand.getAttribute("data-brand") !== brandNamed || records.some(stylesChanged))) announce();
     if (on) revealHidden(true);
     // React may reuse an element for the moved block's new place (list items): look
     // for the wanted range on every change, not only once the old one is gone.
@@ -2220,7 +2228,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     restoreCaret(s);
   }
   const observer = new MutationObserver(onMutations);
-  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "hidden", "data-text-step"] });
+  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "hidden", "data-text-step", "data-brand"] });
 
   // ---- the selection, for the editor's bar ----
 

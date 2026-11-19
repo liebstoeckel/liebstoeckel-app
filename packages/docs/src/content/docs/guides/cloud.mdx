@@ -362,10 +362,14 @@ same rails later.
 - **Define it** once: push a `defineTheme(...)` file (`liebstoeckel brand push ./brand.ts
   --default`) or edit it visually in the dashboard's **Brand** page.
 - **Use it**: `liebstoeckel brand pull <name>` writes `brands/<name>.ts` into a deck, and
-  `liebstoeckel new` auto-applies the org **default** brand. The brand is **owned source,
-  baked into the deck at build**: self-contained and WYSIWYG, never a serve-time surprise.
+  `liebstoeckel new` auto-applies the org **default** brand. In the dashboard, a new deck
+  starts in the default (or the brand picked beside the prompt), and the brand control in the
+  deck workspace's header switches an existing deck to any of the org's brands. The brand is
+  **owned source, baked into the deck at build**: self-contained and WYSIWYG, never a
+  serve-time surprise.
 - **Update it**: change the brand centrally, then authors (or CI) **re-pull + rebuild**.
-  Deliberate, not silent.
+  Deliberate, not silent. In the workspace, a deck switched to the brand from another one
+  gets its current colours and fonts.
 
 Shared brand is a Pro/Team feature.
 
@@ -521,6 +525,21 @@ not edit it), or `/decks/<id>/edit`.
 - **Drag the dividers** on both sides of the stage to make the slide list or the side panel
   wider. The side panel keeps its own width per tab (the code usually wants more room than
   the chat), and this browser remembers the widths.
+- **The brand** of the deck is in the header, beside **Versions**: its colours in miniature and
+  its name. Click it for the same list as beside the prompt of a new deck (your organization's
+  brands first, its default marked, then the ones liebstoeckel ships, the current one ticked)
+  and pick another: the whole deck takes it at once, the stage and the slide list included.
+  It is a change by hand like any other: **Undo** (in the notice, the edit toolbar, or
+  Ctrl/Cmd+Z) takes it back in one step, and it is saved as a version. Colours you set by
+  hand keep their role (*accent*, *primary*, a chart colour) and take the new brand's colours;
+  where the new brand has no such colour (a second accent, chart colours) they show its
+  nearest one. An organization brand brings its fonts along, so the stage takes a moment to
+  load them. The deck's page changes when it is updated: **Update the page** in the notice,
+  or the next request to the assistant. Your organization's brands are listed on plans with a
+  shared brand (see *Shared brand* above); a deck already in a brand the list no longer offers
+  keeps it, shown as *this deck's own*, and once you switch away only Undo or **Versions**
+  bring it back. The control is off while the assistant works, and on a deck whose code sets
+  its brand in another way (ask the assistant there). On a phone the brand is not shown.
 - **Present** opens the deck's page in a new tab. That page shows the version built after the
   assistant's last request; **Update the page from the latest edits** builds it from your
   edits first. Owners and admins start a live session from the same menu.
