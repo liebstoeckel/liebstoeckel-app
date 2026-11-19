@@ -39,10 +39,10 @@ export interface MenuSection {
 const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[] }> = [
   { id: "text", ids: ["bold", "italic", "underline", "strike", "link", "colour", "highlight", "size.down", "size.up"] },
   { id: "list", ids: ["item.add", "item.up", "item.down", "item.otherColumn", "item.delete"] },
-  { id: "part", ids: ["align", "hide", "reset", "figure"] },
+  { id: "part", ids: ["align", "hide", "reset", "part.free", "figure"] },
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },
   { id: "picture", ids: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"] },
-  { id: "layer", ids: ["layer.fill", "layer.outline", "layer.weight", "layer.corners", "layer.forward", "layer.backward", "layer.front", "layer.back"] },
+  { id: "layer", ids: ["layer.putBack", "layer.fill", "layer.outline", "layer.weight", "layer.corners", "layer.forward", "layer.backward", "layer.front", "layer.back"] },
   { id: "arrange", ids: ["arrange"] },
   { id: "clipboard", ids: ["copy", "cut", "paste", "duplicate"] },
   { id: "assistant", ids: ["ask"] },

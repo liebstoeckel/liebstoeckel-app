@@ -143,3 +143,60 @@ describe("the item schema", () => {
     expect([...LAYER_ITEM_FIELDS.shape.fill.values]).toEqual([...TEXT_TONES, "none"]);
   });
 });
+
+describe("Layer: a text box in a layout's look", () => {
+  // The rendered class list of the element that holds a part's own words, and of a text box.
+  const classOf = (html: string, marker: string) => {
+    const at = html.indexOf(marker);
+    expect(at).toBeGreaterThan(-1);
+    const open = html.lastIndexOf("<", at);
+    return /class="([^"]*)"/.exec(html.slice(open, html.indexOf(">", at)))?.[1] ?? "";
+  };
+
+  test("a look draws the type of the layout's text of that name: its classes, a step and a tone from there", async () => {
+    const { TitleSlide } = await import("./layouts");
+    const title = "Quarterly review";
+    const html = renderToStaticMarkup(createElement(TitleSlide, { title, layer: [{ id: "title", kind: "text", look: "title", x: 96, y: 200, w: 900, text: title }] as LayerItem[] }));
+    // The slide's own heading and the text box share the classes of the heading's type.
+    expect(html).toContain('class="font-heading text-[112px] break-words font-semibold leading-[0.98] tracking-[-0.02em] text-text" style="white-space:pre-line;overflow-wrap:anywhere"');
+    const stepped = renderToStaticMarkup(createElement(TitleSlide, { title, layer: [{ id: "title", kind: "text", look: "title", x: 96, y: 200, w: 900, text: title, step: -2, tone: "accent" }] as LayerItem[] }));
+    expect(stepped).toContain("font-size:88px");
+    expect(stepped).toContain("color:var(--brand-accent)");
+  });
+
+  test("without a look a text box is body text, as before; an unknown look is no look", () => {
+    const html = render([{ id: "t", kind: "text", x: 0, y: 0, w: 300, text: "Hi", look: "banner" }]);
+    expect(html).toContain('class="font-body" style="white-space:pre-line;overflow-wrap:anywhere;font-size:24px;line-height:1.3;color:var(--brand-text)"');
+  });
+
+  test("on a slide that gives no look (an MDX slide) a look takes the type layouts give it most", () => {
+    const html = render([{ id: "k", kind: "text", x: 0, y: 0, w: 300, text: "Intro", look: "kicker" }]);
+    expect(html).toContain('class="font-mono text-[13px] uppercase tracking-[0.35em] text-accent"');
+  });
+
+  test("every layout gives the look of each text it has that can be placed freely, in the classes the text has", async () => {
+    const layouts = (await import("./layouts")) as unknown as Record<string, import("react").FunctionComponent<Record<string, unknown>>>;
+    const { LAYOUT_SCHEMA, LAYER_LOOKS } = await import("./markup");
+    const sample: Record<string, unknown> = { stats: [{ value: 3, label: "Wins" }], bullets: ["One"], left: { heading: "A", bullets: ["x"] }, right: { heading: "B", bullets: ["y"] }, image: { src: "/a.webp", alt: "" }, children: "chart" };
+    marks(true);
+    let checked = 0;
+    for (const [name, schema] of Object.entries(LAYOUT_SCHEMA)) {
+      for (const [prop, f] of Object.entries(schema.props)) {
+        if (f.kind !== "text" || !f.part || !(LAYER_LOOKS as readonly string[]).includes(f.part)) continue;
+        const words = `Words of ${prop}`;
+        const props: Record<string, unknown> = { ...sample, [prop]: words, ...(prop !== "title" && schema.props.title ? { title: "A heading" } : {}), ...(name === "QuoteSlide" && prop !== "quote" ? { quote: "Q" } : {}) };
+        props.layer = [{ id: "free", kind: "text", look: f.part, x: 0, y: 0, w: 300, text: "In the box" }];
+        const html = renderToStaticMarkup(createElement(layouts[name]!, props));
+        // The words' element (the part's own, or the span inside it that holds them).
+        const partAt = html.indexOf(`data-lst-part="${f.part}"`);
+        const own = classOf(html, `data-lst-part="${f.part}"`);
+        const inner = own.includes("font-") ? own : classOf(html.slice(partAt), "data-lst-rich");
+        const box = classOf(html, "In the box").split(/\s+/);
+        const type = (c: string) => /^(font-|text-|leading-|tracking-|uppercase)/.test(c);
+        expect({ name, prop, classes: box.filter(type).sort() }).toEqual({ name, prop, classes: inner.split(/\s+/).filter(type).sort() });
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(15);
+  });
+});

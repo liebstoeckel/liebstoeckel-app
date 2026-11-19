@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { SELECT_PART, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { SELECT_PART, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -53,6 +53,8 @@ export interface EditView {
     copyWhy: string | null;
     /** An item of the free layer (a text box, a picture, a shape): its kind, order and settings. */
     layer?: LayerView;
+    /** Why it cannot be placed freely (null: it can; left out: not known). */
+    free?: string | null;
   } | null;
   /** The slide's heading where the page shows it, when it is not the selected part. */
   heading: EditBox | null;
@@ -300,7 +302,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       if (m.slide === slide) set({ heading: m.heading, ...(v.layoutPart ? { layoutPart: { ...v.layoutPart, box: m.box } } : {}) });
       // Where the selected parts are on the canvas: only read for the parts this shell
       // selected (Align and Distribute look them up by path).
-      boxes = m.parts?.length ? { slide: m.slide, at: Object.fromEntries(m.parts.map((b) => [b.part, { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.px ? { px: b.px } : {}), ...(b.own ? { own: b.own } : {}) }])) } : null;
+      boxes = m.parts?.length ? { slide: m.slide, at: Object.fromEntries(m.parts.map((b) => [b.part, canvasBoxOf(b)])) } : null;
     }
   };
 
@@ -690,7 +692,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const copyWhy = typeof (a as { copyWhy?: unknown }).copyWhy === "string" ? ((a as { copyWhy: string }).copyWhy) : null;
     const rawLayer = (a as { layer?: unknown }).layer;
     const layer = rawLayer && typeof rawLayer === "object" && typeof (rawLayer as { id?: unknown }).id === "string" ? (rawLayer as LayerView) : undefined;
-    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true }, ...(layer ? { layer } : {}) };
+    const rawFree = (a as { free?: unknown }).free;
+    const free = rawFree === null || typeof rawFree === "string" ? { free: rawFree } : {};
+    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true }, ...(layer ? { layer } : {}), ...free };
     if (v.part === "moves" && JSON.stringify(layoutPart) === JSON.stringify(v.layoutPart)) return true;
     set({ part: "moves", layoutPart });
     return true;
@@ -713,10 +717,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }, 150);
   }
 
-  async function partChange(change: PartChange): Promise<string | null> {
+  async function partChange(change: PartChange, said?: string): Promise<string | null> {
     const name = selectedPart;
     const slide = currentSlide();
     if (!name) return "Select the part again.";
+    // Placed freely or put back: what is selected afterwards is the text box or the part.
+    if (change.kind === "free" || change.kind === "putBack") return listOp({ kind: "part", part: name, change }, said);
     set({ saving: "saving" });
     const a = await request(slide, { kind: "part", part: name, change });
     if (a.ok !== true) {
@@ -770,7 +776,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** When the page's last reorders were applied (a page cannot flood the history). */
   const reorderTimes: number[] = [];
 
-  async function listOp(op: ListOp | Extract<EditRequest, { kind: "paste" | "duplicate" | "ops" }>, said?: string): Promise<string | null> {
+  async function listOp(op: ListOp | Extract<EditRequest, { kind: "paste" | "duplicate" | "ops" | "part" }>, said?: string): Promise<string | null> {
     const slide = currentSlide();
     set({ saving: "saving" });
     const a = (await request(slide, "kind" in op ? op : { kind: "list", op })) as Answer & { selection?: unknown };
@@ -861,7 +867,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return {
       on: v.on,
       text: v.session?.bar ?? null,
-      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null, path: v.layoutPart.name } : null,
+      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null, path: v.layoutPart.name, ...(v.layoutPart.free !== undefined ? { free: v.layoutPart.free } : {}) } : null,
       list: v.layoutPart?.list ?? null,
       block: v.part === "block" ? { noun: v.block?.noun ?? "part", options: v.block?.options ?? null, why: v.block?.options ? null : "This part changed since the slide was shown. Click it again in a moment." } : null,
       sized: sized ? { why: null } : null,

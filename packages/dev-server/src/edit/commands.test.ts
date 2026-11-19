@@ -229,6 +229,32 @@ describe("parts, blocks, pictures", () => {
     ]);
   });
 
+  test("Place freely: on a part that can be placed freely, from the box the page showed; off with the reason; Put back on the item it became", () => {
+    const part = { ...FIX.part, part: { ...FIX.part.part, path: "title", free: null } };
+    expect(shown("part.free", FIX.part)).toBe(false);
+    expect(view("part.free", part)).toMatchObject({ shown: true, disabled: null });
+    expect(view("part.free", { ...part, part: { ...part.part, free: "A bullet or a figure belongs to its list." } }).disabled).toBe("A bullet or a figure belongs to its list.");
+    const r = recorder();
+    // Not shown yet where the part is: refused, nothing asked.
+    expect(runCommand("part.free", part, r.a)).toEqual({ refused: expect.stringContaining("not shown where") });
+    runCommand("part.free", { ...part, boxes: { title: { x: 96, y: 200, w: 900, h: 120, own: 72, words: { x: 96, y: 200, w: 900, h: 120 } } } }, r.a);
+    const layer = { id: "title", kind: "text" as const, shape: null, index: 0, count: 1, handles: "text" as const, tone: null, step: 0, look: "title", align: null, bold: false, italic: false, fill: null, stroke: null, weight: null, radius: null };
+    const item = { ...NONE, part: { noun: "the text box", text: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null, path: "layer.title", layer: { ...layer, freed: { part: "title", noun: "the heading" } } }, movable: true };
+    expect(view("layer.putBack", item)).toMatchObject({ shown: true, title: expect.stringContaining("Put the heading back into the layout") });
+    expect(shown("layer.putBack", { ...item, part: { ...item.part, layer } })).toBe(false);
+    expect(shown("part.free", item)).toBe(false);
+    runCommand("layer.putBack", item, r.a);
+    runCommand("item.delete", item, r.a);
+    expect(r.calls).toEqual([
+      ["partChange", { kind: "free", box: { x: 96, y: 200, w: 900, h: 120, words: { x: 96, y: 200, w: 900, h: 120 }, own: 72 } }],
+      ["tell", "The heading is placed freely now: drag it anywhere. Back into the layout puts it back."],
+      ["partChange", { kind: "putBack" }],
+      ["tell", "The heading is back in the layout, in its look there."],
+      [undefined, [{ op: "remove", path: "layer.title" }]],
+      ["tell", "The text box deleted. The heading stays hidden in the slide: select it in Edit mode and Show brings it back."],
+    ]);
+  });
+
   test("a part change's refusal comes back in words, also from an async host", async () => {
     const a = { ...recorder().a, edit: async () => "Someone changed it." };
     expect(await runCommand("hide", FIX.part, a)).toEqual({ refused: "Someone changed it." });

@@ -329,6 +329,29 @@ your agent here (it adds the file to the deck and imports it); the ones that are
 resize like the others. A list your code builds, two items with one id, or two `<Layer>` blocks
 are refused with the reason.
 
+**Place freely.** A selected heading, kicker, subtitle, insight, caption or quote of a layout,
+or its picture, has **Place freely** in the bar: it leaves the layout (the parts below it close
+up the space it took) and becomes an item of the layer at the place it showed, in the same type
+and colour, so you can drag it anywhere. The part stays in your file, hidden, and the item takes
+the part's name as its id, which is how the editor knows the two belong together:
+
+```diff
+-      title="Where we already win"
++      title="Where we already win"
++      parts={{ title: { hidden: true } }}
++      layer={[
++        { id: "title", kind: "text", look: "title", x: 96, y: 212, w: 915, text: "Where we already win" },
++      ]}
+```
+
+`look` gives the text box the type of the layout's text of that name. While the two are there,
+what you type in the text box is written to the `title` prop too, so the slide keeps its title.
+With the item selected, **Back into the layout** takes it away and shows the part at its place
+in the layout again, with the item's words; a colour, size or place set on the item is not kept.
+**Delete** on it deletes the item and leaves the part hidden (**Show** brings it back). Bullets,
+figures, columns, charts and a byline or contact line (drawn together with the date or address)
+stay in the layout, and the bar says so.
+
 ## What the agent receives
 
 Each annotation carries the slide index and its resolved source file, your

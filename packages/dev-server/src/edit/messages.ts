@@ -137,6 +137,14 @@ export interface PartBox {
    *  into steps (never what is written). */
   px?: number;
   own?: number;
+  /** Where its words are, when they sit inside it apart from the rest (a kicker's
+   *  after its rule). */
+  words?: { x: number; y: number; w: number; h: number };
+}
+
+/** A part's box as the editor keeps it, from what the page reported. */
+export function canvasBoxOf(b: PartBox): { x: number; y: number; w: number; h: number; px?: number; own?: number; words?: { x: number; y: number; w: number; h: number } } {
+  return { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.px ? { px: b.px } : {}), ...(b.own ? { own: b.own } : {}), ...(b.words ? { words: b.words } : {}) };
 }
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
@@ -596,7 +604,14 @@ export function readPartBoxes(v: unknown): PartBox[] | null {
     const w = b ? num(b.w, 0, 2 * CANVAS_W) : null;
     const h = b ? num(b.h, 0, 2 * CANVAS_H) : null;
     if (!part || x === null || y === null || w === null || h === null || out.some((o) => o.part === part)) return null;
-    out.push({ part, x, y, w, h, ...readSizes(b) });
+    // Its words' box, inside the same bounds; left out when it is none.
+    const t = obj(b!.words);
+    const tx = t ? num(t.x, -CANVAS_W, 2 * CANVAS_W) : null;
+    const ty = t ? num(t.y, -CANVAS_H, 2 * CANVAS_H) : null;
+    const tw = t ? num(t.w, 0, 2 * CANVAS_W) : null;
+    const th = t ? num(t.h, 0, 2 * CANVAS_H) : null;
+    const words = tx !== null && ty !== null && tw !== null && th !== null ? { words: { x: tx, y: ty, w: tw, h: th } } : {};
+    out.push({ part, x, y, w, h, ...readSizes(b), ...words });
   }
   return out;
 }
@@ -637,6 +652,16 @@ export function readPartChange(v: unknown): PartChange | null {
   const c = obj(v);
   if (!c) return null;
   if (c.kind === "reset") return { kind: "reset" };
+  if (c.kind === "putBack") return { kind: "putBack" };
+  if (c.kind === "free") {
+    // Where the page showed the part: numbers within the canvas' bounds, checked again
+    // when it is planned.
+    const boxes = readPartBoxes([{ part: "title", ...(obj(c.box) ?? {}) }]);
+    const b = boxes?.[0];
+    if (!b) return null;
+    const own = textPx(obj(c.box)?.own);
+    return { kind: "free", box: { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.words ? { words: b.words } : {}), ...(own !== null ? { own } : {}) } };
+  }
   if (c.kind === "hide") return typeof c.hidden === "boolean" ? { kind: "hide", hidden: c.hidden } : null;
   // Free text, so checked here as well as when it is planned: short, one line, no
   // control characters or direction overrides.

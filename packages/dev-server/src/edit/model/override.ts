@@ -15,6 +15,7 @@ import { attrOf, type JsxElement } from "../jsx-scan";
 import { findPart, type PartRefusal } from "../parts";
 import type { Splice } from "../splice";
 import { finish, refuse, type OpPlanned, type OpRefusal } from "./result";
+import type { FreeBox } from "./free";
 
 /** A change to a whole part. Offsets and sizes in canvas pixels, whole numbers. */
 export type OverridePatch =
@@ -37,7 +38,14 @@ export type OverrideOp = { op: "override"; path: string; patch: OverridePatch };
 
 /** What the editor's bar asks of a selected part: an override, or a big-number
  *  slide's figure typed in its field. */
-export type PartChange = OverridePatch | { kind: "figure"; text: string };
+export type PartChange =
+  | OverridePatch
+  | { kind: "figure"; text: string }
+  /** Take the part out of the layout and place it freely where it shows (`box`: where
+   *  the page showed it, in canvas pixels). */
+  | { kind: "free"; box: FreeBox }
+  /** Put a text box or picture taken out of the layout back into it. */
+  | { kind: "putBack" };
 
 /** Why a part's override cannot be changed, in words. */
 export const OVERRIDE_WORDS = {

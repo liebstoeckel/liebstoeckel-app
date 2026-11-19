@@ -18,6 +18,9 @@ export interface CanvasBox {
    *  pixels, as the page reported them (for the size control only). */
   px?: number;
   own?: number;
+  /** Where its words are, when they sit inside it apart from the rest (a kicker's after
+   *  its rule): where a text placed freely goes. */
+  words?: { x: number; y: number; w: number; h: number };
 }
 
 /** A selected part and where it shows now. */

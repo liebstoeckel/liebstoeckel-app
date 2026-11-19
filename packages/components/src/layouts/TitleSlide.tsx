@@ -1,9 +1,9 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type TitleSlidePart } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
-import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook, ledeLook } from "./primitives";
 
 /**
  * TitleSlide, the deck opener: kicker, oversized display title, subtitle and an
@@ -58,7 +58,7 @@ export function TitleSlide({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.7, delay: 0.4 }}
-          className="mt-8 max-w-2xl break-words font-body text-2xl leading-relaxed text-muted"
+          className={`mt-8 max-w-2xl break-words ${ledeLook("text-2xl")}`}
           {...partAll(parts, "subtitle", m, "text-2xl")}
           {...richMark(m)}
         >
@@ -88,8 +88,10 @@ export function TitleSlide({
       )}
     </>
   );
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { kicker: KICKER_LOOK, title: headingLook(headingSize(plainText(title), "hero")), subtitle: ledeLook("text-2xl") };
   // Without a picture the slide is exactly as it always was.
-  if (!hasImage(image)) return withLayer(layer, <div className="flex h-full w-full flex-col justify-center">{content}</div>);
+  if (!hasImage(image)) return withLayer(layer, <div className="flex h-full w-full flex-col justify-center">{content}</div>, looks);
   const text = <div className="flex h-full min-w-0 flex-1 flex-col justify-center">{content}</div>;
   if (image.placement === "background") {
     // Behind everything, to the slide's edges (past the stage's padding), with the
@@ -102,7 +104,7 @@ export function TitleSlide({
         </motion.div>
         <div className="relative flex h-full flex-col justify-center">{text}</div>
       </div>
-    ));
+    ), looks);
   }
   return withLayer(layer, (
     <div className="flex h-full w-full items-stretch gap-12">
@@ -116,5 +118,5 @@ export function TitleSlide({
         <PlacedImage image={image} className="rounded-2xl" place={partPlace(parts, "image", m)} />
       </motion.div>
     </div>
-  ));
+  ), looks);
 }

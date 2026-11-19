@@ -1,8 +1,8 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type SectionSlidePart } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { SlideHeading, headingSize, layoutEase } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { SlideHeading, headingSize, layoutEase, headingLook, ledeLook } from "./primitives";
 
 /**
  * SectionSlide, a chapter divider: an oversized index numeral ghosted behind a
@@ -31,6 +31,8 @@ export function SectionSlide({
   layer?: LayerItem[];
 }) {
   const m = editMarks();
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { title: headingLook(headingSize(plainText(title), "hero")), subtitle: ledeLook("text-xl") };
   return withLayer(layer, (
     <div className="relative flex h-full w-full flex-col justify-center">
       {typeof index === "number" && (
@@ -59,7 +61,7 @@ export function SectionSlide({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.3 }}
-          className="mt-6 max-w-xl break-words font-body text-xl leading-relaxed text-muted"
+          className={`mt-6 max-w-xl break-words ${ledeLook("text-xl")}`}
           {...partAll(parts, "subtitle", m, "text-xl")}
           {...richMark(m)}
         >
@@ -67,5 +69,5 @@ export function SectionSlide({
         </motion.p>
       )}
     </div>
-  ));
+  ), looks);
 }

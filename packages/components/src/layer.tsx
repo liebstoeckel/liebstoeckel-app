@@ -1,10 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, stepOf, stepPx, type PartAlign, type TextStep } from "./markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, stepOf, stepPx, type LayerLook, type PartAlign, type TextStep } from "./markup";
 import type { TextTone } from "./text";
-import { editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
+import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage } from "./layouts/image-place";
-import { layoutEase } from "./layouts/primitives";
+import { CAPTION_LOOK, headingLook, KICKER_LOOK, layoutEase, ledeLook, quoteLook } from "./layouts/primitives";
 
 // The free layer: text boxes, pictures and shapes placed on the slide's canvas by
 // numbers, in front of the layout's own content. A literal list, so an editor or an
@@ -34,6 +34,11 @@ interface LayerItemBase {
 export interface LayerText extends LayerItemBase {
   kind: "text";
   text: string;
+  /** The type of one of the layout's texts (`title`, `kicker`, `subtitle`, `insight`,
+   *  `caption`, `quote`): a text taken out of the layout to be placed freely keeps the
+   *  face, size, weight, spacing and colour it had there, and `step` and `tone` count
+   *  from that. Without it, 24 px body text. */
+  look?: LayerLook;
   tone?: TextTone;
   /** A size in steps from the text box's own size: a whole number from -4 to 8, each
    *  step 1.125 times the one below. */
@@ -85,6 +90,22 @@ const SHAPES = new Set<string>(LAYER_ITEM_FIELDS.shape.shape.values);
 const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
 const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
 const TEXT_PX = 24;
+const LOOKS = new Set<string>(LAYER_LOOKS);
+
+/** The type of each look a layout gives its own texts, as class lists (a layout passes
+ *  the ones it draws, at the sizes it draws them). */
+export type LayerLooks = Partial<Record<LayerLook, string>>;
+
+/** A look where the slide gives none (an MDX slide, a layout without that text): in the
+ *  type the layouts give it most. */
+const LOOK_FALLBACK: Readonly<Record<LayerLook, string>> = {
+  kicker: KICKER_LOOK,
+  title: headingLook("text-[56px]"),
+  subtitle: ledeLook("text-2xl"),
+  insight: ledeLook("text-xl"),
+  caption: CAPTION_LOOK,
+  quote: quoteLook("text-[48px]"),
+};
 
 /** A picture's source an import gives: a path on the deck's own server, a picture
  *  inlined as a data URL, or a blob. Never an outside address (a built deck works
@@ -131,6 +152,7 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
       if (o.bold === true) item.bold = true;
       if (o.italic === true) item.italic = true;
+      if (typeof o.look === "string" && LOOKS.has(o.look)) item.look = o.look as LayerLook;
       out.push({ item, marker });
     } else if (o.kind === "image") {
       const src = layerSrc(o.src);
@@ -168,13 +190,24 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
 
 const color = (t: TextTone | "none" | undefined): string => (t && t !== "none" ? TONE_VAR[t] : "none");
 
-function TextItem({ item, editable }: { item: LayerText; editable: boolean }) {
-  const style: CSSProperties = { fontSize: item.step ? stepPx(TEXT_PX, item.step) : TEXT_PX, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"], whiteSpace: "pre-line", overflowWrap: "anywhere" };
+function TextItem({ item, editable, looks }: { item: LayerText; editable: boolean; looks?: LayerLooks }) {
+  // A look's classes set the face, size, spacing and colour; a step and a tone go from them.
+  const look = item.look ? (looks?.[item.look] ?? LOOK_FALLBACK[item.look]) : null;
+  const base = look ? (classPx(look) ?? TEXT_PX) : TEXT_PX;
+  const style: CSSProperties = { whiteSpace: "pre-line", overflowWrap: "anywhere" };
+  if (!look) {
+    style.fontSize = item.step ? stepPx(TEXT_PX, item.step) : TEXT_PX;
+    style.lineHeight = 1.3;
+    style.color = TONE_VAR[item.tone ?? "text"];
+  } else {
+    if (item.step) style.fontSize = stepPx(base, item.step);
+    if (item.tone) style.color = TONE_VAR[item.tone];
+  }
   if (item.align) style.textAlign = item.align;
   if (item.bold) style.fontWeight = 700;
   if (item.italic) style.fontStyle = "italic";
   return (
-    <div className="font-body" style={style} {...richMark(editable)}>
+    <div className={look ?? "font-body"} style={style} {...richMark(editable)}>
       <RichText text={item.text} />
     </div>
   );
@@ -249,8 +282,8 @@ function LineItem({ item, place }: { item: LayerShape; place: Record<string, str
   );
 }
 
-function ItemBody({ item, editable }: { item: LayerItem; editable: boolean }): ReactNode {
-  if (item.kind === "text") return <TextItem item={item} editable={editable} />;
+function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolean; looks?: LayerLooks }): ReactNode {
+  if (item.kind === "text") return <TextItem item={item} editable={editable} looks={looks} />;
   // Without a height a picture keeps its own proportions at its width.
   if (item.kind === "image") return <PlacedImage image={item} style={item.h === undefined ? { height: "auto" } : undefined} />;
   return <ShapeItem item={item} />;
@@ -273,6 +306,11 @@ function ItemBody({ item, editable }: { item: LayerItem; editable: boolean }): R
  * ```
  */
 export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
+  return <DrawLayer items={items} />;
+}
+
+/** The layer as a layout draws it, with the looks of its own texts. */
+function DrawLayer({ items, looks }: { items?: readonly LayerItem[] | null; looks?: LayerLooks }) {
   const read = readItems(items);
   if (read.length === 0) return null;
   const marks = editMarks();
@@ -290,7 +328,7 @@ export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
         if (item.kind === "image" && item.h !== undefined) style.height = item.h;
         return (
           <motion.div key={key} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
-            <ItemBody item={item} editable={!!place["data-lst-part"]} />
+            <ItemBody item={item} editable={!!place["data-lst-part"]} looks={looks} />
           </motion.div>
         );
       })}
@@ -301,12 +339,12 @@ export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
 /** A layout's content with its free layer beside it: the layout's root unchanged when
  *  there is no layer, so a slide without one renders exactly as before. The layer is a
  *  sibling of the layout's root, inside the slide frame, so it covers the whole canvas. */
-export function withLayer(layer: readonly LayerItem[] | null | undefined, content: ReactNode): ReactNode {
+export function withLayer(layer: readonly LayerItem[] | null | undefined, content: ReactNode, looks?: LayerLooks): ReactNode {
   if (!Array.isArray(layer) || layer.length === 0) return content;
   return (
     <>
       {content}
-      <Layer items={layer} />
+      <DrawLayer items={layer} looks={looks} />
     </>
   );
 }

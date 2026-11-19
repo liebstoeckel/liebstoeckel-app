@@ -1,8 +1,8 @@
 import { motion } from "motion/react";
 import { plainText, type BulletsSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook } from "./primitives";
 
 export interface Bullet {
   text: string;
@@ -77,6 +77,8 @@ export function BulletsSlide({
     );
   };
 
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { kicker: KICKER_LOOK, title: headingLook(headingSize(plainText(title), heavy ? "medium" : "large")) };
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
@@ -97,5 +99,5 @@ export function BulletsSlide({
         </ul>
       )}
     </div>
-  ));
+  ), looks);
 }

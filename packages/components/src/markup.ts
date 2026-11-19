@@ -394,14 +394,24 @@ export type LayoutValue =
    *  (`{ id, kind, x, y, w, h?, ... }`, kinds `text`, `image` and `shape`). */
   | { kind: "layer" };
 
+/** The looks a text box takes from the layout it is on: the type of the layout's text
+ *  of that name (its face, size, weight, spacing and colour), so a heading placed
+ *  freely still looks like the heading. A layout without such a text (and an MDX
+ *  slide) draws a look in the type the layouts give it most. Each of these names is
+ *  also a part of the layouts that can be placed freely by hand. */
+export const LAYER_LOOKS = ["kicker", "title", "subtitle", "insight", "caption", "quote"] as const;
+export type LayerLook = (typeof LAYER_LOOKS)[number];
+
 /** The fields of the free layer's items, by kind, as editors read and write them: the
  *  closed sets the renderer draws from (anything else is not drawn). Geometry is in
  *  canvas pixels (the slide is 1280x720); `id` is a short name unique on the slide. */
 export const LAYER_ITEM_FIELDS = {
   /** Every item. */
   common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" } },
-  /** `step`: a size in steps from the text box's own, a whole number from -4 to 8. */
-  text: { text: { kind: "text" }, tone: { kind: "enum", values: TEXT_TONES }, step: { kind: "step", min: -4, max: 8 }, align: { kind: "enum", values: ["start", "center", "end"] }, bold: { kind: "boolean" }, italic: { kind: "boolean" } },
+  /** `step`: a size in steps from the text box's own, a whole number from -4 to 8.
+   *  `look`: the type of one of the layout's texts (a text placed freely from the
+   *  layout keeps the look it had there); without it, body text. */
+  text: { text: { kind: "text" }, look: { kind: "enum", values: LAYER_LOOKS }, tone: { kind: "enum", values: TEXT_TONES }, step: { kind: "step", min: -4, max: 8 }, align: { kind: "enum", values: ["start", "center", "end"] }, bold: { kind: "boolean" }, italic: { kind: "boolean" } },
   /** `src`: the binding of an imported picture of the deck. */
   image: { src: { kind: "picture" }, alt: { kind: "text" }, fit: { kind: "enum", values: ["cover", "contain"] }, focus: { kind: "focus" } },
   shape: {

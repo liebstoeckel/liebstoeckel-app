@@ -12,7 +12,7 @@
 // layout picture's is, and imported. Items keep at least 8 px of themselves on the
 // canvas. Pure and browser-safe.
 
-import { LAYER_ITEM_FIELDS, LAYOUT_SCHEMA, TEXT_TONES, plainText, stepOf } from "@liebstoeckel/components/markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_TONES, plainText, stepOf } from "@liebstoeckel/components/markup";
 import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
 import { literalText, quoteString, readLiteral, type Lit } from "../literal-value";
 import { layoutElement, MAX_RICH } from "../rich";
@@ -221,6 +221,8 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   if (kind === "text") {
     if (typeof o.text !== "string" || o.text.length > MAX_RICH) return null;
     f.text = o.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/g, "");
+    const look = enumOf(o.look, LAYER_LOOKS);
+    if (look) f.look = look;
     const tone = enumOf(o.tone, TONES);
     if (tone) f.tone = tone;
     const step = stepOf(o.step);
@@ -284,7 +286,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius"];
+const KEY_ORDER = ["id", "kind", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source as the name of its import. */
@@ -521,6 +523,7 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
       const n = whole(v);
       c = n === null ? null : line ? n : Math.max(MIN_SIZE, n);
     } else if (k === "tone") c = enumOf(v, TONES);
+    else if (k === "look") c = enumOf(v, LAYER_LOOKS);
     else if (k === "step") c = stepOf(v);
     else if (k === "align" || k === "fit" || k === "weight" || k === "radius" || k === "fill" || k === "stroke") {
       const set = k === "align" ? LAYER_ITEM_FIELDS.text.align : k === "fit" ? LAYER_ITEM_FIELDS.image.fit : LAYER_ITEM_FIELDS.shape[k];
@@ -661,6 +664,10 @@ export interface LayerView {
   tone: string | null;
   /** A text box's size in steps from its own (0: none). */
   step: number;
+  /** The type of the layout's text a text box takes (null: body text). */
+  look: string | null;
+  /** The layout's part it was taken from, to be put back (left out: none). */
+  freed?: { part: string; noun: string } | null;
   align: string | null;
   bold: boolean;
   italic: boolean;
@@ -694,6 +701,7 @@ export function layerView(doc: LayerDoc, path: string): LayerView | null {
     handles,
     tone: str(it.value.tone),
     step: stepOf(it.value.step) ?? 0,
+    look: str(it.value.look),
     align: str(it.value.align),
     bold: it.value.bold === true,
     italic: it.value.italic === true,

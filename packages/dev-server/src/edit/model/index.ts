@@ -17,6 +17,7 @@ export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipFormats
 export { PASTE_WORDS, planDuplicate, planPaste, planPasteTyping, type PastePlanned } from "./paste";
 export { MANY_WORDS, nounList, outermost, planMany, manyListBounds, withoutContainers, type ManyChange, type ManyPlanned } from "./many";
 export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, planLayerOp, planLayerPaste, readLayer, type LayerDoc, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
+export { FREE_WORDS, freeable, freedOf, freedPart, freeWhy, mirrorPart, type FreeBox, type FreeOp, type UnfreeOp } from "./free";
 export { galleryLayouts, layoutHint, layoutSlideText, layoutSuffix, newSlideTitle, type GalleryLayout } from "./new-slide";
 export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout, type LayoutChangePlanned } from "./map-layout";
 // The words of a layout text as the slide shows them (its marks left out), for editors

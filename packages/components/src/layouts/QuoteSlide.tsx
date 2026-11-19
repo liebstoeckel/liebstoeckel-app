@@ -1,8 +1,8 @@
 import { motion } from "motion/react";
 import { plainText, type Parts, type QuoteSlidePart } from "../markup";
 import { editMarks, partAll, partLook, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { layoutEase } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { layoutEase, quoteLook } from "./primitives";
 
 /** Size ramp for the quote body so short punches go big and long quotes stay set. */
 function quoteSize(text: string): string {
@@ -43,6 +43,8 @@ export function QuoteSlide({
   const by = partLook(parts, "attribution", m, "text-xl");
   const byRole = partLook(parts, "attribution", m, "text-lg").text;
   const row = by.text?.justifyContent ? { ...by.place, style: { ...by.place.style, justifyContent: by.text.justifyContent } } : by.place;
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { quote: quoteLook(quoteSize(plainText(quote))) };
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       <motion.span
@@ -58,7 +60,7 @@ export function QuoteSlide({
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, ease: layoutEase, delay: 0.12 }}
-        className={`mt-10 max-w-4xl font-heading ${quoteSize(plainText(quote))} break-words font-medium leading-[1.15] tracking-[-0.01em] text-text`}
+        className={`mt-10 max-w-4xl ${quoteLook(quoteSize(plainText(quote)))}`}
         {...partAll(parts, "quote", m, quoteSize(plainText(quote)))}
         {...richMark(m)}
       >
@@ -84,5 +86,5 @@ export function QuoteSlide({
         </motion.footer>
       )}
     </div>
-  ));
+  ), looks);
 }

@@ -1,8 +1,8 @@
 import { motion } from "motion/react";
 import { plainText, type ClosingSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { SlideHeading, headingSize, layoutEase } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { SlideHeading, headingSize, layoutEase, headingLook, ledeLook } from "./primitives";
 
 /**
  * ClosingSlide: the sign-off. A large thanks or call to action with optional
@@ -32,6 +32,8 @@ export function ClosingSlide({
   layer?: LayerItem[];
 }) {
   const m = editMarks();
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { title: headingLook(headingSize(plainText(title), "hero")), subtitle: ledeLook("text-2xl") };
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       <motion.div
@@ -48,7 +50,7 @@ export function ClosingSlide({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.3 }}
-          className="mt-8 max-w-2xl break-words font-body text-2xl leading-relaxed text-muted"
+          className={`mt-8 max-w-2xl break-words ${ledeLook("text-2xl")}`}
           {...partAll(parts, "subtitle", m, "text-2xl")}
           {...richMark(m)}
         >
@@ -77,5 +79,5 @@ export function ClosingSlide({
         </motion.div>
       )}
     </div>
-  ));
+  ), looks);
 }

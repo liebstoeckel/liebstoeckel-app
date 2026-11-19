@@ -163,7 +163,9 @@ it as one `<Layer items={[...]} />` at its top level, no import. Use it only for
 a box around a number or an arrow, never in place of a layout. Keep a slide's `layer` when you
 rewrite the slide (its items do not move with the text, so check they still sit where they make
 sense), give a new item a short lowercase `id` unique on the slide (`t1`, `logo`), and see the
-components reference ("Free layer") for every field.
+components reference ("Free layer") for every field. An item whose `id` is a part's name
+(`title`) while `parts` hides that part is the part placed freely by hand: change its words in
+both the item's `text` and the prop, and keep the item and the hiding.
 
 ## Animated code (code files)
 

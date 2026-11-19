@@ -55,7 +55,9 @@ export interface EditState {
   text: BarState | null;
   /** The selected part of a layout slide (a heading, a bullet), in words; `copyWhy`:
    *  why Copy does not take it (nothing: it does). */
-  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null; path?: string } | null;
+  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null; path?: string;
+    /** Why it cannot be placed freely (null: it can); left out where the host does not tell. */
+    free?: string | null } | null;
   /** The selected part's place among the slide's lists (a bullet, a figure, or the
    *  part around a list): what adding, deleting and moving items may do. */
   list?: ListState | null;
@@ -184,6 +186,8 @@ export type CommandId =
   | "align"
   | "hide"
   | "reset"
+  | "part.free"
+  | "layer.putBack"
   | "figure"
   | "item.add"
   | "item.up"
@@ -837,6 +841,7 @@ function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
 /** The selected item of the free layer, and its path. */
 const layerOf = (s: EditState): (LayerView & { path: string }) | null => (s.part?.layer && !s.text && !s.many ? { ...s.part.layer, path: `layer.${s.part.layer.id}` } : null);
 const ops = (list: Op[], done?: string): RunOut => edit({ ops: list }, done);
+const FREE_UNSEEN = "The slide has not shown where this part is yet. Try again in a moment.";
 const BEHIND_LAYOUT = "The layout's own text and pictures stay behind text boxes, pictures and shapes.";
 
 /** Bring forward, Send backward, To front, To back: the item's place in the order. */
@@ -1163,6 +1168,39 @@ export const COMMANDS: readonly Command[] = [
     run: (s) => (s.many ? edit({ many: { kind: "reset" } }) : s.part ? edit({ part: { kind: "reset" } }) : null),
   },
   {
+    id: "part.free",
+    title: (s) => `Place ${s.part?.noun ?? "the part"} freely: it leaves the layout, the space it took closes up, and it moves anywhere on the slide`,
+    group: "part",
+    icon: "move",
+    keys: [],
+    changes: true,
+    when(s) {
+      const p = s.part;
+      if (s.text || s.many || !p || p.layer || p.free === undefined) return "hidden";
+      return p.free === null ? "shown" : { disabled: p.free };
+    },
+    run(s) {
+      const p = s.part;
+      const box = p?.path ? s.boxes?.[p.path] : undefined;
+      if (!p || !box) return { refused: FREE_UNSEEN };
+      return edit({ part: { kind: "free", box: { x: box.x, y: box.y, w: box.w, h: box.h, ...(box.words ? { words: box.words } : {}), ...(box.own ? { own: box.own } : {}) } } }, `${capital(p.noun)} is placed freely now: drag it anywhere. Back into the layout puts it back.`);
+    },
+  },
+  {
+    id: "layer.putBack",
+    title: (s) => `Put ${s.part?.layer?.freed?.noun ?? "it"} back into the layout: at its place there and in its look there (a colour, size or place set on it here is not kept)`,
+    group: "layer",
+    icon: "layout-template",
+    keys: [],
+    changes: true,
+    when: (s) => (layerOf(s)?.freed ? "shown" : "hidden"),
+    run(s) {
+      const f = layerOf(s)?.freed;
+      if (!f) return null;
+      return edit({ part: { kind: "putBack" } }, `${capital(f.noun)} is back in the layout, in its look there.`);
+    },
+  },
+  {
     id: "figure",
     title: () => "Change the figure",
     group: "part",
@@ -1235,6 +1273,8 @@ export const COMMANDS: readonly Command[] = [
     run(s) {
       if (s.many) return edit({ many: { kind: "delete" } });
       const v = layerOf(s);
+      // A text box taken out of the layout goes; the part it came from stays hidden.
+      if (v?.freed) return ops([{ op: "remove", path: v.path }], `${capital(s.part!.noun)} deleted. ${capital(v.freed.noun)} stays hidden in the slide: select it in Edit mode and Show brings it back.`);
       if (v) return ops([{ op: "remove", path: v.path }]);
       const l = s.list;
       if (l && l.index !== null && !l.piece) return edit({ list: { op: "remove", path: `${l.list}.${l.index}` } });

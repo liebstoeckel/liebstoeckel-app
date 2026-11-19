@@ -2,8 +2,8 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { plainText, type Parts, type TwoColumnSlidePart } from "../markup";
 import { editMarks, partAll, partLook, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook } from "./primitives";
 import type { Bullet } from "./BulletsSlide";
 
 export interface Column {
@@ -90,6 +90,8 @@ export function TwoColumnSlide({
   layer?: LayerItem[];
 }) {
   const m = editMarks();
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { kicker: KICKER_LOOK, title: headingLook(headingSize(plainText(title), "medium")) };
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
@@ -120,5 +122,5 @@ export function TwoColumnSlide({
         ))}
       </div>
     </div>
-  ));
+  ), looks);
 }

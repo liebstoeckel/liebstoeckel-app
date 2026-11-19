@@ -11,6 +11,21 @@ export type PartElementProps = { style?: CSSProperties; hidden?: boolean; [data:
 /** The kicker's text size, which a step on the kicker part goes from. */
 export const KICKER_SIZE = "text-[13px]";
 
+// The type of the layouts' texts (face, size, weight, spacing, colour) apart from where
+// they sit: the part and a text box placed freely from it share the same classes, so a
+// heading taken out of the layout looks as it did there.
+
+/** A kicker's type. */
+export const KICKER_LOOK = `font-mono ${KICKER_SIZE} uppercase tracking-[0.35em] text-accent`;
+/** A heading's type at a size class. */
+export const headingLook = (sizeClass: string) => `font-heading ${sizeClass} break-words font-semibold leading-[0.98] tracking-[-0.02em] text-text`;
+/** A muted line under a heading (a subtitle, an insight) at a size class. */
+export const ledeLook = (sizeClass: string) => `font-body ${sizeClass} leading-relaxed text-muted`;
+/** A picture's caption. */
+export const CAPTION_LOOK = "font-body text-lg text-muted";
+/** A quotation's type at a size class. */
+export const quoteLook = (sizeClass: string) => `font-heading ${sizeClass} break-words font-medium leading-[1.15] tracking-[-0.01em] text-text`;
+
 /** Small mono overline with the brand accent, announces the slide topic. Its text
  *  sits in a span of its own, apart from the rule before it. */
 export function Kicker({ children, text, ...rest }: { children: ReactNode; text?: PartElementProps } & PartElementProps) {
@@ -19,7 +34,7 @@ export function Kicker({ children, text, ...rest }: { children: ReactNode; text?
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: layoutEase }}
-      className={`mb-5 flex items-center gap-3 font-mono ${KICKER_SIZE} uppercase tracking-[0.35em] text-accent`}
+      className={`mb-5 flex items-center gap-3 ${KICKER_LOOK}`}
       {...rest}
     >
       <span className="h-px w-8 bg-accent" />
@@ -66,7 +81,7 @@ export function SlideHeading({
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, ease: layoutEase, delay }}
-      className={`font-heading ${sizeClass} break-words font-semibold leading-[0.98] tracking-[-0.02em] text-text ${className}`}
+      className={`${headingLook(sizeClass)} ${className}`}
       {...rest}
     >
       {children}
@@ -81,7 +96,7 @@ export function Caption({ children, className = "", ...rest }: { children: React
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.6, delay: 0.2 }}
-      className={`mt-6 max-w-xl break-words font-body text-xl leading-relaxed text-muted ${className}`}
+      className={`mt-6 max-w-xl break-words ${ledeLook("text-xl")} ${className}`}
       {...rest}
     >
       {children}

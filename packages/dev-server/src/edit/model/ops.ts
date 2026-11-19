@@ -28,6 +28,7 @@ import { planMdxMove, planMdxRemove } from "./mdx-blocks";
 import { planBoxOverride, type BoxOptions } from "./box";
 import { COMPONENT_PATH, planComponentOp } from "./component";
 import { cleanItem } from "./clipboard";
+import { freeOps, mirrorPart, putBackOps, type FreeOp, type UnfreeOp } from "./free";
 import { isLayerOp, LAYER_PATH, planLayerOp } from "./layer";
 import { LAYOUT_PATH, planLayoutSet } from "./map-layout";
 
@@ -266,7 +267,7 @@ export function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { 
 const isIndex = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
 
 /** A change to a layout slide's document model, named by path. */
-export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp;
+export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp | FreeOp | UnfreeOp;
 
 /** A new item on the slide's free layer (`index`: its place in the order, the front
  *  when left out; `value`: its kind and fields, a picture by its deck path). */
@@ -285,6 +286,23 @@ export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}):
   // A text the page found by a hint of its own (an MDX text's stamp, a string the
   // code states plainly): planned where it is written.
   if ((op.op === "text" || op.op === "mark") && op.at) return planAtOps(src, [op]);
+  // A layout's part placed freely, or put back: ops of their own kinds, as one change.
+  if (op.op === "free" || op.op === "unfree") {
+    const r = op.op === "free" ? freeOps(file, src, op) : putBackOps(file, src, op);
+    if ("why" in r) return refuse(r.code, r.why);
+    return planOps(file, src, r.ops as Op[], opts);
+  }
+  // Words typed or marked in a text box taken out of the layout go to the hidden part
+  // too, so the two stay one text (the item stays selected).
+  if ((op.op === "text" || op.op === "mark") && typeof op.path === "string" && LAYER_PATH.test(op.path)) {
+    const part = mirrorPart(file, src, op.path);
+    if (part) {
+      let first: OpPlanned | null = null;
+      const r = chainOps(src, [(t) => (first = planLayerOp(file, t, op as Parameters<typeof planLayerOp>[2])), (t) => planTextOp(file, t, { ...op, path: part } as TextOp | MarkOp)]);
+      const kept = first as OpPlanned | null;
+      return r.ok && kept && kept.ok ? { ...r, selection: kept.selection } : r;
+    }
+  }
   // The free layer: its items on either kind of slide (`layer.t1`).
   if (isLayerOp(op as { op?: unknown })) return planLayerOp(file, src, op as Parameters<typeof planLayerOp>[2]);
   // A registry component's props, on any slide (`component.0.data.2.value`).
@@ -329,6 +347,8 @@ export function planOps(file: string, src: string, ops: readonly Op[], opts: OpO
  *  `set` on the stat, everything else an override. */
 export function partChangeOps(path: string, change: PartChange): Op[] {
   if (change && change.kind === "figure") return [{ op: "set", path: `${path}.figure`, value: change.text }];
+  if (change && change.kind === "free") return [{ op: "free", path, box: change.box }];
+  if (change && change.kind === "putBack") return [{ op: "unfree", path }];
   if (LAYER_PATH.test(path) && change) {
     // A text box's look is its own settings; its size is its step ("as the slide sets
     // it" takes that off), a fixed size goes on its words, not on it.

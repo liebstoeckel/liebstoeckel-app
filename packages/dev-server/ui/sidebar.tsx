@@ -761,6 +761,8 @@ const BAR_LABELS: Partial<Record<CommandId, string>> = {
   "item.otherColumn": "Other column",
   "item.delete": "Delete",
   reset: "Reset",
+  "part.free": "Place freely",
+  "layer.putBack": "Back into the layout",
   "block.up": "Up",
   "block.down": "Down",
   "block.delete": "Delete",

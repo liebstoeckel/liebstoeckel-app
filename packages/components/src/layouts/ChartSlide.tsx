@@ -2,8 +2,8 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import type { ChartSlidePart, Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { Caption, Kicker, SlideHeading, layoutEase, KICKER_SIZE } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { Caption, Kicker, SlideHeading, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook, ledeLook } from "./primitives";
 
 /**
  * ChartSlide: the standard data slide, a heading column on the left and the
@@ -41,6 +41,8 @@ export function ChartSlide({
   children: ReactNode;
 }) {
   const m = editMarks();
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { kicker: KICKER_LOOK, title: headingLook("text-[52px]"), insight: ledeLook("text-xl") };
   return withLayer(layer, (
     <div className="flex h-full w-full items-center gap-12">
       <div className="w-[33%] shrink-0">
@@ -73,5 +75,5 @@ export function ChartSlide({
         {children}
       </motion.div>
     </div>
-  ));
+  ), looks);
 }

@@ -1,9 +1,9 @@
 import { motion } from "motion/react";
 import { plainText, type ImageSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
-import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
+import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook, CAPTION_LOOK } from "./primitives";
 
 /**
  * ImageSlide: one picture as the slide, with an optional heading above it and a
@@ -36,6 +36,8 @@ export function ImageSlide({
   layer?: LayerItem[];
 }) {
   const m = editMarks();
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { kicker: KICKER_LOOK, ...(title ? { title: headingLook(headingSize(plainText(title), "medium")) } : {}), caption: CAPTION_LOOK };
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col">
       {kicker && (
@@ -67,11 +69,11 @@ export function ImageSlide({
           </div>
         )}
         {caption && (
-          <figcaption className="mt-4 break-words font-body text-lg text-muted" {...partAll(parts, "caption", m, "text-lg")} {...richMark(m)}>
+          <figcaption className={`mt-4 break-words ${CAPTION_LOOK}`} {...partAll(parts, "caption", m, "text-lg")} {...richMark(m)}>
             <RichText text={caption} />
           </figcaption>
         )}
       </motion.figure>
     </div>
-  ));
+  ), looks);
 }

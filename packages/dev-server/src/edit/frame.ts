@@ -261,10 +261,26 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const revealHidden = (show: boolean) => {
     const root = deckRoot();
     if (!root) return;
-    for (const el of Array.from(root.querySelectorAll(show ? "[data-lst-hidden][hidden]" : "[data-lst-hidden]:not([hidden])"))) {
-      if (show) el.removeAttribute("hidden");
-      else el.setAttribute("hidden", "");
+    for (const el of Array.from(root.querySelectorAll(show ? "[data-lst-hidden]" : "[data-lst-hidden]:not([hidden])"))) {
+      // A part placed freely stays out of the layout in Edit mode too: its text box
+      // shows instead, and the space it took stays closed.
+      const free = show && placedFreely(el);
+      if (show && !free) {
+        if (el.hasAttribute("hidden")) el.removeAttribute("hidden");
+      } else if (!el.hasAttribute("hidden")) el.setAttribute("hidden", "");
     }
+  };
+  /** A hidden part whose slide has a free layer item of its name: the part placed freely. */
+  const placedFreely = (el: Element): boolean => {
+    const name = el.getAttribute("data-lst-part");
+    if (!name || !/^[a-z]+$/.test(name)) return false;
+    // The layer is a sibling of the layout's root: look in the nearest box that holds one.
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      const layer = n.querySelector(":scope > [data-lst-layer]");
+      if (layer) return !!layer.querySelector(`[data-lst-part="layer.${name}"]`);
+      if (n.hasAttribute("data-deck-root")) return false;
+    }
+    return false;
   };
   const setHover = (el: Element | null, text = false) => {
     if (hovered === el && (!el || (el.getAttribute("data-lst-edit-hover") === "text") === text)) return;
@@ -839,7 +855,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const words = el.matches("[data-lst-rich]") ? el : (el.querySelector("[data-lst-figure],[data-lst-rich]") ?? el);
       const px = fontPx(words);
       const own = Number(el.getAttribute("data-lst-size"));
-      return { part: n, x: Math.round(c.left * 100) / 100, y: Math.round(c.top * 100) / 100, w: Math.round(c.width * 100) / 100, h: Math.round(c.height * 100) / 100, ...(px ? { px } : {}), ...(own > 0 ? { own } : {}) };
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      // Words that sit inside the part apart from the rest (a kicker after its rule): where they are.
+      const t = words !== el && words.matches("[data-lst-rich]") ? canvasRect(words) : null;
+      return { part: n, x: r2(c.left), y: r2(c.top), w: r2(c.width), h: r2(c.height), ...(px ? { px } : {}), ...(own > 0 ? { own } : {}), ...(t ? { words: { x: r2(t.left), y: r2(t.top), w: r2(t.width), h: r2(t.height) } } : {}) };
     });
     const sel = part ? `p${part.seq}` : sized ? `s${sized.seq}` : block ? `b${block.target.file}#${block.target.from}` : group ? `g${group.names.join(" ")}` : "";
     const key = [sel, vw(), vh(), r.left, r.top, r.width, r.height, ...(h ? [h.left, h.top, h.width, h.height] : []), ...parts.flatMap((b) => [b.x, b.y, b.w, b.h, b.px ?? 0])].map((v) => (typeof v === "number" ? Math.round(v) : v)).join(",");

@@ -2,8 +2,8 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { plainText, type BigStatSlidePart, type Parts } from "../markup";
 import { editMarks, figureMark, partAll, partLook, partPlace, RichText, richMark } from "./edit";
-import { withLayer, type LayerItem } from "../layer";
-import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE } from "./primitives";
+import { withLayer, type LayerItem, type LayerLooks } from "../layer";
+import { AnimatedNumber, Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook } from "./primitives";
 
 export interface Stat {
   /** Numbers count up on entry; strings (like "24/7") render as-is.
@@ -73,6 +73,8 @@ export function BigStatSlide({
         : "text-[72px]";
   const labelClass = heavy ? "mt-3 text-lg" : "mt-4 text-xl";
   const noteClass = heavy ? "mt-1 text-sm" : "mt-1 text-base";
+  // The type of its texts, for a text box taken out of the layout to be placed freely.
+  const looks: LayerLooks = { kicker: KICKER_LOOK, ...(title ? { title: headingLook(headingSize(plainText(title), "medium")) } : {}) };
   return withLayer(layer, (
     <div className="flex h-full w-full flex-col justify-center">
       {kicker && (
@@ -126,5 +128,5 @@ export function BigStatSlide({
         )}
       </div>
     </div>
-  ));
+  ), looks);
 }

@@ -89,6 +89,17 @@ describe("paste", () => {
   test("an MDX text takes a paste as typing on the page: no commit here", () => {
     expect(pasteCommit({ commit: { changes: [{ target: { kind: "stamp", file: "slides/02.mdx", from: 2, to: 12, exact: true, original: "Hello deck" }, now: "Hello deck" }] }, sel: { for: 1, a: 0, b: 0 } }, ["x"])).toBeNull();
   });
+  test("the dev route reads Place freely and Put back, the page's box checked; the heading placed freely is selected as its text box", () => {
+    const box = { x: 96.5, y: 200, w: 900, h: 80, own: 56, words: { x: 96.5, y: 200, w: 900, h: 80 } };
+    expect(readRequest({ kind: "part", part: "title", change: { kind: "free", box } })).toEqual({ kind: "part", part: "title", change: { kind: "free", box } });
+    expect(readRequest({ kind: "part", part: "title", change: { kind: "free", box: { ...box, x: "1" } } })).toBeNull();
+    expect(readRequest({ kind: "part", part: "title", change: { kind: "free", box: { ...box, w: 1e9 } } })).toBeNull();
+    expect(readRequest({ kind: "part", part: "layer.title", change: { kind: "putBack" } })).toEqual({ kind: "part", part: "layer.title", change: { kind: "putBack" } });
+    const p = planRequest(ctx("slides/01.tsx"), { kind: "part", part: "title", change: { kind: "free", box } });
+    expect(p.ok && p.selection).toEqual({ path: "layer.title" });
+    expect(partView("slides/01.tsx", LAYOUT, "title")!.free).toBeNull();
+    expect(partView("slides/01.tsx", LAYOUT, "bullets.1")!.free).toContain("belongs to its list");
+  });
   test("the dev route reads paste and duplicate requests, the clipboard checked again", () => {
     expect(readRequest({ kind: "paste", path: "bullets.1", clip: { kind: "text", lines: ["a"] } })).toEqual({ kind: "paste", path: "bullets.1", clip: { kind: "text", lines: ["a"] } });
     expect(readRequest({ kind: "paste", path: "bullets.1", clip: { kind: "code", value: "x" } })).toBeNull();

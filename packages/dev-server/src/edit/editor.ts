@@ -17,6 +17,7 @@ import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops"
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
 import { LAYER_PATH, layerNoun, layerView, readLayer, type LayerView } from "./model/layer";
+import { freedOf, freeWhy } from "./model/free";
 import type { PartCurrent } from "./commands";
 import type { Splice } from "./splice";
 
@@ -34,6 +35,8 @@ export interface PartView {
   copyWhy?: string;
   /** An item of the free layer (`layer.t1`): its kind, order and settings. */
   layer?: LayerView;
+  /** Why this part of the layout cannot be placed freely (null: it can). */
+  free?: string | null;
 }
 
 /** A selected item of the free layer as the editor shows it. */
@@ -50,7 +53,7 @@ function layerPartView(file: string, src: string, name: string): PartView | null
     figure: null,
     list: null,
     ...copyOf(file, src, name),
-    layer: v,
+    layer: { ...v, freed: freedOf(file, src, name) },
   };
 }
 
@@ -70,6 +73,7 @@ export function partView(file: string, src: string, name: string): PartView | nu
     figure: o.figure,
     list: doc ? listState(doc, name) : null,
     ...copyOf(file, src, name),
+    free: freeWhy(file, src, name),
   };
 }
 
