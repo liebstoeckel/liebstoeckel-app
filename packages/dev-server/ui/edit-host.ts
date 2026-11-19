@@ -522,7 +522,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (m.phase === "end") {
       if (v.session?.id === m.session) {
         pendingMark = null;
-        set({ session: null });
+        // The text the page could not follow was put back as it ended: its notice is done.
+        set({ session: null, ...(v.notice?.text === MISS.mixed ? { notice: null } : {}) });
       }
       if (afterEnd) {
         const w = afterEnd;
