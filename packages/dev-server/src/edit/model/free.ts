@@ -3,7 +3,9 @@
 // free layer at the place it showed, in the look it had there: a text box with the
 // part's words and the look of the layout's text of that name, or a picture with the
 // part's file, description, fit and focus. The part itself stays in the file, hidden
-// through `parts`, and the item carries its name as its id (`title` and `layer.title`):
+// through `parts` in its space (`hidden: "keep-space"`: laid out, not drawn, so nothing
+// else on the slide moves; a pair written before as `hidden: true` keeps closing up and
+// is read the same), and the item carries its name as its id (`title` and `layer.title`):
 // that pair is how a part placed freely is known, with no field of its own. While the
 // pair stands, words typed or marked in the text box are written to the hidden part
 // too, so the slide's title stays what it shows. Putting back takes the item away and
@@ -11,7 +13,7 @@
 // part's own look there. Lists and their items, columns, charts and texts drawn
 // together with another one stay in the layout. Pure and browser-safe.
 
-import { LAYER_LOOKS, LAYOUT_SCHEMA, LAYOUT_PARTS, TEXT_SIZE_PX, plainText, stepOf, type PartOverride } from "@liebstoeckel/components/markup";
+import { LAYER_LOOKS, LAYOUT_SCHEMA, LAYOUT_PARTS, TEXT_SIZE_PX, partHidden, plainText, stepOf, type PartOverride } from "@liebstoeckel/components/markup";
 import { locatePicture, stateOf } from "../image";
 import { partName, partNoun } from "../parts";
 import { readSlide, nodeAt } from "./read";
@@ -79,7 +81,7 @@ export function freeWhy(file: string, src: string, path: string): string | null 
   if ("why" in f) return f.why;
   const doc = readSlide(file, src)!;
   if ("why" in doc.parts) return doc.parts.why;
-  if (doc.parts.overrides[path]?.hidden === true) return FREE_WORDS.hidden;
+  if (partHidden(doc.parts.overrides[path]?.hidden) !== null) return FREE_WORDS.hidden;
   const layer = readLayer(file, src);
   if (!layer) return FREE_WORDS.notLayout;
   if ("why" in layer) return layer.why;
@@ -99,7 +101,7 @@ export function freedPart(file: string, src: string, item: LayerEntry, layer?: L
   const doc = readSlide(file, src);
   if (!doc || "why" in doc.parts || !Object.hasOwn(LAYOUT_PARTS, doc.layout)) return null;
   const name = item.id;
-  if (!partName(doc.layout, name) || doc.parts.overrides[name]?.hidden !== true) return null;
+  if (!partName(doc.layout, name) || partHidden(doc.parts.overrides[name]?.hidden) === null) return null;
   const f = freeable(file, src, name);
   if ("why" in f || (f.kind === "text") !== (item.kind === "text") || (f.kind === "image") !== (item.kind === "image")) return null;
   return name;
@@ -174,10 +176,24 @@ export function freeOps(file: string, src: string, op: FreeOp): { ops: Array<Rec
   const { x: _x, y: _y, w: _w, h: _h, ...look } = current;
   return {
     ops: [
-      { op: "override", path: op.path, patch: { kind: "put", value: { ...look, hidden: true } } },
+      // Hidden in its space, so nothing else on the slide moves; its order among the
+      // layout's parts goes with its place.
+      { op: "override", path: op.path, patch: { kind: "put", value: { ...withoutZ(look), hidden: "keep-space" } } },
       { op: "insert", list: "layer", value: item, id: op.path },
     ],
   };
+}
+
+const withoutZ = (o: PartOverride): PartOverride => {
+  const { z: _z, ...rest } = o;
+  return rest;
+};
+
+/** Whether a part placed freely keeps its space in the layout (`hidden: "keep-space"`),
+ *  so Delete on its item closes the space up in the same change. */
+export function freedKeepsSpace(file: string, src: string, part: string): boolean {
+  const doc = readSlide(file, src);
+  return !!doc && !("why" in doc.parts) && doc.parts.overrides[part]?.hidden === "keep-space";
 }
 
 /** The ops that put a part placed freely back: the item taken away, its words written

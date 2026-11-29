@@ -9,7 +9,7 @@
 // to the slide; tones, sizes and alignments come from closed sets. Pure and
 // browser-safe.
 
-import { stepOf, TEXT_SIZES, TEXT_TONES, type PartOverride } from "@liebstoeckel/components/markup";
+import { LAYOUT_SCHEMA, layoutLists, partHidden, partZ, stepOf, TEXT_SIZES, TEXT_TONES, type PartOverride } from "@liebstoeckel/components/markup";
 import { stepMarks, TEXT_WORDS } from "./text";
 import { attrOf, type JsxElement } from "../jsx-scan";
 import { findPart, type PartRefusal } from "../parts";
@@ -27,6 +27,9 @@ export type OverridePatch =
    *  page showed it (it only picks which step of the closed set is written). */
   | { kind: "step"; by: 1 | -1; own?: number }
   | { kind: "hide"; hidden: boolean }
+  /** A moved part's place in the order of the layout's parts: in front of them (1),
+   *  behind them (-1), or none (null). */
+  | { kind: "order"; z: 1 | -1 | null }
   | { kind: "reset" }
   /** The whole override at once, as a pasted or duplicated item brings its own: every
    *  field through the same checks as above (whole numbers clamped to the slide, closed
@@ -144,6 +147,12 @@ export function planOverride(file: string, src: string, op: OverrideOp): OpPlann
     if (change.hidden === true) next.hidden = true;
     else if (change.hidden === false) delete next.hidden;
     else return no("invalid");
+  } else if (change.kind === "order") {
+    const why = orderWhy(file, src, name);
+    if (why) return refuse("invalid", why);
+    if (change.z === null) delete next.z;
+    else if (change.z === 1 || change.z === -1) next.z = change.z;
+    else return no("invalid");
   } else if (change.kind === "reset") {
     for (const k of Object.keys(next)) delete (next as Record<string, unknown>)[k];
   } else if (change.kind === "put") {
@@ -189,11 +198,50 @@ export function cleanOverride(v: unknown, text = true): PartOverride | null {
     if (o.bold === true) out.bold = true;
     if (o.italic === true) out.italic = true;
   }
-  if (o.hidden === true) out.hidden = true;
+  const z = partZ(o.z);
+  if (z !== null) out.z = z;
+  const hidden = partHidden(o.hidden);
+  if (hidden !== null) out.hidden = hidden;
   return Object.keys(out).length ? out : null;
 }
 
-const KEY_ORDER = ["x", "y", "w", "h", "tone", "size", "step", "align", "bold", "italic", "hidden"] as const;
+const KEY_ORDER = ["x", "y", "w", "h", "z", "tone", "size", "step", "align", "bold", "italic", "hidden"] as const;
+
+/** Why a part's order among the layout's parts cannot change (null: it can). */
+export const ORDER_WORDS = {
+  unmoved: "Only a part moved by hand has an order of its own. Drag it where it overlaps, then bring it forward or send it backward.",
+  trapped: "This part sits inside a part that was moved by hand, so it stays in that part's order. Order the part around it instead.",
+} as const;
+
+/** Why the part `name` of a layout slide cannot be put in front of or behind the
+ *  layout's other parts, from the file (null: it can): it has to be moved by hand, and
+ *  no part around it may be (a moved part is drawn as a layer of its own, which keeps
+ *  the order of what is inside it to itself). */
+export function orderWhy(file: string, src: string, name: string): string | null {
+  const f = findPart(file, src, name);
+  if ("ok" in f) return OVERRIDE_WORDS.gone;
+  const own = Object.hasOwn(f.current, name) ? f.current[name]! : {};
+  const moved = (o: PartOverride | undefined) => !!o && ["x", "y", "w", "h"].some((k) => typeof (o as Record<string, unknown>)[k] === "number" && (o as Record<string, number>)[k] !== 0);
+  if (!moved(own)) return ORDER_WORDS.unmoved;
+  for (const around of partsAround(f.found.layout, name)) if (moved(f.current[around])) return ORDER_WORDS.trapped;
+  return null;
+}
+
+/** The parts of a layout that hold part `name`: the item of a list a piece belongs to
+ *  (`stat.1` for `stat.1.label`), the part around a list's items (`list`, `stats`), a
+ *  column (`left` for `left.bullets.2`). */
+export function partsAround(layout: string, name: string): string[] {
+  if (!Object.hasOwn(LAYOUT_SCHEMA, layout)) return [];
+  const out = new Set<string>();
+  const bits = name.split(".");
+  // Every shorter name made of its leading words (`left.bullets.2` for its detail).
+  for (let k = 1; k < bits.length; k++) out.add(bits.slice(0, k).join("."));
+  for (const l of layoutLists(layout)) {
+    if (l.container && (name === l.part || name.startsWith(`${l.part}.`))) out.add(l.container);
+  }
+  out.delete(name);
+  return [...out];
+}
 
 /** `{ title: { x: 40, y: -12 }, "bullets.2": { tone: "accent" } }`, or null when empty. */
 export function writeParts(parts: Record<string, PartOverride>): string | null {

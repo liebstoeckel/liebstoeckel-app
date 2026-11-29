@@ -250,8 +250,39 @@ describe("parts, blocks, pictures", () => {
       ["tell", "The heading is placed freely now: drag it anywhere. Back into the layout puts it back."],
       ["partChange", { kind: "putBack" }],
       ["tell", "The heading is back in the layout, in its look there."],
-      [undefined, [{ op: "remove", path: "layer.title" }]],
+      [undefined, [{ op: "remove", path: "layer.title" }, { op: "override", path: "title", patch: { kind: "hide", hidden: true } }]],
       ["tell", "The text box deleted. The heading stays hidden in the slide: select it in Edit mode and Show brings it back."],
+    ]);
+  });
+
+  test("one order per slide: the steps a layer item takes, as the file allows them; a moved layout part's order among the layout's parts", () => {
+    const layer = { id: "s1", kind: "shape" as const, shape: "rect" as const, index: 0, count: 2, handles: "box" as const, tone: null, step: 0, look: null, align: null, bold: false, italic: false, fill: "muted", stroke: null, weight: null, radius: null, behind: false, order: { forward: null, backward: null, front: null, back: "It is at the back already, behind the layout's own text and pictures." } };
+    const item = { ...NONE, part: { noun: "the rectangle", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null, path: "layer.s1", layer }, movable: true };
+    expect(view("layer.backward", item)).toMatchObject({ shown: true, disabled: null, title: expect.stringContaining("behind it") });
+    expect(view("layer.back", item).disabled).toBe("It is at the back already, behind the layout's own text and pictures.");
+    const r = recorder();
+    runCommand("layer.backward", item, r.a);
+    runCommand("layer.front", item, r.a);
+    expect(r.calls).toEqual([
+      [undefined, [{ op: "order", path: "layer.s1", to: "backward" }]],
+      [undefined, [{ op: "order", path: "layer.s1", to: "front" }]],
+    ]);
+    // A layout part: off with the reason the file gives, else -1, none, 1.
+    const part = (current: object) => ({ ...NONE, part: { noun: "the chart", text: false, current: { bold: false, italic: false, hidden: false, moved: true, ...current }, figure: null, path: "chart" }, movable: true });
+    expect(shown("layer.forward", FIX.part)).toBe(false);
+    expect(view("layer.forward", part({ order: "Only a part moved by hand has an order of its own." })).disabled).toBe("Only a part moved by hand has an order of its own.");
+    expect(view("layer.backward", part({ order: null, z: -1 })).disabled).toBe("The chart is behind the layout's other parts already.");
+    expect(view("layer.front", part({ order: null, z: 1 })).disabled).toBe("The chart is in front of the layout's other parts already.");
+    const p = recorder();
+    runCommand("layer.backward", part({ order: null }), p.a);
+    runCommand("layer.forward", part({ order: null, z: -1 }), p.a);
+    runCommand("layer.forward", part({ order: null }), p.a);
+    runCommand("layer.back", part({ order: null, z: 1 }), p.a);
+    expect(p.calls).toEqual([
+      ["partChange", { kind: "order", z: -1 }],
+      ["partChange", { kind: "order", z: null }],
+      ["partChange", { kind: "order", z: 1 }],
+      ["partChange", { kind: "order", z: -1 }],
     ]);
   });
 

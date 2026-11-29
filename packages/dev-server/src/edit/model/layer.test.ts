@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
 import { planDrag } from "../page-ops";
 import { readLayoutChange } from "../messages";
-import { cleanLayerItem, deckPicture, keepOnCanvas, LAYER_WORDS, planLayerPaste, readLayer } from "./layer";
+import { cleanLayerItem, deckPicture, keepOnCanvas, LAYER_WORDS, layerView, ORDER_LAYER_WORDS, planLayerPaste, readLayer, type LayerOrder } from "./layer";
 import { planOp, planOps, type Op } from "./ops";
 
 const TSX = "slides/s.tsx";
@@ -125,6 +125,69 @@ describe("move, remove, set", () => {
     expect(items(TSX, front).map((i) => i.id)).toEqual(["t1", "a1", "s1"]);
     const back = run(TSX, L3, { op: "move", path: "layer.a1", to: { list: "layer", index: 0 } }).text;
     expect(items(TSX, back).map((i) => i.id)).toEqual(["a1", "s1", "t1"]);
+  });
+
+  test("one order across three groups: behind the content, the content, in front", () => {
+    const order = (src: string, id: string, to: LayerOrder) => run(TSX, src, { op: "order", path: `layer.${id}`, to }).text;
+    const seen = (src: string) => items(TSX, src).map((i) => `${i.id}${i.value.behind === true ? "<" : ""}`);
+    const changed = (a: string, b: string) => {
+      const la = a.split("\n");
+      const lb = b.split("\n");
+      return la.map((l, k) => (l === lb[k] ? null : k)).filter((k) => k !== null);
+    };
+    // Send backward from the front-most group's first item: it goes behind the content, one field on its own line.
+    const s1b = order(L3, "s1", "backward");
+    expect(seen(s1b)).toEqual(["s1<", "t1", "a1"]);
+    expect(changed(L3, s1b)).toHaveLength(1);
+    expect(s1b).toContain('{ id: "s1", kind: "shape", shape: "rect", x: 100, y: 100, w: 200, h: 120, behind: true },');
+    // Bring forward from the last item behind: back in front, the same line again.
+    expect(order(s1b, "s1", "forward")).toBe(L3);
+    // To back from the front: behind and first.
+    const a1 = order(L3, "a1", "back");
+    expect(seen(a1)).toEqual(["a1<", "s1", "t1"]);
+    // Within the group behind; then to the front from behind.
+    const two = order(a1, "s1", "backward");
+    expect(seen(two)).toEqual(["a1<", "s1<", "t1"]);
+    expect(seen(order(two, "s1", "backward"))).toEqual(["s1<", "a1<", "t1"]);
+    expect(seen(order(two, "a1", "front"))).toEqual(["s1<", "t1", "a1"]);
+    // The ends say so.
+    const why = (src: string, id: string, to: LayerOrder) => refusal(TSX, src, { op: "order", path: `layer.${id}`, to } as Op);
+    expect(why(two, "a1", "back")).toBe(ORDER_LAYER_WORDS.back);
+    expect(why(two, "a1", "backward")).toBe(ORDER_LAYER_WORDS.back);
+    expect(why(L3, "a1", "forward")).toBe(ORDER_LAYER_WORDS.front);
+    expect(why(L3, "a1", "front")).toBe(ORDER_LAYER_WORDS.front);
+    // The view says what each step does now.
+    const doc = readLayer(TSX, two);
+    if (!doc || "why" in doc) throw new Error("no layer");
+    expect(layerView(doc, "layer.a1", two)!.order).toEqual({ forward: null, backward: ORDER_LAYER_WORDS.back, front: null, back: ORDER_LAYER_WORDS.back });
+    expect(layerView(doc, "layer.t1", two)!.order).toEqual({ forward: ORDER_LAYER_WORDS.front, backward: null, front: ORDER_LAYER_WORDS.front, back: null });
+    expect(layerView(doc, "layer.s1", two)!.behind).toBe(true);
+  });
+
+  test("a list that does not put the items behind first is read as the person sees it, and written so when an item moves", () => {
+    const odd = WITH(`        { id: "t1", kind: "text", x: 120, y: 130, w: 160, text: "Hi" },
+        { id: "s1", kind: "shape", shape: "rect", x: 100, y: 100, w: 200, h: 120, behind: true },
+`);
+    const text = run(TSX, odd, { op: "order", path: "layer.t1", to: "backward" } as Op).text;
+    expect(items(TSX, text).map((i) => `${i.id}${i.value.behind === true ? "<" : ""}`)).toEqual(["s1<", "t1<"]);
+  });
+
+  test("nothing goes behind on an MDX slide, nor under a picture that fills a title slide", () => {
+    const mdx = `${PROSE}\n<Layer items={[\n  { id: "t1", kind: "text", x: 0, y: 0, w: 100, text: "a" },\n]} />\n`;
+    expect(refusal(MDX, mdx, { op: "order", path: "layer.t1", to: "back" } as Op)).toBe(ORDER_LAYER_WORDS.mdx);
+    expect(refusal(MDX, mdx, { op: "order", path: "layer.t1", to: "backward" } as Op)).toBe(ORDER_LAYER_WORDS.mdx);
+    const cover = `import { TitleSlide } from "@liebstoeckel/components";\nimport p from "../assets/p.webp";\n\nexport default function S() {\n  return (\n    <TitleSlide\n      title="Hi"\n      image={{ src: p, alt: "", placement: "background" }}\n      layer={[\n        { id: "s1", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 100 },\n      ]}\n    />\n  );\n}\n`;
+    expect(refusal(TSX, cover, { op: "order", path: "layer.s1", to: "back" } as Op)).toBe(ORDER_LAYER_WORDS.cover);
+    expect(refusal(TSX, cover.replace("background", "beside"), { op: "order", path: "layer.s1", to: "back" } as Op)).toBeNull();
+  });
+
+  test("a pasted item keeps behind and goes with the items behind", () => {
+    const back = run(TSX, L3, { op: "order", path: "layer.s1", to: "back" } as Op).text;
+    const p = planLayerPaste(TSX, back, [{ kind: "shape", shape: "rect", x: 500, y: 100, w: 200, h: 120, behind: true }]);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(back, p.splices);
+    if (!r.ok) throw new Error("splices");
+    expect(items(TSX, r.text).map((i) => `${i.id}${i.value.behind === true ? "<" : ""}`)).toEqual(["s1<", "s2<", "t1", "a1"]);
   });
 
   test("remove an item; the last one takes the prop with it", () => {

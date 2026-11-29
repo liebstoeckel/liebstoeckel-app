@@ -3,7 +3,7 @@ import { applySplices, type Splice } from "../splice";
 import { partName, readParts } from "../parts";
 import { flatten, scanCode } from "../jsx-scan";
 import { planOp } from "./ops";
-import { OVERRIDE_WORDS, type OverridePatch } from "./override";
+import { cleanOverride, ORDER_WORDS, orderWhy, OVERRIDE_WORDS, partsAround, type OverridePatch } from "./override";
 
 const FILE = "slides/02-plan.tsx";
 const BULLETS = `import { BulletsSlide } from "@liebstoeckel/components";
@@ -55,6 +55,56 @@ describe("override", () => {
     // A name the layout does not have is kept in the file as written.
     const out = step(src, "title", { kind: "move", dx: 400, dy: 0 });
     expect(out).toContain(`parts={{ quote: { x: 1 }, title: { x: 1280, note: "hand" } }}`);
+  });
+});
+
+describe("an order among the layout's parts, and the two hidden forms", () => {
+  /** A change applied; its inverse gives the file back byte for byte (one Undo). */
+  const once = (src: string, part: string, change: OverridePatch) => {
+    const r = override(src, part, change);
+    if (!r.ok) throw new Error(r.words);
+    const a = applySplices(src, r.splices);
+    if (!a.ok) throw new Error(a.reason);
+    const back = applySplices(a.text, a.inverse);
+    expect(back.ok && back.text).toBe(src);
+    return a.text;
+  };
+  test("a moved part goes in front of or behind the others: -1, none, 1, one field each", () => {
+    const moved = step(BULLETS, "title", { kind: "move", dx: 40, dy: 200 });
+    const behind = once(moved, "title", { kind: "order", z: -1 });
+    expect(behind).toContain("parts={{ title: { x: 40, y: 200, z: -1 } }}");
+    const none = once(behind, "title", { kind: "order", z: null });
+    expect(none).toBe(moved);
+    expect(once(moved, "title", { kind: "order", z: 1 })).toContain("parts={{ title: { x: 40, y: 200, z: 1 } }}");
+    // A move keeps it; a reset takes it with the rest.
+    expect(step(behind, "title", { kind: "move", dx: 8, dy: 0 })).toContain("parts={{ title: { x: 48, y: 200, z: -1 } }}");
+    expect(step(behind, "title", { kind: "reset" })).toBe(BULLETS);
+  });
+  test("only on a part moved by hand, and not inside another part moved by hand", () => {
+    expect(orderWhy(FILE, BULLETS, "title")).toBe(ORDER_WORDS.unmoved);
+    const r = override(BULLETS, "title", { kind: "order", z: 1 });
+    expect(!r.ok && r.words).toBe(ORDER_WORDS.unmoved);
+    const bullet = step(BULLETS, "bullets.1", { kind: "move", dx: 10, dy: 10 });
+    expect(orderWhy(FILE, bullet, "bullets.1")).toBeNull();
+    const inMoved = step(bullet, "list", { kind: "move", dx: 0, dy: 30 });
+    expect(orderWhy(FILE, inMoved, "bullets.1")).toBe(ORDER_WORDS.trapped);
+    expect(orderWhy(FILE, inMoved, "list")).toBeNull();
+    expect(partsAround("BulletsSlide", "bullets.1.detail").sort()).toEqual(["bullets", "bullets.1", "list"]);
+    expect(partsAround("TwoColumnSlide", "left.bullets.0").sort()).toEqual(["left", "left.bullets"]);
+    expect(partsAround("BigStatSlide", "stat.1.label").sort()).toEqual(["stat", "stat.1", "stats"]);
+  });
+  test("the cleaner a paste, a duplicate and Place freely go through keeps both hidden forms and an order", () => {
+    expect(cleanOverride({ hidden: "keep-space" })).toEqual({ hidden: "keep-space" });
+    expect(cleanOverride({ hidden: true, x: 4 })).toEqual({ x: 4, hidden: true });
+    expect(cleanOverride({ x: 4, z: -1 })).toEqual({ x: 4, z: -1 });
+    for (const v of ["kept", "true", 1, false, null]) expect(cleanOverride({ hidden: v })).toBeNull();
+    for (const z of [2, 0, "1", true, -1.5]) expect(cleanOverride({ z })).toBeNull();
+    const put = once(BULLETS, "title", { kind: "put", value: { tone: "accent", hidden: "keep-space" } });
+    expect(put).toContain('parts={{ title: { tone: "accent", hidden: "keep-space" } }}');
+    expect(readParts(put, flatten(scanCode(put)!).find((e) => e.name === "BulletsSlide")!)!.title).toEqual({ tone: "accent", hidden: "keep-space" });
+    // Hide writes true over the space kept (the slide closes up); Show takes either off.
+    expect(once(put, "title", { kind: "hide", hidden: true })).toContain('parts={{ title: { tone: "accent", hidden: true } }}');
+    expect(once(put, "title", { kind: "hide", hidden: false })).toContain('parts={{ title: { tone: "accent" } }}');
   });
 });
 

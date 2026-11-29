@@ -16,7 +16,7 @@ import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
 import type { BarAction, BarState } from "./messages";
 import type { PartFigure } from "./parts";
 import type { ManyChange, Op, PartChange } from "./model";
-import type { LayerView } from "./model/layer";
+import { ORDER_LAYER_WORDS, type LayerOrder, type LayerView } from "./model/layer";
 import { HIGHLIGHTS, TONES } from "./plan";
 import { stepMarks } from "./model/text";
 import type { CharMarks } from "@liebstoeckel/components/markup";
@@ -33,6 +33,12 @@ export interface PartCurrent {
   italic: boolean;
   hidden: boolean;
   moved: boolean;
+  /** Its place in the order of the layout's parts: in front of them (1), behind them
+   *  (-1), none (null or left out). */
+  z?: 1 | -1 | null;
+  /** Why its order among the layout's parts cannot change (null: it can); left out
+   *  where the host does not tell. */
+  order?: string | null;
 }
 
 /** One of several selected parts of a layout slide, as the editor read it from the file. */
@@ -848,30 +854,54 @@ function itemMove(id: "item.up" | "item.down", by: -1 | 1): Command {
 const layerOf = (s: EditState): (LayerView & { path: string }) | null => (s.part?.layer && !s.text && !s.many ? { ...s.part.layer, path: `layer.${s.part.layer.id}` } : null);
 const ops = (list: Op[], done?: string): RunOut => edit({ ops: list }, done);
 const FREE_UNSEEN = "The slide has not shown where this part is yet. Try again in a moment.";
-const BEHIND_LAYOUT = "The layout's own text and pictures stay behind text boxes, pictures and shapes.";
+/** What each step does, in words, for its tooltip. */
+const ORDER_TITLES: Record<LayerOrder, string> = {
+  forward: "one step: from behind the layout's text to in front of it, too",
+  backward: "one step: from in front of the layout's text to behind it, too",
+  front: "in front of everything on the slide",
+  back: "behind the layout's own text and pictures",
+};
 
-/** Bring forward, Send backward, To front, To back: the item's place in the order. */
-function order(id: "layer.forward" | "layer.backward" | "layer.front" | "layer.back", title: string, icon: string, to: (v: LayerView) => number): Command {
-  const back = id === "layer.backward" || id === "layer.back";
+/** The steps of a layout part's order among the layout's parts: -1, none, 1. */
+const Z_STEP: Record<LayerOrder, (z: 1 | -1 | null) => 1 | -1 | null> = {
+  forward: (z) => (z === -1 ? null : 1),
+  backward: (z) => (z === 1 ? null : -1),
+  front: () => 1,
+  back: () => -1,
+};
+
+/** Bring forward, Send backward, To front, To back: one order per slide, the items
+ *  behind the layout's content, the content, the items in front; for a layout part
+ *  moved by hand, its order among the layout's parts. */
+function order(id: "layer.forward" | "layer.backward" | "layer.front" | "layer.back", title: string, icon: string, to: LayerOrder): Command {
   return {
     id,
-    title: () => (back ? `${title}. ${BEHIND_LAYOUT}` : title),
+    title: (s) => (layerOf(s) ? `${title}: ${ORDER_TITLES[to]}` : `${title}: ${to === "forward" || to === "front" ? "in front of" : "behind"} the layout's other parts`),
     group: "layer",
     icon,
     keys: [],
     changes: true,
     when(s) {
       const v = layerOf(s);
-      if (!v) return "hidden";
-      if (v.count < 2) return { disabled: "It is the only text box, picture or shape on this slide." };
-      if (!back && v.index >= v.count - 1) return { disabled: `${capital(s.part!.noun)} is in front already.` };
-      if (back && v.index === 0) return { disabled: `${capital(s.part!.noun)} is at the back already. ${BEHIND_LAYOUT}` };
+      if (v) {
+        const fwd = to === "forward" || to === "front";
+        const why = v.order ? v.order[to] : v.count < 2 ? "It is the only text box, picture or shape on this slide." : fwd && v.index >= v.count - 1 ? ORDER_LAYER_WORDS.front : !fwd && v.index === 0 ? ORDER_LAYER_WORDS.back : null;
+        return why ? { disabled: why } : "shown";
+      }
+      // A part of the layout that was moved: its order among the layout's parts.
+      const p = s.part;
+      if (!s.on || s.text || s.many || !p || p.layer || p.current.order === undefined) return "hidden";
+      if (p.current.order) return { disabled: p.current.order };
+      const z = p.current.z ?? null;
+      if (Z_STEP[to](z) === z) return { disabled: to === "forward" || to === "front" ? `${capital(p.noun)} is in front of the layout's other parts already.` : `${capital(p.noun)} is behind the layout's other parts already.` };
       return "shown";
     },
     run(s) {
       const v = layerOf(s);
-      if (!v) return null;
-      return ops([{ op: "move", path: v.path, to: { list: "layer", index: Math.max(0, Math.min(v.count - 1, to(v))) } }]);
+      if (v) return ops([{ op: "order", path: v.path, to }]);
+      const p = s.part;
+      if (!p || p.layer) return null;
+      return edit({ part: { kind: "order", z: Z_STEP[to](p.current.z ?? null) } });
     },
   };
 }
@@ -964,10 +994,10 @@ function insertOn(kind: "text" | "rect" | "ellipse" | "line" | "arrow" | "pictur
 }
 
 const LAYER_COMMANDS: readonly Command[] = [
-  order("layer.forward", "Bring forward", "bring-to-front", (v) => v.index + 1),
-  order("layer.backward", "Send backward", "send-to-back", (v) => v.index - 1),
-  order("layer.front", "Bring to front", "arrow-up-to-line", (v) => v.count - 1),
-  order("layer.back", "Send to back", "arrow-down-to-line", () => 0),
+  order("layer.forward", "Bring forward", "bring-to-front", "forward"),
+  order("layer.backward", "Send backward", "send-to-back", "backward"),
+  order("layer.front", "Bring to front", "arrow-up-to-line", "front"),
+  order("layer.back", "Send to back", "arrow-down-to-line", "back"),
   shapeSetting("layer.fill", "Fill", "paint-bucket", "fill", "fill", (v) => (v.shape === "line" || v.shape === "arrow" ? "A line has no inside to fill. Use Outline for its colour." : null)),
   shapeSetting("layer.outline", "Outline", "square-dashed", "stroke", "outline", () => null),
   shapeSetting("layer.weight", "Line weight", "minus", "weight", "weight", () => null),
@@ -1280,7 +1310,9 @@ export const COMMANDS: readonly Command[] = [
       if (s.many) return edit({ many: { kind: "delete" } });
       const v = layerOf(s);
       // A text box taken out of the layout goes; the part it came from stays hidden.
-      if (v?.freed) return ops([{ op: "remove", path: v.path }], `${capital(s.part!.noun)} deleted. ${capital(v.freed.noun)} stays hidden in the slide: select it in Edit mode and Show brings it back.`);
+      // The part it was taken from stays hidden, and the space it kept closes up, in the
+      // same change: one Undo brings back both.
+      if (v?.freed) return ops([{ op: "remove", path: v.path }, { op: "override", path: v.freed.part, patch: { kind: "hide", hidden: true } }], `${capital(s.part!.noun)} deleted. ${capital(v.freed.noun)} stays hidden in the slide: select it in Edit mode and Show brings it back.`);
       if (v) return ops([{ op: "remove", path: v.path }]);
       const l = s.list;
       if (l && l.index !== null && !l.piece) return edit({ list: { op: "remove", path: `${l.list}.${l.index}` } });

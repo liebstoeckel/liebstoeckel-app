@@ -12,12 +12,13 @@ import { partNoun, partOptions, type PartFigure } from "./parts";
 import { checkTarget, opRefusal, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
 import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type Op, type OpSelection, type PartChange } from "./model";
 import { SELECT_MAX } from "./selection";
-import { stepOf } from "@liebstoeckel/components/markup";
+import { partHidden, partZ, stepOf } from "@liebstoeckel/components/markup";
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
 import { LAYER_PATH, layerNoun, layerView, readLayer, type LayerView } from "./model/layer";
 import { freedOf, freeWhy } from "./model/free";
+import { orderWhy } from "./model/override";
 import type { PartCurrent } from "./commands";
 import type { Splice } from "./splice";
 
@@ -43,7 +44,7 @@ export interface PartView {
 function layerPartView(file: string, src: string, name: string): PartView | null {
   const doc = readLayer(file, src);
   if (!doc || "why" in doc) return null;
-  const v = layerView(doc, name);
+  const v = layerView(doc, name, src);
   if (!v) return null;
   return {
     name,
@@ -69,7 +70,8 @@ export function partView(file: string, src: string, name: string): PartView | nu
     name,
     noun: partNoun(name),
     text: o.text,
-    current: { tone: c.tone, size: c.size, ...(stepOf(c.step) ? { step: c.step } : {}), align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined },
+    // Hidden either way (a part kept in its space too): Show takes either off.
+    current: { tone: c.tone, size: c.size, ...(stepOf(c.step) ? { step: c.step } : {}), align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: partHidden(c.hidden) !== null, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined, z: partZ(c.z), order: orderWhy(file, src, name) },
     figure: o.figure,
     list: doc ? listState(doc, name) : null,
     ...copyOf(file, src, name),

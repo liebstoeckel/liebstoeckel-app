@@ -29,7 +29,7 @@ import { planBoxOverride, type BoxOptions } from "./box";
 import { COMPONENT_PATH, planComponentOp } from "./component";
 import { cleanItem } from "./clipboard";
 import { freeOps, mirrorPart, putBackOps, type FreeOp, type UnfreeOp } from "./free";
-import { isLayerOp, LAYER_PATH, planLayerOp } from "./layer";
+import { isLayerOp, LAYER_PATH, planLayerOp, type LayerOrder } from "./layer";
 import { LAYOUT_PATH, planLayoutSet } from "./map-layout";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
@@ -267,7 +267,11 @@ export function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { 
 const isIndex = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
 
 /** A change to a layout slide's document model, named by path. */
-export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp | FreeOp | UnfreeOp;
+export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp | LayerOrderOp | FreeOp | UnfreeOp;
+
+/** A step of a layer item in the slide's one order (behind the layout's content, the
+ *  content, in front). */
+export type LayerOrderOp = { op: "order"; path: string; to: LayerOrder };
 
 /** A new item on the slide's free layer (`index`: its place in the order, the front
  *  when left out; `value`: its kind and fields, a picture by its deck path). */

@@ -663,6 +663,7 @@ export function readPartChange(v: unknown): PartChange | null {
     return { kind: "free", box: { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.words ? { words: b.words } : {}), ...(own !== null ? { own } : {}) } };
   }
   if (c.kind === "hide") return typeof c.hidden === "boolean" ? { kind: "hide", hidden: c.hidden } : null;
+  if (c.kind === "order") return c.z === 1 || c.z === -1 || c.z === null ? { kind: "order", z: c.z } : null;
   // Free text, so checked here as well as when it is planned: short, one line, no
   // control characters or direction overrides.
   if (c.kind === "figure") return typeof c.text === "string" && figureTextOk(c.text) ? { kind: "figure", text: c.text } : null;

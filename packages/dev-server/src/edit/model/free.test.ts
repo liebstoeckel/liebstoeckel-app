@@ -62,7 +62,9 @@ describe("placing a layout's part freely", () => {
     const { text, selection } = run(TITLE, { op: "free", path: "title", box: BOX });
     expect(items(text)).toEqual([{ id: "title", kind: "text", look: "title", x: 136, y: 220, w: 803, text: "Quarterly **review**", tone: "accent" }]);
     // Its place by hand is let go (the item has the place now), its look kept for the way back.
-    expect(overrides(text)!.title).toEqual({ tone: "accent", hidden: true });
+    // Hidden in its space: laid out but not drawn, so nothing else on the slide moves.
+    expect(overrides(text)!.title).toEqual({ tone: "accent", hidden: "keep-space" });
+    expect(text).toContain('parts={{ title: { tone: "accent", hidden: "keep-space" } }}');
     expect(text).toContain('layer={[\n        { id: "title", kind: "text", look: "title", x: 136, y: 220, w: 803, text: "Quarterly **review**", tone: "accent" },\n      ]}');
     expect(selection).toEqual({ path: "layer.title" });
     expect(freedOf(TSX, text, "layer.title")).toEqual({ part: "title", noun: "the heading" });
@@ -85,7 +87,7 @@ describe("placing a layout's part freely", () => {
     expect(items(text)).toEqual([{ id: "image", kind: "image", src: "hero", alt: "The team", fit: "cover", focus: "50% 30%", x: 700, y: 60, w: 480, h: 600 }]);
     // No second import of the same file.
     expect(text.match(/import hero/g)).toHaveLength(1);
-    expect(overrides(text)!.image).toEqual({ hidden: true });
+    expect(overrides(text)!.image).toEqual({ hidden: "keep-space" });
   });
 
   test("what stays in the layout, in words", () => {
@@ -145,6 +147,26 @@ describe("placing a layout's part freely", () => {
     const free2 = run(BULLETS, { op: "free", path: "title", box: BOX }).text;
     const shown = run(free2, { op: "override", path: "title", patch: { kind: "hide", hidden: false } }).text;
     expect(freedOf(TSX, shown, "layer.title")).toBeNull();
+  });
+
+  test("a pair written before with hidden: true is the same pair: put back, words typed, Delete", () => {
+    const free = run(TITLE, { op: "free", path: "title", box: BOX }).text;
+    const old = free.replace('hidden: "keep-space"', "hidden: true");
+    expect(freedOf(TSX, old, "layer.title")).toEqual({ part: "title", noun: "the heading" });
+    expect(overrides(run(old, { op: "unfree", path: "layer.title" }).text)!.title).toEqual({ tone: "accent" });
+    const typed = run(old, { op: "text", path: "layer.title", value: "Quarterly review now" } as Op).text;
+    expect(typed).toContain('title="Quarterly **review now**"');
+    // Delete on the item: the space closes up (hidden: true) in the same change; an old pair stays as it was.
+    const del = (src: string) => run(src, [{ op: "remove", path: "layer.title" }, { op: "override", path: "title", patch: { kind: "hide", hidden: true } }]).text;
+    expect(overrides(del(free))!.title).toEqual({ tone: "accent", hidden: true });
+    expect(del(free)).not.toContain("layer=");
+    expect(overrides(del(old))!.title).toEqual({ tone: "accent", hidden: true });
+  });
+
+  test("a part hidden either way cannot be placed freely; the order of a moved part does not go with it", () => {
+    for (const h of ["true", '"keep-space"']) expect(freeWhy(TSX, TITLE.replace("{ x: 40, tone", `{ hidden: ${h}, x: 40, tone`), "title")).toBe(FREE_WORDS.hidden);
+    const ordered = TITLE.replace("{ x: 40, tone", "{ x: 40, z: -1, tone");
+    expect(overrides(run(ordered, { op: "free", path: "title", box: BOX }).text)!.title).toEqual({ tone: "accent", hidden: "keep-space" });
   });
 
   test("free and put back: every text a layout can place freely, round trip", () => {

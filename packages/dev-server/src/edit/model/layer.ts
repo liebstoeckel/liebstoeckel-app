@@ -3,7 +3,9 @@
 // slide in one top-level `<Layer items={[...]} />` block. An item is named `layer.<id>`
 // and changed with the ops every part takes: `insert` (a new item with a fresh short id;
 // the prop or the block is written with the first one), `remove` (the prop or the block
-// goes with the last one), `move` (its place in the order: later is in front), `set` (its
+// goes with the last one), `move` (its place in the list: later is in front), `order` (a
+// step in the one order the person sees: the items behind the layout's content, the
+// content, the items in front; across the content it flips `behind`), `set` (its
 // numbers and its settings from the closed sets of the components' item schema), and
 // `text`/`mark` on a text box's words (the layouts' inline markup). Every item is written
 // on a line of its own, so a drag changes one line. A picture's `src` is the binding of a
@@ -231,6 +233,7 @@ export function cleanLayerItem(v: unknown): NewItem | null {
     if (align) f.align = align;
     if (o.bold === true) f.bold = true;
     if (o.italic === true) f.italic = true;
+    if (o.behind === true) f.behind = true;
     return { kind, fields: f };
   }
   if (kind === "image") {
@@ -240,6 +243,7 @@ export function cleanLayerItem(v: unknown): NewItem | null {
     const fit = enumOf(o.fit, LAYER_ITEM_FIELDS.image.fit.values);
     if (fit) f.fit = fit;
     if (typeof o.focus === "string" && FOCUS.test(o.focus)) f.focus = o.focus;
+    if (o.behind === true) f.behind = true;
     return { kind, fields: f, path };
   }
   for (const k of ["fill", "stroke"] as const) {
@@ -250,6 +254,7 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   if (weight) f.weight = weight;
   const radius = enumOf(o.radius, LAYER_ITEM_FIELDS.shape.radius.values);
   if (radius && f.shape === "rect") f.radius = radius;
+  if (o.behind === true) f.behind = true;
   return { kind, fields: f };
 }
 
@@ -286,7 +291,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius"];
+const KEY_ORDER = ["id", "kind", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "behind"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source as the name of its import. */
@@ -439,6 +444,7 @@ type LayerOp =
   | { op: "insert"; list: "layer"; index?: number; value: unknown; id?: string }
   | { op: "remove"; path: string }
   | { op: "move"; path: string; to: { list: string; index: number } }
+  | { op: "order"; path: string; to: LayerOrder }
   | { op: "set"; path: string; value: unknown }
   | TextOp
   | MarkOp;
@@ -487,8 +493,97 @@ export function planLayerOp(file: string, src: string, op: LayerOp): OpPlanned {
     for (let k = 0; k < texts.length; k++) if (order[k] !== texts[k]) splices.push({ from: list.items[k]!.from, to: list.items[k]!.to, expect: texts[k]!, insert: order[k]! });
     return finish(src, splices, { path });
   }
+  if (op.op === "order") return planOrder(src, doc, item, op.to);
   if (op.op === "set") return planSet(src, doc, item, op.value);
   return planText(src, item, op);
+}
+
+// ---- the one order: behind the content, the content, in front ----
+
+/** A step in the order the person sees: one place forward or backward (across the
+ *  layout's content too), or all the way to the front or the back. */
+export type LayerOrder = "forward" | "backward" | "front" | "back";
+
+export const ORDER_LAYER_WORDS = {
+  front: "It is in front of everything on the slide already.",
+  back: "It is at the back already, behind the layout's own text and pictures.",
+  mdx: "On an MDX slide text boxes, pictures and shapes stay in front of the slide's text.",
+  cover: "The slide's picture fills the whole slide behind its text, so something behind the text would not show. Put the picture beside the text first.",
+} as const;
+
+/** The items as the person sees them, back to front: those behind first, then those in
+ *  front, each group in list order. */
+export function seenOrder(doc: LayerDoc): { behind: LayerEntry[]; front: LayerEntry[] } {
+  return { behind: doc.items.filter((i) => i.value.behind === true), front: doc.items.filter((i) => i.value.behind !== true) };
+}
+
+/** Why no item of this slide can go behind the layout's content (null: they can): an MDX
+ *  slide's prose is no element to go under, and a title slide's picture filling the
+ *  slide would cover it. */
+export function behindWhy(doc: LayerDoc, src: string): string | null {
+  if (doc.form !== "layout" || !doc.el) return ORDER_LAYER_WORDS.mdx;
+  const image = attrOf(doc.el, "image");
+  if (image?.value && /\bplacement\s*:\s*["']background["']/.test(src.slice(image.value.from, image.value.to))) return ORDER_LAYER_WORDS.cover;
+  return null;
+}
+
+/** Where an item goes in the order: the new list (back to front, those behind first) and
+ *  which are behind; null when it does not move, a reason when it cannot. */
+function reorder(doc: LayerDoc, src: string, item: LayerEntry, to: LayerOrder): { list: LayerEntry[]; behind: Set<LayerEntry> } | null | { why: string } {
+  const { behind, front } = seenOrder(doc);
+  const canBehind = behindWhy(doc, src);
+  // The seen list with the content as one step between the groups.
+  const CONTENT = null;
+  const seen: Array<LayerEntry | null> = [...behind, CONTENT, ...front];
+  const at = seen.indexOf(item);
+  const next = seen.slice();
+  next.splice(at, 1);
+  let place: number;
+  if (to === "forward") place = at + 1;
+  else if (to === "backward") place = at - 1;
+  else if (to === "front") place = next.length;
+  else place = 0;
+  const lowest = canBehind ? next.indexOf(CONTENT) + 1 : 0;
+  if (place < lowest) {
+    if (at <= lowest) return { why: canBehind && at === lowest && behind.length === 0 ? canBehind : ORDER_LAYER_WORDS.back };
+    place = lowest;
+  }
+  if (place > next.length) return { why: ORDER_LAYER_WORDS.front };
+  if (to === "front" && at === seen.length - 1) return { why: ORDER_LAYER_WORDS.front };
+  next.splice(place, 0, item);
+  const c = next.indexOf(CONTENT);
+  const list = next.filter((e): e is LayerEntry => e !== CONTENT);
+  const back = new Set(next.slice(0, c) as LayerEntry[]);
+  const same = list.every((e, k) => e === doc.items[k]) && list.every((e) => back.has(e) === (e.value.behind === true));
+  return same ? null : { list, behind: back };
+}
+
+/** Plan a step in the order: the list written back to front (those behind first), the
+ *  item's `behind` set or taken off where it crosses the layout's content. One change,
+ *  one item's line; the other items' lines move only where their place changes. */
+function planOrder(src: string, doc: LayerDoc, item: LayerEntry, to: LayerOrder): OpPlanned {
+  const path = `layer.${item.id}`;
+  if (to !== "forward" && to !== "backward" && to !== "front" && to !== "back") return refuse("invalid", OP_WORDS.invalid);
+  const r = reorder(doc, src, item, to);
+  if (r === null) return refuse("bounds", to === "forward" || to === "front" ? ORDER_LAYER_WORDS.front : ORDER_LAYER_WORDS.back);
+  if ("why" in r) return refuse("bounds", r.why);
+  const list = doc.list!;
+  const texts = list.items.map((x) => src.slice(x.from, x.to));
+  const textOf = (e: LayerEntry): string => {
+    const own = texts[e.index]!;
+    const want = r.behind.has(e);
+    if (want === (e.value.behind === true)) return own;
+    // The item's own literal with `behind` written or taken out.
+    const base = list.items[e.index]!.from;
+    const edits = patchSplices(src, e, { behind: want ? true : null }).sort((a, b) => b.from - a.from);
+    let out = own;
+    for (const sp of edits) out = out.slice(0, sp.from - base) + sp.insert + out.slice(sp.to - base);
+    return out;
+  };
+  const order = r.list.map(textOf);
+  const splices: Splice[] = [];
+  for (let k = 0; k < texts.length; k++) if (order[k] !== texts[k]) splices.push({ from: list.items[k]!.from, to: list.items[k]!.to, expect: texts[k]!, insert: order[k]! });
+  return finish(src, splices, { path });
 }
 
 /** The words a new text box starts with, all selected so typing replaces them. */
@@ -610,7 +705,8 @@ function planText(src: string, item: LayerEntry, op: TextOp | MarkOp): OpPlanned
 }
 
 /** Put items (from a paste or a duplicate) on a slide's layer, each with a fresh id,
- *  in front of everything, at the place they were copied from (16 px down and right of
+ *  in front of everything (items that were behind the layout's content: in front of
+ *  the items behind it), at the place they were copied from (16 px down and right of
  *  an item of the same kind already there); selected afterwards: the last one. */
 export function planLayerPaste(file: string, src: string, values: readonly unknown[]): OpPlanned & { ids?: string[] } {
   const doc = readLayer(file, src);
@@ -637,7 +733,11 @@ export function planLayerPaste(file: string, src: string, values: readonly unkno
     taken.add(id);
     ids.push(id);
   }
-  const s = insertItems(doc, src, doc.items.length, news as NewItem[], ids);
+  // Items that were behind the layout's content go with the items behind (all of them
+  // behind: after those; a mix goes at the end of the list, where each is read by its own `behind`).
+  const allBehind = (news as NewItem[]).every((n) => n.fields.behind === true);
+  const at = allBehind ? seenOrder(doc).behind.length : doc.items.length;
+  const s = insertItems(doc, src, at, news as NewItem[], ids);
   if (!Array.isArray(s)) return refuse("invalid", s.why);
   const planned = finish(src, s, { path: `layer.${ids[ids.length - 1]}` });
   return planned.ok ? { ...planned, ids } : planned;
@@ -656,9 +756,14 @@ export interface LayerView {
   id: string;
   kind: LayerKind;
   shape: ShapeKind | null;
-  /** Its place in the order (0 is at the back) and how many items the slide has. */
+  /** Its place in the list (0 is at the back) and how many items the slide has. */
   index: number;
   count: number;
+  /** It is drawn behind the layout's content. */
+  behind?: boolean;
+  /** Why each step in the order cannot be taken (null: it can), from the file; left
+   *  out, the steps go by `index` and `count`. */
+  order?: Record<LayerOrder, string | null>;
   handles: LayerHandles;
   /** Its settings as the file states them (null: as the renderer draws it by default). */
   tone: string | null;
@@ -687,7 +792,7 @@ export function layerNoun(kind: LayerKind, shape: string | null): string {
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** The view of the item at `path`, or null when the slide has no such item. */
-export function layerView(doc: LayerDoc, path: string): LayerView | null {
+export function layerView(doc: LayerDoc, path: string, src = ""): LayerView | null {
   const it = layerItem(doc, path);
   if (!it) return null;
   const shape = it.kind === "shape" && typeof it.value.shape === "string" && (LAYER_ITEM_FIELDS.shape.shape.values as readonly string[]).includes(it.value.shape) ? (it.value.shape as ShapeKind) : null;
@@ -698,6 +803,8 @@ export function layerView(doc: LayerDoc, path: string): LayerView | null {
     shape,
     index: it.index,
     count: doc.items.length,
+    behind: it.value.behind === true,
+    order: orderWhys(doc, src, it),
     handles,
     tone: str(it.value.tone),
     step: stepOf(it.value.step) ?? 0,
@@ -710,4 +817,14 @@ export function layerView(doc: LayerDoc, path: string): LayerView | null {
     weight: str(it.value.weight),
     radius: str(it.value.radius),
   };
+}
+
+/** Why each step in the order cannot be taken for an item (null: it can). */
+function orderWhys(doc: LayerDoc, src: string, item: LayerEntry): Record<LayerOrder, string | null> {
+  const out = {} as Record<LayerOrder, string | null>;
+  for (const to of ["forward", "backward", "front", "back"] as const) {
+    const r = reorder(doc, src, item, to);
+    out[to] = r === null ? (to === "forward" || to === "front" ? ORDER_LAYER_WORDS.front : ORDER_LAYER_WORDS.back) : "why" in r ? r.why : null;
+  }
+  return out;
 }

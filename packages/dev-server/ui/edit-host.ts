@@ -670,7 +670,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
    *  be changed. Following a change on disk (`follow`), only a part the file now builds
    *  in code is let go: a slide half rewritten may lack the part for a moment. */
   async function refreshPart(name: string, slide: number, box?: EditBox, follow = false): Promise<boolean> {
-    const answer = (await ask({ action: "hit", slideIndex: slide, what: { kind: "part", part: name } })) as Answer & { part?: { text?: unknown; noun?: unknown; figure?: unknown; list?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean } } };
+    const answer = (await ask({ action: "hit", slideIndex: slide, what: { kind: "part", part: name } })) as Answer & { part?: { text?: unknown; noun?: unknown; figure?: unknown; list?: unknown; current?: { tone?: string; size?: string; align?: string; bold?: boolean; italic?: boolean; hidden?: boolean; moved?: boolean; z?: unknown; order?: unknown } } };
     // The part as the file states it now, in the answer's own fields.
     const a = { ...answer, ...(answer.part ?? {}) };
     if (selectedPart !== name) return false;
@@ -695,7 +695,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const layer = rawLayer && typeof rawLayer === "object" && typeof (rawLayer as { id?: unknown }).id === "string" ? (rawLayer as LayerView) : undefined;
     const rawFree = (a as { free?: unknown }).free;
     const free = rawFree === null || typeof rawFree === "string" ? { free: rawFree } : {};
-    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true }, ...(layer ? { layer } : {}), ...free };
+    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true, ...(c.z === 1 || c.z === -1 ? { z: c.z } : {}), ...(c.order === null || typeof c.order === "string" ? { order: c.order as string | null } : {}) }, ...(layer ? { layer } : {}), ...free };
     if (v.part === "moves" && JSON.stringify(layoutPart) === JSON.stringify(v.layoutPart)) return true;
     set({ part: "moves", layoutPart });
     return true;
