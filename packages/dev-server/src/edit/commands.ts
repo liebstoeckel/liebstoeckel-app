@@ -99,7 +99,7 @@ export interface EditState {
   /** What the host offers at all. */
   /** `modes`: the host has the Look, Point and Edit switch under the stage (the
    *  dashboard); without it an Edit button turns Edit mode on and off (the dev shell). */
-  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; modes?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost; newSlide?: { off: string | null };
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; modes?: boolean; shortcuts?: boolean; selectAll?: boolean; walk?: boolean; layer?: LayerHost; newSlide?: { off: string | null };
     /** Change layout for the slide on the stage, or why not. */
     changeLayout?: { off: string | null } };
 }
@@ -174,6 +174,9 @@ export interface EditActions {
   toStage?(): void;
   /** Select every part of the slide on the stage. */
   selectAll?(): void;
+  /** Select the next part or item in reading order, the one before, or what is under
+   *  the selected one where the menu was opened. */
+  walk?(to: "next" | "prev" | "under"): void;
   point?(): void;
   shortcuts?(): void;
 }
@@ -235,6 +238,9 @@ export type CommandId =
   | "nudge.down"
   | "escape"
   | "select.all"
+  | "select.next"
+  | "select.prev"
+  | "select.under"
   | "slide.prev"
   | "slide.next"
   | "mode.point"
@@ -751,6 +757,21 @@ function nudge(id: "nudge.left" | "nudge.right" | "nudge.up" | "nudge.down", dx:
   };
 }
 
+/** Tab and Shift+Tab with a part selected (never while typing: Tab stays in the text):
+ *  the slide's parts and items in reading order. */
+function walkCommand(id: "select.next" | "select.prev", title: string, icon: string, keys: readonly string[], to: "next" | "prev"): Command {
+  return {
+    id,
+    title: () => title,
+    group: "select",
+    icon,
+    keys,
+    keyWhen: "with a part selected (not while typing)",
+    when: (s) => (s.on && !s.text && !s.many && s.part && s.host.walk ? "shown" : "hidden"),
+    run: (_s, a) => (a.walk?.(to), null),
+  };
+}
+
 const ON_RAIL = "with a slide in the rail focused";
 const NEW_AFTER_CODE = "This slide is built in code in the deck's main file, so a new slide cannot go after it by hand. Choose another slide, or ask the assistant.";
 
@@ -918,6 +939,9 @@ const CORNERS: CommandOption[] = [
 ];
 const toneOptions = (): CommandOption[] => [...TONE_OPTIONS, { value: "none", label: "None" }];
 
+/** What a shape's first fill says under the stage. */
+export const BEHIND_HINT = "Filled. If it covers the slide's words, Send to back puts it behind the text.";
+
 /** Fill, Outline, Weight, Corners of a selected shape: from the brand's tones and the
  *  closed sets, never a free value. */
 function shapeSetting(id: "layer.fill" | "layer.outline" | "layer.weight" | "layer.corners", title: string, icon: string, key: "fill" | "stroke" | "weight" | "radius", input: "fill" | "outline" | "weight" | "corners", fits: (v: LayerView) => string | null): Command {
@@ -940,7 +964,10 @@ function shapeSetting(id: "layer.fill" | "layer.outline" | "layer.weight" | "lay
       const v = layerOf(s);
       if (!v) return null;
       if (!arg || arg.value === undefined) return { input };
-      return ops([{ op: "set", path: v.path, value: { [key]: arg.value } }]);
+      // A shape in front filled for the first time may cover the slide's words: said
+      // once, under the stage, how it goes behind them.
+      const first = key === "fill" && typeof arg.value === "string" && arg.value !== "none" && (v.fill === null || v.fill === "none") && !v.behind && v.order?.back === null;
+      return ops([{ op: "set", path: v.path, value: { [key]: arg.value } }], first ? BEHIND_HINT : undefined);
     },
   };
 }
@@ -1452,6 +1479,18 @@ export const COMMANDS: readonly Command[] = [
     when: (s) => (s.on && !s.text && s.host.selectAll ? "shown" : "hidden"),
     run: (_s, a) => (a.selectAll?.(), null),
   },
+  walkCommand("select.next", "Select the next part", "arrow-right-to-line", ["Tab"], "next"),
+  walkCommand("select.prev", "Select the part before", "arrow-left-to-line", ["Shift+Tab"], "prev"),
+  {
+    id: "select.under",
+    title: () => "Select what is underneath (Alt+click)",
+    group: "select",
+    icon: "layers",
+    keys: [],
+    // Only in the slide's menu, where the press was: what lies under the selected part there.
+    when: (s) => (s.on && !s.text && !s.many && s.part && s.host.walk ? "shown" : "hidden"),
+    run: (_s, a) => (a.walk?.("under"), null),
+  },
   {
     id: "slide.prev",
     title: () => "Previous slide",
@@ -1701,6 +1740,7 @@ export const SELECT_KEYS = {
   entries: [
     { id: "select.add", title: "Add a part to the selection, or take it out", keys: ["Shift+Click", "Mod+Click"] },
     { id: "select.box", title: "Select the parts in a box", keys: ["Drag"], when: "from empty slide" },
+    { id: "select.under", title: "Select what is under the selected part there", keys: ["Alt+Click"], when: "with a part selected" },
   ],
 } as const;
 

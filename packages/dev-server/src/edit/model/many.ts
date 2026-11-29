@@ -17,6 +17,7 @@ import { chainOps } from "./text";
 import { SELECT_MAX } from "../selection";
 import { applySplices, diffSplices, type Splice } from "../splice";
 import { LAYER_PATH, layerItem, readLayer } from "./layer";
+import { freedPart } from "./free";
 import { stepOf } from "@liebstoeckel/components/markup";
 
 /** What a command asks of every selected part. */
@@ -117,7 +118,12 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
     const layerOps: Op[] = [];
     for (const p of own) {
       const it = layerItem(items!, p)!;
-      if (change.kind === "delete") layerOps.push({ op: "remove", path: p });
+      if (change.kind === "delete") {
+        layerOps.push({ op: "remove", path: p });
+        // A text box or picture placed freely: the space its part kept closes up with it.
+        const part = freedPart(file, src, it, items!);
+        if (part && !known.includes(part)) layerOps.push({ op: "override", path: part, patch: { kind: "hide", hidden: true } });
+      }
       else if (change.kind === "move" || change.kind === "place") {
         const m = deltaOf(p);
         if (m && (m.dx !== 0 || m.dy !== 0)) layerOps.push({ op: "set", path: p, value: { x: Number(it.value.x ?? 0) + m.dx, y: Number(it.value.y ?? 0) + m.dy } });

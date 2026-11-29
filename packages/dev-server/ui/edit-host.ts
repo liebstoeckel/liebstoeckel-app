@@ -881,7 +881,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       rail: null,
       // Text boxes and shapes go on the slide by hand; pictures are the agent's here (the
       // deck's folder holds them). The server says why a slide takes none.
-      host: { nav: !!opts.goto, shortcuts: true, selectAll: true, layer: { ok: true } },
+      host: { nav: !!opts.goto, shortcuts: true, selectAll: true, walk: true, layer: { ok: true } },
     };
   }
 
@@ -923,6 +923,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     shortcuts: () => set({ sheet: !v.sheet, menu: null }),
     selectAll: () => {
       if (v.on && !v.session) post({ type: "edit-select", slide: currentSlide(), every: true });
+    },
+    walk: (to) => {
+      if (v.on && !v.session) post({ type: "edit-select", slide: currentSlide(), walk: to });
     },
   };
 

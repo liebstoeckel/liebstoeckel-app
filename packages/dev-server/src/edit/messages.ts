@@ -176,6 +176,9 @@ export type EditorEditMessage =
    *  over all of the slide (Select all). */
   | { type: "edit-select"; slide: number; items: string[] }
   | { type: "edit-select"; slide: number; every: true }
+  /** Tab and Shift+Tab with a part selected: the next or the one before in reading
+   *  order; `under`: what is under the selected one where the menu was opened. */
+  | { type: "edit-select"; slide: number; walk: "next" | "prev" | "under" }
   /** Select the block at [from, to) once the slide shows it (after a move). */
   | { type: "edit-select"; follow: { file: string; from: number; to: number; kind: "block" | "item" } }
   /** Let go of the selected block and part; `all`: the picked chart too (Esc). */

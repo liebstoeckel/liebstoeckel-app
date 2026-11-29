@@ -2,7 +2,7 @@
 export { MODEL_WORDS, nodeAt, readSlide, type DocNode, type NodeKind, type SlideDoc } from "./read";
 export { OP_WORDS, fullWords, itemNoun, lastWords, listState, partChangeOps, planOp, planOps, readListOp, type ListOp, type ListState, type Op, type OpOptions, type OpPlanned, type OpRefusal, type OpSelection } from "./ops";
 export { TEXT_WORDS, applyRich, joinRich, planTextOp, splitRich, stringAt, stringPath, writeRichString, type MarkOp, type RichChange, type TextMark, type TextOp, type PasteOp } from "./text";
-export { OVERRIDE_WORDS, planOverride, writeParts, type OverrideOp, type PartChange, type OverridePatch } from "./override";
+export { ORDER_WORDS, OVERRIDE_WORDS, orderWhy, partsAround, planOverride, writeParts, type OverrideOp, type PartChange, type OverridePatch } from "./override";
 export { FIGURE_PATH, planFigureSet } from "./figure";
 export { PICTURE_PATH, pictureSetOp, planPictureChange, planPictureSet, type SetOp } from "./picture";
 export { KEY_WORDS, LIST_KEYS, keyFits, listTextAt, planListKey, type KeyPlanned, type ListKey, type ListText } from "./keys";
@@ -16,7 +16,7 @@ export { blockPathAt, planInsertOp, type InsertOp, type InsertPlanned, type Slid
 export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipFormats, copyClip, htmlLines, itemText, plainLines, readClip, readClipJson, type Clip, type ClipStrings } from "./clipboard";
 export { PASTE_WORDS, planDuplicate, planPaste, planPasteTyping, type PastePlanned } from "./paste";
 export { MANY_WORDS, nounList, outermost, planMany, manyListBounds, withoutContainers, type ManyChange, type ManyPlanned } from "./many";
-export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, planLayerOp, planLayerPaste, readLayer, type LayerDoc, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
+export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, ORDER_LAYER_WORDS, planLayerOp, planLayerPaste, readLayer, seenOrder, behindWhy, type LayerDoc, type LayerOrder, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
 export { FREE_WORDS, freeable, freedOf, freedPart, freeWhy, mirrorPart, type FreeBox, type FreeOp, type UnfreeOp } from "./free";
 export { galleryLayouts, layoutHint, layoutSlideText, layoutSuffix, newSlideTitle, type GalleryLayout } from "./new-slide";
 export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout, type LayoutChangePlanned } from "./map-layout";

@@ -252,6 +252,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "svg[data-lst-edit-hover],img[data-lst-edit-hover]{cursor:pointer!important}" +
     // A part hidden by hand shows in Edit mode only, dimmed, so it can be selected and shown again.
     "[data-lst-edit-on] [data-lst-hidden]{opacity:.35!important;outline:1.5px dashed rgba(200,169,106,.9)!important;outline-offset:4px!important}" +
+    // A part kept in its space without the text box it became (its item went): the same.
+    "[data-lst-edit-on] [data-lst-kept-shown]{visibility:visible!important;opacity:.35!important;outline:1.5px dashed rgba(200,169,106,.9)!important;outline-offset:4px!important}" +
     // An empty layout text (a new bullet) keeps a line's height in Edit mode, so it shows and takes a click.
     "[data-lst-edit-on] [data-lst-rich]:empty{min-height:1lh;min-width:2ch}" +
     "[data-lst-edit-on] [data-lst-rich]:empty:not([data-lst-editing]){outline:1px dashed rgba(200,169,106,.6);outline-offset:2px}";
@@ -274,15 +276,23 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         if (el.hasAttribute("hidden")) el.removeAttribute("hidden");
       } else if (!el.hasAttribute("hidden")) el.setAttribute("hidden", "");
     }
+    // A part kept in its space (laid out, not drawn): shown dimmed in Edit mode unless it
+    // was placed freely, whose text box shows instead over the space it kept.
+    for (const el of Array.from(root.querySelectorAll("[data-lst-kept],[data-lst-kept-shown]"))) {
+      const want = show && el.hasAttribute("data-lst-kept") && !placedFreely(el);
+      if (want && !el.hasAttribute("data-lst-kept-shown")) el.setAttribute("data-lst-kept-shown", "");
+      else if (!want && el.hasAttribute("data-lst-kept-shown")) el.removeAttribute("data-lst-kept-shown");
+    }
   };
   /** A hidden part whose slide has a free layer item of its name: the part placed freely. */
   const placedFreely = (el: Element): boolean => {
     const name = el.getAttribute("data-lst-part") ?? el.getAttribute("data-lst-hides");
     if (!name || !/^[a-z]+$/.test(name)) return false;
-    // The layer is a sibling of the layout's root: look in the nearest box that holds one.
+    // The layer is a sibling of the layout's root (or of the box around it): look in
+    // the nearest box that holds one, in both of its groups (behind and in front).
     for (let n = el.parentElement; n; n = n.parentElement) {
-      const layer = n.querySelector(":scope > [data-lst-layer]");
-      if (layer) return !!layer.querySelector(`[data-lst-part="layer.${name}"]`);
+      const layers = n.querySelectorAll(":scope > [data-lst-layer]");
+      if (layers.length) return Array.from(layers).some((layer) => !!layer.querySelector(`[data-lst-part="layer.${name}"]`));
       if (n.hasAttribute("data-deck-root")) return false;
     }
     return false;
@@ -590,6 +600,66 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const p = el?.closest("[data-lst-layer] [data-lst-part]");
     return p && (p instanceof HTMLElement || p instanceof SVGElement) && LAYER_PART.test(p.getAttribute("data-lst-part") ?? "") && deckRoot()?.contains(p) ? (p as HTMLElement) : null;
   };
+  /** Whether an element is laid out but not drawn: a part kept in its space (a part
+   *  placed freely), unless Edit mode shows it because its text box went. */
+  const undrawn = (el: Element): boolean => getComputedStyle(el).visibility === "hidden" && !el.closest("[data-lst-kept-shown]");
+  /** The parts and items at a point of the slide, front to back as the deck paints them
+   *  (an item behind the layout's content after the content's parts there). */
+  const stackAt = (x: number, y: number): HTMLElement[] => {
+    const root = deckRoot();
+    const out: HTMLElement[] = [];
+    if (!root || !layoutOn) return out;
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (!root.contains(el)) continue;
+      const p = layerItemAround(el) ?? partAround(el);
+      if (p && !out.includes(p) && !undrawn(p) && !p.closest("[hidden]")) out.push(p);
+      if (out.length >= 24) break;
+    }
+    return out;
+  };
+  /** An item of the free layer at a point where nothing of the layout's is: one behind
+   *  the layout's content shows through its empty places, under the content's box. */
+  const itemBehindAt = (x: number, y: number): HTMLElement | null => stackAt(x, y).find((el) => el.closest('[data-lst-layer="behind"]')) ?? null;
+  /** Alt+click, and "Select what is underneath": the next part or item under the
+   *  selected one at that point (round again from the front). False when there is
+   *  nothing else there. */
+  const selectUnder = (x: number, y: number): boolean => {
+    const stack = stackAt(x, y);
+    if (stack.length === 0) return false;
+    const at = part ? stack.indexOf(part.el) : -1;
+    const next = stack[(at + 1) % stack.length]!;
+    if (next === part?.el) return false;
+    if (session) finish(session);
+    if (session) return false;
+    selectBlock(null, false);
+    selectPart(next);
+    return true;
+  };
+  /** Tab and Shift+Tab with a part selected: the slide's parts and items in reading
+   *  order (top to bottom, then left to right; a part before what is inside it). */
+  const walkParts = (dir: 1 | -1): boolean => {
+    const root = deckRoot();
+    if (!root || !layoutOn) return false;
+    const els: Array<{ el: HTMLElement; top: number; left: number; i: number }> = [];
+    Array.from(root.querySelectorAll("[data-lst-part]")).forEach((el, i) => {
+      const name = el.getAttribute("data-lst-part") ?? "";
+      if (!(el instanceof HTMLElement || el instanceof SVGElement) || (!PART_NAME.test(name) && !LAYER_PART.test(name))) return;
+      if (el.closest("[hidden]") || undrawn(el)) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 && r.height < 1) return;
+      els.push({ el: el as HTMLElement, top: r.top, left: r.left, i });
+    });
+    if (els.length === 0) return false;
+    // Lines within a few pixels of each other read as one row.
+    const row = 8 * scaleNow();
+    els.sort((a, b) => (Math.abs(a.top - b.top) > row ? a.top - b.top : Math.abs(a.left - b.left) > row ? a.left - b.left : a.i - b.i));
+    const at = part ? els.findIndex((e) => e.el === part!.el) : -1;
+    const next = els[(at + dir + els.length) % els.length]!.el;
+    if (next === part?.el) return false;
+    selectBlock(null, false);
+    selectPart(next);
+    return true;
+  };
   const partNamed = (name: string): HTMLElement | null => {
     const root = deckRoot();
     if (!root) return null;
@@ -622,6 +692,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   }
   /** The editor offers drag and resize (it said so with Edit mode). */
   let layoutOn = false;
+  /** Where the last right click on the slide was: what "Select what is underneath" looks under. */
+  let lastMenuAt: { x: number; y: number } | null = null;
   const NO_MODS = { shift: false, alt: false, mod: false };
   /** Several parts the editor selected, by name (found on the slide at each draw):
    *  a frame on each, no handles. Only the editor sets it; the page reports what the
@@ -1019,6 +1091,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     for (const o of Array.from(root.querySelectorAll("[data-lst-part], [data-lst-b]"))) {
       if (o === el || o.contains(el) || el.contains(o)) continue;
       if (o.hasAttribute("data-lst-b") && !o.hasAttribute("data-lst-part") && o.parentElement?.closest("[data-lst-b]")) continue;
+      // Laid out but not drawn (a part placed freely keeps its space so): nothing to line up with.
+      if (undrawn(o)) continue;
       const b = canvasRect(o);
       if (b.width < 1 || b.height < 1) continue;
       out.push({ x: b.left, y: b.top, w: b.width, h: b.height });
@@ -1445,6 +1519,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) {
       const name = el.getAttribute("data-lst-part") ?? "";
       if (!PART_NAME.test(name) && !LAYER_PART.test(name)) continue;
+      if (undrawn(el)) continue;
       const b = el.getBoundingClientRect();
       if (b.width <= 0 && b.height <= 0) continue;
       if (b.right >= r.left && b.left <= r.right && b.bottom >= r.top && b.top <= r.bottom) out.push(name);
@@ -1540,7 +1615,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // What a press-and-drag moves: the picked chart (when it may move), also from
       // anywhere inside the frame drawn around it (the part that holds it), else the
       // block under the press, selected first.
-      const li = layerItemAround(p.el);
+      // An item behind the layout's content is pressed through the content's empty places.
+      const li = layerItemAround(p.el) ?? (!blockAround(p.el) && !partAround(p.el) && !sizedAround(p.el) && !onPickedFrame(p.el) ? itemBehindAt(p.x, p.y) : null);
       const sz = li ? null : onPickedFrame(p.el) ? sized!.el : sizedAround(p.el);
       if (li) {
         if (session) finish(session);
@@ -2249,7 +2325,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     restoreCaret(s);
   }
   const observer = new MutationObserver(onMutations);
-  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "hidden", "data-text-step", "data-brand"] });
+  const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "data-lst-kept", "hidden", "data-text-step", "data-brand"] });
 
   // ---- the selection, for the editor's bar ----
 
@@ -2646,6 +2722,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       group = { slide: w.slide, names };
       draw();
       keepDrawing();
+    } else if (d.type === "edit-select" && typeof (d as { walk?: unknown }).walk === "string") {
+      // Tab, Shift+Tab, and "Select what is underneath" (where the menu was opened).
+      const w = d as { slide?: unknown; walk?: unknown };
+      if (!on || !layoutOn || session || w.slide !== slideIndex()) return;
+      if (w.walk === "next" || w.walk === "prev") walkParts(w.walk === "next" ? 1 : -1);
+      else if (w.walk === "under" && lastMenuAt) selectUnder(lastMenuAt.x, lastMenuAt.y);
     } else if (d.type === "edit-select" && (d as { every?: unknown }).every === true) {
       // Select all: a box over all of the slide, reported as one the person drew.
       const w = d as { slide?: unknown };
@@ -3062,6 +3144,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // On one of several selected parts, the menu is for all of them.
       const member = group ? inGroup(partUnder(e.clientX, e.clientY, e.target)) : false;
       if (!member && !inSession(e.target) && leaveText()) pickUnder(e.clientX, e.clientY, e.target);
+      lastMenuAt = { x: e.clientX, y: e.clientY };
       // The person's own right click: the page has the focus, which the editor asks for
       // before it opens a menu the page asked for.
       window.focus();
@@ -3234,7 +3317,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     // on a layout slide, the layout's part around it.
     const at = hit ? hit.node.parentElement : under;
     const b = blocksOn || layoutOn ? blockAround(at) : null;
-    const pe = b || !layoutOn ? null : partAround(at);
+    const pe = b || !layoutOn ? null : (partAround(at) ?? (hit ? null : itemBehindAt(x, y)));
     const selected = b ? block?.el === b.el : !!pe && part?.el === pe;
     if (!selected) {
       selectBlock(b);
@@ -3270,6 +3353,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       }
       e.preventDefault();
       if (!leaveText()) return;
+      // Alt+click with a part selected: what is under it at that point.
+      if (layoutOn && e.altKey && part && !group && !e.shiftKey && !e.ctrlKey && !e.metaKey && selectUnder(e.clientX, e.clientY)) return;
       // Shift, Ctrl or Cmd on a part of a layout: it joins the selection or leaves it,
       // as the editor decides; nothing changes here until it says.
       const add = layoutOn && (e.shiftKey || (mac ? e.metaKey : e.ctrlKey));

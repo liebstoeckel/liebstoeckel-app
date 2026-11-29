@@ -277,3 +277,15 @@ describe("as an op of the document model", () => {
     expect(change(src, "QuoteSlide").text).toContain('import { Text, QuoteSlide } from "@liebstoeckel/components";');
   });
 });
+
+describe("a part placed freely", () => {
+  const freed = (layout: string, props: string, part: string, item: string) =>
+    `import { ${layout} } from "@liebstoeckel/components";\n\nexport default function S() {\n  return (\n    <${layout} ${props} parts={{ ${part}: { hidden: "keep-space" } }} layer={[\n      ${item},\n    ]} />\n  );\n}\n`;
+  test("keeps its link where the new layout has the same part, and the confirm step names the link that goes", () => {
+    const title = freed("BulletsSlide", 'title="Plan" bullets={["One"]}', "title", '{ id: "title", kind: "text", look: "title", x: 96, y: 80, w: 900, text: "Plan" }');
+    expect(change(title, "TwoColumnSlide").lost.filter((l) => l.includes("placed freely"))).toEqual([]);
+    const kicker = freed("BulletsSlide", 'kicker="Q3" title="Plan" bullets={["One"]}', "kicker", '{ id: "kicker", kind: "text", look: "kicker", x: 96, y: 80, w: 300, text: "Q3" }');
+    const lost = change(kicker, "QuoteSlide").lost;
+    expect(lost.filter((l) => l.includes("placed freely"))).toEqual(["the link of the line above the heading you placed freely: its text box stays where it is, but cannot go back into the layout"]);
+  });
+});

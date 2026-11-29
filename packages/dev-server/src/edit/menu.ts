@@ -42,7 +42,7 @@ const SELECTION: ReadonlyArray<{ id: MenuSection["id"]; ids: readonly CommandId[
   { id: "part", ids: ["align", "hide", "reset", "part.free", "figure"] },
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },
   { id: "picture", ids: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"] },
-  { id: "layer", ids: ["layer.putBack", "layer.fill", "layer.outline", "layer.weight", "layer.corners", "layer.forward", "layer.backward", "layer.front", "layer.back"] },
+  { id: "layer", ids: ["layer.putBack", "layer.fill", "layer.outline", "layer.weight", "layer.corners", "layer.forward", "layer.backward", "layer.front", "layer.back", "select.under"] },
   { id: "arrange", ids: ["arrange"] },
   { id: "clipboard", ids: ["copy", "cut", "paste", "duplicate"] },
   { id: "assistant", ids: ["ask"] },

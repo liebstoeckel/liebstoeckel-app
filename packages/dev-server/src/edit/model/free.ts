@@ -189,13 +189,6 @@ const withoutZ = (o: PartOverride): PartOverride => {
   return rest;
 };
 
-/** Whether a part placed freely keeps its space in the layout (`hidden: "keep-space"`),
- *  so Delete on its item closes the space up in the same change. */
-export function freedKeepsSpace(file: string, src: string, part: string): boolean {
-  const doc = readSlide(file, src);
-  return !!doc && !("why" in doc.parts) && doc.parts.overrides[part]?.hidden === "keep-space";
-}
-
 /** The ops that put a part placed freely back: the item taken away, its words written
  *  to the part where they differ, the part shown at its place in the layout again. */
 export function putBackOps(file: string, src: string, op: UnfreeOp): { ops: Array<Record<string, unknown>> } | { code: "invalid" | "unknown"; why: string } {

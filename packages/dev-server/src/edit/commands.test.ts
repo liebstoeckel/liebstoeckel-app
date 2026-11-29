@@ -2,7 +2,7 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
+import { BEHIND_HINT, COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -284,6 +284,33 @@ describe("parts, blocks, pictures", () => {
       ["partChange", { kind: "order", z: 1 }],
       ["partChange", { kind: "order", z: -1 }],
     ]);
+  });
+
+  test("Tab, Shift+Tab and Select what is underneath: with a part selected, never while typing, where the host offers them", () => {
+    const host = { ...FIX.part, host: { ...FIX.part.host, walk: true } };
+    for (const id of ["select.next", "select.prev", "select.under"] as const) {
+      expect(shown(id, host)).toBe(true);
+      expect(shown(id, FIX.part)).toBe(false);
+      expect(shown(id, { ...host, text: barState(false, null) })).toBe(false);
+      expect(shown(id, { ...NONE, host: host.host })).toBe(false);
+    }
+    expect(command("select.next").keys).toEqual(["Tab"]);
+    expect(command("select.prev").keys).toEqual(["Shift+Tab"]);
+    const calls: string[] = [];
+    const a = { ...recorder().a, walk: (to: string) => void calls.push(to) };
+    runCommand("select.next", host, a);
+    runCommand("select.prev", host, a);
+    runCommand("select.under", host, a);
+    expect(calls).toEqual(["next", "prev", "under"]);
+  });
+
+  test("a shape in front filled for the first time says how it goes behind the text", () => {
+    const layer = { id: "s1", kind: "shape" as const, shape: "rect" as const, index: 0, count: 1, handles: "box" as const, tone: null, step: 0, look: null, align: null, bold: false, italic: false, fill: null, stroke: null, weight: null, radius: null, behind: false, order: { forward: "x", backward: null, front: "x", back: null } };
+    const item = { ...NONE, part: { noun: "the rectangle", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null, path: "layer.s1", layer }, movable: true };
+    const r = recorder();
+    runCommand("layer.fill", item, r.a, { value: "muted" });
+    runCommand("layer.fill", { ...item, part: { ...item.part, layer: { ...layer, fill: "muted" } } }, r.a, { value: "accent" });
+    expect(r.calls.filter((c) => c[0] === "tell")).toEqual([["tell", BEHIND_HINT]]);
   });
 
   test("a part change's refusal comes back in words, also from an async host", async () => {
@@ -626,7 +653,7 @@ describe("several parts selected", () => {
 
   test("the sheet lists Shift+click and the box", () => {
     const sel = shortcutSheet().find((g) => g.group === "Selection")!;
-    expect(sel.entries.map((e) => e.id)).toEqual(["escape", "select.all", "select.add", "select.box"]);
+    expect(sel.entries.map((e) => e.id)).toEqual(["escape", "select.all", "select.next", "select.prev", "select.add", "select.box", "select.under"]);
   });
 });
 

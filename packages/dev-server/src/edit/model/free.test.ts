@@ -4,6 +4,8 @@ import { FREE_WORDS, freeWhy, freedOf } from "./free";
 import { readLayer } from "./layer";
 import { planOp, planOps, type Op } from "./ops";
 import { readSlide } from "./read";
+import { planMany } from "./many";
+import { applySplices as apply2 } from "../splice";
 
 const TSX = "slides/02-plan.tsx";
 
@@ -161,6 +163,16 @@ describe("placing a layout's part freely", () => {
     expect(overrides(del(free))!.title).toEqual({ tone: "accent", hidden: true });
     expect(del(free)).not.toContain("layer=");
     expect(overrides(del(old))!.title).toEqual({ tone: "accent", hidden: true });
+  });
+
+  test("Delete on several parts with a text box placed freely closes its space too", () => {
+    const free = run(TITLE, { op: "free", path: "title", box: BOX }).text;
+    const p = planMany(TSX, free, ["layer.title", "subtitle"], { kind: "delete" });
+    if (!p.ok) throw new Error(p.words);
+    const r = apply2(free, p.splices);
+    if (!r.ok) throw new Error("splices");
+    expect(overrides(r.text)!.title).toEqual({ tone: "accent", hidden: true });
+    expect(r.text).not.toContain("layer=");
   });
 
   test("a part hidden either way cannot be placed freely; the order of a moved part does not go with it", () => {

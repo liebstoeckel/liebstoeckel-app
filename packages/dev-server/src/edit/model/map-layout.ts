@@ -13,7 +13,7 @@
 // chart's own import taken out, as one change set. A slide that is no layout slide, or
 // whose content is code, refuses with the way to the assistant. Pure and browser-safe.
 
-import { LAYOUT_SCHEMA, layoutLists, plainText, type LayoutField, type LayoutList, type PartOverride } from "@liebstoeckel/components/markup";
+import { LAYOUT_SCHEMA, layoutLists, partHidden, plainText, type LayoutField, type LayoutList, type PartOverride } from "@liebstoeckel/components/markup";
 import { namedImports, wordCount } from "../components";
 import { attrString, locatePicture } from "../image";
 import { attrOf, flatten, scanCode } from "../jsx-scan";
@@ -21,6 +21,7 @@ import { literalText, readLiteral, type Lit } from "../literal-value";
 import { diffSplices, type Splice } from "../splice";
 import { partNoun } from "../parts";
 import { readLayer } from "./layer";
+import { freedPart } from "./free";
 import { readSlide, type SlideDoc } from "./read";
 import { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
@@ -529,6 +530,17 @@ export function mapLayout(doc: SlideDoc, src: string, to: string): LayoutChangeP
     const next = parts.get(key);
     if (next) nextParts[next] = o;
     else looks.push(key);
+  }
+  // A part placed freely whose original has no place of its own name in the new layout:
+  // its text box or picture stays where it is, but no longer as that part.
+  const layerDoc = readLayer(doc.file, src);
+  if (layerDoc && !("why" in layerDoc)) {
+    for (const item of layerDoc.items) {
+      const key = freedPart(doc.file, src, item, layerDoc);
+      if (!key || partHidden(c.overrides[key]?.hidden) === null) continue;
+      if (parts.get(key) === key && !goneParts.has(key)) continue;
+      lost.push(`the link of ${partWords(key)} you placed freely: its ${item.kind === "image" ? "picture" : "text box"} stays where it is, but cannot go back into the layout`);
+    }
   }
   if (looks.length > 0) lost.push(looks.length === 1 ? `the look you gave ${partWords(looks[0]!)}` : `the look you gave ${looks.length} parts (${looks.slice(0, 3).map(partWords).join(", ")}${looks.length > 3 ? ", ..." : ""})`);
   if (Object.keys(nextParts).length > 0 && !put("parts", nextParts)) return { ok: false, code: "code", words: MAP_WORDS.code };
