@@ -34,7 +34,7 @@ export function QuoteSlide({
   attribution?: string;
   role?: string;
   parts?: Parts<QuoteSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -86,5 +86,5 @@ export function QuoteSlide({
         </motion.footer>
       )}
     </div>
-  ), looks);
+  ), looks, parts);
 }

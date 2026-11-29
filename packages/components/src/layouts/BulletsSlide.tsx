@@ -36,7 +36,7 @@ export function BulletsSlide({
   /** @part bullets @container list @min 1 @max 12 @newItem "New point" @role items @placeholder ["First point", "Second point", "Third point"] */
   bullets: (string | Bullet)[];
   parts?: Parts<BulletsSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -99,5 +99,5 @@ export function BulletsSlide({
         </ul>
       )}
     </div>
-  ), looks);
+  ), looks, parts);
 }

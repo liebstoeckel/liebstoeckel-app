@@ -23,7 +23,7 @@ describe("Layer", () => {
 
   test("covers the canvas, passes clicks through, and draws each item at its place", () => {
     const html = render([TEXT, IMAGE, RECT, ARROW]);
-    expect(html).toContain('<div data-lst-layer="" style="position:absolute;inset:0;pointer-events:none">');
+    expect(html).toContain('<div data-lst-layer="front" style="position:absolute;inset:0;pointer-events:none">');
     expect(html).toContain('style="position:absolute;left:880px;top:96px;width:300px;pointer-events:auto;opacity:0"');
     expect(html).toContain('<strong class="font-semibold text-accent">New</strong> since May');
     expect(html).toContain("color:var(--brand-accent)");

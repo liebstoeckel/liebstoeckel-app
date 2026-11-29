@@ -320,10 +320,17 @@ export function serialiseRich(runs: readonly RichRun[]): string {
 
 export type PartAlign = "start" | "center" | "end";
 
+/** How a part is hidden by hand: `true` takes it off the slide and the layout closes up;
+ *  `"keep-space"` keeps its place laid out but not drawn, so nothing else moves (a part
+ *  placed freely as a text box or picture of the layer is hidden so). */
+export type PartHidden = true | "keep-space";
+
 /** A hand edit of one part of a layout: `x`/`y` shift it from the place the layout
  *  gives it and `w`/`h` size it, in canvas pixels (the slide is 1280x720), as `Box`
  *  does; `tone`, `size`, `step`, `align`, `bold` and `italic` style its text; `hidden`
- *  takes it off the slide. */
+ *  takes it off the slide (`true`: the layout closes up; `"keep-space"`: its space
+ *  stays); `z` puts a moved part in front of (`1`) or behind (`-1`) the layout's other
+ *  parts. */
 export interface PartOverride {
   x?: number;
   y?: number;
@@ -336,8 +343,37 @@ export interface PartOverride {
   align?: PartAlign;
   bold?: boolean;
   italic?: boolean;
-  hidden?: boolean;
+  hidden?: boolean | "keep-space";
+  /** A moved part's place in the order of the layout's parts: `1` in front of them,
+   *  `-1` behind them (under their text too). Only among the layout's own parts: the
+   *  layer's items stay behind or in front of all of them. */
+  z?: 1 | -1;
 }
+
+/** The fields of a part's override, as editors and agents read and write them: the
+ *  closed sets the layouts draw from (anything else is not drawn). Offsets and sizes in
+ *  canvas pixels; `step` a whole number from -4 to 8. */
+export const PART_FIELDS = {
+  x: { kind: "number" },
+  y: { kind: "number" },
+  w: { kind: "number" },
+  h: { kind: "number" },
+  tone: { kind: "enum", values: TEXT_TONES },
+  size: { kind: "enum", values: ["sm", "md", "lg", "xl", "2xl"] },
+  step: { kind: "step", min: -4, max: 8 },
+  align: { kind: "enum", values: ["start", "center", "end"] },
+  bold: { kind: "boolean" },
+  italic: { kind: "boolean" },
+  /** `true`: off the slide, the layout closes up. `"keep-space"`: laid out, not drawn. */
+  hidden: { kind: "enum", values: [true, "keep-space"] },
+  /** Only on a part moved by hand: in front of (1) or behind (-1) the layout's other parts. */
+  z: { kind: "enum", values: [1, -1] },
+} as const;
+
+/** The two ways a part is hidden, read from whatever a deck wrote: null for none. */
+export const partHidden = (v: unknown): PartHidden | null => (v === true ? true : v === "keep-space" ? "keep-space" : null);
+/** A part's order among the layout's parts, read from whatever a deck wrote: null for none. */
+export const partZ = (v: unknown): 1 | -1 | null => (v === 1 || v === -1 ? v : null);
 
 /** Per-part overrides, keyed by the part names the layout documents. */
 export type Parts<Name extends string = string> = Partial<Record<Name, PartOverride>>;
@@ -407,7 +443,9 @@ export type LayerLook = (typeof LAYER_LOOKS)[number];
  *  canvas pixels (the slide is 1280x720); `id` is a short name unique on the slide. */
 export const LAYER_ITEM_FIELDS = {
   /** Every item. */
-  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" } },
+  /** `behind`: drawn under the layout's content (above the slide's background) instead of
+   *  in front of it. The list puts such items first, so a later item is in front. */
+  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" }, behind: { kind: "boolean" } },
   /** `step`: a size in steps from the text box's own, a whole number from -4 to 8.
    *  `look`: the type of one of the layout's texts (a text placed freely from the
    *  layout keeps the look it had there); without it, body text. */

@@ -1,13 +1,13 @@
 import type { CSSProperties, ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, stepOf, stepPx, type LayerLook, type PartAlign, type TextStep } from "./markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, stepOf, stepPx, type LayerLook, type PartAlign, type Parts, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage } from "./layouts/image-place";
 import { CAPTION_LOOK, headingLook, KICKER_LOOK, layoutEase, ledeLook, quoteLook } from "./layouts/primitives";
 
 // The free layer: text boxes, pictures and shapes placed on the slide's canvas by
-// numbers, in front of the layout's own content. A literal list, so an editor or an
+// numbers, in front of the layout's own content or (`behind`) under it. A literal list, so an editor or an
 // agent reads and writes one line per item. Whatever a deck wrote is read through
 // closed sets here: an unknown kind or field is ignored, a number is clamped, a
 // colour is a brand tone looked up in a table, and a picture's source is an import's
@@ -27,6 +27,11 @@ interface LayerItemBase {
    *  its proportions; a rectangle or an ellipse without it is as high as it is wide; a
    *  line or an arrow ends at `y + h` (without it, it is level). */
   h?: number;
+  /** Drawn under the layout's content (above the slide's background) instead of in front
+   *  of it. Items behind come first in the list; among them, too, a later one is in front.
+   *  On an MDX slide the layer cannot reach under the slide's text: such an item is drawn
+   *  at the back of the layer. */
+  behind?: boolean;
 }
 
 /** A text box: the layouts' inline markup (`**bold**`, `[words]{tone=accent}`), 24 px
@@ -142,6 +147,8 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
     const y = num(o.y) ?? 0;
     const id = typeof o.id === "string" && ID.test(o.id) ? o.id : "";
     const marker = id ? `layer.${id}` : null;
+    const behind = o.behind === true;
+    const len = out.length;
     if (o.kind === "text") {
       if (typeof o.text !== "string") continue;
       const item: LayerText = { kind: "text", id, x, y, w: size(o.w) ?? 400, text: o.text };
@@ -182,8 +189,16 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       if (radius && shape === "rect") item.radius = radius;
       out.push({ item, marker });
     }
+    if (behind && out.length > len) out[len]!.item.behind = true;
   }
   return out;
+}
+
+/** The items as the person sees them, back to front: those behind first, then those in
+ *  front, each group in list order (a list that does not put the items behind first is
+ *  read so too). */
+function splitItems<T extends { item: LayerItem }>(read: readonly T[]): { behind: T[]; front: T[] } {
+  return { behind: read.filter((r) => r.item.behind), front: read.filter((r) => !r.item.behind) };
 }
 
 // ---- drawing an item ----
@@ -292,12 +307,15 @@ function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolea
 /**
  * A slide's free layer: text boxes, pictures and shapes at places of their own on the
  * 1280x720 canvas, in list order (a later item is in front), in front of the slide's
- * content. Every layout takes the list as its `layer` prop; an MDX slide writes
+ * content, or under it with `behind: true` (those come first in the list). Every layout
+ * takes the list as its `layer` prop; an MDX slide writes
  * `<Layer items={[...]} />` (no import), at the top level of the slide so it covers the
- * whole canvas. Items fade in with the slide.
+ * whole canvas. Items fade in with the slide. On an MDX slide the layer cannot reach
+ * under the slide's text: items behind are drawn at the back of the layer.
  *
  * ```tsx
  * layer={[
+ *   { id: "panel", kind: "shape", shape: "rect", x: 80, y: 220, w: 520, h: 360, fill: "surface", radius: "soft", behind: true },
  *   { id: "t1", kind: "text", x: 880, y: 96, w: 300, text: "**New** since May", tone: "accent" },
  *   { id: "s1", kind: "shape", shape: "rect", x: 860, y: 80, w: 340, h: 80, radius: "soft" },
  *   { id: "a1", kind: "shape", shape: "arrow", x: 860, y: 200, w: -120, h: 90 },
@@ -306,17 +324,18 @@ function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolea
  * ```
  */
 export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
-  return <DrawLayer items={items} />;
+  const read = readItems(items);
+  const { behind, front } = splitItems(read);
+  return <DrawLayer read={[...behind, ...front]} group="front" />;
 }
 
-/** The layer as a layout draws it, with the looks of its own texts. */
-function DrawLayer({ items, looks }: { items?: readonly LayerItem[] | null; looks?: LayerLooks }) {
-  const read = readItems(items);
+/** One group of the layer as a layout draws it, with the looks of its own texts. */
+function DrawLayer({ read, looks, group }: { read: ReadonlyArray<{ item: LayerItem; marker: string | null }>; looks?: LayerLooks; group: "behind" | "front" }) {
   if (read.length === 0) return null;
   const marks = editMarks();
   const seen = new Set<string>();
   return (
-    <div data-lst-layer="" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+    <div data-lst-layer={group} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       {read.map(({ item, marker }, i) => {
         // Keyed by the item's id, so its element follows it when the order changes.
         // A repeated id (the editor never writes one) falls back to the place.
@@ -336,15 +355,43 @@ function DrawLayer({ items, looks }: { items?: readonly LayerItem[] | null; look
   );
 }
 
+/** Whether some part of the layout has an order of its own among the layout's parts. */
+function partsOrdered(parts: Parts | undefined): boolean {
+  if (!parts || typeof parts !== "object") return false;
+  return Object.values(parts as Record<string, unknown>).some((o) => !!o && typeof o === "object" && partZ((o as { z?: unknown }).z) !== null);
+}
+
+/** The box a layout's content sits in when the slide has a stacking order beyond "the
+ *  layer in front": the same flex column as the slide frame, made a stacking context of
+ *  its own (`z-index: 0`, which is no backdrop root, so a frame's blur still sees the
+ *  background), so items behind it stay above the slide's background and under all of
+ *  the content's text, and a part's `z` orders only among the layout's parts. */
+const CONTENT_BOX: CSSProperties = { position: "relative", zIndex: 0, display: "flex", flexDirection: "column", justifyContent: "center", width: "100%", height: "100%" };
+
 /** A layout's content with its free layer beside it: the layout's root unchanged when
  *  there is no layer, so a slide without one renders exactly as before. The layer is a
- *  sibling of the layout's root, inside the slide frame, so it covers the whole canvas. */
-export function withLayer(layer: readonly LayerItem[] | null | undefined, content: ReactNode, looks?: LayerLooks): ReactNode {
-  if (!Array.isArray(layer) || layer.length === 0) return content;
+ *  sibling of the layout's root, inside the slide frame, so it covers the whole canvas.
+ *  When an item is behind or a part has an order (`parts`' `z`), the content goes in a
+ *  box of its own between the items behind and the items in front. */
+export function withLayer(layer: readonly LayerItem[] | null | undefined, content: ReactNode, looks?: LayerLooks, parts?: Parts): ReactNode {
+  const read = readItems(layer);
+  const { behind, front } = splitItems(read);
+  if (behind.length === 0 && !partsOrdered(parts)) {
+    if (front.length === 0) return content;
+    return (
+      <>
+        {content}
+        <DrawLayer read={front} looks={looks} group="front" />
+      </>
+    );
+  }
   return (
     <>
-      {content}
-      <DrawLayer items={layer} looks={looks} />
+      <DrawLayer read={behind} looks={looks} group="behind" />
+      <div data-lst-content="" style={CONTENT_BOX}>
+        {content}
+      </div>
+      <DrawLayer read={front} looks={looks} group="front" />
     </>
   );
 }

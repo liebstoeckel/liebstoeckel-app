@@ -39,7 +39,7 @@ export function TitleSlide({
    *  @part image @role picture */
   image?: SlideImage & { placement?: "beside" | "background" };
   parts?: Parts<TitleSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -91,7 +91,7 @@ export function TitleSlide({
   // The type of its texts, for a text box taken out of the layout to be placed freely.
   const looks: LayerLooks = { kicker: KICKER_LOOK, title: headingLook(headingSize(plainText(title), "hero")), subtitle: ledeLook("text-2xl") };
   // Without a picture the slide is exactly as it always was.
-  if (!hasImage(image)) return withLayer(layer, <div className="flex h-full w-full flex-col justify-center">{content}</div>, looks);
+  if (!hasImage(image)) return withLayer(layer, <div className="flex h-full w-full flex-col justify-center">{content}</div>, looks, parts);
   const text = <div className="flex h-full min-w-0 flex-1 flex-col justify-center">{content}</div>;
   if (image.placement === "background") {
     // Behind everything, to the slide's edges (past the stage's padding), with the
@@ -104,7 +104,7 @@ export function TitleSlide({
         </motion.div>
         <div className="relative flex h-full flex-col justify-center">{text}</div>
       </div>
-    ), looks);
+    ), looks, parts);
   }
   // A picture hidden by hand (or placed freely) takes its column with it, so the text
   // has the slide's width; an editor's preview marks the column for Edit mode.
@@ -122,5 +122,5 @@ export function TitleSlide({
         <PlacedImage image={image} className="rounded-2xl" place={partPlace(parts, "image", m)} />
       </motion.div>
     </div>
-  ), looks);
+  ), looks, parts);
 }

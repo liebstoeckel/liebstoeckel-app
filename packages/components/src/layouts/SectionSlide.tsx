@@ -27,7 +27,7 @@ export function SectionSlide({
   /** @part subtitle @role lede @placeholder "What this part covers" */
   subtitle?: string;
   parts?: Parts<SectionSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -69,5 +69,5 @@ export function SectionSlide({
         </motion.p>
       )}
     </div>
-  ), looks);
+  ), looks, parts);
 }

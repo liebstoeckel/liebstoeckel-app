@@ -32,7 +32,7 @@ export function ImageSlide({
   /** @part caption @placeholder "A caption for the picture" */
   caption?: string;
   parts?: Parts<ImageSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -75,5 +75,5 @@ export function ImageSlide({
         )}
       </motion.figure>
     </div>
-  ), looks);
+  ), looks, parts);
 }

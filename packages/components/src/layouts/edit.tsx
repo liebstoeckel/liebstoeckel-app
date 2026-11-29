@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
-import { parseRich, stepOf, stepPx, TEXT_SIZE_PX, TONE_VAR, type PartOverride, type Parts, type RichRun } from "../markup";
+import { parseRich, partHidden, partZ, stepOf, stepPx, TEXT_SIZE_PX, TONE_VAR, type PartOverride, type Parts, type RichRun } from "../markup";
 import { Text } from "../text";
 
 export { TONE_VAR };
@@ -87,7 +87,7 @@ export const num = (v: unknown): number | null => (typeof v === "number" && Numb
 export interface PartLook {
   /** On the part's own element: its marker (and, for an editor, the size its text has
    *  without a size set by hand, `data-lst-size`), its place, hidden. */
-  place: { "data-lst-part"?: string; "data-lst-hidden"?: string; "data-lst-size"?: string; style?: CSSProperties; hidden?: boolean };
+  place: { "data-lst-part"?: string; "data-lst-hidden"?: string; "data-lst-kept"?: string; "data-lst-size"?: string; "aria-hidden"?: true; style?: CSSProperties; hidden?: boolean };
   /** On the element that holds its text. */
   text: CSSProperties | undefined;
 }
@@ -123,8 +123,24 @@ export function partLook(parts: Parts | undefined, name: string, marks: boolean,
     style.minHeight = hh;
     style.maxHeight = hh;
   }
+  // A moved part's order among the layout's parts: positioned, so its z-index takes
+  // effect, inside the content's own stacking context (the layout draws one when a
+  // part has an order), so it never reaches the layer's items or the slide's background.
+  const z = partZ(o.z);
+  if (z !== null) {
+    style.position = "relative";
+    style.zIndex = z;
+  }
+  const hidden = partHidden(o.hidden);
+  if (hidden === "keep-space") {
+    // Laid out but not drawn: the rest of the slide stays where it was. Never the
+    // `hidden` attribute, which takes the box away.
+    style.visibility = "hidden";
+    place["aria-hidden"] = true;
+    if (marks) place["data-lst-kept"] = "";
+  }
   if (Object.keys(style).length) place.style = style;
-  if (o.hidden === true) {
+  if (hidden === true) {
     place.hidden = true;
     // An editor shows a hidden part (dimmed) while editing, so it can be shown again.
     if (marks) place["data-lst-hidden"] = "";

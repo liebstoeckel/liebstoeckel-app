@@ -28,7 +28,7 @@ export function ClosingSlide({
   contact?: string;
   url?: string;
   parts?: Parts<ClosingSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -79,5 +79,5 @@ export function ClosingSlide({
         </motion.div>
       )}
     </div>
-  ), looks);
+  ), looks, parts);
 }

@@ -34,7 +34,7 @@ export function ChartSlide({
    *  @part aside */
   aside?: ReactNode;
   parts?: Parts<ChartSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
   /** The chart.
    *  @part chart @role figure */
@@ -75,5 +75,5 @@ export function ChartSlide({
         {children}
       </motion.div>
     </div>
-  ), looks);
+  ), looks, parts);
 }

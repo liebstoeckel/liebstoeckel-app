@@ -86,7 +86,7 @@ export function TwoColumnSlide({
   /** @part right @placeholder {"heading": "The other side", "bullets": ["A point", "Another point"]} */
   right: Column;
   parts?: Parts<TwoColumnSlidePart>;
-  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content (see `Layer`). */
+  /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */
   layer?: LayerItem[];
 }) {
   const m = editMarks();
@@ -122,5 +122,5 @@ export function TwoColumnSlide({
         ))}
       </div>
     </div>
-  ), looks);
+  ), looks, parts);
 }

@@ -121,6 +121,86 @@ describe("the free layer", () => {
   });
 });
 
+describe("one stacking order", () => {
+  const behind = { id: "b1", kind: "shape", shape: "rect", x: 80, y: 200, w: 400, h: 200, fill: "surface", behind: true };
+  const front = { id: "t1", kind: "text", x: 900, y: 40, w: 300, text: "Callout" };
+  const CONTENT = '<div data-lst-content="" style="position:relative;z-index:0;display:flex;flex-direction:column;justify-content:center;width:100%;height:100%">';
+  test("every layout draws an item behind under its content: the group behind, the content in a stacking context of its own, the group in front", () => {
+    const own = (items: unknown[], group: string) => renderToStaticMarkup(createElement(Layer, { items: items as never })).replace('data-lst-layer="front"', `data-lst-layer="${group}"`);
+    // React hoists a picture's preload link to the front.
+    const link = (h: string) => /^(<link [^>]*\/>)*/.exec(h)![0];
+    const bare = (h: string) => h.slice(link(h).length);
+    for (const [name, C, props] of CASES) {
+      const before = render(C, props);
+      const both = render(C, { ...props, layer: [behind, front] });
+      expect(link(both), name).toBe(link(before));
+      expect(bare(both), name).toBe(own([behind], "behind") + CONTENT + bare(before) + "</div>" + own([front], "front"));
+      // Only items behind: no group in front.
+      expect(bare(render(C, { ...props, layer: [behind] })), name).toBe(own([behind], "behind") + CONTENT + bare(before) + "</div>");
+    }
+  });
+  test("a list that does not put the items behind first is read as if it did", () => {
+    const a = render(BulletsSlide as ComponentType<never>, { title: "T", bullets: ["A"], layer: [front, behind] });
+    const b = render(BulletsSlide as ComponentType<never>, { title: "T", bullets: ["A"], layer: [behind, front] });
+    expect(a).toBe(b);
+  });
+  test("behind takes only true", () => {
+    for (const v of ["true", 1, "yes"]) {
+      const html = render(BulletsSlide as ComponentType<never>, { title: "T", bullets: ["A"], layer: [{ ...behind, behind: v }] });
+      expect(html).not.toContain("data-lst-content");
+      expect(html).toContain('data-lst-layer="front"');
+    }
+  });
+  test("an MDX slide's Layer draws its items behind at the back of the layer", () => {
+    const html = renderToStaticMarkup(createElement(Layer, { items: [front, behind] as never }));
+    expect(html.indexOf("left:80px")).toBeLessThan(html.indexOf("left:900px"));
+    expect(html).not.toContain('data-lst-layer="behind"');
+  });
+  test("a moved part's z orders it among the layout's parts, inside the content's stacking context", () => {
+    const html = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { x: -300, z: -1 } }, children: createElement("svg", { width: 620, height: 420 }) });
+    expect(html.startsWith(CONTENT)).toBe(true);
+    expect(html).toContain("translate:-300px 0px;position:relative;z-index:-1");
+    const front = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { x: -300, z: 1 } }, children: createElement("svg", { width: 620, height: 420 }) });
+    expect(front).toContain("position:relative;z-index:1");
+    // Anything else is no order.
+    for (const z of [2, 0, "1", -2, true]) {
+      const odd = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { x: -300, z } }, children: createElement("svg", { width: 620, height: 420 }) });
+      expect(odd).not.toContain("z-index");
+      expect(odd).not.toContain("data-lst-content");
+    }
+  });
+  test("a part kept in its space is laid out but not drawn, in every layout; hidden takes it away", () => {
+    marks(true);
+    for (const [name, C, props] of CASES) {
+      const plain = render(C, props);
+      const parts = [...plain.matchAll(/data-lst-part="([a-z]+)"/g)].map((m) => m[1]!).filter((n) => ["kicker", "title", "subtitle", "insight", "caption", "quote", "image"].includes(n));
+      for (const part of parts) {
+        const kept = render(C, { ...props, parts: { [part]: { hidden: "keep-space" } } });
+        const tag = new RegExp(`<[a-z0-9]+ [^>]*data-lst-part="${part}"[^>]*>`).exec(kept)![0];
+        expect(tag, `${name} ${part}`).toContain('data-lst-kept=""');
+        expect(tag, `${name} ${part}`).toContain('aria-hidden="true"');
+        expect(tag, `${name} ${part}`).toMatch(/style="[^"]*visibility:hidden/);
+        expect(tag, `${name} ${part}`).not.toContain(' hidden=""');
+        expect(kept).not.toContain("data-lst-hides");
+      }
+    }
+    marks(false);
+    // A built deck carries no marker on it, and the words stay out of screen readers.
+    const built = render(BigStatSlide as ComponentType<never>, { title: "T", stats: [{ value: 1, label: "L" }], parts: { title: { hidden: "keep-space" } } });
+    expect(built).toMatch(/<h2[^>]*aria-hidden="true"[^>]*style="[^"]*visibility:hidden/);
+    expect(built).not.toContain("data-lst-");
+    // A title slide's picture column goes with a hidden picture, and stays with one kept in its space.
+    const img = { src: "/assets/team.webp", alt: "" };
+    marks(true);
+    expect(render(TitleSlide as ComponentType<never>, { title: "T", image: img, parts: { image: { hidden: true } } })).toContain('data-lst-hides="image"');
+    expect(render(TitleSlide as ComponentType<never>, { title: "T", image: img, parts: { image: { hidden: "keep-space" } } })).not.toContain("data-lst-hides");
+  });
+  test("other hidden values do nothing", () => {
+    const plain = render(TitleSlide as ComponentType<never>, { title: "T" });
+    for (const v of ["kept", "true", 1, false]) expect(render(TitleSlide as ComponentType<never>, { title: "T", parts: { title: { hidden: v } } })).toBe(plain);
+  });
+});
+
 describe("markup in text props", () => {
   test("renders as elements; bold looks as in MDX", () => {
     const html = render(TitleSlide as ComponentType<never>, { title: "Grow **fast** with [Vienna]{tone=accent size=lg} and [docs](https://example.com)" });
