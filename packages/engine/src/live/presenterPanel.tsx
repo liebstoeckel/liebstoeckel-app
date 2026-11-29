@@ -272,7 +272,8 @@ export function PresenterPanel({
           previous instance's snapshot (e.g. a poll snapshot reaching the Q&A console) and
           throw. The key forces a fresh mount → correct initial snapshot. */}
       {showingNotes ? (
-        <div className={NOTES_CLASS[variant]}>{notes}</div>
+        // Notes written as a plain string keep their line breaks.
+        <div className={typeof notes === "string" ? `${NOTES_CLASS[variant]} whitespace-pre-line` : NOTES_CLASS[variant]}>{notes}</div>
       ) : (
         ctx && selectedInst && <Console key={ikey(selectedInst)} ctx={ctx} inst={selectedInst} variant={variant} />
       )}

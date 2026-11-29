@@ -24,4 +24,11 @@ describe("the presenter view's notes panel", () => {
     expect(panel).toContain("Pause here for questions.");
     expect(panel).not.toContain("No notes for this slide.");
   });
+
+  test("notes written as a plain string keep their line breaks; notes as elements keep their own layout", () => {
+    const text = renderToStaticMarkup(<PresenterView slides={[{ default: Plain, notes: "First this.\nThen that." }, Plain]} />);
+    expect(text).toMatch(/<div class="presenter-notes[^"]*whitespace-pre-line[^"]*">First this.\nThen that.<\/div>/);
+    const jsx = renderToStaticMarkup(<PresenterView slides={[{ default: Plain, notes: <p>Hi</p> }, Plain]} />);
+    expect(jsx).not.toContain("whitespace-pre-line");
+  });
 });
