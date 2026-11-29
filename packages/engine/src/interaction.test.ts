@@ -64,3 +64,26 @@ describe("preventsDefault", () => {
     expect(preventsDefault("Enter")).toBe(false);
   });
 });
+
+describe("routeKey · modified keys are never the deck's", () => {
+  const MODES = ["slide", "overview", "end"] as const;
+  // Every key some layer acts on.
+  const KEYS = ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", " ", "PageDown", "PageUp", "Home", "End", "Enter", "Escape", "Backspace", "t", "p", "f", "b", "o", "q", "r", "?", "h", "0", "5", "9"];
+  test("with Ctrl, Meta (Cmd) or Alt held, no key yields an action in any layer", () => {
+    for (const mode of MODES)
+      for (const key of KEYS) {
+        expect(routeKey(mode, key, { ctrl: true })).toBeNull();
+        expect(routeKey(mode, key, { meta: true })).toBeNull();
+        expect(routeKey(mode, key, { alt: true })).toBeNull();
+      }
+  });
+  test("Ctrl+B is not blur; plain b still is", () => {
+    expect(routeKey("slide", "b", { ctrl: true })).toBeNull();
+    expect(routeKey("slide", "b", { meta: true })).toBeNull();
+    expect(routeKey("slide", "b")).toBe("blur");
+    expect(routeKey("slide", "b", { ctrl: false, meta: false, alt: false })).toBe("blur");
+  });
+  test("plain keys route as before, with or without an empty set of modifiers", () => {
+    for (const mode of MODES) for (const key of KEYS) expect(routeKey(mode, key, {})).toEqual(routeKey(mode, key));
+  });
+});

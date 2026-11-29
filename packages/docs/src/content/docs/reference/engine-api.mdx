@@ -62,6 +62,8 @@ Everything below is from `@liebstoeckel/engine` unless noted.
 
 `useDeckNav` (keyboard) plus pure helpers: `stepForward`, `stepBack`, `clampIndex`, `accumulateDigits`, `fullscreenAction`, `toggleFullscreen`.
 
+The deck's shortcuts ([the keys](/guides/getting-started/#keyboard-during-a-talk)) are plain keys only: a key pressed with <kbd>Ctrl</kbd>, <kbd>Cmd</kbd> or <kbd>Alt</kbd> held is not a deck shortcut, so <kbd>Ctrl</kbd>+<kbd>B</kbd> does not blur the screen and the browser's own shortcuts keep working. <kbd>Shift</kbd> does not count, since <kbd>?</kbd> is typed with it. The presenter view's <kbd>z</kbd> (focus mode) follows the same rule.
+
 ## Thumbnails (runtime)
 
 `readThumbnails()` → `ThumbnailSet | null`: the embedded thumbnail manifest, used by the overview grid.

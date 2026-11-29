@@ -144,7 +144,7 @@ export function useDeckNav(opts: {
       if (isEditableTarget(e.target)) return;
       // Enter on a focused control belongs to that control (it clicks natively).
       if (e.key === "Enter" && isActivatableTarget(e.target)) return;
-      const action = routeKey(mode, e.key);
+      const action = routeKey(mode, e.key, { ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey });
       if (action == null) return;
       if (preventsDefault(e.key)) e.preventDefault();
       if (typeof action === "object") {

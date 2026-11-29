@@ -368,7 +368,8 @@ export function PresenterView({ slides, brands = DEFAULT_BRANDS, title = "liebst
         setFocused(false);
         return;
       }
-      if (e.key === "z" && !editable) {
+      // Ctrl/Cmd+Z and Alt+Z are an editor's undo, never focus mode.
+      if (e.key === "z" && !editable && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         toggleFocus();
       }

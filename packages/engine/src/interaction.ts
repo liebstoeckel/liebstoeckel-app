@@ -38,7 +38,17 @@ export function preventsDefault(key: string): boolean {
   return key in ARROW_GRID || key === " " || key === "PageDown" || key === "PageUp";
 }
 
-export function routeKey(mode: NavMode, key: string): NavAction {
+/** The modifier keys held with a key. Shift is no modifier here: it is how `?` is typed. */
+export interface KeyMods {
+  ctrl?: boolean;
+  meta?: boolean;
+  alt?: boolean;
+}
+
+/** A key held with Ctrl, Cmd (Meta) or Alt is a browser's or an editor's shortcut
+ *  (Ctrl+B for bold, Cmd+P to print), never one of the deck's: it yields no action. */
+export function routeKey(mode: NavMode, key: string, mods: KeyMods = {}): NavAction {
+  if (mods.ctrl || mods.meta || mods.alt) return null;
   // Overview: a modal grid picker. Arrows move the selection, Enter opens it,
   // digits build a jump, Esc/o close. Everything else is swallowed (no deck nav).
   if (mode === "overview") {
