@@ -26,6 +26,9 @@ describe("hits", () => {
   test("let go and a right click", () => {
     expect(read({ type: "edit-hit", how: "none", seq: 2, slide: 0, of: "part" })).toEqual({ type: "edit-hit", how: "none", seq: 2, slide: 0, of: "part" });
     expect(read({ type: "edit-hit", how: "none", seq: 2, slide: 0, of: "chart" })).toBeNull();
+    // A double click on the picked chart: only which slide, nothing the page could name.
+    expect(read({ type: "edit-hit", how: "open", seq: 3, slide: 1, what: { kind: "part", part: "x" } })).toEqual({ type: "edit-hit", how: "open", seq: 3, slide: 1 });
+    expect(read({ type: "edit-hit", how: "open", slide: 1 })).toBeNull();
     expect(read({ type: "edit-hit", how: "context", slide: 0, rect: { x: 50, y: 25, w: 0, h: 0 }, vw: 100, vh: 100, mods: { alt: true } })).toEqual({ type: "edit-hit", how: "context", slide: 0, at: { x: 0.5, y: 0.25 }, mods: { shift: false, alt: true, mod: false } });
   });
   test("hostile hits are refused", () => {
