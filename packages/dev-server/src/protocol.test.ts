@@ -720,6 +720,36 @@ describe("hand edits (Edit mode)", () => {
   }
   const target = (text: string, source = MDX) => ({ kind: "stamp", file: "slides/01.mdx", from: source.indexOf(text), to: source.indexOf(text) + text.length, exact: true, original: text });
 
+  test("marks: the texts that still hold their layout's words, and an emptied text's removal; then ops take a text in and out", async () => {
+    const BULLETS = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default () => <BulletsSlide kicker="" title="Title" bullets={["Real point"]} />;\n`;
+    const files: Record<string, string> = { "slides/01.tsx": BULLETS };
+    const backend: MemoryBackend = {
+      ...memoryBackend(),
+      resolveSlides: () => ["slides/01.tsx", null],
+      readSource: (rel) => files[rel] ?? null,
+      writeSource: (rel, text) => {
+        files[rel] = text;
+      },
+      slideFiles: (i) => (i === 0 ? { file: "slides/01.tsx", uses: [] } : null),
+    };
+    const p = createDevProtocol(backend, { leaseMs: 60_000 });
+    const edit = async (b: Record<string, unknown>) => body<Record<string, unknown>>(await p.handleDevRequest(post("/__dev/edit", b)));
+    expect(await edit({ action: "marks" })).toEqual({
+      ok: true,
+      slides: [
+        { slide: 0, placeholders: [{ part: "title", text: "Title" }], empty: [{ op: "remove", path: "kicker" }] },
+        { slide: 1, placeholders: [], empty: [] },
+      ],
+    });
+    expect(await edit({ action: "marks", slideIndex: "x" })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await edit({ action: "ops", slideIndex: 0, request: { kind: "ops", ops: [{ op: "remove", path: "kicker" }] } })).toMatchObject({ ok: true });
+    expect(files["slides/01.tsx"]).not.toContain("kicker");
+    expect(await edit({ action: "ops", slideIndex: 0, request: { kind: "ops", ops: [{ op: "insert", attr: "kicker" }] } })).toMatchObject({ ok: true, selection: { path: "kicker", text: { from: 0, to: 22, expect: "A word above the title" } } });
+    expect(await edit({ action: "ops", slideIndex: 0, request: { kind: "ops", ops: [{ op: "set", path: "notes", value: "Say hi." }] } })).toMatchObject({ ok: true });
+    expect(files["slides/01.tsx"]).toContain('export const notes = "Say hi.";');
+    p.stop();
+  });
+
   test("hit, ops and undo go through the file on disk; a stale undo is refused", async () => {
     const { files, p } = editable();
     expect(await body(await p.handleDevRequest(post("/__dev/edit", { action: "hit", slideIndex: 0, what: { kind: "text", target: target("Hello deck") } })))).toEqual({ kind: "text", ok: true, marks: true });

@@ -200,6 +200,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return items.length ? { slide, items } : null;
   };
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
+  let marksTimer: ReturnType<typeof setTimeout> | undefined;
   let followTimer: ReturnType<typeof setTimeout> | undefined;
   const set = (next: Partial<EditView>) => {
     v = { ...v, ...next, canUndo: undo.length > 0, canRedo: redo.length > 0 };
@@ -266,6 +267,27 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     post({ type: "edit-stop", keep: pendingMark.keep });
   };
   const request = (slideIndex: number, req: EditRequest) => ask({ action: "ops", slideIndex, request: req });
+  /** What the slides still hold of their layouts' words, from the files on disk: the
+   *  page dims those texts in Edit mode. (`slide`: one slide's only.) */
+  type Marks = Array<{ slide: number; placeholders: Array<{ part: string; text: string }>; empty: Array<{ op: "remove"; path: string }> }>;
+  const readMarks = async (slide?: number): Promise<Marks> => {
+    const a = (await ask({ action: "marks", ...(slide === undefined ? {} : { slideIndex: slide }) })) as Answer & { slides?: unknown };
+    return a.ok === true && Array.isArray(a.slides) ? (a.slides as Marks) : [];
+  };
+  let marksSeq = 0;
+  const refreshMarks = async () => {
+    if (!v.on) return;
+    const seq = ++marksSeq;
+    const all = await readMarks();
+    if (seq !== marksSeq || !v.on) return;
+    for (const m of all) post({ type: "edit-marks", slide: m.slide, placeholders: m.placeholders });
+  };
+  /** A text the slide may leave out whose words were all deleted goes again once typing
+   *  in it ends, as a change of its own. */
+  const dropEmptyTexts = async (slide: number) => {
+    const m = (await readMarks(slide))[0];
+    if (m && m.empty.length > 0 && v.on && currentSlide() === slide) await listOp({ kind: "ops", ops: m.empty });
+  };
 
   const onMessage = async (e: MessageEvent) => {
     if (e.source !== iframe.contentWindow || e.origin !== location.origin) return;
@@ -274,6 +296,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (m.type === "edit-ready") {
       set({ ready: true });
       if (v.on) post({ type: "edit-mode", on: true, blocks: true, layout: true, keys: boundKeys() });
+      void refreshMarks();
       return;
     }
     if (!v.on) return;
@@ -533,6 +556,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         clearTimeout(w.timer);
         w.run();
       }
+      void dropEmptyTexts(slide);
       return;
     }
     if (m.phase === "miss") {
@@ -704,6 +728,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   }
 
   function filesChanged() {
+    clearTimeout(marksTimer);
+    marksTimer = setTimeout(() => void refreshMarks(), 200);
     if (v.many) {
       clearTimeout(followTimer);
       followTimer = setTimeout(() => {
@@ -959,6 +985,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       selectedPart = null;
     }
     set({ menu: null, sheet: false, on, session: on ? v.session : null, notice: null, part: on ? v.part : null, block: on ? v.block : null, layoutPart: on ? v.layoutPart : null, many: on ? v.many : null });
+    if (on) void refreshMarks();
   }
 
   return {
@@ -1008,6 +1035,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       listeners.clear();
       clearTimeout(savedTimer);
       clearTimeout(followTimer);
+      clearTimeout(marksTimer);
     },
   };
 }

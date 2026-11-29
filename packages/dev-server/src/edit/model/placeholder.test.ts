@@ -66,3 +66,16 @@ describe("a text that still holds its layout's words", () => {
     for (const [name, src] of Object.entries(corpus as Record<string, string>)) expect(slidePlaceholders(`slides/${name}`, src), name).toEqual([]);
   });
 });
+
+describe("Present's check", () => {
+  test("names the slides that still hold a layout's words, with their first words, and leaves out skipped ones", async () => {
+    const { deckPlaceholders, placeholderLine } = await import("./placeholder");
+    const files: Record<string, string> = { "a.tsx": fresh("BulletsSlide"), "b.tsx": apply(fresh("TitleSlide"), { op: "text", path: "title", value: "Real", was: "Title of your talk" }), "c.tsx": fresh("QuoteSlide") };
+    const real = apply(files["b.tsx"]!, { op: "text", path: "subtitle", value: "Also real", was: "What it is about, in one line" });
+    files["b.tsx"] = real;
+    const found = deckPlaceholders(["a.tsx", "b.tsx", null, "c.tsx"], (f) => files[f] ?? null);
+    expect(found).toEqual([{ slide: 0, words: "Title" }, { slide: 3, words: "The words you quote" }]);
+    expect(placeholderLine(found[1]!)).toBe('Slide 4 still says "The words you quote".');
+    expect(deckPlaceholders(["a.tsx", "b.tsx", null, "c.tsx"], (f) => files[f] ?? null, [true, false, false, false])).toEqual([{ slide: 3, words: "The words you quote" }]);
+  });
+});

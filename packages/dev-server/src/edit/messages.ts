@@ -194,6 +194,10 @@ export type EditorEditMessage =
   /** Show a change at once while it is made: a nudge of the selected part (arrow keys
    *  pressed outside the page). */
   | { type: "edit-preview"; nudge: { dx: number; dy: number } }
+  /** The texts of slide `slide` that still hold their layout's words (a part's name
+   *  and the words; none: it holds none now): the page dims them in Edit mode while
+   *  they still say exactly that, and never outside it. One message per slide. */
+  | { type: "edit-marks"; slide: number; placeholders: ReadonlyArray<{ part: string; text: string }> }
   /** Stop editing the text (its typing saved first). `keep`: save it now with where its
    *  selection is (a save with `sel.for` = this number) and go on editing: the editor
    *  puts a mark on it. */

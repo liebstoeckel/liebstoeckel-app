@@ -25,4 +25,4 @@ export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout,
 export { plainText } from "@liebstoeckel/components/markup";
 export { ADD_TEXT_WORDS, emptyTextOps, isOptionalText, missingTexts, startWords, type AttrInsertOp, type MissingText } from "./add-text";
 export { NOTES_MAX, NOTES_PATH, NOTES_WORDS, notesLiteral, readNotes, type NotesNode } from "./notes";
-export { placeholdersOf, placeholderWords, slidePlaceholders, type Placeholder } from "./placeholder";
+export { deckPlaceholders, placeholderLine, placeholdersOf, placeholderWords, slidePlaceholders, type Placeholder } from "./placeholder";

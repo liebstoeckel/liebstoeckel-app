@@ -115,3 +115,20 @@ export function placeholderWords(file: string, src: string): string | null {
   if (!p) return null;
   return p.text.length > 40 ? `${p.text.slice(0, 37)}...` : p.text;
 }
+
+/** The slides that still hold their layouts' words, as Present names them before it
+ *  starts: each slide's number (from 0) and its first such words. A slide presenting
+ *  skips is left out. */
+export function deckPlaceholders(files: readonly (string | null)[], read: (file: string) => string | null, skipped: readonly boolean[] = []): Array<{ slide: number; words: string }> {
+  const out: Array<{ slide: number; words: string }> = [];
+  files.forEach((file, slide) => {
+    if (!file || skipped[slide]) return;
+    const src = read(file);
+    const words = src === null ? null : placeholderWords(file, src);
+    if (words) out.push({ slide, words });
+  });
+  return out;
+}
+
+/** One slide's line in Present's check: `Slide 7 still says "First point".` */
+export const placeholderLine = (p: { slide: number; words: string }): string => `Slide ${p.slide + 1} still says "${p.words}".`;

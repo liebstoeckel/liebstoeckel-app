@@ -282,6 +282,11 @@ export function readLayerOps(v: unknown): Op[] | null {
     else if (o.op === "set" && path && isPlain(o.value)) out.push({ op: "set", path, value: JSON.parse(JSON.stringify(o.value)) as unknown });
     else if (o.op === "move" && path && o.to && typeof o.to === "object" && (o.to as { list?: unknown }).list === "layer" && Number.isInteger((o.to as { index?: unknown }).index)) out.push({ op: "move", path, to: { list: "layer", index: (o.to as { index: number }).index } });
     else if (o.op === "order" && path && (o.to === "forward" || o.to === "backward" || o.to === "front" || o.to === "back")) out.push({ op: "order", path, to: o.to });
+    // A text the slide does not state, written in; one whose words are gone, taken out;
+    // the slide's speaker notes.
+    else if (o.op === "insert" && typeof o.attr === "string" && /^[a-z][A-Za-z]{0,30}$/.test(o.attr) && (o.value === undefined || (typeof o.value === "string" && o.value.length <= 400))) out.push({ op: "insert", attr: o.attr, ...(typeof o.value === "string" ? { value: o.value } : {}) });
+    else if (o.op === "remove" && typeof o.path === "string" && /^[a-z]{1,20}$/.test(o.path)) out.push({ op: "remove", path: o.path });
+    else if (o.op === "set" && o.path === "notes" && typeof o.value === "string" && o.value.length <= 20_000) out.push({ op: "set", path: "notes", value: o.value });
     // With a text box or picture placed freely deleted: its part hidden, the space it kept closed.
     else if (o.op === "override" && typeof o.path === "string" && readPartName(o.path) === o.path && !LAYER_PATH.test(o.path) && (o.patch as { kind?: unknown; hidden?: unknown } | null)?.kind === "hide" && (o.patch as { hidden?: unknown }).hidden === true) out.push({ op: "override", path: o.path, patch: { kind: "hide", hidden: true } });
     else return null;

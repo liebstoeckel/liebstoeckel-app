@@ -15,6 +15,7 @@
 // browser-safe.
 
 import { canAddSlideAfter, type EntryContext } from "./entry";
+import { canAddFirstSlide } from "./model/entry";
 import { scanCode, type JsxElement } from "./jsx-scan";
 import { literalText, quoteString } from "./literal-value";
 import { specFor, type CatalogEntry } from "./components";
@@ -90,7 +91,9 @@ export function rootElement(src: string): JsxElement | null {
 
 /** Where a part would go on slide `ctx.slide` (a picture may take a layout's image place). */
 export function insertWhere(ctx: InsertContext, kind?: InsertPart["kind"]): InsertWhere {
-  // A layout is a slide of its own, after this one.
+  // A layout is a slide of its own, after this one (slide -1: at the start of the list,
+  // the first slide of a deck that has none, or none named plainly).
+  if (kind === "layout" && ctx.slide === -1) return canAddFirstSlide(ctx) ? { where: "new-slide" } : { where: null, why: INSERT_WORDS.after };
   if (kind === "layout") return canAddSlideAfter(ctx, ctx.slide) ? { where: "new-slide" } : { where: null, why: INSERT_WORDS.after };
   const file = ctx.files[ctx.slide];
   const src = file ? ctx.read(file) : null;

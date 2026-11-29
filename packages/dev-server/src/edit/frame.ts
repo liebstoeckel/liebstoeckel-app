@@ -254,6 +254,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "[data-lst-edit-on] [data-lst-hidden]{opacity:.35!important;outline:1.5px dashed rgba(200,169,106,.9)!important;outline-offset:4px!important}" +
     // A part kept in its space without the text box it became (its item went): the same.
     "[data-lst-edit-on] [data-lst-kept-shown]{visibility:visible!important;opacity:.35!important;outline:1.5px dashed rgba(200,169,106,.9)!important;outline-offset:4px!important}" +
+    // A text that still holds its layout's words ("Title", "First point"): dimmed, with a dashed underline.
+    "[data-lst-edit-on] [data-lst-placeholder]{opacity:.5!important;text-decoration:underline dashed rgba(200,169,106,.95)!important;text-decoration-thickness:2px!important;text-underline-offset:.2em!important}" +
     // An empty layout text (a new bullet) keeps a line's height in Edit mode, so it shows and takes a click.
     "[data-lst-edit-on] [data-lst-rich]:empty{min-height:1lh;min-width:2ch}" +
     "[data-lst-edit-on] [data-lst-rich]:empty:not([data-lst-editing]){outline:1px dashed rgba(200,169,106,.6);outline-offset:2px}";
@@ -283,6 +285,37 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (want && !el.hasAttribute("data-lst-kept-shown")) el.setAttribute("data-lst-kept-shown", "");
       else if (!want && el.hasAttribute("data-lst-kept-shown")) el.removeAttribute("data-lst-kept-shown");
     }
+  };
+  /** The texts of a slide that still hold their layout's words, as the editor named them. */
+  const placeholders = new Map<number, Array<{ part: string; text: string }>>();
+  const squash = (t: string) => t.replace(/[\s\u00a0]+/g, " ").trim();
+  /** A part's own words: its text without the parts inside it (a bullet's second line). */
+  const ownText = (el: Element): string => {
+    let out = "";
+    const walk = (n: Node) => {
+      for (const c of Array.from(n.childNodes)) {
+        if (c.nodeType === 3) out += (c as Text).data;
+        else if (c.nodeType === 1 && !(c as Element).hasAttribute("data-lst-part")) walk(c);
+      }
+    };
+    walk(el);
+    return squash(out);
+  };
+  /** Mark the parts that still say their layout's words, in Edit mode only, and only
+   *  while they say exactly that (typing over them takes the mark off at once). The
+   *  text being typed in keeps its own look. */
+  const markPlaceholders = () => {
+    const want = new Set<Element>();
+    const list = on ? placeholders.get(slideIndex()) : undefined;
+    if (list) {
+      for (const p of list) {
+        const el = partNamed(p.part);
+        if (!el || el.closest("[data-lst-editing]") || el.querySelector("[data-lst-editing]")) continue;
+        if (ownText(el) === squash(p.text)) want.add(el);
+      }
+    }
+    for (const el of Array.from(document.querySelectorAll("[data-lst-placeholder]"))) if (!want.has(el)) el.removeAttribute("data-lst-placeholder");
+    for (const el of want) if (!el.hasAttribute("data-lst-placeholder")) el.setAttribute("data-lst-placeholder", "");
   };
   /** A hidden part whose slide has a free layer item of its name: the part placed freely. */
   const placedFreely = (el: Element): boolean => {
@@ -1773,6 +1806,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     s.root.removeAttribute("contenteditable");
     s.root.removeAttribute("data-lst-editing");
     if (session === s) session = null;
+    markPlaceholders();
     // The words selected in it do not stay highlighted in a text no longer edited.
     try {
       const sel = getSelection();
@@ -1884,6 +1918,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     root.setAttribute("contenteditable", "plaintext-only");
     if (root.getAttribute("contenteditable") !== "plaintext-only" || root.contentEditable !== "plaintext-only") root.setAttribute("contenteditable", "true");
     root.setAttribute("data-lst-editing", "");
+    markPlaceholders();
   };
   /** The text in a root that is not the source's, and whether the root is one text node. */
   const shapeOf = (root: HTMLElement, tracked: Tracked[]): { single: boolean; others: Map<Text, string> } => {
@@ -2179,6 +2214,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const brand = document.querySelector("[data-brand]");
     if (brand && (brand !== brandSeen || toldTones === "{}" || brand.getAttribute("data-brand") !== brandNamed || records.some(stylesChanged))) announce();
     if (on) revealHidden(true);
+    if (on || placeholders.size) markPlaceholders();
     // React may reuse an element for the moved block's new place (list items): look
     // for the wanted range on every change, not only once the old one is gone.
     if (on && wantBlock) trySelectBlock();
@@ -2575,9 +2611,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         mountStyle();
         document.documentElement.setAttribute("data-lst-edit-on", "");
         revealHidden(true);
+        markPlaceholders();
       } else {
         document.documentElement.removeAttribute("data-lst-edit-on");
         revealHidden(false);
+        markPlaceholders();
         setHover(null);
         pendingBegin = null;
         listWait = null;
@@ -2587,6 +2625,15 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         selectPart(null, false);
         if (session) finish(session);
       }
+    } else if (d.type === "edit-marks") {
+      const m = d as { slide?: unknown; placeholders?: unknown };
+      const list = Array.isArray(m.placeholders) ? m.placeholders.slice(0, 200).filter((p): p is { part: string; text: string } => !!p && typeof p === "object" && typeof (p as { part?: unknown }).part === "string" && typeof (p as { text?: unknown }).text === "string" && (p as { text: string }).text.length <= 2000) : [];
+      if (typeof m.slide !== "number" || !Number.isInteger(m.slide) || m.slide < 0) return;
+      if (list.length) placeholders.set(m.slide, list.map((p) => ({ part: p.part, text: p.text })));
+      else placeholders.delete(m.slide);
+      // Only the slides the editor named lately: a deck of many slides keeps a few.
+      while (placeholders.size > 500) placeholders.delete(placeholders.keys().next().value!);
+      markPlaceholders();
     } else if (d.type === "edit-select" && typeof d.seq === "number") {
       // The answer to a hit: a text to type in, a part, a chart.
       const a = d as { seq?: unknown; ok?: unknown; move?: unknown; resize?: unknown };

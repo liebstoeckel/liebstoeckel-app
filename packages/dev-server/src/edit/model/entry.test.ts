@@ -169,7 +169,7 @@ describe("a first slide", () => {
 
   test("into an empty list: a file in slides/, imported as a namespace in the entry's style, the list's only item", () => {
     const r = run({ op: "insert", list: "slides", index: 0, value: NEW }, { "main.tsx": EMPTY }, []);
-    if (!("files" in r)) throw new Error(r.words);
+    if (!r.files) throw new Error(r.words);
     expect(r.file).toBe("slides/title.tsx");
     expect(r.files["main.tsx"]).toBe(`import { Present } from "@liebstoeckel/engine";\nimport * as newTitle from "./slides/title";\n\nexport default () => <Present slides={[newTitle]} />;\n`);
     expect(r.files["slides/title.tsx"]).toBe("export default function NewTitle() { return null; }\n");
@@ -189,7 +189,7 @@ describe("a first slide", () => {
   test("at the start of a list whose first slide is not named plainly", () => {
     const inline = `import { Present } from "@liebstoeckel/engine";\nimport * as a from "./slides/01-a";\n\nexport default () => <Present slides={[() => <p>hi</p>, a]} />;\n`;
     const r = run({ op: "insert", list: "slides", index: 0, value: NEW }, { "main.tsx": inline, "slides/01-a.tsx": "" }, [null, "slides/01-a.tsx"]);
-    if (!("files" in r)) throw new Error(r.words);
+    if (!r.files) throw new Error(r.words);
     expect(r.files["main.tsx"]).toContain(`import * as a from "./slides/01-a";\nimport * as newTitle from "./slides/title";\n`);
     expect(r.files["main.tsx"]).toContain(`slides={[newTitle, () => <p>hi</p>, a]}`);
   });

@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, answerHit, applySplices, isSplice, planRequest, readHitWhat, readRequest, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, answerHit, applySplices, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, slidePlaceholders, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -342,6 +342,9 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
   function handEdit(body: { action?: unknown; slideIndex?: unknown; what?: unknown; request?: unknown; undo?: unknown }): unknown {
     const { readSource, writeSource, slideFiles } = backend;
     if (!readSource || !writeSource || !slideFiles) return { ok: false, code: "invalid", words: "Editing by hand is not available here." };
+    // What the slides still hold of their layouts' words (and the texts emptied by
+    // typing, which go again once it ends): read only, so also while the agent works.
+    if (body.action === "marks") return handMarks(body.slideIndex, readSource, slideFiles);
     if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
     if (body.action !== "hit" && body.action !== "ops") return { ok: false, code: "invalid", words: WORDS.invalid };
     if (body.action === "ops" && body.undo !== undefined) {
@@ -388,6 +391,22 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
     writeSource(plan.file, r.text);
     return { ok: true, file: plan.file, inverse: r.inverse, ...shifts, ...extra };
+  }
+
+  /** Per slide (one, or every slide of the deck), the texts that still hold their
+   *  layout's words and the removals of its emptied optional texts. */
+  function handMarks(slideIndex: unknown, read: (file: string) => string | null, files: (i: number) => { file: string | null } | null): unknown {
+    const one = typeof slideIndex === "number" && Number.isInteger(slideIndex) && slideIndex >= 0 ? slideIndex : null;
+    if (slideIndex !== undefined && one === null) return { ok: false, code: "invalid", words: WORDS.invalid };
+    const slides: Array<{ slide: number; placeholders: Array<{ part: string; text: string }>; empty: Array<{ op: "remove"; path: string }> }> = [];
+    const count = one === null ? Math.min(500, backend.resolveSlides()?.length ?? 0) : one + 1;
+    for (let i = one ?? 0; i < count; i++) {
+      const file = files(i)?.file ?? null;
+      const src = file ? read(file) : null;
+      const placeholders = file && src !== null ? slidePlaceholders(file, src).map((p) => ({ part: p.path, text: p.text })) : [];
+      slides.push({ slide: i, placeholders, empty: file && src !== null ? emptyTextOps(file, src) : [] });
+    }
+    return { ok: true, slides };
   }
 
   async function handleDevRequest(req: Request): Promise<Response | null> {
