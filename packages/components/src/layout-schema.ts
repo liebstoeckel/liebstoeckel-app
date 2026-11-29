@@ -256,6 +256,7 @@ export const LAYOUT_SCHEMA: Readonly<Record<string, LayoutSchema>> = {
         "kind": "text",
         "required": false,
         "part": "caption",
+        "role": "lede",
         "placeholder": "A caption for the picture"
       },
       "parts": {

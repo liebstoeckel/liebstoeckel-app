@@ -29,7 +29,7 @@ export function ImageSlide({
   kicker?: string;
   /** @part title @role title @placeholder "Title" */
   title?: string;
-  /** @part caption @placeholder "A caption for the picture" */
+  /** @part caption @role lede @placeholder "A caption for the picture" */
   caption?: string;
   parts?: Parts<ImageSlidePart>;
   /** Text boxes, pictures and shapes placed freely on the slide, in front of its content or behind it (see `Layer`). */

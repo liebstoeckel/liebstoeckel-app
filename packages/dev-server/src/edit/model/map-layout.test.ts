@@ -216,7 +216,9 @@ describe("what has no place", () => {
     const toTitle = change(FIXTURES.ImageSlide!, "TitleSlide");
     expect(toTitle.text).toContain("image={{ src: hero, alt: \"A hill\" }}");
     expect(toTitle.text).toContain('import hero from "../assets/hero.webp";');
-    expect(toTitle.lost).toEqual(['the caption: "Taken in May"']);
+    // The caption is the picture's sentence: a title slide's subtitle takes it.
+    expect(toTitle.lost).toEqual([]);
+    expect(values(toTitle.text).subtitle).toBe("Taken in May");
     expect(change(FIXTURES.ImageSlide!, "BulletsSlide").lost).toContain("the picture");
   });
 
