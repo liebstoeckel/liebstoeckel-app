@@ -4,6 +4,9 @@ import { readLiteral } from "../literal-value";
 import { partName } from "../parts";
 import corpus from "./fixtures/assistant-slides.json";
 import { MODEL_WORDS, nodeAt, readSlide } from "./read";
+import { NOTES_WORDS, readNotes } from "./notes";
+import { planOp } from "./ops";
+import { applySplices } from "../splice";
 
 const SLIDES = corpus as Record<string, string>;
 const layoutOf = (src: string) => /<([A-Z]\w*Slide)\b/.exec(src)?.[1] ?? null;
@@ -171,5 +174,64 @@ describe("readSlide and the free layer", () => {
     expect(b.problems).toEqual([]);
     expect(b.nodes.map((n) => n.path)).toEqual(a.nodes.map((n) => n.path));
     expect(b.nodes.some((n) => n.path.startsWith("layer"))).toBe(false);
+  });
+});
+
+describe("speaker notes as a node of the slide", () => {
+  const TSX = `import { TitleSlide } from "@liebstoeckel/components";\n\nexport default () => <TitleSlide title="Hi" />;\n`;
+  const set = (file: string, src: string, value: string) => {
+    const p = planOp(file, src, { op: "set", path: "notes", value });
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(src, p.splices);
+    if (!r.ok) throw new Error("splices do not fit");
+    // The inverse gives the file back byte for byte.
+    const back = applySplices(r.text, r.inverse);
+    expect(back.ok && back.text).toBe(src);
+    return r.text;
+  };
+  const words = (file: string, src: string) => {
+    const n = readNotes(file, src);
+    return n.state === "text" ? n.value : n.state;
+  };
+
+  test("read as a plain string, a template string, and as code (read-only, with why)", () => {
+    expect(readNotes("s.tsx", TSX)).toEqual({ state: "absent" });
+    expect(words("s.tsx", `${TSX}export const notes = "Say hello.";\n`)).toBe("Say hello.");
+    expect(words("s.tsx", `${TSX}export const notes = 'It\\'s here';\n`)).toBe("It's here");
+    expect(words("s.tsx", `${TSX}export const notes = \`Line one\nLine two\`;\n`)).toBe("Line one\nLine two");
+    expect(readNotes("s.tsx", `${TSX}export const notes = \`Hi \${name}\`;\n`)).toEqual({ state: "code", why: NOTES_WORDS.code });
+    expect(readNotes("s.tsx", `${TSX}export const notes = (<p>Hi</p>);\n`)).toEqual({ state: "code", why: NOTES_WORDS.code });
+    expect(readNotes("s.tsx", `${TSX}export const notes = "a" + b;\n`)).toEqual({ state: "code", why: NOTES_WORDS.code });
+    expect(readNotes("s.tsx", `${TSX}export const notes = "a";\nexport const notes = "b";\n`)).toEqual({ state: "code", why: NOTES_WORDS.twice });
+    // In MDX, only an export block counts, not a sentence about one.
+    expect(words("s.mdx", `# Hi\n\nWrite export const notes = "x" to add notes.\n`)).toBe("absent");
+    expect(words("s.mdx", `# Hi\n\nexport const notes = "Pause here."\n`)).toBe("Pause here.");
+  });
+
+  test("set with quotes, backticks, ${ and line breaks reads back as typed, its inverse byte for byte", () => {
+    const tricky = `She said "it's \`done\`", then \${cost} and a \\ backslash`;
+    const one = set("s.tsx", TSX, tricky);
+    expect(one).toBe(`${TSX}\nexport const notes = "She said \\"it's \`done\`\\", then \${cost} and a \\\\ backslash";\n`);
+    expect(words("s.tsx", one)).toBe(tricky);
+    const lines = `First "quote"\nthen \`ticks\` and \${x}\n\\ end`;
+    const two = set("s.tsx", one, lines);
+    expect(two).toContain("export const notes = `First \"quote\"\nthen \\`ticks\\` and \\${x}\n\\\\ end`;\n");
+    expect(words("s.tsx", two)).toBe(lines);
+    // Back to one line: a plain string again; a single quote kept where the file used one.
+    expect(words("s.tsx", set("s.tsx", two, "Short."))).toBe("Short.");
+    const single = `${TSX}export const notes = 'Old';\n`;
+    expect(set("s.tsx", single, `New "one"`)).toBe(`${TSX}export const notes = 'New "one"';\n`);
+  });
+
+  test("empty notes take the export out; MDX notes are a paragraph of their own; code is refused", () => {
+    const withNotes = set("s.tsx", TSX, "Hello");
+    expect(set("s.tsx", withNotes, "  ")).toBe(TSX);
+    const mdx = "# Hi\n\nSome words.\n";
+    const m = set("s.mdx", mdx, "Pause.\nThen go on.");
+    expect(m).toBe("# Hi\n\nSome words.\n\nexport const notes = `Pause.\nThen go on.`\n");
+    expect(words("s.mdx", m)).toBe("Pause.\nThen go on.");
+    expect(set("s.mdx", m, "")).toBe(mdx);
+    const code = planOp("s.tsx", `${TSX}export const notes = <p>Hi</p>;\n`, { op: "set", path: "notes", value: "x" });
+    expect(code).toMatchObject({ ok: false, code: "code", words: NOTES_WORDS.code });
   });
 });

@@ -162,3 +162,40 @@ describe("the entry as a document", () => {
     expect(run({ op: "remove", path: "slides.0" }, FILES, SLIDES.slice(0, 3)).code).toBe("stale");
   });
 });
+
+describe("a first slide", () => {
+  const NEW = { file: { suffix: "title", hint: "newTitle", text: "export default function __NAME__() { return null; }\n" } };
+  const EMPTY = `import { Present } from "@liebstoeckel/engine";\n\nexport default () => <Present slides={[]} />;\n`;
+
+  test("into an empty list: a file in slides/, imported as a namespace in the entry's style, the list's only item", () => {
+    const r = run({ op: "insert", list: "slides", index: 0, value: NEW }, { "main.tsx": EMPTY }, []);
+    if (!("files" in r)) throw new Error(r.words);
+    expect(r.file).toBe("slides/title.tsx");
+    expect(r.files["main.tsx"]).toBe(`import { Present } from "@liebstoeckel/engine";\nimport * as newTitle from "./slides/title";\n\nexport default () => <Present slides={[newTitle]} />;\n`);
+    expect(r.files["slides/title.tsx"]).toBe("export default function NewTitle() { return null; }\n");
+    expect(r.selection).toEqual({ where: "rail", slides: [0] });
+    // Brackets on two lines: the item on a line of its own.
+    const lines = `import { Present } from '@liebstoeckel/engine'\n\nexport default () => (\n  <Present\n    slides={[\n    ]}\n  />\n);\n`;
+    const files: Record<string, string> = { "deck/main.tsx": lines };
+    const l = planEntryOp({ entry: "deck/main.tsx", read: (f) => files[f] ?? null, exists: (f) => f in files, files: [] }, { op: "insert", list: "slides", index: 0, value: NEW });
+    if (!l.ok) throw new Error(l.words);
+    expect(l.file).toBe("deck/slides/title.tsx");
+    const c = l.changes[0] as Extract<FileChange, { splices: unknown }>;
+    const main = applySplices(lines, c.splices);
+    expect(main.ok && main.text).toContain(`import { Present } from '@liebstoeckel/engine'\nimport * as newTitle from './slides/title'\n`);
+    expect(main.ok && main.text).toContain(`    slides={[\n      newTitle,\n    ]}\n`);
+  });
+
+  test("at the start of a list whose first slide is not named plainly", () => {
+    const inline = `import { Present } from "@liebstoeckel/engine";\nimport * as a from "./slides/01-a";\n\nexport default () => <Present slides={[() => <p>hi</p>, a]} />;\n`;
+    const r = run({ op: "insert", list: "slides", index: 0, value: NEW }, { "main.tsx": inline, "slides/01-a.tsx": "" }, [null, "slides/01-a.tsx"]);
+    if (!("files" in r)) throw new Error(r.words);
+    expect(r.files["main.tsx"]).toContain(`import * as a from "./slides/01-a";\nimport * as newTitle from "./slides/title";\n`);
+    expect(r.files["main.tsx"]).toContain(`slides={[newTitle, () => <p>hi</p>, a]}`);
+  });
+
+  test("refused when the entry has no plain list, or it changed", () => {
+    expect(run({ op: "insert", list: "slides", index: 0, value: NEW }, { "main.tsx": `export default () => <Present slides={list} />;\n` }, []).code).toBe("code");
+    expect(run({ op: "insert", list: "slides", index: 0, value: NEW }, { "main.tsx": EMPTY }, ["slides/x.tsx"]).code).toBe("stale");
+  });
+});

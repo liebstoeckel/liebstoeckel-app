@@ -154,6 +154,8 @@ export function planEntryOp(ctx: EntryContext, op: EntryOp): EntryPlanned {
   const entry = ctx.entry;
   const source = ctx.read(entry);
   if (source === null) return refuse("stale", SLIDE_WORDS.stale);
+  // A new slide at the start: no slide to go after (a list with none yet, or none named plainly).
+  if (op && typeof op === "object" && op.op === "insert" && op.list === "slides" && op.index === 0 && op.value && typeof op.value === "object" && "file" in op.value) return planFirstSlide(ctx, source, op.value.file);
   const index = opIndex(op);
   if (index === null) return refuse("invalid", SLIDE_WORDS.invalid);
   const array = slideArray(source);
@@ -259,4 +261,69 @@ export function planEntryOp(ctx: EntryContext, op: EntryOp): EntryPlanned {
   const sorted = orderedSplices(splices);
   if (!sorted || !splicesFit(source, sorted)) return refuse("invalid", SLIDE_WORDS.invalid);
   return { ok: true, changes: [{ file: entry, splices: sorted }, ...changes], selection: rail(focus), ...(created ? { file: created } : {}) };
+}
+
+/** Whether a new slide can go at the start of the entry's list by hand: the entry
+ *  has a plain list (it may be empty). */
+export function canAddFirstSlide(ctx: EntryContext): boolean {
+  const source = ctx.read(ctx.entry);
+  const array = source === null ? null : slideArray(source);
+  return !!array && array.items.length === ctx.files.length;
+}
+
+/** The folder new slide files go in: the folder of the entry's first slide file, else
+ *  `slides/` beside the entry. */
+function slideFolder(ctx: EntryContext): string {
+  const known = ctx.files.find((f): f is string => typeof f === "string" && SAFE_FILE.test(f));
+  if (known) return known.slice(0, known.lastIndexOf("/") + 1);
+  const at = ctx.entry.lastIndexOf("/");
+  return `${ctx.entry.slice(0, at + 1)}slides/`;
+}
+
+/** An import line's quote and semicolon as the entry writes its imports. */
+function importStyle(source: string): { quote: string; semi: boolean; indent: string; after: number } {
+  const re = /^([ \t]*)import\b[^\n]*?from[ \t]*(["'])[^"'\n]+\2[ \t]*(;?)[ \t]*(?:\r?\n|$)/gm;
+  let last: RegExpExecArray | null = null;
+  for (const m of source.matchAll(re)) last = m as RegExpExecArray;
+  if (!last) return { quote: '"', semi: true, indent: "", after: 0 };
+  return { quote: last[2]!, semi: last[3] === ";", indent: last[1]!, after: last.index! + last[0].length };
+}
+
+/** A new slide file at the start of the list: its file in the slides' folder, imported
+ *  as a namespace (as a slide whose notes the deck reads), the item first in the list. */
+function planFirstSlide(ctx: EntryContext, source: string, t: { suffix: string; hint: string; text: string }): EntryPlanned {
+  if (!t || typeof t.text !== "string" || typeof t.suffix !== "string" || typeof t.hint !== "string") return refuse("invalid", SLIDE_WORDS.invalid);
+  const array = slideArray(source);
+  if (!array) return refuse("code", SLIDE_WORDS.code);
+  if (array.items.length !== ctx.files.length) return refuse("stale", SLIDE_WORDS.stale);
+  const dir = slideFolder(ctx);
+  // A file of the folder no other slide is named after: the plain name, then `-2`...
+  const file = newSlideFile(`${dir}new.tsx`, t.suffix, ctx.exists, ctx.files);
+  const name = freeName(source, t.hint);
+  if (!file || !name) return refuse("invalid", SLIDE_WORDS.invalid);
+  // The specifier from the entry's folder, without the extension (as slides are imported).
+  const entryDir = ctx.entry.slice(0, ctx.entry.lastIndexOf("/") + 1);
+  if (!file.startsWith(entryDir)) return refuse("invalid", SLIDE_WORDS.invalid);
+  const spec = `./${file.slice(entryDir.length).replace(/\.tsx$/, "")}`;
+  const st = importStyle(source);
+  const line = `${st.indent}import * as ${name} from ${st.quote}${spec}${st.quote}${st.semi ? ";" : ""}\n`;
+  const splices: Splice[] = [];
+  if (st.after > 0 && source[st.after - 1] !== "\n") splices.push({ from: st.after, to: st.after, expect: "", insert: `\n${line.slice(0, -1)}` });
+  else splices.push({ from: st.after, to: st.after, expect: "", insert: line });
+  const first = array.items[0];
+  if (first) {
+    const gap = array.items[1] ? source.slice(first.to, array.items[1].from) : null;
+    const sep = gap !== null && plainGap(gap) ? gap : source.slice(array.from, first.from).includes("\n") ? `,\n${/^[ \t]*/.exec(source.slice(source.lastIndexOf("\n", first.from - 1) + 1))![0]}` : ", ";
+    splices.push({ from: first.from, to: first.from, expect: "", insert: name + sep });
+  } else {
+    // An empty list: the slide is its only item (on a line of its own when the brackets were on two lines).
+    const inner = source.slice(array.from, array.to);
+    if (inner.trim() !== "") return refuse("code", SLIDE_WORDS.code);
+    const indent = /^[ \t]*/.exec(source.slice(source.lastIndexOf("\n", array.from - 1) + 1))![0];
+    splices.push({ from: array.from, to: array.to, expect: inner, insert: inner.includes("\n") ? `\n${indent}  ${name},\n${indent}` : name });
+  }
+  const component = name[0]!.toUpperCase() + name.slice(1);
+  const sorted = orderedSplices(splices);
+  if (!sorted || !splicesFit(source, sorted)) return refuse("invalid", SLIDE_WORDS.invalid);
+  return { ok: true, changes: [{ file: ctx.entry, splices: sorted }, { file, create: t.text.replaceAll("__NAME__", component) }], selection: rail(0), file };
 }

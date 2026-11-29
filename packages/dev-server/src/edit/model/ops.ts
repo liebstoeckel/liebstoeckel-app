@@ -31,6 +31,8 @@ import { cleanItem } from "./clipboard";
 import { freeOps, mirrorPart, putBackOps, type FreeOp, type UnfreeOp } from "./free";
 import { isLayerOp, LAYER_PATH, planLayerOp, type LayerOrder } from "./layer";
 import { LAYOUT_PATH, planLayoutSet } from "./map-layout";
+import { isOptionalText, planAttrInsert, planTextRemove, type AttrInsertOp } from "./add-text";
+import { NOTES_PATH, planNotesSet } from "./notes";
 
 export { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
 
@@ -267,7 +269,7 @@ export function itemNode(doc: SlideDoc, path: string): { node: DocNode; list: { 
 const isIndex = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
 
 /** A change to a layout slide's document model, named by path. */
-export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp | LayerOrderOp | FreeOp | UnfreeOp;
+export type Op = ListOp | TextOp | MarkOp | SetOp | OverrideOp | LayerInsertOp | LayerOrderOp | FreeOp | UnfreeOp | AttrInsertOp;
 
 /** A step of a layer item in the slide's one order (behind the layout's content, the
  *  content, in front). */
@@ -295,6 +297,14 @@ export function planOp(file: string, src: string, op: Op, opts: OpOptions = {}):
     const r = op.op === "free" ? freeOps(file, src, op) : putBackOps(file, src, op);
     if ("why" in r) return refuse(r.code, r.why);
     return planOps(file, src, r.ops as Op[], opts);
+  }
+  // The slide's speaker notes, on either kind of slide.
+  if (op.op === "set" && op.path === NOTES_PATH) return planNotesSet(file, src, op.value);
+  // A text the layout slide does not state yet, written in; one emptied, taken out.
+  if (op.op === "insert" && "attr" in op) return planAttrInsert(file, src, op);
+  if (op.op === "remove" && typeof op.path === "string" && !/\.\d{1,2}$/.test(op.path) && !LAYER_PATH.test(op.path) && !file.endsWith(".mdx")) {
+    const doc = readSlide(file, src);
+    if (doc && isOptionalText(doc, op.path)) return planTextRemove(file, src, op.path);
   }
   // Words typed or marked in a text box taken out of the layout go to the hidden part
   // too, so the two stay one text (the item stays selected).

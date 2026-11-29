@@ -3,6 +3,7 @@ import { applySplices } from "../splice";
 import corpus from "./fixtures/assistant-slides.json";
 import { partChangeOps, planOp, planOps, readListOp, type ListOp, type Op } from "./ops";
 import { MODEL_WORDS, readSlide } from "./read";
+import { emptyTextOps } from "./add-text";
 
 const imp = (layout: string) => `import { ${layout} } from "@liebstoeckel/components";\n\n`;
 
@@ -471,5 +472,65 @@ describe("sizes in steps (A- and A+)", () => {
     expect(apply(TITLE("Revenue grew", '{ title: { size: "lg", step: 2 } }'), over({ kind: "style", size: null }))).toBe(TITLE("Revenue grew"));
     const top = planOp("slides/s.tsx", TITLE("Revenue grew", "{ title: { step: 8 } }"), over({ kind: "step", by: 1 }));
     expect(top.ok ? null : top.words).toBe("This is as large as a size by hand goes here (8 steps up).");
+  });
+});
+
+describe("a text the slide does not state, added by hand", () => {
+  const go = (src: string, op: Op) => {
+    const p = planOp("slides/s.tsx", src, op);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(src, p.splices);
+    if (!r.ok) throw new Error("splices do not fit");
+    const back = applySplices(r.text, r.inverse);
+    expect(back.ok && back.text).toBe(src);
+    expect(readSlide("slides/s.tsx", r.text)?.problems).toEqual([]);
+    return { text: r.text, selection: p.selection };
+  };
+  const no = (src: string, op: Op) => {
+    const p = planOp("slides/s.tsx", src, op);
+    return p.ok ? null : { code: p.code, words: p.words };
+  };
+
+  test("into an element with its props on lines of their own: a line of its own, in the schema's order, its words selected", () => {
+    const { text, selection } = go(BULLETS, { op: "insert", attr: "kicker" });
+    expect(text).toContain(`    <BulletsSlide\n      kicker="A word above the title"\n      title="Plan"\n`);
+    expect(selection).toEqual({ path: "kicker", text: { from: 0, to: 22, expect: "A word above the title" } });
+    // The layout's placeholder, where it has one.
+    const pic = `${imp("ImageSlide")}export default () => (\n  <ImageSlide\n    image={{ src: "/a.png", alt: "" }}\n    title="Hills"\n  />\n);\n`;
+    const c = go(pic, { op: "insert", attr: "caption" });
+    expect(c.text).toContain(`    title="Hills"\n    caption="A caption for the picture"\n  />`);
+  });
+
+  test("into an element on one line: after the prop the schema lists before it, in the file's quote", () => {
+    const one = `${imp("BulletsSlide")}export default () => <BulletsSlide title='Plan' bullets={['One']} />;\n`;
+    expect(go(one, { op: "insert", attr: "kicker" }).text).toContain(`<BulletsSlide kicker='A word above the title' title='Plan' bullets={['One']} />`);
+    const title = `${imp("TitleSlide")}export default () => <TitleSlide title="Talk" date="May" />;\n`;
+    expect(go(title, { op: "insert", attr: "subtitle", value: `It's "big" & <new>` }).text).toContain(`<TitleSlide title="Talk" subtitle={"It's \\"big\\" & <new>"} date="May" />`);
+  });
+
+  test("refused with a spread, when the slide states it already, and for a prop that is no optional text", () => {
+    const spread = `${imp("BulletsSlide")}const p = { title: "x", bullets: ["a"] };\nexport default () => <BulletsSlide {...p} />;\n`;
+    expect(no(spread, { op: "insert", attr: "kicker" })).toEqual({ code: "code", words: MODEL_WORDS.spread });
+    expect(no(BULLETS, { op: "insert", attr: "title" })?.code).toBe("invalid");
+    const kicked = BULLETS.replace(`title="Plan"`, `kicker="Q3"\n      title="Plan"`);
+    expect(no(kicked, { op: "insert", attr: "kicker" })).toEqual({ code: "invalid", words: "This slide has that text already. Click it on the slide to change it." });
+    expect(no(BULLETS, { op: "insert", attr: "bullets" })?.code).toBe("invalid");
+  });
+
+  test("taken out again once its words are all gone, its line with it; refused while it has words", () => {
+    const kicked = BULLETS.replace(`title="Plan"`, `kicker=""\n      title="Plan"`);
+    expect(go(kicked, { op: "remove", path: "kicker" }).text).toBe(BULLETS);
+    const one = `${imp("BulletsSlide")}export default () => <BulletsSlide kicker="" title="Plan" bullets={["One"]} />;\n`;
+    expect(go(one, { op: "remove", path: "kicker" }).text).toBe(`${imp("BulletsSlide")}export default () => <BulletsSlide title="Plan" bullets={["One"]} />;\n`);
+    expect(no(BULLETS.replace(`title="Plan"`, `kicker="Q3" title="Plan"`), { op: "remove", path: "kicker" })?.code).toBe("invalid");
+    // A required text is never taken out.
+    expect(no(BULLETS.replace(`title="Plan"`, `title=""`), { op: "remove", path: "title" })?.code).toBe("unknown");
+  });
+
+  test("added and emptied: the slide's empty optional texts are the removals an ended typing makes", () => {
+    const { text } = go(BULLETS, { op: "insert", attr: "kicker" });
+    expect(emptyTextOps("slides/s.tsx", text)).toEqual([]);
+    const emptied = text.replace(`kicker="A word above the title"`, `kicker=""`);
+    expect(emptyTextOps("slides/s.tsx", emptied)).toEqual([{ op: "remove", path: "kicker" }]);
   });
 });

@@ -11,7 +11,7 @@ export { MDX_KEY_WORDS, inlineCuts, mdxListTextAt, planMdxListKey, planMdxMove, 
 export { planAtOps, textOpen, type TextAt } from "./mdx-text";
 export { boxOpen, planBoxOverride, sizedParts, type BoxOptions, type Sized } from "./box";
 export { componentEditOp, componentPath, planComponentOp, type ComponentOp } from "./component";
-export { planEntryOp, readEntry, slideActionOp, SLIDE_WORDS, type EntryNode, type EntryOp, type EntryPlanned, type NewSlide } from "./entry";
+export { canAddFirstSlide, planEntryOp, readEntry, slideActionOp, SLIDE_WORDS, type EntryNode, type EntryOp, type EntryPlanned, type NewSlide } from "./entry";
 export { blockPathAt, planInsertOp, type InsertOp, type InsertPlanned, type SlideContext } from "./insert";
 export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipFormats, copyClip, htmlLines, itemText, plainLines, readClip, readClipJson, type Clip, type ClipStrings } from "./clipboard";
 export { PASTE_WORDS, planDuplicate, planPaste, planPasteTyping, type PastePlanned } from "./paste";
@@ -23,3 +23,6 @@ export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout,
 // The words of a layout text as the slide shows them (its marks left out), for editors
 // that show a text in a field of their own.
 export { plainText } from "@liebstoeckel/components/markup";
+export { ADD_TEXT_WORDS, emptyTextOps, isOptionalText, missingTexts, startWords, type AttrInsertOp, type MissingText } from "./add-text";
+export { NOTES_MAX, NOTES_PATH, NOTES_WORDS, notesLiteral, readNotes, type NotesNode } from "./notes";
+export { placeholdersOf, placeholderWords, slidePlaceholders, type Placeholder } from "./placeholder";
