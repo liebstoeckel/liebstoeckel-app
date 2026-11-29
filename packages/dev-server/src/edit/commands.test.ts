@@ -2,7 +2,7 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { BEHIND_HINT, COMMANDS, GROUPS, PRIMARY, blockNoun, command, commandView, runCommand, selectionKind, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, newItem, newItemSize, placeWords, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
+import { BEHIND_HINT, COMMANDS, LINK_WORDS, linkHref, GROUPS, PRIMARY, blockNoun, command, commandView, runCommand, selectionKind, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, newItem, newItemSize, placeWords, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
 import { barState, type PlaceKind } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -159,6 +159,19 @@ describe("marks", () => {
       ["format", { wrap: { kind: "link", href: "https://liebstoeckel.app" } }],
       ["format", { unwrap: "link" }],
     ]);
+  });
+
+  test("link checks the address itself: a bare domain or email gets its scheme, anything else is refused in words", () => {
+    const r = recorder();
+    runCommand("link", FIX.words, r.a, { value: " liebstoeckel.app/docs " });
+    runCommand("link", FIX.words, r.a, { value: "someone@example.com" });
+    for (const bad of ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,x", "https://a b", "vbscript:x"]) expect(runCommand("link", FIX.words, r.a, { value: bad }), bad).toEqual({ refused: LINK_WORDS.notAddress });
+    expect(r.calls).toEqual([
+      ["format", { wrap: { kind: "link", href: "https://liebstoeckel.app/docs" } }],
+      ["format", { wrap: { kind: "link", href: "mailto:someone@example.com" } }],
+    ]);
+    expect(linkHref("http://x.test")).toBe("http://x.test");
+    expect(linkHref("")).toBeNull();
   });
 
   test("colour and size: brand tones while typing, plus 'as the slide sets it' on a part; off on a part without text", () => {

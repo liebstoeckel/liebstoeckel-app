@@ -8,7 +8,7 @@ export * from "./literals";
 export * from "./slides";
 export * from "./arrange";
 export { editFrame, editFrameSource, EDIT_FRAME_KEYS, type EditFrameNames, type EditFrameKeys } from "./frame";
-export { COMMANDS, GROUPS, ALIGNS, STAYS_ON, ORDER_COMMANDS, PRIMARY, TEXT_COMMANDS, blockNoun, command, commandView, newItem, newItemSize, placeWords, runCommand, selectionKind, selectionLevel, shortcutSheet, whyNot, TYPING_KEYS, type SelectionKind, type Command, type CommandId, type CommandGroup, type CommandOption, type EditActions, type EditAsk, type EditState, type LayerHost, type PartCurrent, type RunArg, type RunOut, type RunResult, type When } from "./commands";
+export { COMMANDS, GROUPS, LINK_WORDS, linkHref, ALIGNS, STAYS_ON, ORDER_COMMANDS, PRIMARY, TEXT_COMMANDS, blockNoun, command, commandView, newItem, newItemSize, placeWords, runCommand, selectionKind, selectionLevel, shortcutSheet, whyNot, TYPING_KEYS, type SelectionKind, type Command, type CommandId, type CommandGroup, type CommandOption, type EditActions, type EditAsk, type EditState, type LayerHost, type PartCurrent, type RunArg, type RunOut, type RunResult, type When } from "./commands";
 export { barLayout, barMenu, menuHeading, menuIds, menuRows, railMenu, slideMenu, type BarGroupId, type MenuItem, type MenuSection, type MenuSubId } from "./menu";
 export { LOOSE_TEXT, SELECT_LAYER, SELECT_MAX, SELECT_PART, selectable, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Path, type Pick, type RailSelection, type Selection, type SelectionEvent, type TextRange } from "./selection";
 export { PAGE_BURST, PAGE_WINDOW_MS, boundKeys, isMac, keyLabel, keyName, routeKey, shownKeys, type KeyContext, type KeyFrom, type KeyLike, type KeyRoute } from "./keys";

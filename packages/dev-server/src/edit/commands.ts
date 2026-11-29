@@ -27,6 +27,26 @@ import { stepMarks } from "./model/text";
 import type { CharMarks } from "@liebstoeckel/components/markup";
 import { alignBoxes, distributeBoxes, type AlignKind, type CanvasBox, type PlaceMove } from "./arrange";
 
+export const LINK_WORDS = {
+  notAddress: "A link goes to a web address (liebstoeckel.app, https://...) or an email address. Type one of those.",
+} as const;
+
+/** A link as a person types it: a bare domain gets https://, a bare email address
+ *  mailto:. Null when it is not a web or mail address (`javascript:` and every other
+ *  scheme included). */
+export function linkHref(raw: string): string | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t) ? `mailto:${t}` : `https://${t}`;
+  if (!/^(https?:\/\/|mailto:)[^\s()<>"'`\\]+$/.test(withScheme)) return null;
+  try {
+    if (!withScheme.startsWith("mailto:")) new URL(withScheme);
+  } catch {
+    return null;
+  }
+  return withScheme;
+}
+
 /** The hand styles a selected layout part has now. */
 export interface PartCurrent {
   tone?: string;
@@ -1257,8 +1277,11 @@ export const COMMANDS: readonly Command[] = [
     run(s, a, arg) {
       if (!s.text) return null;
       if (s.text.active.link) return edit({ mark: { unwrap: "link" } });
-      if (typeof arg?.value !== "string" || !arg.value) return { input: "link" };
-      return edit({ mark: { wrap: { kind: "link", href: arg.value } } });
+      if (typeof arg?.value !== "string" || !arg.value.trim()) return { input: "link" };
+      // The address as typed, checked here for every host: a web or mail address only.
+      const href = linkHref(arg.value);
+      if (!href) return { refused: LINK_WORDS.notAddress };
+      return edit({ mark: { wrap: { kind: "link", href } } });
     },
   },
   COLOUR,

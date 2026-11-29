@@ -860,9 +860,9 @@ export function DevEditBar({ host }: { host: EditHost }) {
                   className="lst-row"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    // The link command checks the address (and says why not).
                     const t = link.trim();
-                    const href = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
-                    if (t) run("link", href);
+                    if (t) run("link", t);
                     setLink(null);
                   }}
                 >
