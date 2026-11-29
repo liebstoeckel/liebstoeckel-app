@@ -81,4 +81,26 @@ describe("through planCommit", () => {
     // Removing a mark while typing is refused (the page saves the typing first).
     expect(planCommit(ctx(BULLETS), { changes: [{ target: rich("The plan"), now: "The plans" }], op: { op: "unwrap", mark: "bold" } }).ok).toBe(false);
   });
+  test("a toggle on selected words is decided on the file: a second press before the slide showed the first takes it off again", () => {
+    const bold = { kind: "format", format: "bold" } as const;
+    const t = rich("Same-day delivery in Vienna");
+    const on = planCommit(ctx(BULLETS), { changes: [{ target: t, now: t.original }], op: { op: "wrap", a: 0, b: 8, with: bold, toggle: true } });
+    const a = on.ok ? apply(BULLETS, on.splices) : "";
+    expect(a).toContain(`"**Same-day** delivery in Vienna"`);
+    // The page still showed the words plain, so the key asked to put bold on: it comes off.
+    const again = planCommit(ctx(a), { changes: [{ target: t, now: t.original }], op: { op: "wrap", a: 0, b: 8, with: bold, toggle: true } });
+    expect(again.ok && apply(a, again.splices)).toContain(`"Same-day delivery in Vienna"`);
+    // The page still showed them bold after they were taken off: the key puts it on.
+    const back = planCommit(ctx(BULLETS), { changes: [{ target: t, now: t.original }], op: { op: "unwrap", mark: "bold", a: 0, b: 8, toggle: true } });
+    expect(back.ok && apply(BULLETS, back.splices)).toContain(`"**Same-day** delivery in Vienna"`);
+    // Partly bold: the mark goes on the rest, as it did.
+    const part = planCommit(ctx(a), { changes: [{ target: t, now: t.original }], op: { op: "wrap", a: 0, b: 17, with: bold, toggle: true } });
+    expect(part.ok && apply(a, part.splices)).toContain(`"**Same-day delivery** in Vienna"`);
+    // With typing in the same save, the toggle is decided on the text as typed.
+    const typed = planCommit(ctx(a), { changes: [{ target: t, now: `${t.original}!` }], op: { op: "wrap", a: 0, b: 8, with: bold, toggle: true } });
+    expect(typed.ok && apply(a, typed.splices)).toContain(`"Same-day delivery in Vienna!"`);
+    // Without the toggle (an op from elsewhere), a mark already there changes nothing.
+    const plain = planCommit(ctx(a), { changes: [{ target: t, now: t.original }], op: { op: "wrap", a: 0, b: 8, with: bold } });
+    expect(plain.ok && apply(a, plain.splices)).toBe(a);
+  });
 });

@@ -93,9 +93,11 @@ function oldOp(rich: boolean, now: string, original: string, a: number, b: numbe
   // Steps came later than this oracle: they have tests of their own.
   if ("step" in action) return "nothing";
   if (rich) {
-    if ("wrap" in action) return b <= a ? "nothing" : { op: "wrap", a, b, with: action.wrap };
+    // A format on selected words is a toggle, decided on the file (a later rule).
+    const format = (f: string) => f === "bold" || f === "italic" || f === "strike" || f === "underline";
+    if ("wrap" in action) return b <= a ? "nothing" : { op: "wrap", a, b, with: action.wrap, ...(action.wrap.kind === "format" ? { toggle: true as const } : {}) };
     if (now !== original) return "save-first";
-    if ("unwrap" in action) return { op: "unwrap", mark: action.unwrap, ...(b > a ? { a, b } : { a: run.a, b: run.b }) };
+    if ("unwrap" in action) return { op: "unwrap", mark: action.unwrap, ...(b > a ? { a, b } : { a: run.a, b: run.b }), ...(b > a && format(action.unwrap) ? { toggle: true as const } : {}) };
     return { op: "restyle", attr: action.restyle, value: action.value, ...(b > a ? { a, b } : { a: 0, b: now.length }) };
   }
   if ("wrap" in action) return b <= a ? "nothing" : { op: "wrap", a, b, with: action.wrap };
@@ -144,7 +146,7 @@ describe("marks are the editor's: the same op as the page's old rules", () => {
       });
   test("a selection past the text is held at its end", () => {
     const commit: EditCommit = { changes: [{ target: { kind: "rich", original: "Hi", nth: 0, of: 1 }, now: "Hi" }] };
-    expect(markCommit({ commit, sel: { for: 1, a: 1, b: 40 } }, { wrap: { kind: "format", format: "bold" } }).commit?.op).toEqual({ op: "wrap", a: 1, b: 2, with: { kind: "format", format: "bold" } });
+    expect(markCommit({ commit, sel: { for: 1, a: 1, b: 40 } }, { wrap: { kind: "format", format: "bold" } }).commit?.op).toEqual({ op: "wrap", a: 1, b: 2, with: { kind: "format", format: "bold" }, toggle: true });
   });
 });
 
@@ -152,6 +154,12 @@ describe("requests the shell sends the dev server", () => {
   test("each kind, checked; a mark only from the editor's own request", () => {
     const commit = { changes: [{ target: { kind: "literal", original: "x", nth: 0, of: 1 }, now: "y" }], op: { op: "unwrap", mark: "bold" } };
     expect(readRequest({ kind: "text", commit })).toMatchObject({ kind: "text", commit: { op: { op: "unwrap", mark: "bold" } } });
+    // A toggle is kept for the formats only.
+    const toggled = (op: Record<string, unknown>) => (readRequest({ kind: "text", commit: { ...commit, op } }) as { commit: { op: unknown } } | null)?.commit.op;
+    expect(toggled({ op: "wrap", a: 0, b: 1, with: { kind: "format", format: "bold" }, toggle: true })).toEqual({ op: "wrap", a: 0, b: 1, with: { kind: "format", format: "bold" }, toggle: true });
+    expect(toggled({ op: "unwrap", mark: "italic", a: 0, b: 1, toggle: true })).toEqual({ op: "unwrap", mark: "italic", a: 0, b: 1, toggle: true });
+    expect(toggled({ op: "unwrap", mark: "link", a: 0, b: 1, toggle: true })).toEqual({ op: "unwrap", mark: "link", a: 0, b: 1 });
+    expect(toggled({ op: "wrap", a: 0, b: 1, with: { kind: "link", href: "https://example.com" }, toggle: "yes" })).toEqual({ op: "wrap", a: 0, b: 1, with: { kind: "link", href: "https://example.com" } });
     expect(readRequest({ kind: "drag", target: { kind: "part", part: "title" }, change: { dx: 1, dy: 2 } })).toEqual({ kind: "drag", target: { kind: "part", part: "title" }, change: { dx: 1, dy: 2 } });
     expect(readRequest({ kind: "part", part: "title", change: { kind: "hide", hidden: true } })).toEqual({ kind: "part", part: "title", change: { kind: "hide", hidden: true } });
     expect(readRequest({ kind: "list", op: { op: "remove", path: "bullets.1" } })).toEqual({ kind: "list", op: { op: "remove", path: "bullets.1" } });

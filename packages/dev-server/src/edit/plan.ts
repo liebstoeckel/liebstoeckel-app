@@ -50,8 +50,12 @@ export interface TextChange {
  *  from the whole of it, or a colour or size set on the whole of it. On a layout's
  *  text (a rich target) removing and restyling take a range [a, b) too. */
 export type EditOp =
-  | { op: "wrap"; a: number; b: number; with: Wrap }
-  | { op: "unwrap"; mark: Unwrap; a?: number; b?: number }
+  /** `toggle`: a bold, italic, strike or underline the person switched on selected
+   *  words of a layout's text (a key or the bar's button). Whether it goes on or off is
+   *  decided from the file when it is planned: one that would change nothing there goes
+   *  the other way (the slide had not shown the mark saved just before). */
+  | { op: "wrap"; a: number; b: number; with: Wrap; toggle?: true }
+  | { op: "unwrap"; mark: Unwrap; a?: number; b?: number; toggle?: true }
   | { op: "restyle"; attr: TextAttr; value: string; a?: number; b?: number }
   /** [a, b) of the typed text one step larger (1) or smaller (-1); `own`: the text's
    *  size without a size of its own, as the page showed it. */

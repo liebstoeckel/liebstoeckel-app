@@ -392,7 +392,9 @@ export function markCommit(save: { commit: EditCommit; sel: TextSnapshot }, acti
     return list.length ? { changes: list.slice() } : null;
   };
   const withOp = (op: EditOp): MarkPlan => ({ commit: { changes: changes.slice(), op }, mark: true, again: false });
-  if ("wrap" in action) return b > a ? withOp({ op: "wrap", a, b, with: action.wrap }) : { commit: typing(), mark: false, again: false };
+  // A format on selected words of a layout's text is a toggle, decided on the file.
+  const toggle = rich && b > a ? { toggle: true as const } : {};
+  if ("wrap" in action) return b > a ? withOp({ op: "wrap", a, b, with: action.wrap, ...(action.wrap.kind === "format" ? toggle : {}) }) : { commit: typing(), mark: false, again: false };
   if ("step" in action) {
     // On the selected words, or all of the text with none selected: its typing saved first.
     if (rich ? !changes.every(unchanged) : !unchanged(first)) return { commit: typing(), mark: false, again: true };
@@ -406,7 +408,8 @@ export function markCommit(save: { commit: EditCommit; sel: TextSnapshot }, acti
     if ("unwrap" in action) {
       const run = save.sel.run ? { a: Math.min(save.sel.run.a, len), b: Math.min(Math.max(save.sel.run.b, save.sel.run.a), len) } : { a: 0, b: len };
       const range = b > a ? { a, b } : run;
-      return withOp({ op: "unwrap", mark: action.unwrap, ...range });
+      const format = action.unwrap === "bold" || action.unwrap === "italic" || action.unwrap === "strike" || action.unwrap === "underline";
+      return withOp({ op: "unwrap", mark: action.unwrap, ...range, ...(format ? toggle : {}) });
     }
     const range = b > a ? { a, b } : { a: 0, b: len };
     return withOp({ op: "restyle", attr: action.restyle, value: action.value, ...range });

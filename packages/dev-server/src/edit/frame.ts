@@ -3102,7 +3102,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  text the next save starts from as how much of its start and end stays. A change the
    *  page cannot follow (an input method composing) makes it unknown, and the editor
    *  then guesses it. */
-  let inputBefore: { s: Session; text: string; p: number; s2: number } | null = null;
+  let inputBefore: { s: Session; text: string; p: number; s2: number; want?: string } | null = null;
   const noteRange = (s: Session, e: InputEvent) => {
     inputBefore = null;
     if (s.kind !== "rich") return;
@@ -3132,7 +3132,42 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       p = Math.min(p, a);
       s2 = Math.min(s2, len - b);
     }
-    inputBefore = { s, text, p, s2 };
+    // Letters typed over the selection: what the text should read after them.
+    const want = e.inputType === "insertText" && typeof e.data === "string" && e.data.length > 0 ? text.slice(0, c.a) + e.data + text.slice(c.b) : undefined;
+    inputBefore = { s, text, p, s2, ...(want !== undefined ? { want } : {}) };
+  };
+  /** Firefox takes the space after a word away when all of a mark's text is typed over
+   *  ("Hire **four** riders", "four" double-clicked and retyped, reads "Hire fiveriders"):
+   *  when the input left the text it should have but for spaces, they are put back, each
+   *  into the text node after it (a space after a marked word stays outside the mark). */
+  const keepSpaces = (s: Session) => {
+    const want = inputBefore?.s === s ? inputBefore.want : undefined;
+    if (want === undefined) return;
+    const now = s.tracked.map((t) => t.latest).join("");
+    if (now.length >= want.length) return;
+    const sp = (ch: string) => (ch === "\u00a0" ? " " : ch);
+    const missing: number[] = [];
+    let j = 0;
+    for (let i = 0; i < want.length; i++) {
+      if (j < now.length && sp(now[j]!) === sp(want[i]!)) j++;
+      else if (sp(want[i]!) === " ") missing.push(i);
+      else return;
+    }
+    if (j !== now.length) return;
+    // In order: each space goes where `want` has it, in the text as it reads by then.
+    for (const i of missing) {
+      let at = 0;
+      for (let k = 0; k < s.tracked.length; k++) {
+        const t = s.tracked[k]!;
+        const len = t.latest.length;
+        if (i < at + len || k === s.tracked.length - 1) {
+          t.node.insertData(i - at, " ");
+          t.latest = t.node.data;
+          break;
+        }
+        at += len;
+      }
+    }
   };
   /** The input applied: what it changed, against the text before it. */
   const noteChanged = (s: Session) => {
@@ -3322,6 +3357,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const s = session;
       if (!s || !inSession(e.target)) return;
       if (!readTyped(s)) return unfollowed(s);
+      keepSpaces(s);
       noteChanged(s);
       // Typing on goes on saving after a refusal, never over another editor's change
       // that waits for the person.

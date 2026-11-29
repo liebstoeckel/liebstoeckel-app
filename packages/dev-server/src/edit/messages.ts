@@ -378,7 +378,7 @@ function readOp(v: unknown): EditOp | null | undefined {
     const a = int(o.a);
     const b = int(o.b);
     const w = readWrap(o.with);
-    return a !== null && b !== null && w ? { op: "wrap", a, b, with: w } : null;
+    return a !== null && b !== null && w ? { op: "wrap", a, b, with: w, ...(o.toggle === true && w.kind === "format" ? { toggle: true as const } : {}) } : null;
   }
   if (o.op === "paste") {
     const a = int(o.a, MAX_TEXT);
@@ -393,7 +393,7 @@ function readOp(v: unknown): EditOp | null | undefined {
   const b = o.b === undefined ? undefined : int(o.b);
   if (a === null || b === null || (a === undefined) !== (b === undefined)) return null;
   const range = a !== undefined && b !== undefined ? { a, b } : {};
-  if (o.op === "unwrap" && typeof o.mark === "string" && UNWRAPS.has(o.mark)) return { op: "unwrap", mark: o.mark as Unwrap, ...range };
+  if (o.op === "unwrap" && typeof o.mark === "string" && UNWRAPS.has(o.mark)) return { op: "unwrap", mark: o.mark as Unwrap, ...range, ...(o.toggle === true && FORMATS.has(o.mark) ? { toggle: true as const } : {}) };
   if (o.op === "restyle" && isAttr(o.attr) && textAttrOk(o.attr, o.value)) return { op: "restyle", attr: o.attr, value: o.value as string, ...range };
   if (o.op === "step" && (o.by === 1 || o.by === -1) && a !== undefined && b !== undefined && b > a) {
     const own = o.own === undefined ? undefined : sizeOf(o.own);

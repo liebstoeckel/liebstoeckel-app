@@ -79,6 +79,27 @@ function typedOps(path: string, original: string, now: string, op: EditOp | unde
   return m ? [...out, ...m] : null;
 }
 
+/** The ops of a layout text's commit, with a format toggle decided on the file: the key
+ *  was pressed on what the page showed, and the slide may not have shown the mark saved a
+ *  moment before yet. A toggle that would change nothing in the file (bold put on words
+ *  that are bold already, taken off words that are not) goes the other way, as a second
+ *  press of the key does. */
+function textOps(file: string, source: string, path: string, original: string, now: string, op: EditOp | undefined, range?: ReplacedRange): Op[] | null {
+  const ops = typedOps(path, original, now, op, range);
+  const last = ops?.[ops.length - 1];
+  if (!ops || !op || !("toggle" in op && op.toggle) || last?.op !== "mark" || typeof last.value !== "boolean") return ops;
+  // The same words, the mark the other way.
+  const other: Op[] = [...ops.slice(0, -1), { ...last, value: !last.value }];
+  const typing = ops.slice(0, -1);
+  const marked = planOps(file, source, ops);
+  const plain = typing.length ? planOps(file, source, typing) : ({ ok: true, splices: [] } as const);
+  if (!marked.ok || !plain.ok) return ops;
+  const after = (splices: readonly Splice[]) => (splices.length ? applySplices(source, splices) : ({ ok: true, text: source } as const));
+  const a = after(marked.splices);
+  const b = after(plain.splices);
+  return a.ok && b.ok && a.text === b.text ? other : ops;
+}
+
 /** A typed change and the list key pressed in it, as one change: the key is planned
  *  on the file with the text already in it, and both go as one splice (one change
  *  set, one undo step). A key the slide refuses still saves the text, with the words
@@ -196,7 +217,7 @@ function planLayerText(ctx: PlanContext, path: string, original: string, now: st
     const expect = now.slice(0, op.a) + words + now.slice(op.b);
     return { ok: true, file, splices: plan.splices, list: { done: true, selection: { path, text: { from: at, to: at, expect } } } };
   }
-  const ops = typedOps(path, original, now, op, range);
+  const ops = textOps(file, source, path, original, now, op, range);
   if (!ops) return refuse("invalid");
   if (ops.length === 0) return { ok: true, file, splices: [] };
   const plan = planOps(file, source, ops);
@@ -208,7 +229,7 @@ function planLayerText(ctx: PlanContext, path: string, original: string, now: st
 function planRich(rich: { file: string; source: string; string: RichString }, original: string, now: string, op: EditOp | undefined, press: ListKeyPress | undefined, range?: ReplacedRange): Planned {
   const path = stringPath(rich.string.path);
   if (op?.op === "paste") return planRichPaste(rich, path, original, now, op, press, range);
-  const ops = typedOps(path, original, now, op, range);
+  const ops = textOps(rich.file, rich.source, path, original, now, op, range);
   if (!ops) return refuse("invalid");
   const plan: OpPlanned = ops.length ? planOps(rich.file, rich.source, ops) : { ok: true, splices: [], selection: null };
   if (!plan.ok) return plan.code === "stale" || plan.code === "unknown" || plan.code === "not-layout" ? refuse("stale") : plan.code === "code" ? refuse("from-code", plan.words) : refuse("invalid");

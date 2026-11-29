@@ -238,7 +238,7 @@ test("Undo goes back to the slide of the change and selects its words again", as
   const keep = (posted.find((m) => m.type === "edit-stop") as { keep: number }).keep;
   fromFrame({ type: "edit-text", phase: "save", seq: 3, session: 2, slide: 2, commit: { changes: [{ target: { kind: "rich", original: "Revenue grew", nth: 0, of: 1 }, now: "Revenue grew" }] }, sel: { for: keep, a: 8, b: 12, run: { a: 0, b: 12 } } });
   await settle();
-  expect((steps.find((b) => b.action === "ops" && b.request) as { request: { commit: { op: unknown } } }).request.commit.op).toEqual({ op: "wrap", a: 8, b: 12, with: { kind: "format", format: "bold" } });
+  expect((steps.find((b) => b.action === "ops" && b.request) as { request: { commit: { op: unknown } } }).request.commit.op).toEqual({ op: "wrap", a: 8, b: 12, with: { kind: "format", format: "bold" }, toggle: true });
   expect(posted).toContainEqual(expect.objectContaining({ type: "edit-result", seq: 3, ok: true, mark: true }));
   expect(h.view().canUndo).toBe(true);
   // The person went on to another slide.
