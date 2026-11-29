@@ -568,15 +568,27 @@ then click its text and type. What you type is saved after a short
 pause, on Enter (in a bullet, Enter starts a new bullet: see [Bullets](#bullets)), Esc or a click elsewhere, as a small change to the slide's source (the Code
 tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
 slide, so it never covers a line you want to click next: **Undo** and **Redo**, **Insert**,
-then the marks for selected words (bold, italic, underline, strikethrough, a link, a colour from
-the deck's brand, a highlight and the size), then what the selected part takes, and **Ask the assistant** at its
-end. The marks keep their place whatever is selected; when they cannot act on it, they show
-off and say why when you hover or tab to them, as does any button that is off. On a narrow stage, what does not fit goes under **...** (More
-tools). The line under the slide says why something was not done, or *Saved*, and is
-otherwise empty. Editing by hand needs the preview in your browser, so it is off for decks our servers
+then what the selection is mainly for, then the rest of what it takes, and **Ask the
+assistant** at its end. What comes first follows what is selected:
+
+- **Text** (a heading, words you type in, a text box): the marks (bold, italic, and for selected
+  words underline, strikethrough and a link), a colour from the deck's brand, a highlight and
+  the size.
+- **A bullet or a figure**: **Add after**, **Move up**, **Move down** and **Delete**, then its text.
+- **A picture**: **Replace...**, **Fill** or **Fit**, **Focus**, **Description** and **Order**.
+- **A shape**: **Fill**, **Outline**, **Weight**, **Corners** and **Order**.
+- **A chart**: **Edit data**.
+- **Several parts**: the marks when all of them have words, else **Align and distribute**.
+- **Nothing**: **Layout**, **New slide** and **Paste**, with a hint to click a part of the slide.
+
+What can never apply to the selection is not shown (a picture has no text buttons); a button
+that is off for now (Move up on the first bullet) shows off and says why when you hover or tab
+to it. On a narrow stage, what does not fit goes under **...** (More tools), from the end, so
+the selection's own tools are the last to go. The line under the slide says why something was
+not done, or *Saved*, and is otherwise empty. Editing by hand needs the preview in your browser, so it is off for decks our servers
 build, and on phones.
 
-![Edit mode: the toolbar above the slide with Bold pressed and the size 20, while a word of a bullet is selected](../../../assets/editing/toolbar.png)
+![Edit mode: the toolbar above the slide while words of a bullet are selected: Bold pressed, the size 20, then the bullet's alignment, Hide and Reset](../../../assets/editing/toolbar.png)
 
 In Edit mode a click selects the part it lands on, as in other
 slide editors: a heading, one bullet, the quote, a paragraph, an image. The part gets a frame
@@ -597,16 +609,25 @@ back to normal in Look. With a menu of the toolbar open (**...**, a colour, **In
 first Esc closes it, and **Ctrl+Z** (Cmd+Z on a Mac) still takes back your last edit.
 
 **Right click.** A right click on the slide selects what is under the pointer and
-opens a menu there with what the toolbar offers for it: the text's marks, colour and size, the
-part's alignment, **Hide** and **Reset**, a block's moves, a picture's tools, and **Ask the
-assistant** last. Entries that cannot act say why. On empty slide the menu has the slide's own
-actions (the ones of the **⋯** menu in the list). A right click inside the text you type opens
-the same menu for the selected words; hold **Shift** for the browser's own menu (spelling,
-paste). **Esc** closes the menu and keeps you in Edit mode; it also closes when the slide
-changes. Entries that need more (a link's address, a picture's description, a new file) open
-that tool in the toolbar.
+opens a menu there with what the toolbar offers for it, about ten lines: what it is for at the
+top ("Bullet 3", "Picture"), its main commands first (as in the toolbar), **Cut**, **Copy**,
+**Paste** and **Duplicate** as one row of icons (hover one for its name and key), then
+**Arrange** (lining it up on the slide, **Hide**, **Reset to the layout**, **Place freely**),
+**Delete**, and **Ask the assistant** last. **Order**, **Move**, **Size**, **Colour** and
+**Align text** open a submenu; **Size** shows the size the words have now beside **Smaller**
+and **Larger**. An entry that is off for now shows dimmed and says why when you point at it or
+reach it with the arrow keys. The menu opens below the pointer, or above it in the lower half of
+the window, and always fits in the window. On empty slide the menu has **Insert** (a text box, a
+picture, a shape), **Paste**, and the slide's own actions (the ones of the **⋯** menu in the
+list, **Move up** and **Move down** under one **Move**). A right click inside the text you type
+opens the same menu for the selected words; hold **Shift** for the browser's own menu
+(spelling, paste). **Esc** closes the menu and keeps you in Edit mode; it also closes when the
+slide changes. Entries that need more (a link's address, a picture's description, a figure, a
+new file) open that tool in the toolbar, with **...** opened for it when it is in there. **Enter**
+saves the field and **Esc** closes it, **...** goes with it, and the slide has the focus again
+with your words still selected.
 
-![The menu of a right click on a bullet: its marks, the bullet's own commands with their keys, alignment, Hide and Copy](../../../assets/editing/context-menu.png)
+![The menu of a right click on a bullet: Bullet 2 at the top, Add a bullet after and Move first, Bold, Italic, Colour, Size and Align text, the row of Cut, Copy, Paste and Duplicate, then Arrange, Delete and Ask the assistant](../../../assets/editing/context-menu.png)
 
 ### Typing and formatting
 
@@ -702,8 +723,8 @@ bullet (or while you type in one) become one bullet per line, while a title or a
 that takes one line gets them joined with spaces, and the line under the stage says so. Text
 copied from a web page or a document keeps its **bold**, *italic*, ~~strikethrough~~ and links
 (web and mail addresses) and its underlining; its fonts, colours and sizes are left behind. A figure goes only among the figures of a big-number slide, and a list that is full
-says how many more fit. The same commands are in the right-click menu and under **More** in
-the toolbar; there **Paste** uses the last thing you copied in this tab, since a page cannot
+says how many more fit. The same commands are in the right-click menu (its row of icons) and in
+the toolbar (under **...** when the stage is narrow); there **Paste** uses the last thing you copied in this tab, since a page cannot
 read your clipboard without asking you (Ctrl+V reads it). On slides written in MDX, copy and
 paste the words while you type; pasted text goes in as plain words there.
 
@@ -742,7 +763,7 @@ an MDX slide, with one line per item (`{ id: "t1", kind: "text", x: 480, y: 344,
 picture is imported as the slide's other pictures are. The fields and what they draw are in
 [Free layer](/reference/components/#free-layer).
 
-![A rectangle placed on the slide, selected with its handles; the More tools menu of the toolbar shows its fill, outline, weight, corners and order](../../../assets/editing/shape.png)
+![The toolbar with a rectangle selected on the slide: its fill and outline colours, line weight, corners and Order come first, then Delete, Align and the clipboard](../../../assets/editing/shape.png)
 
 **Insert** in the toolbar also adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
 question and options come first). On a slide written in MDX, or one the assistant did not
@@ -800,8 +821,9 @@ freely, without snapping (a bullet then moves freely too, instead of to another 
 list). On a slide written in
 MDX the part is moved by wrapping it in [`<Box x y w h>`](/reference/components/#mdx-element-map):
 `x` and `y` shift it from its place in the layout, so nothing else on the slide moves, and
-the next drag only changes those numbers. A click on a chart selects the whole chart and opens
-it in Properties; pulling its corner changes the chart's own width and height, so it is drawn
+the next drag only changes those numbers. A click on a chart selects the whole chart and leaves
+the side panel as it is (the assistant's tab stays open); **Edit data** in the toolbar or the
+right-click menu, or a double click on the chart, opens its data in Properties. Pulling its corner changes the chart's own width and height, so it is drawn
 again at the new size rather than stretched. On slides the assistant writes, a move, a resize or a
 style of a part is one entry in the slide's `parts` prop (`parts={{ title: { x: 40, y: -16 } }}`,
 see [Parts](/reference/components/#parts)), and a chart there moves with its frame and resizes
@@ -907,15 +929,16 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   and **H**. Type a number and press Enter: `X = 100` puts the part's left edge 100 pixels
   from the slide's edge. A number past the slide's edge is kept on the slide, and the field
   says so. **Reset** puts the part back where its layout places it, with its own look.
-- **A chart:** its data as a table. Type into a cell (a value takes `2,1` as well as `2.1`),
+- **A chart:** its data as a table, also opened by **Edit data** (first in the toolbar and in the
+  right-click menu with a chart selected) or a double click on the chart; for a chart this tab
+  cannot change, **Edit data** is off and says to ask the assistant. Type into a cell (a value takes `2,1` as well as `2.1`),
   add a row, delete one, or move it up or down. **Chart type** switches between charts that
   read the same data (bars, horizontal bars and donut), and the other settings (its size,
   choices such as a direction) are fields. The arrow at the top goes back to the slide.
   Colours always come from the deck's brand: to change one, ask the assistant.
 - **A picture, a text box or shape you placed, several parts:** the tab says that their tools
-  are in the toolbar above the slide (a picture's fill, fit and description, a shape's colour,
-  outline and order, Align and distribute for several parts; some under **...** on a narrow
-  stage).
+  are in the toolbar above the slide, first after **Insert** (a picture's fill, fit and
+  description, a shape's colour, outline and order, Align and distribute for several parts).
 
 A field saves when you press Enter or leave it; **Esc** takes back what you typed. Each save
 is a small change to the slide's source, one step of Undo, which the Code tab shows and the
@@ -930,8 +953,9 @@ from a layout, says so and how to change its words: click a text on the slide.
 
 ### Slides
 
-**Adding a slide.** **New slide** under the thumbnails in the list, **Insert**, then **New
-slide...**, or **New slide after this one...** in a slide's **⋯** menu opens a gallery of the
+**Adding a slide.** **New slide** under the thumbnails in the list, **New slide** in the toolbar
+with nothing selected on the slide, **Insert**, then **New slide...**, or **New slide after this
+one...** in a slide's **⋯** menu opens a gallery of the
 layouts a slide can be made from: Title, Section, Bullets, Two columns, Big figures, Chart,
 Picture, Quote and Closing, each with a line on what it is for and a small picture of it in
 your deck's brand (the pictures take a moment the first time; the layout's name stands in for
