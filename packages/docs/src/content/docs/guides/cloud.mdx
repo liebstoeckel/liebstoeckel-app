@@ -653,7 +653,22 @@ Larger or Smaller, which moves them to the next step past the size they show. Th
 After
 **Bold**, a colour or a size you keep typing, and the same words stay selected, so you can
 make them bold, then pick a colour, then a size without selecting them again. The marks are
-switches: **Bold** on bold words takes the bold off.
+switches: **Bold** on bold words takes the bold off. A mark you ask for right after typing waits
+until the slide has caught up with what you typed, then goes on the words you selected; if the
+selection cannot be read any more, the line under the stage asks you to select the words again,
+and it never lands on all of the text instead.
+
+**Typing over marked words.** What you type over a selection takes the marks of the first
+character it replaces, as in other editors: select all of "Hire **four** riders" and type "Hire
+five riders", and nothing is bold; double-click the bold "four" and type "five", and "five" is
+bold. Typed at the caret, a letter takes the marks of the letter before it.
+
+**When someone else changes the text you are typing in** (the assistant, or a teammate in the
+same deck) before your typing is saved, nothing is saved over their words. Your text stays
+where you typed it, and the line under the stage shows their text with three ways on: **Use my
+text** writes yours over the text it shows, **Undo my typing** puts yours away and shows theirs,
+and **Copy** copies yours. Until you choose, keys that would save (Enter, a pause, Tab in a
+bullet) save nothing, and the line stays.
 
 Slides the assistant writes and slides written in MDX take every mark on every
 visible text; on the assistant's
@@ -693,7 +708,8 @@ twelve bullets, eight per column or four figures; the button says so when it is 
 the bullet at the caret: the rest becomes a new bullet after it, with the caret at its start (at
 the end of a bullet you get an empty one, at its start an empty one goes in before it). Keep
 typing: what you type while the slide catches up goes into the new bullet, so you can type a
-list without touching the mouse. **Backspace** at the start of a bullet joins it to the one
+list without touching the mouse. The bullet keys you press meanwhile wait too and work in
+order: Tab and Shift+Tab pressed at once leave the bullet where it was. **Backspace** at the start of a bullet joins it to the one
 before, with the caret where they meet; on an empty bullet it takes the bullet out and puts the
 caret at the end of the one before. **Tab** makes the bullet the second line under the bullet
 above (the smaller line a bullet can have), and **Shift+Tab** in a second line makes it a bullet

@@ -129,7 +129,10 @@ in a layout's text as [its marks](/reference/components/#marks-in-layout-text)).
 size a whole selected part, a text box or several parts. **Undo** in the
 sidebar walks your own edits back, and refuses once the text changed since. What you type into one
 text until you leave it is one step, however many saves it took: Undo takes all of it back,
-the words not saved yet included. A mark or a list key in between starts a new step.
+the words not saved yet included. A mark or a list key in between starts a new step. When the
+text you type in changes on disk before your typing is saved (your agent, your editor), nothing
+is saved over it: the sidebar shows your text and the text on disk, with **Use my text** and
+**Undo my typing**, and keys that would save wait for your choice.
 
 ### Selecting and editing
 
