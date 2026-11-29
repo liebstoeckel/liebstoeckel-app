@@ -91,7 +91,9 @@ export interface EditState {
   /** The editor holds a copied slide, for Paste on the rail. */
   slideCopied?: boolean;
   /** What the host offers at all. */
-  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost; newSlide?: { off: string | null };
+  /** `modes`: the host has the Look, Point and Edit switch under the stage (the
+   *  dashboard); without it an Edit button turns Edit mode on and off (the dev shell). */
+  host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; modes?: boolean; shortcuts?: boolean; selectAll?: boolean; layer?: LayerHost; newSlide?: { off: string | null };
     /** Change layout for the slide on the stage, or why not. */
     changeLayout?: { off: string | null } };
 }
@@ -344,6 +346,10 @@ export function selectionLevel(s: EditState): "text" | "object" | "none" {
   if (s.part || s.block || s.sized || s.picture || s.many) return "object";
   return "none";
 }
+
+/** What a further Esc says with nothing selected: Edit mode stays on, and how to leave
+ *  it, with the mode switch (the dashboard) or with an Edit button (the dev shell). */
+export const STAYS_ON = { modes: "Edit mode stays on. Look or E leaves it.", button: "Edit mode stays on. The Edit button or E leaves it." } as const;
 
 // With a part that has text selected on the slide, a letter typed there goes into
 // its text: these keys are shortcuts only with nothing like that selected.
@@ -1385,21 +1391,22 @@ export const COMMANDS: readonly Command[] = [
   nudge("nudge.up", 0, -1, "ArrowUp", "up"),
   nudge("nudge.down", 0, 1, "ArrowDown", "down"),
   {
+    // Esc ends at nothing selected: Edit mode is left with Look or E, never by one Esc
+    // too many (after closing a dialog or a menu, the next key would go to the deck).
     id: "escape",
     title: (s) => {
       const l = selectionLevel(s);
-      return l === "text" ? "Stop typing, keep the part selected" : l === "object" ? (s.many ? "Let go of the parts" : "Let go of the part") : "Leave Edit mode";
+      return l === "text" ? "Stop typing, keep the part selected" : l === "object" ? (s.many ? "Let go of the parts" : "Let go of the part") : "Nothing is selected";
     },
     group: "select",
     icon: "x",
     keys: ["Escape"],
-    keyWhen: "one step out each time: the text, then the part, then Edit mode",
-    when: (s) => (s.on ? "shown" : "hidden"),
+    keyWhen: "Edit mode stays on until you leave it (E, or Look)",
+    when: (s) => (!s.on ? "hidden" : selectionLevel(s) === "none" ? { disabled: s.host.modes ? STAYS_ON.modes : STAYS_ON.button } : "shown"),
     run(s, a) {
       const l = selectionLevel(s);
       if (l === "text") a.stopText();
       else if (l === "object") a.unselect();
-      else a.leave();
       return null;
     },
   },
@@ -1670,7 +1677,7 @@ export type SheetGroup = { group: string; entries: Array<{ id: CommandId | (type
 export function shortcutSheet(): SheetGroup[] {
   // Titles as they read with nothing in particular selected.
   const neutral: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: true, canRedo: true, rail: null, host: {} };
-  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part (or all the selected parts), then Edit mode", "select.all": "Select every part of the slide", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure", "item.delete": "Delete a bullet or a figure (another part is hidden, Show brings it back)" };
+  const titles: Partial<Record<CommandId, string>> = { escape: "Step out: the text, then the part (or all the selected parts), then nothing selected", "select.all": "Select every part of the slide", "mode.leave": "Leave Edit mode", bold: "Bold", italic: "Italic", copy: "Copy", cut: "Cut", paste: "Paste (bold, italic and links come along)", duplicate: "Duplicate a bullet or a figure", "item.delete": "Delete a bullet or a figure (another part is hidden, Show brings it back)" };
   const groups: SheetGroup[] = GROUPS.map((g) => ({
     group: g.title,
     entries: COMMANDS.filter((c) => c.group === g.id && c.keys.length > 0).map((c) => ({ id: c.id, title: titles[c.id] ?? c.title(neutral), keys: c.keys, ...(c.keyWhen ? { when: c.keyWhen } : {}) })),

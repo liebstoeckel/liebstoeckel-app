@@ -24,6 +24,10 @@ export interface KeyContext {
   /** On the editor's side: the key went to a field of its own (an input, the code
    *  editor, an open menu or dialog), which handles it. */
   field?: boolean;
+  /** On the editor's side: that field is an open menu of the toolbar (More, a colour,
+   *  Insert) with no text field of its own. The menu keeps its keys, but undo and redo
+   *  stay the editor's, so Ctrl/Cmd+Z works with a menu open. */
+  menu?: boolean;
   /** From the page: the key went to the text being edited, and that text has
    *  typing not saved yet. */
   typing?: boolean;
@@ -42,6 +46,8 @@ const OUTSIDE = new Set<CommandId>(["undo", "redo", "slide.new"]);
 /** Commands of the slide a key on the rail also starts (besides the rail's own). */
 const ON_RAIL = new Set<CommandId>(["undo", "redo", "escape", "shortcuts", "slide.new"]);
 
+/** Commands whose keys also work with a toolbar menu open. */
+const IN_MENU = new Set<CommandId>(["undo", "redo"]);
 /** Keys a Mac keeps for itself before a page sees them (Cmd+M minimizes the window). */
 const MAC_TAKEN = new Set(["Mod+M", "Mod+H", "Mod+Q"]);
 
@@ -86,13 +92,14 @@ export function boundKeys(): string[] {
 export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
   const s = ctx.state;
   if (!s.on && ctx.from === "page") return "deck";
-  if (ctx.field) return null;
+  if (ctx.field && !ctx.menu) return null;
   if (s.on && ctx.from === "page" && pageKeeps(e, ctx.typing === true, ctx.unsaved === true, ctx.mac)) return "typing";
   const name = keyName(e, ctx.mac);
   if (!name) return null;
   for (const c of commandsFor(name)) {
     // A paste comes as the browser's paste event, with what the clipboard holds.
     if (c.pasteKey) continue;
+    if (ctx.field && !IN_MENU.has(c.id)) continue;
     // The rail's own keys work there only, in Edit mode and outside it; the slide's
     // commands never from the rail.
     if (c.rail ? ctx.from !== "rail" : ctx.from === "rail" && !ON_RAIL.has(c.id)) continue;

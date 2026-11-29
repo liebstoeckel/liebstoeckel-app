@@ -587,6 +587,15 @@ end of its text, and a letter you type goes there too, so a letter does not repl
 A click on an empty spot of the slide lets go of the part. On a hand-written TSX slide, text
 its code states sits in no part of a layout: a click there goes straight into typing.
 
+**Staying in Edit mode.** Edit mode stays on until you leave it: choose **Look** under the
+stage, or press **E** while you are not typing. **Esc** steps out of the selection one level at
+a time (from the text you type in to the part around it, then to nothing selected) and stops
+there: a further Esc keeps Edit mode on, and the line under the slide says how to leave. An Esc
+that closes a dialog, a menu, a popover or a tooltip only closes it. While Edit mode is on, the
+slide's frame is drawn in the accent colour, and so is **Edit** in the mode switch; both go
+back to normal in Look. With a menu of the toolbar open (**...**, a colour, **Insert**), the
+first Esc closes it, and **Ctrl+Z** (Cmd+Z on a Mac) still takes back your last edit.
+
 **Right click.** A right click on the slide selects what is under the pointer and
 opens a menu there with what the toolbar offers for it: the text's marks, colour and size, the
 part's alignment, **Hide** and **Reset**, a block's moves, a picture's tools, and **Ask the
@@ -998,7 +1007,7 @@ you ask for any other change.
 A key means the same whether the slide or the page around it has the
 focus, also right after you picked something from a menu of the toolbar. **Esc** steps out one
 level at a time: from the text you type in to the part around it, then to nothing selected,
-then out of Edit mode. **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
+and stops there (Edit mode stays on until you choose Look or press E). **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
 puts it back; **Ctrl+B** and **Ctrl+I** make the selected words bold or italic, or all of a
 selected part's text. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste the selected
 bullet, figure or text, and **Ctrl+D** duplicates a bullet or figure. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
@@ -1082,7 +1091,7 @@ the slide list, the assistant or the gallery of layouts, which `liebstoeckel dev
 
 | Action | Windows and Linux | Mac | When |
 | --- | --- | --- | --- |
-| Step out: the text, then the part (or all the selected parts), then Edit mode | <kbd>Esc</kbd> | <kbd>Esc</kbd> | One step out each time: the text, then the part, then Edit mode |
+| Step out: the text, then the part (or all the selected parts), then nothing selected | <kbd>Esc</kbd> | <kbd>Esc</kbd> | Edit mode stays on until you leave it (E, or Look) |
 | Select every part of the slide | <kbd>Ctrl+A</kbd> | <kbd>⌘A</kbd> | With no text being typed (while typing: all of its text) |
 | Add a part to the selection, or take it out | <kbd>Shift+Click</kbd> or <kbd>Ctrl+Click</kbd> | <kbd>⇧Click</kbd> or <kbd>⌘Click</kbd> |  |
 | Select the parts in a box | <kbd>Drag</kbd> | <kbd>Drag</kbd> | From empty slide |

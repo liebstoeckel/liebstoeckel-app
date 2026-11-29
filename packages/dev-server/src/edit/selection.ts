@@ -126,15 +126,15 @@ export type SelectionEvent =
   | { type: "text"; slide: number; range: TextRange }
   /** Editing the text stopped; its item stays selected. */
   | { type: "text-end" }
-  /** Esc: one step out. */
+  /** Esc: one step out, at most to nothing selected (Edit mode stays on). */
   | { type: "escape" }
   /** A change was applied and says what is selected after it. */
   | { type: "changed"; selection: Selection | null }
   /** Nothing selected any more (another slide, Edit mode off). */
   | { type: "clear" };
 
-/** The selection after an event, and whether Esc went past it (leave Edit mode). */
-export function reduceSelection(sel: Selection | null, e: SelectionEvent): { selection: Selection | null; leave?: true } {
+/** The selection after an event. */
+export function reduceSelection(sel: Selection | null, e: SelectionEvent): { selection: Selection | null } {
   switch (e.type) {
     case "press": {
       // A click on one part of several selected selects that one alone.
@@ -169,7 +169,7 @@ export function reduceSelection(sel: Selection | null, e: SelectionEvent): { sel
     case "text-end":
       return { selection: sel ? (sel.items.length ? { slide: sel.slide, items: sel.items } : null) : null };
     case "escape":
-      if (!sel) return { selection: null, leave: true };
+      if (!sel) return { selection: null };
       if (sel.text) return reduceSelection(sel, { type: "text-end" });
       return { selection: null };
     case "changed":

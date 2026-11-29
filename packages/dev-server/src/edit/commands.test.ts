@@ -2,7 +2,7 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
+import { COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -287,7 +287,7 @@ describe("parts, blocks, pictures", () => {
 });
 
 describe("selection, moving and slides", () => {
-  test("Esc steps out one level: the text, the part, then Edit mode", () => {
+  test("Esc steps out one level: the text, the part, then nothing; it never leaves Edit mode", () => {
     expect(selectionLevel(FIX.words)).toBe("text");
     expect(selectionLevel(FIX.part)).toBe("object");
     expect(selectionLevel(FIX.chart)).toBe("object");
@@ -295,8 +295,19 @@ describe("selection, moving and slides", () => {
     const r = recorder();
     runCommand("escape", FIX.words, r.a);
     runCommand("escape", FIX.part, r.a);
-    runCommand("escape", FIX.none, r.a);
-    expect(r.calls).toEqual([["stopText"], ["unselect"], ["leave"]]);
+    // A further Esc with nothing selected: no command, only the words on how to leave.
+    expect(runCommand("escape", FIX.none, r.a)).toEqual({ refused: STAYS_ON.button });
+    expect(r.calls).toEqual([["stopText"], ["unselect"]]);
+    // In the words of the host: the dashboard's mode switch, the dev shell's Edit button.
+    expect(view("escape", { ...FIX.none, host: { ...FIX.none.host, modes: true } }).disabled).toBe("Edit mode stays on. Look or E leaves it.");
+    expect(view("escape", FIX.none).disabled).toBe("Edit mode stays on. The Edit button or E leaves it.");
+    expect(shown("escape", { ...FIX.none, on: false })).toBe(false);
+  });
+
+  test("the sheet's Esc row says its levels once", () => {
+    const row = shortcutSheet().flatMap((g) => g.entries).find((e) => e.id === "escape")!;
+    expect(row.title).toBe("Step out: the text, then the part (or all the selected parts), then nothing selected");
+    expect(row.when).toBe("Edit mode stays on until you leave it (E, or Look)");
   });
 
   test("arrows nudge what moves (Shift: 10 px) and turn slides with nothing that moves", () => {

@@ -57,12 +57,12 @@ describe("a press on the slide, object first", () => {
 
 describe("Esc steps out one level", () => {
   const typing: Selection = { slide: 1, items: ["title"], text: { path: "title", from: 2, to: 5 } };
-  test("text, then the part, then nothing, then Edit mode", () => {
+  test("text, then the part, then nothing; a further Esc stays at nothing", () => {
     const a = reduceSelection(typing, { type: "escape" });
     expect(a.selection).toEqual({ slide: 1, items: ["title"] });
     const b = reduceSelection(a.selection, { type: "escape" });
     expect(b).toEqual({ selection: null });
-    expect(reduceSelection(b.selection, { type: "escape" })).toEqual({ selection: null, leave: true });
+    expect(reduceSelection(b.selection, { type: "escape" })).toEqual({ selection: null });
   });
 
   test("a code slide's text has no part around it: Esc lets go of everything", () => {

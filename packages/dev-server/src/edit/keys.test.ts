@@ -130,11 +130,12 @@ describe("routeKey: the table per state", () => {
     }
   });
 
-  test("nothing selected: arrows and Page keys turn slides, Esc leaves, ? shows the sheet, deck keys do nothing", () => {
+  test("nothing selected: arrows and Page keys turn slides, Esc is no command (it says how to leave), ? shows the sheet, deck keys do nothing", () => {
     for (const from of ["page", "editor"] as const) {
       expect(route(k("ArrowRight"), NONE, { from })).toBe("slide.next");
       expect(route(k("PageUp"), NONE, { from })).toBe("slide.prev");
-      expect(route(k("Escape"), NONE, { from })).toBe("escape");
+      expect(route(k("Escape"), NONE, { from })).toBe("escape (off)");
+      expect(routeKey(k("Escape"), { from, mac: false, state: NONE })).toEqual({ command: "escape", key: "Escape", disabled: "Edit mode stays on. The Edit button or E leaves it." });
       expect(route(k("?", { shiftKey: true }), NONE, { from })).toBe("shortcuts");
       expect(route(k("p"), NONE, { from })).toBe("mode.point");
       // The deck's own keys: blackout, space, full screen. Never the deck's in Edit mode.
@@ -172,6 +173,32 @@ describe("routeKey: the table per state", () => {
   test("a field of the editor's own keeps its keys", () => {
     expect(route(k("Escape"), OBJECT, { field: true })).toBeNull();
     expect(route(ctrl("z"), OBJECT, { field: true })).toBeNull();
+  });
+
+  test("Esc's three levels from either window, and E leaves only outside typing", () => {
+    for (const from of ["page", "editor"] as const) {
+      expect(route(k("Escape"), TYPING, { from })).toBe("escape");
+      expect(route(k("Escape"), OBJECT, { from })).toBe("escape");
+      expect(route(k("Escape"), NONE, { from })).toBe("escape (off)");
+      expect(route(k("e"), OBJECT, { from })).toBe("mode.leave");
+      expect(route(k("e"), NONE, { from })).toBe("mode.leave");
+    }
+    // While typing, E is a letter: the page keeps it, the editor does nothing with it.
+    expect(route(k("e"), TYPING)).toBeNull();
+    expect(route(k("e"), TYPING, { from: "page", typing: true })).toBe("typing");
+    // So is Esc in the text being typed: the page ends the text itself (the first level).
+    expect(route(k("Escape"), TYPING, { from: "page", typing: true })).toBe("typing");
+  });
+
+  test("an open toolbar menu keeps its keys but undo and redo, which stay the editor's", () => {
+    const menu = { field: true, menu: true };
+    expect(route(ctrl("z"), OBJECT, menu)).toBe("undo");
+    expect(route(ctrl("Z", { shiftKey: true }), OBJECT, menu)).toBe("redo");
+    expect(route(ctrl("y"), OBJECT, menu)).toBe("redo");
+    // Esc closes the menu; arrows, Enter and letters move in it.
+    for (const e of [k("Escape"), k("ArrowDown"), k("Enter"), k("e"), ctrl("b"), k("Delete")]) expect(route(e, OBJECT, menu)).toBeNull();
+    // Off with nothing to undo: still the editor's key, so the menu does not act on it.
+    expect(route(ctrl("z"), { ...OBJECT, canUndo: false }, menu)).toBe("undo (off)");
   });
 
   test("outside Edit mode: the page's keys are the deck's, the editor's only undo and redo", () => {

@@ -127,13 +127,20 @@ for (const [name, press] of [
   ["the page", pageKey],
   ["the shell", shellKey],
 ] as const) {
-  test(`Esc from ${name}: the part goes, then Edit mode`, async () => {
+  test(`Esc from ${name}: the part goes, then Edit mode stays on and says how to leave`, async () => {
     press("Escape");
     await settle();
     expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", pick: null, all: true });
     expect(host.view().layoutPart).toBeNull();
     expect(host.view().on).toBe(true);
-    press("Escape");
+    for (let i = 0; i < 3; i++) {
+      press("Escape");
+      await settle();
+      expect(host.view().on).toBe(true);
+      expect(host.view().notice?.text).toBe("Edit mode stays on. The Edit button or E leaves it.");
+    }
+    // E leaves, with nothing being typed.
+    press("e");
     await settle();
     expect(host.view().on).toBe(false);
   });
