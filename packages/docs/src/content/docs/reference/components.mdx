@@ -66,7 +66,7 @@ pictures and shapes placed by numbers, the same list the layouts take as `layer`
 
 ## Image
 
-`<Image src alt width? height? fit? focus? rounded?>` shows a picture in a frame of the size you
+`<Image src alt width? height? fit? focus? zoom? rounded?>` shows a picture in a frame of the size you
 give it. It is in the MDX map (no import in MDX; from TSX:
 `import { Image } from "@liebstoeckel/components"`); the picture itself is always an import.
 
@@ -83,10 +83,15 @@ import counter from "../assets/counter.webp";
 | `width`, `height` | the frame, in canvas pixels on the 1280x720 slide (default: the picture's own size, never wider than its column) |
 | `fit` | `"cover"` (default) fills the frame and cuts off what does not fit; `"contain"` shows the whole picture inside the frame |
 | `focus` | the point `cover` keeps, as CSS `object-position`: `"50% 30%"` (the upper middle), `"left top"`. Default `"50% 50%"` |
+| `zoom` | how far the picture is enlarged in its frame around `focus`, from `1` (default: it just fills the frame) to `4`; `zoom={2}` shows half as much of it, twice as large. Only with `fit="cover"`; a value outside 1 to 4 is drawn as the nearest end |
 | `rounded` | rounds the corners |
 
 It renders one `<img>` that states its `width` and `height`, so resizing it by hand rewrites
-those two numbers, and inside a sized `<Box>` the Box's size wins while `fit` and `focus` stay.
+those two numbers, and inside a sized `<Box>` the Box's size wins while `fit`, `focus` and `zoom`
+stay. A crop by hand in the dashboard writes `fit`, `focus` and `zoom` together: the right third
+of a wide photo in a square frame is `focus="100% 50%"` (with `zoom` left out). With a zoom the
+`<img>` is scaled around its focus point and clipped back to its own box, so it still takes the
+frame's place on the slide.
 A plain `<img src={counter} alt="…" />` works too. In MDX a Markdown image with a relative path,
 `![Loaves](../assets/counter.webp)`, is imported for you and fits the slide (never wider than its column, at most 480 pixels tall).
 To add a photo to the deck, see [Images](/guides/building/#images).
@@ -111,7 +116,7 @@ overflow the 1280x720 stage.
 
 | Component | Props | Use |
 | --- | --- | --- |
-| `TitleSlide` | `title`, `kicker?`, `subtitle?`, `byline?`, `date?`, `image?` | opening slide; `image` (`{ src, alt, placement?, fit?, focus? }`) puts a picture beside the title (`placement: "beside"`, the default) or behind it (`"background"`, under a shade of the brand's background) |
+| `TitleSlide` | `title`, `kicker?`, `subtitle?`, `byline?`, `date?`, `image?` | opening slide; `image` (`{ src, alt, placement?, fit?, focus?, zoom? }`) puts a picture beside the title (`placement: "beside"`, the default) or behind it (`"background"`, under a shade of the brand's background) |
 | `SectionSlide` | `title`, `index?`, `subtitle?` | numbered section divider |
 | `BulletsSlide` | `title`, `bullets`, `kicker?` | staggered list; bullets are strings or `{ text, detail? }`; heavy lists flow into two columns |
 | `TwoColumnSlide` | `title`, `left`, `right`, `kicker?` | side-by-side `Column`s (`heading?`, `text?`, `bullets?`, `children?`) |
@@ -119,12 +124,12 @@ overflow the 1280x720 stage.
 | `BigStatSlide` | `stats`, `title?`, `kicker?`, `aside?` | headline numbers; each `Stat` (`value`, `label`, `prefix?`, `suffix?`, `decimals?`, `note?`) counts up on entry |
 | `ChartSlide` | `title`, `children`, `kicker?`, `insight?`, `aside?` | frame for a chart (e.g. a [registry](/reference/cli/#registry) chart) with an insight line |
 | `ClosingSlide` | `title`, `subtitle?`, `contact?`, `url?` | final slide |
-| `ImageSlide` | `image`, `title?`, `kicker?`, `caption?` | one picture as the slide (`image` is `{ src, alt, fit?, focus? }`), filling the room the text leaves |
+| `ImageSlide` | `image`, `title?`, `kicker?`, `caption?` | one picture as the slide (`image` is `{ src, alt, fit?, focus?, zoom? }`), filling the room the text leaves; a height set on the picture in `parts` is the most it takes, so the caption stays on the slide |
 
 A layout's `image` takes the value an import of the file gives and the picture's `alt` text,
 like [`Image`](#image): `fit` is `"cover"` (fill and crop around `focus`, the default) or
 `"contain"` (show all of it, for a logo); `focus` is the point a crop keeps, as CSS
-`object-position` (`"50% 30%"`).
+`object-position` (`"50% 30%"`), and `zoom` (1 to 4) enlarges the picture around it.
 
 ```tsx
 import { TitleSlide } from "@liebstoeckel/components";
@@ -296,7 +301,7 @@ the layer, still in front of the text.
 | Kind | Fields | Defaults and notes |
 | --- | --- | --- |
 | `text` | `text` (the [marks](#marks-in-layout-text) of layout text), `look`, `tone`, `step` (a size in steps from its own size, `-4` to `8`), `align` (`start`, `center`, `end`), `bold`, `italic` | 24 px body text in the `text` tone, 400 px wide; the height follows the text, a line break in the string starts a new line. Size some of its words with the markup: `[Big]{step=3}`. `look` (`title`, `kicker`, `subtitle`, `insight`, `caption`, `quote`) draws it in the type of the layout's text of that name instead: face, size, weight, spacing and colour as the layout draws that text on this slide (on an MDX slide, or a layout without such a text, as most layouts draw it); `step` and `tone` then count from that. |
-| `image` | `src`, `alt`, `fit` (`cover` or `contain`), `focus` | as [`Image`](#image): `src` is the value an import of the file gives, `alt` what it shows (`""` when decorative). Without `h` the picture keeps its proportions at its width. |
+| `image` | `src`, `alt`, `fit` (`cover` or `contain`), `focus`, `zoom` (1 to 4) | as [`Image`](#image): `src` is the value an import of the file gives, `alt` what it shows (`""` when decorative). Without `h` the picture keeps its proportions at its width. |
 | `shape` | `shape` (`rect`, `ellipse`, `line`, `arrow`), `fill`, `stroke`, `weight` (`thin` 2 px, `regular` 4 px, `bold` 8 px), `radius` (`none`, `soft` 12 px, `round` 32 px; rectangles only) | `fill` and `stroke` are any of [`Text`'s tones](#mdx-element-map) (`accent`, `primary-soft`, `viz-2`, ...) or `none`. Without a fill a shape is outlined in `accent`; with a fill it has no outline unless you give one. A rectangle or an ellipse without `h` is as high as it is wide. A line or an arrow runs from `(x, y)` to `(x + w, y + h)`, its head at the end; without `h` it is level. |
 
 Anything else is left out rather than guessed at: an unknown kind or field, a colour outside the

@@ -575,7 +575,7 @@ assistant** at its end. What comes first follows what is selected:
   words underline, strikethrough and a link), a colour from the deck's brand, a highlight and
   the size.
 - **A bullet or a figure**: **Add after**, **Move up**, **Move down** and **Delete**, then its text.
-- **A picture**: **Replace...**, **Fill** or **Fit**, **Focus**, **Description** and **Order**.
+- **A picture**: **Replace...**, **Crop**, **Fill** or **Fit**, **Description** and **Order**.
 - **A shape**: **Fill**, **Outline**, **Weight**, **Corners** and **Order**.
 - **A chart**: **Edit data**.
 - **Several parts**: the marks when all of them have words, else **Align and distribute**.
@@ -802,8 +802,11 @@ this slide.
 
 **Pictures by hand.** **Insert**, then **Picture...**, opens a file chooser (JPEG, PNG, WebP or
 GIF, up to 25 MB; several at once are added one after another). You can also paste a picture
-(Ctrl+V or Cmd+V) or drop a file on the stage while Edit mode is on; a picture pasted while the
-slide has the focus asks *Add the pasted picture?* first. A card on the stage says *Adding
+(Ctrl+V or Cmd+V) or drop a file on the stage while Edit mode is on. Where the slide offers
+more than one place, a question asks where it goes: **On this slide** first (placed freely,
+centred where you dropped it, or in the middle for a paste), then the place Insert would use
+(the picture place, the slide's content, or a new slide). A picture pasted while the slide has
+the focus always asks first. A card on the stage says *Adding
 counter.jpg...* while the picture is made ready, which takes a few seconds: it is stored as a
 smaller copy (at most 2560 pixels on its longest side) without what the camera wrote into the
 file, as for the assistant's pictures, and it is a file of the deck from then on
@@ -818,14 +821,19 @@ slide whose picture place is empty it goes into that place; otherwise it comes o
 picture slide right after. Adding one is a single change: **Undo** (or Ctrl+Z) takes the
 picture and its place on the slide back together, and Redo brings both back. Click a picture
 on the stage for its buttons in the toolbar: **Replace...** puts a new file in the same place (the slide keeps
-its import; a picture of another type gets a file of its own), **Fill** fills the frame and
-crops the edges, **Fit** shows the whole picture, and **Focus** puts a cross over the picture
-that you drag (or move with the arrow keys) to the point that should stay in view when it is
-cropped; Enter keeps it, Esc leaves it. **Description** takes what the picture shows, which
+its import; a picture of another type gets a file of its own) and the stage shows it within a
+few seconds, **Fill** fills the frame and crops the edges, and **Fit** shows the whole picture.
+**Crop** (or a double click on the selected picture) shows the whole picture dimmed, with its
+frame as a window over it: drag the picture to choose what the frame shows (or move it with
+the arrow keys), and zoom in with the slider, the mouse wheel or the + and - keys; Enter or
+**Apply** keeps it, Esc or **Cancel** leaves it as it was. The crop fills the frame (as **Fill**
+does) and is one change, so a single Undo takes it back. **Description** takes what the picture shows, which
 screen readers read aloud; a picture without one (*No description*), or marked *Only
 decoration*, is skipped by them. Move and resize it on the stage like any other part. Each of
-these is one change in the slide's source (`fit="contain"`, `focus="50% 30%"`, `alt="..."`, or
-the same keys in a layout's `image={{ ... }}`), taken back by Undo. A plain `<img>` takes
+these is one change in the slide's source (`fit="contain"`, `focus="50% 30%"`, `zoom={1.5}`,
+`alt="..."`, or the same keys in a layout's `image={{ ... }}` and a placed picture's item), taken
+back by Undo. On a picture slide with a caption, the picture can be made only as tall as leaves
+the caption on the slide: the handle stops there, and the line under the slide says why. A plain `<img>` takes
 **Replace** and **Description** only. A deck built on your own machine can show pictures too:
 see [Images](/guides/building/#images).
 

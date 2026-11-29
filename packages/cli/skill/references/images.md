@@ -59,6 +59,9 @@ import counter from "../assets/counter.webp";
 - `fit="cover"` (default) fills the frame and crops what does not fit, around `focus`
   (CSS `object-position`: `"50% 30%"` keeps the upper middle, `"left top"`, ...).
   `fit="contain"` shows the whole picture inside the frame.
+- `zoom` (1 to 4, with `fit="cover"`) enlarges the picture in its frame around `focus`:
+  `zoom={2}` shows half as much of it. A crop made by hand in the dashboard writes `fit`,
+  `focus` and `zoom` together; a layout's `image` and a layer picture take the same keys.
 - `rounded` rounds the corners.
 - A plain `<img src={counter} alt="..." />` works too.
 
