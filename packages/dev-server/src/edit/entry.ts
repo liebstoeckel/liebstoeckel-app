@@ -74,6 +74,36 @@ export function uses(text: string, name: string): number {
   return text.split(new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`)).length - 1;
 }
 
+/** The text with its comments blanked out (strings are kept as they are, so a `//` in
+ *  one is no comment): what the code itself says. */
+export function withoutComments(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && (c === "`" || text[j] !== "\n")) j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      const j = end < 0 ? text.length : end;
+      out += " ".repeat(j - i);
+      i = j;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const j = end < 0 ? text.length : end + 2;
+      out += text.slice(i, j).replace(/[^\n]/g, " ");
+      i = j;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
 /** The specifier for the copy: the original with its last segment's stem renamed
  *  the way the file was. Null when the specifier does not name the file directly. */
 export function copySpec(spec: string, file: string, copy: string): string | null {

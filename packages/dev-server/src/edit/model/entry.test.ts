@@ -93,11 +93,24 @@ describe("the entry as a document", () => {
   test("remove of the last item before a trailing comma, and an import used twice stays", () => {
     const r = run({ op: "remove", path: "slides.3" });
     const e = r.files!["main.tsx"]!;
-    // The item and its comma go; the comment before it and its line's indent stay.
-    expect(list(e)).toBe("slides={[\n      Intro,\n      /* second */ agenda,\n      { slide: Numbers, skip: true },\n      // last\n      \n    ]}");
+    // The item and its comma go with their line; the comment before it stays.
+    expect(list(e)).toBe("slides={[\n      Intro,\n      /* second */ agenda,\n      { slide: Numbers, skip: true },\n      // last\n    ]}");
     // `Closing` is also persistent: its import stays.
     expect(e).toContain('import Closing from "./slides/04-closing";');
     expect(r.selection).toEqual({ where: "rail", slides: [2] });
+  });
+
+  test("a slide that only a comment still names loses its import with it", () => {
+    const entry = ENTRY.replace("persistent={[Closing]}", "// Closing stays the last slide").replace("// last\n", "// last: Closing\n");
+    const r = run({ op: "remove", path: "slides.3" }, { ...FILES, "main.tsx": entry });
+    const e = r.files!["main.tsx"]!;
+    expect(e).not.toContain('import Closing from "./slides/04-closing";');
+    // The comments stay as written; the list keeps its other slides.
+    expect(e).toContain("// Closing stays the last slide");
+    expect(list(e)).toBe("slides={[\n      Intro,\n      /* second */ agenda,\n      { slide: Numbers, skip: true },\n      // last: Closing\n    ]}");
+    // A name in a string is still a use.
+    const quoted = entry.replace("// Closing stays the last slide", 'title={"Closing"} other={Closing}');
+    expect(run({ op: "remove", path: "slides.3" }, { ...FILES, "main.tsx": quoted }).files!["main.tsx"]).toContain('import Closing from "./slides/04-closing";');
   });
 
   test("duplicate copies the file, imports it the same way, and keeps the skip", () => {

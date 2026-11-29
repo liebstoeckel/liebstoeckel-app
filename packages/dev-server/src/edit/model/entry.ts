@@ -10,7 +10,7 @@
 
 import { slideArray, type SlideArray, type SlideArrayItem } from "@liebstoeckel/build/slides";
 import { orderedSplices, splicesFit, type Splice } from "../splice";
-import { copySpec, importOf, newSlideFile, uses, type EntryContext, type FileChange, type SlideAction } from "../entry";
+import { copySpec, importOf, newSlideFile, uses, withoutComments, type EntryContext, type FileChange, type SlideAction } from "../entry";
 import type { OpRefusal } from "./result";
 import type { RailSelection } from "../selection";
 
@@ -199,13 +199,22 @@ export function planEntryOp(ctx: EntryContext, op: EntryOp): EntryPlanned {
     } else if (prev && plainGap(source.slice(prev.to, item.from))) {
       splices.push({ from: prev.to, to: item.to, expect: source.slice(prev.to, item.to), insert: "" });
     } else {
-      const end = comma ? item.to + comma[0].length : item.to;
-      splices.push({ from: item.from, to: end, expect: source.slice(item.from, end), insert: "" });
+      let from = item.from;
+      let end = comma ? item.to + comma[0].length : item.to;
+      // The item alone on its line (after a comment, before a trailing comma): the line goes.
+      const lineStart = source.lastIndexOf("\n", from - 1) + 1;
+      const lineEnd = source.indexOf("\n", end);
+      if (lineEnd >= 0 && /^[ \t]*$/.test(source.slice(lineStart, from)) && /^[ \t]*$/.test(source.slice(end, lineEnd))) {
+        from = lineStart;
+        end = lineEnd + 1;
+      }
+      splices.push({ from, to: end, expect: source.slice(from, end), insert: "" });
     }
     // Its import goes too when nothing else in the entry uses the name.
     const imp = importOf(source, item.ident);
     if (imp?.only) {
-      const elsewhere = uses(source.slice(0, imp.from) + source.slice(imp.to, item.from) + source.slice(item.to), item.ident);
+      // (A name that only a comment still mentions is not a use.)
+      const elsewhere = uses(withoutComments(source.slice(0, imp.from) + source.slice(imp.to, item.from) + source.slice(item.to)), item.ident);
       if (elsewhere === 0) splices.push({ from: imp.from, to: imp.to, expect: source.slice(imp.from, imp.to), insert: "" });
     }
     focus = Math.min(index, items.length - 2);
