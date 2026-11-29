@@ -96,28 +96,27 @@ const TEXT_MORE = sub("menu.text", "Text", "type", ["underline", "strike", "link
 const SIZE = sub("menu.size", "Size", "a-large-small", ["size.down", "size.up", "size"]);
 const MOVE = sub("menu.move", "Move", "move", ["item.up", "item.down", "item.otherColumn", "block.up", "block.down"]);
 const ORDER = sub("menu.order", "Order", "bring-to-front", ["layer.front", "layer.forward", "layer.backward", "layer.back"]);
-/** Where the part sits: lined up on the slide, hidden, reset, placed freely or back in the layout. */
-const ARRANGE = sub("menu.arrange", "Arrange", "align-start-vertical", ["arrange", "hide", "reset", "part.free", "layer.putBack"]);
+/** Where the part sits: lined up on the slide, hidden, reset, placed freely or back in
+ *  the layout; and what lies under it where the menu was opened (Alt+click), which only
+ *  the slide's menu offers, since only it knows where the press was. */
+const ARRANGE = sub("menu.arrange", "Arrange", "align-start-vertical", ["arrange", "hide", "reset", "part.free", "layer.putBack", "select.under"]);
 const MANY_ARRANGE = sub("menu.arrange", "Arrange", "eye-off", ["hide", "reset"]);
 const TEXT: readonly Entry[] = ["bold", "italic", TEXT_MORE, "colour", SIZE, "align"];
 const SHAPE: readonly Entry[] = ["layer.fill", "layer.outline", "layer.weight", "layer.corners"];
 const PICTURE: readonly Entry[] = ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"];
 const CLIPBOARD: readonly CommandId[] = ["copy", "cut", "paste", "duplicate"];
 const DELETE: readonly Entry[] = ["item.delete", "block.delete"];
-/** What lies under the selected part where the menu was opened (Alt+click): only in
- *  the slide's menu, since only the menu knows where the press was. */
-const UNDER: Entry = "select.under";
 
 /** A selection's menu, kind by kind: its primary commands first, then the clipboard's
  *  row, where the part sits, Delete, and "Ask the assistant" last. */
 const MENUS: Readonly<Record<SelectionKind, { head: readonly Entry[]; tail: readonly Entry[] }>> = {
   none: { head: [], tail: [] },
-  text: { head: [...TEXT, "figure", MOVE], tail: [ARRANGE, UNDER, ...DELETE, "ask"] },
-  item: { head: ["item.add", MOVE, ...TEXT, "figure"], tail: [ARRANGE, UNDER, ...DELETE, "ask"] },
-  picture: { head: [...PICTURE, ORDER], tail: [ARRANGE, UNDER, ...DELETE, "ask"] },
-  shape: { head: [...SHAPE, ORDER], tail: [ARRANGE, UNDER, ...DELETE, "ask"] },
-  textbox: { head: [...TEXT, ORDER], tail: [ARRANGE, UNDER, ...DELETE, "ask"] },
-  chart: { head: ["chart.data"], tail: [ARRANGE, UNDER, "ask"] },
+  text: { head: [...TEXT, "figure", MOVE], tail: [ARRANGE, ...DELETE, "ask"] },
+  item: { head: ["item.add", MOVE, ...TEXT, "figure"], tail: [ARRANGE, ...DELETE, "ask"] },
+  picture: { head: [...PICTURE, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
+  shape: { head: [...SHAPE, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
+  textbox: { head: [...TEXT, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
+  chart: { head: ["chart.data"], tail: [ARRANGE, "ask"] },
   block: { head: [MOVE], tail: [...DELETE, "ask"] },
   "many-text": { head: ["bold", "italic", "colour", SIZE, "align", "arrange"], tail: [MANY_ARRANGE, ...DELETE] },
   "many-mixed": { head: ["arrange"], tail: [MANY_ARRANGE, ...DELETE] },

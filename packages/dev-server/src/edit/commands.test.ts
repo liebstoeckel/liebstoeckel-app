@@ -852,7 +852,7 @@ describe("kinds of selection and their primary group", () => {
     expect(view("layer.fill", line).shown).toBe(false);
     expect(absent("layer.fill", line)).toContain("no inside to fill");
     // Briefly unavailable stays shown, off with why: the front-most item's Bring forward.
-    expect(view("layer.forward", { ...shape, part: { ...shape.part!, layer: { ...(shape.part!.layer as object), index: 1 } as never } }).disabled).toContain("in front already");
+    expect(view("layer.forward", { ...shape, part: { ...shape.part!, layer: { ...(shape.part!.layer as object), index: 1 } as never } }).disabled).toContain("in front of everything on the slide already");
   });
 
   test("Edit data: a chart's own command, off with why where Properties cannot change it", () => {
