@@ -404,7 +404,7 @@ export type LayoutValue =
   | { kind: "number-or-text" }
   | { kind: "boolean" }
   | { kind: "enum"; values: readonly string[] }
-  /** A picture: `{ src, alt, fit?, focus? }` (and a placement where the layout takes one). */
+  /** A picture: `{ src, alt, fit?, focus?, zoom? }` (and a placement where the layout takes one). */
   | { kind: "picture"; placements?: readonly string[] }
   /** A plain object with fields of its own (a column). */
   | { kind: "object"; fields: Readonly<Record<string, LayoutField>> }
@@ -450,8 +450,9 @@ export const LAYER_ITEM_FIELDS = {
    *  `look`: the type of one of the layout's texts (a text placed freely from the
    *  layout keeps the look it had there); without it, body text. */
   text: { text: { kind: "text" }, look: { kind: "enum", values: LAYER_LOOKS }, tone: { kind: "enum", values: TEXT_TONES }, step: { kind: "step", min: -4, max: 8 }, align: { kind: "enum", values: ["start", "center", "end"] }, bold: { kind: "boolean" }, italic: { kind: "boolean" } },
-  /** `src`: the binding of an imported picture of the deck. */
-  image: { src: { kind: "picture" }, alt: { kind: "text" }, fit: { kind: "enum", values: ["cover", "contain"] }, focus: { kind: "focus" } },
+  /** `src`: the binding of an imported picture of the deck. `zoom`: how far the picture
+   *  is enlarged in its frame around `focus`, from 1 to 4 (with `fit: "cover"`). */
+  image: { src: { kind: "picture" }, alt: { kind: "text" }, fit: { kind: "enum", values: ["cover", "contain"] }, focus: { kind: "focus" }, zoom: { kind: "zoom", min: 1, max: 4 } },
   shape: {
     shape: { kind: "enum", values: ["rect", "ellipse", "line", "arrow"] },
     fill: { kind: "enum", values: [...TEXT_TONES, "none"] },

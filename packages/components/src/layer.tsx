@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, stepOf, stepPx, type LayerLook, type PartAlign, type Parts, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
-import { PlacedImage } from "./layouts/image-place";
+import { PlacedImage, zoomOf } from "./layouts/image-place";
 import { CAPTION_LOOK, headingLook, KICKER_LOOK, layoutEase, ledeLook, quoteLook } from "./layouts/primitives";
 
 // The free layer: text boxes, pictures and shapes placed on the slide's canvas by
@@ -53,7 +53,7 @@ export interface LayerText extends LayerItemBase {
   italic?: boolean;
 }
 
-/** A picture, by the URL an import of the file gives, with `Image`'s fit and focus. */
+/** A picture, by the URL an import of the file gives, with `Image`'s fit, focus and zoom. */
 export interface LayerImage extends LayerItemBase {
   kind: "image";
   src: string;
@@ -62,6 +62,8 @@ export interface LayerImage extends LayerItemBase {
   fit?: "cover" | "contain";
   /** The point a crop keeps, as CSS `object-position`: `"50% 30%"`. */
   focus?: string;
+  /** How far the picture is enlarged in its frame around `focus`, from 1 to 4 (with `fit: "cover"`). */
+  zoom?: number;
 }
 
 export type LayerShapeKind = "rect" | "ellipse" | "line" | "arrow";
@@ -169,6 +171,8 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       if (h !== null) item.h = h;
       if (o.fit === "contain" || o.fit === "cover") item.fit = o.fit;
       if (typeof o.focus === "string" && FOCUS.test(o.focus)) item.focus = o.focus;
+      const zoom = zoomOf(o.zoom);
+      if (zoom > 1) item.zoom = zoom;
       out.push({ item, marker });
     } else if (o.kind === "shape") {
       if (typeof o.shape !== "string" || !SHAPES.has(o.shape)) continue;

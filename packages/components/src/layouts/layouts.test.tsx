@@ -286,9 +286,10 @@ describe("parts", () => {
   });
   test("a height set by hand holds where the layout would stretch or shrink the part", () => {
     const img = { src: "/assets/team.webp", alt: "" };
-    // The picture is flex-1 in a column on ImageSlide: min and max hold it at h.
+    // The picture is flex-1 in a column on ImageSlide: max holds it at h, and it shrinks
+    // to the room the heading and the caption leave it, so the caption stays on the slide.
     const image = render(ImageSlide as ComponentType<never>, { title: "T", image: img, parts: { image: { w: 640, h: 300 } } });
-    expect(image).toMatch(/<img[^>]*style="[^"]*width:640px;height:300px;[^"]*min-height:300px;max-height:300px"/);
+    expect(image).toMatch(/<img[^>]*style="[^"]*width:640px;height:300px;[^"]*min-height:0;max-height:300px"/);
     const title = render(TitleSlide as ComponentType<never>, { title: "T", image: img, parts: { image: { h: 280 } } });
     expect(title).toMatch(/<img[^>]*style="[^"]*height:280px;[^"]*min-height:280px;max-height:280px"/);
     const chart = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { h: 360 } }, children: createElement("svg", { width: 620, height: 420 }) });

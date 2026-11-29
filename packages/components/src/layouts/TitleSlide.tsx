@@ -119,7 +119,7 @@ export function TitleSlide({
         className="w-[42%] shrink-0"
         {...pictureAway}
       >
-        <PlacedImage image={image} className="rounded-2xl" place={partPlace(parts, "image", m)} />
+        <PlacedImage image={image} className="rounded-2xl" radius={16} place={partPlace(parts, "image", m)} />
       </motion.div>
     </div>
   ), looks, parts);

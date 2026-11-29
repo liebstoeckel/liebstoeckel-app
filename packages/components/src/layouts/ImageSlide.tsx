@@ -1,9 +1,20 @@
+import type { CSSProperties } from "react";
 import { motion } from "motion/react";
 import { plainText, type ImageSlidePart, type Parts } from "../markup";
 import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
 import { withLayer, type LayerItem, type LayerLooks } from "../layer";
 import { hasImage, PlacedImage, type SlideImage } from "./image-place";
 import { Kicker, SlideHeading, headingSize, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook, CAPTION_LOOK } from "./primitives";
+
+/** The picture's place, never taller than the room the heading and the caption leave
+ *  it: a height set by hand is the most it takes, and it shrinks to the room, so the
+ *  caption stays on the slide (an editor's resize stops there). */
+function roomFor(place: Record<string, unknown>): Record<string, unknown> {
+  const style = place.style as CSSProperties | undefined;
+  // Without a height by hand the picture fills the room as it always did.
+  if (style?.height === undefined) return place;
+  return { ...place, style: { ...style, minHeight: 0 } };
+}
 
 /**
  * ImageSlide: one picture as the slide, with an optional heading above it and a
@@ -57,7 +68,7 @@ export function ImageSlide({
         className={`${title || kicker ? "mt-8" : ""} flex min-h-0 flex-1 flex-col`}
       >
         {hasImage(image) ? (
-          <PlacedImage image={image} className="min-h-0 flex-1 rounded-2xl" place={partPlace(parts, "image", m)} />
+          <PlacedImage image={image} className="min-h-0 flex-1 rounded-2xl" radius={16} place={roomFor(partPlace(parts, "image", m))} />
         ) : (
           // No picture yet: its place shows as an empty frame, so the slide says where one goes.
           <div data-empty-picture="" aria-hidden className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border-2 border-dashed border-border text-muted">
