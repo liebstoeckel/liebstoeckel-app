@@ -823,6 +823,27 @@ export function DevEditBar({ host }: { host: EditHost }) {
       <span className="lst-dockbar-what" aria-live="polite">
         {selectedWords(v, host)}
       </span>
+      {/* Insert a text box or a shape: a placing cursor on the slide, a click puts it there. */}
+      {INSERTS.some((i) => commandView(i.id, s).shown) && (
+        <div role="group" className="lst-dockbar-group">
+          <select
+            className="lst-btn"
+            aria-label="Insert"
+            title={commandView("insert.text", s).disabled ?? "Insert on this slide: then click where it goes"}
+            data-command="insert"
+            disabled={!!commandView("insert.text", s).disabled}
+            value=""
+            onChange={(e) => e.target.value && run(e.target.value as CommandId)}
+          >
+            <option value="">Insert</option>
+            {INSERTS.filter((i) => commandView(i.id, s).shown).map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {sections.map((g) => (
         <div key={g.id} role="group" className="lst-dockbar-group">
           {g.items.map((it) => {
@@ -896,6 +917,15 @@ export function DevEditBar({ host }: { host: EditHost }) {
     </div>
   );
 }
+
+/** What the bar's Insert puts on the slide (pictures are the agent's in the dev shell). */
+const INSERTS: ReadonlyArray<{ id: CommandId; label: string }> = [
+  { id: "insert.text", label: "Text box" },
+  { id: "insert.rect", label: "Rectangle" },
+  { id: "insert.ellipse", label: "Ellipse" },
+  { id: "insert.line", label: "Line" },
+  { id: "insert.arrow", label: "Arrow" },
+];
 
 /** A big-number slide's figure: shown in the bar as the file states it; a click
  *  opens a field to type it as it should show, with what it will do under it. */

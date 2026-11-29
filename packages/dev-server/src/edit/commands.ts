@@ -1091,8 +1091,9 @@ function insertOn(kind: "text" | "rect" | "ellipse" | "line" | "arrow" | "pictur
     run(s, _a, arg) {
       const place = s.host.place;
       const size = newItemSize(kind);
-      // Chosen again while its cursor is out: at the first free spot, now.
-      if (place && place.kind === kind && !arg?.point) return edit({ placing: { kind, ...size, now: true } });
+      // Chosen again while its cursor is out: at the first free spot, now (a picture
+      // chosen again: the file chosen this time).
+      if (place && place.kind === kind && !arg?.point) return edit({ placing: { kind, ...size, now: true, ...(arg?.file ? { file: arg.file } : {}) } });
       if (kind === "picture") {
         if (!arg?.file) return { input: "picture-file" };
         if (place && !arg.point) return edit({ placing: { kind, ...size, file: arg.file } });

@@ -1795,7 +1795,6 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** Where the new item goes: the point (and the size drawn), told to the editor once. */
   const placeAt = (at: { x: number; y: number }, size?: { w: number; h: number }) => {
     setPlacing(null);
-    swallowUntil = Date.now() + 400;
     post({ type: "edit-place", phase: "at", slide: slideIndex(), at, ...(size ? { size } : {}) });
   };
   const showPlaceDraw = () => {
@@ -1823,6 +1822,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     placeDraw = null;
     showPlaceDraw();
     if (!d || !k) return;
+    // The browser's click after this press is not a click on the slide.
+    swallowUntil = Date.now() + 400;
     const a = canvasPoint(d.x0, d.y0);
     const b = canvasPoint(d.x, d.y);
     // A click puts it there at its own size; a drag draws it (a line: its two ends).
