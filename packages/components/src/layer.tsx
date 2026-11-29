@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { Component, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, stepOf, stepPx, type LayerLook, type PartAlign, type Parts, type TextStep } from "./markup";
 import type { TextTone } from "./text";
@@ -6,12 +6,14 @@ import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts
 import { PlacedImage, zoomOf } from "./layouts/image-place";
 import { CAPTION_LOOK, headingLook, KICKER_LOOK, layoutEase, ledeLook, quoteLook } from "./layouts/primitives";
 
-// The free layer: text boxes, pictures and shapes placed on the slide's canvas by
+// The free layer: text boxes, pictures, shapes and charts placed on the slide's canvas by
 // numbers, in front of the layout's own content or (`behind`) under it. A literal list, so an editor or an
 // agent reads and writes one line per item. Whatever a deck wrote is read through
 // closed sets here: an unknown kind or field is ignored, a number is clamped, a
 // colour is a brand tone looked up in a table, and a picture's source is an import's
-// URL. Nothing an item holds reaches a style or a link unchecked.
+// URL. A chart is the deck's own registry chart, by the name its import gives it, and its
+// rows are plain strings, numbers and booleans. Nothing an item holds reaches a style or
+// a link unchecked.
 
 interface LayerItemBase {
   /** A short name unique on the slide (`t1`, `logo`): letters, digits and hyphens. */
@@ -83,8 +85,26 @@ export interface LayerShape extends LayerItemBase {
   radius?: "none" | "soft" | "round";
 }
 
+/** One row of a chart's data: plain strings, numbers and booleans by field name
+ *  (`{ label: "Q1", value: 12 }`), in the row schema of the registry chart that draws it. */
+export type LayerChartRow = Record<string, string | number | boolean>;
+
+/** A chart the deck vendored from the registry, drawn at the item's size. */
+export type LayerChartComponent = ComponentType<{ data: LayerChartRow[]; width: number; height: number }>;
+
+/** A registry chart of the deck placed freely: the component by the name its import gives
+ *  it (`import { BarChart } from "../charts/BarChart"`, then `chart: BarChart`), its rows,
+ *  drawn `w` by `h` canvas pixels. */
+export interface LayerChart extends LayerItemBase {
+  kind: "chart";
+  chart: LayerChartComponent;
+  /** The chart's rows, in its own row schema: at most 100, each a plain object of
+   *  strings, numbers and booleans. */
+  data: LayerChartRow[];
+}
+
 /** One item of a slide's free layer. */
-export type LayerItem = LayerText | LayerImage | LayerShape;
+export type LayerItem = LayerText | LayerImage | LayerShape | LayerChart;
 
 // ---- reading an item ----
 
@@ -98,6 +118,10 @@ const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
 const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
 const TEXT_PX = 24;
 const LOOKS = new Set<string>(LAYER_LOOKS);
+const ROWS_MAX = LAYER_ITEM_FIELDS.chart.data.max;
+const ROW_KEY = /^[A-Za-z_$][\w$]{0,40}$/;
+const NOT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const CELL_MAX = 200;
 
 /** The type of each look a layout gives its own texts, as class lists (a layout passes
  *  the ones it draws, at the sizes it draws them). */
@@ -137,6 +161,32 @@ const size = (v: unknown): number | null => {
   const n = num(v);
   return n === null ? null : Math.max(MIN_SIZE, n);
 };
+
+/** A component React can draw: a function, or what `memo` and `forwardRef` return. */
+const isComponent = (v: unknown): v is LayerChartComponent =>
+  typeof v === "function" || (!!v && typeof v === "object" && typeof (v as { $$typeof?: unknown }).$$typeof === "symbol");
+
+/** A chart's rows as plain data: up to 100 plain objects, each with fields of short
+ *  strings, finite numbers and booleans under plain names; anything else is left out. */
+export function chartRows(v: unknown): LayerChartRow[] {
+  if (!Array.isArray(v)) return [];
+  const out: LayerChartRow[] = [];
+  for (const r of v.slice(0, ROWS_MAX)) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+    const row: LayerChartRow = {};
+    let n = 0;
+    for (const [k, x] of Object.entries(r as Record<string, unknown>)) {
+      if (n >= 12 || !ROW_KEY.test(k) || NOT_KEYS.has(k)) continue;
+      if (typeof x === "string") row[k] = x.slice(0, CELL_MAX);
+      else if (typeof x === "number" && Number.isFinite(x)) row[k] = Math.max(-1e15, Math.min(1e15, x));
+      else if (typeof x === "boolean") row[k] = x;
+      else continue;
+      n++;
+    }
+    if (n > 0) out.push(row);
+  }
+  return out;
+}
 
 /** The items a layer draws, read from whatever a deck wrote: anything else is left out. */
 function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null }> {
@@ -191,6 +241,12 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       if (weight) item.weight = weight;
       const radius = pick(o.radius, RADIUS_PX);
       if (radius && shape === "rect") item.radius = radius;
+      out.push({ item, marker });
+    } else if (o.kind === "chart") {
+      // A chart is the deck's own component (its import), never a name looked up here.
+      if (!isComponent(o.chart)) continue;
+      const w = size(o.w) ?? 560;
+      const item: LayerChart = { kind: "chart", id, x, y, w, h: size(o.h) ?? Math.round(w * 0.7), chart: o.chart, data: chartRows(o.data) };
       out.push({ item, marker });
     }
     if (behind && out.length > len) out[len]!.item.behind = true;
@@ -301,15 +357,38 @@ function LineItem({ item, place }: { item: LayerShape; place: Record<string, str
   );
 }
 
+/** A chart that throws while it draws (rows it does not expect) leaves its place empty
+ *  instead of taking the slide down with it. */
+class ChartGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override render(): ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+function ChartItem({ item }: { item: LayerChart }) {
+  const Chart = item.chart;
+  const h = item.h ?? Math.round(item.w * 0.7);
+  return (
+    <ChartGuard>
+      <Chart data={item.data} width={item.w} height={h} />
+    </ChartGuard>
+  );
+}
+
 function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolean; looks?: LayerLooks }): ReactNode {
   if (item.kind === "text") return <TextItem item={item} editable={editable} looks={looks} />;
+  if (item.kind === "chart") return <ChartItem item={item} />;
   // Without a height a picture keeps its own proportions at its width.
   if (item.kind === "image") return <PlacedImage image={item} style={item.h === undefined ? { height: "auto" } : undefined} />;
   return <ShapeItem item={item} />;
 }
 
 /**
- * A slide's free layer: text boxes, pictures and shapes at places of their own on the
+ * A slide's free layer: text boxes, pictures, shapes and charts at places of their own on the
  * 1280x720 canvas, in list order (a later item is in front), in front of the slide's
  * content, or under it with `behind: true` (those come first in the list). Every layout
  * takes the list as its `layer` prop; an MDX slide writes
@@ -324,6 +403,7 @@ function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolea
  *   { id: "s1", kind: "shape", shape: "rect", x: 860, y: 80, w: 340, h: 80, radius: "soft" },
  *   { id: "a1", kind: "shape", shape: "arrow", x: 860, y: 200, w: -120, h: 90 },
  *   { id: "p1", kind: "image", src: logo, alt: "Our logo", x: 1100, y: 600, w: 120, fit: "contain" },
+ *   { id: "c1", kind: "chart", chart: BarChart, x: 660, y: 240, w: 540, h: 380, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] },
  * ]}
  * ```
  */
@@ -348,7 +428,7 @@ function DrawLayer({ read, looks, group }: { read: ReadonlyArray<{ item: LayerIt
         const place: Record<string, string | undefined> = marks && marker ? { "data-lst-part": marker } : {};
         if (item.kind === "shape" && (item.shape === "line" || item.shape === "arrow")) return <LineItem key={key} item={item} place={place} />;
         const style: CSSProperties = { position: "absolute", left: item.x, top: item.y, width: item.w, pointerEvents: "auto" };
-        if (item.kind === "image" && item.h !== undefined) style.height = item.h;
+        if ((item.kind === "image" || item.kind === "chart") && item.h !== undefined) style.height = item.h;
         return (
           <motion.div key={key} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
             <ItemBody item={item} editable={!!place["data-lst-part"]} looks={looks} />

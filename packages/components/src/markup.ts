@@ -460,10 +460,15 @@ export const LAYER_ITEM_FIELDS = {
     weight: { kind: "enum", values: ["thin", "regular", "bold"] },
     radius: { kind: "enum", values: ["none", "soft", "round"] },
   },
+  /** `chart`: the binding of a named import of one of the deck's registry charts
+   *  (`import { BarChart } from "../charts/BarChart"`, then `chart: BarChart`). `data`: its
+   *  rows, in the registry chart's own row schema (`{ label: "Q1", value: 12 }`), at most
+   *  `max` rows of plain strings, numbers and booleans. */
+  chart: { chart: { kind: "chart" }, data: { kind: "rows", max: 100 } },
 } as const;
 
 /** The kinds of the free layer's items. */
-export type LayerKind = "text" | "image" | "shape";
+export type LayerKind = "text" | "image" | "shape" | "chart";
 
 /** A prop of a layout, or a field of an object or an item: its value, whether it must
  *  be there, the part it renders as (relative to what holds it), its role, and what a

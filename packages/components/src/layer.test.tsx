@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Layer, layerSrc, type LayerItem } from "./layer";
+import { chartRows, Layer, layerSrc, type LayerChartRow, type LayerItem } from "./layer";
 import { mdxComponents } from "./mdx";
 import { LAYER_ITEM_FIELDS, TEXT_TONES } from "./markup";
 
@@ -210,5 +210,51 @@ describe("Layer: a text box in a layout's look", () => {
     expect(away).toMatch(/class="w-\[42%\] shrink-0" hidden=""/);
     marks(true);
     expect(renderToStaticMarkup(createElement(TitleSlide, { title: "T", image, parts: { image: { hidden: true } } }))).toContain('data-lst-hides="image"');
+  });
+
+  describe("a chart item", () => {
+    /** A stand-in registry chart: its rows as text, at the size it is given. */
+    function Bars({ data, width, height }: { data: LayerChartRow[]; width: number; height: number }) {
+      return createElement("svg", { width, height, "data-rows": JSON.stringify(data) });
+    }
+
+    test("draws the deck's chart at the item's place and size, with its rows", () => {
+      const html = render([{ id: "c1", kind: "chart", chart: Bars, x: 660, y: 240, w: 540, h: 380, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] }]);
+      expect(html).toContain('style="position:absolute;left:660px;top:240px;width:540px;pointer-events:auto;height:380px;opacity:0"');
+      expect(html).toContain('<svg width="540" height="380" data-rows="[{&quot;label&quot;:&quot;Q1&quot;,&quot;value&quot;:12},{&quot;label&quot;:&quot;Q2&quot;,&quot;value&quot;:18}]"></svg>');
+      // Without a height it takes seven tenths of its width.
+      expect(render([{ id: "c2", kind: "chart", chart: Bars, x: 0, y: 0, w: 500, data: [] }])).toContain('height="350"');
+    });
+
+    test("a chart that is no component is left out: a name, a key, a string", () => {
+      for (const chart of ["bars", "BarChart", 12, null, {}, [Bars]]) expect(render([{ id: "c", kind: "chart", chart, x: 0, y: 0, w: 400, h: 300, data: [{ label: "A", value: 1 }] }])).toBe("");
+      // The items around it still draw.
+      expect(render([{ id: "c", kind: "chart", chart: "bars", x: 0, y: 0, w: 400, data: [] }, TEXT])).toContain("since May");
+    });
+
+    test("hostile data is harmless: only plain rows of short strings, numbers and booleans reach the chart", () => {
+      const rows = chartRows([
+        { label: "<script>alert(1)</script>", value: 3 },
+        { label: "x".repeat(500), value: Infinity, ok: true },
+        { ["__proto__"]: { polluted: true }, constructor: "c", value: 2 },
+        { label: { toString: "no" }, fn: () => 1, value: Number.NaN },
+        ["an", "array"],
+        "a string",
+        null,
+        { "bad key": 1, value: 1e30 },
+      ]);
+      expect(rows).toEqual([{ label: "<script>alert(1)</script>", value: 3 }, { label: "x".repeat(200), ok: true }, { value: 2 }, { value: 1e15 }]);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(chartRows(Array.from({ length: 300 }, (_, i) => ({ value: i }))).length).toBe(100);
+      for (const v of [undefined, null, "x", 5, { length: 3 }]) expect(chartRows(v)).toEqual([]);
+      // The markup the chart writes is escaped as any text is.
+      const html = render([{ id: "c1", kind: "chart", chart: Bars, x: 0, y: 0, w: 400, h: 300, data: [{ label: "<b>hi</b>", value: 1 }] }]);
+      expect(html).not.toContain("<b>");
+    });
+
+    test("its field schema: the component's binding and rows", () => {
+      expect(LAYER_ITEM_FIELDS.chart.chart.kind).toBe("chart");
+      expect(LAYER_ITEM_FIELDS.chart.data).toEqual({ kind: "rows", max: 100 });
+    });
   });
 });

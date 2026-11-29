@@ -265,7 +265,7 @@ describe("parts", () => {
       bullets: ["A", "B"],
       parts: { title: { x: 40, y: -16, w: 600, tone: "accent", size: "xl", align: "center", bold: true, italic: true }, "bullets.1": { x: 8, tone: "primary" } },
     });
-    expect(html).toContain("translate:40px -16px;width:600px;color:var(--brand-accent);font-size:44px;line-height:1.15;text-align:center;justify-content:center;font-weight:700;font-style:italic");
+    expect(html).toContain("translate:40px -16px;width:600px;max-width:600px;color:var(--brand-accent);font-size:44px;line-height:1.15;text-align:center;justify-content:center;font-weight:700;font-style:italic");
     // The bullet moves as an item and its text takes the colour.
     expect(html).toMatch(/<li class="flex min-w-0 gap-4" style="translate:8px 0px[^"]*">/);
     expect(html).toContain('<p class="font-body text-2xl break-words leading-snug text-text" style="color:var(--brand-primary)">B</p>');
@@ -294,6 +294,11 @@ describe("parts", () => {
     expect(title).toMatch(/<img[^>]*style="[^"]*height:280px;[^"]*min-height:280px;max-height:280px"/);
     const chart = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { h: 360 } }, children: createElement("svg", { width: 620, height: 420 }) });
     expect(chart).toMatch(/class="flex flex-1 items-center[^"]*" style="height:360px;min-height:360px;max-height:360px;/);
+  });
+  test("a width set by hand holds where the layout lets the part grow with the row", () => {
+    // ChartSlide's frame is flex-1 beside the heading column: a narrower w narrows it.
+    const chart = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { w: 420 } }, children: createElement("svg", { width: 620, height: 420 }) });
+    expect(chart).toMatch(/class="flex flex-1 items-center[^"]*" style="width:420px;max-width:420px/);
   });
   test("values outside the closed sets and inherited keys do nothing", () => {
     const plain = render(TitleSlide as ComponentType<never>, { title: "T" });

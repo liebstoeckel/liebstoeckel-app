@@ -114,7 +114,14 @@ export function partLook(parts: Parts | undefined, name: string, marks: boolean,
   if (x || y) style.translate = `${x}px ${y}px`;
   const w = num(o.w);
   const h = num(o.h);
-  if (w !== null) style.width = Math.max(8, w);
+  if (w !== null) {
+    // A width set by hand holds also where the layout lets the part grow with the row
+    // (a chart frame beside the heading column takes the room that is left): it grows
+    // no wider than that. Where the room is less, the part keeps to the room.
+    const ww = Math.max(8, w);
+    style.width = ww;
+    style.maxWidth = ww;
+  }
   if (h !== null) {
     // A height set by hand holds also where the layout lets the part grow or
     // shrink with the room (a picture filling a column).
