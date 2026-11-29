@@ -16,7 +16,7 @@ import { refuse, OP_WORDS, type OpRefusal } from "./result";
 import { chainOps } from "./text";
 import { SELECT_MAX } from "../selection";
 import { applySplices, diffSplices, type Splice } from "../splice";
-import { LAYER_PATH, layerItem, readLayer } from "./layer";
+import { itemValue, LAYER_PATH, layerItem, planLayerPaste, readLayer } from "./layer";
 import { freedPart } from "./free";
 import { stepOf } from "@liebstoeckel/components/markup";
 
@@ -140,11 +140,21 @@ export function planMany(file: string, src: string, paths: readonly string[], ch
       }
     }
     if (change.kind === "duplicate") {
-      const plans = own.map((p) => (text: string) => planDuplicate(file, text, p));
-      const restPlan = rest.length ? planMany(file, src, rest, only(rest)) : null;
-      const plan = chainOps(src, [...plans, ...(restPlan && restPlan.ok ? [() => ({ ok: true as const, splices: restPlan.splices, selection: null })] : [])]);
-      if (!plan.ok) return plan as ManyPlanned;
-      return { ok: true, splices: plan.splices, selection: restPlan && restPlan.ok ? restPlan.selection : [], applied: own.length + (restPlan && restPlan.ok ? restPlan.applied : 0), skipped: gone, words: "Duplicated." };
+      // The items of the free layer copied together (beside the originals, as they are
+      // arranged), then the bullets and figures, each right after itself; all the copies
+      // selected.
+      const values = own.map((p) => itemValue(layerItem(items!, p)!));
+      if (values.some((v) => !v)) return refuse("invalid", MANY_WORDS.duplicate) as ManyPlanned;
+      const lp = planLayerPaste(file, src, values);
+      if (!lp.ok) return lp as ManyPlanned;
+      const copies = (lp.ids ?? []).map((id) => `layer.${id}`);
+      const after = applySplices(src, lp.splices);
+      if (!after.ok) return refuse("invalid", OP_WORDS.invalid) as ManyPlanned;
+      const restPlan = rest.length ? planMany(file, after.text, rest, only(rest)) : null;
+      const both = restPlan && restPlan.ok ? applySplices(after.text, restPlan.splices) : null;
+      const text = both && both.ok ? both.text : after.text;
+      const took = restPlan && restPlan.ok && both && both.ok;
+      return { ok: true, splices: diffSplices(src, text), selection: [...copies, ...(took ? restPlan.selection : [])], applied: own.length + (took ? restPlan.applied : 0), skipped: gone + (took ? restPlan.skipped : rest.length), words: "Duplicated." };
     }
     if (rest.length === 0) {
       const plan = chainSkipping(file, src, layerOps);
@@ -329,6 +339,14 @@ export function manyListBounds(doc: SlideDoc, paths: readonly string[]): string 
     if (l && l.count - n < l.min) return lastWords(l);
   }
   return null;
+}
+
+/** What is selected after a change, as an editor keeps it with an undo step: one part
+ *  by itself, several together (by name, the first standing for all), or nothing. */
+export function manyPick(names: readonly string[]): { pick: { kind: "part"; part: string }; items?: string[] } | null {
+  const named = names.filter((n) => typeof n === "string" && n.length > 0).slice(0, SELECT_MAX);
+  if (named.length === 0) return null;
+  return named.length === 1 ? { pick: { kind: "part", part: named[0]! } } : { pick: { kind: "part", part: named[0]! }, items: named };
 }
 
 /** What a box (or Select all) takes of the parts found in it, as the editor read them:

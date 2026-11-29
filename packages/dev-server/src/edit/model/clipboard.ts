@@ -21,6 +21,10 @@ export const CLIP_MIME = "application/x-liebstoeckel-edit+json";
 export type Clip =
   | { kind: "item"; noun: "bullet" | "figure" | "item" | "layer"; value: unknown; parts?: Record<string, PartOverride> }
   | { kind: "text"; lines: string[] }
+  /** Several items in one clip, in their order: text boxes, pictures and shapes of the
+   *  free layer (each at its own place, so they keep their arrangement), or items of one
+   *  list (with each one's own overrides, null where it has none). */
+  | { kind: "items"; noun: "bullet" | "figure" | "item" | "layer"; values: unknown[]; parts?: Array<Record<string, PartOverride> | null> }
   /** A slide of the rail, copied in this tab: only its token is on the clipboard. */
   | { kind: "slide"; token: string };
 
@@ -31,7 +35,9 @@ export interface ClipStrings {
   plain?: string | null;
 }
 
-export const CLIP_LIMITS = { json: 64 * 1024, html: 512 * 1024, plain: 64 * 1024, lines: 50 } as const;
+/** `items`: the most items one clip holds; `budget`: the most values (strings, numbers,
+ *  fields) all of them together hold, so many small items cost what one large one does. */
+export const CLIP_LIMITS = { json: 64 * 1024, html: 512 * 1024, plain: 64 * 1024, lines: 50, items: 16, budget: 1200 } as const;
 
 export const CLIP_WORDS = {
   nothing: "There is nothing on the clipboard to paste here.",
@@ -39,13 +45,16 @@ export const CLIP_WORDS = {
   notLayout: "Pasting works on slides made from a layout. Here, click into a text and paste its words.",
   notHere: "Only texts, bullets and figures can be copied by hand.",
   container: "Select one bullet to copy it, or click into a text to copy its words.",
+  many: "Several parts copy together when they are all text boxes, pictures and shapes, or all bullets or figures of one list. Select only those.",
 } as const;
 
 // ---- writing ----
 
 /** The JSON and the plain text a copy writes. */
 export function clipFormats(clip: Clip): { json: string; plain: string } {
-  const plain = clip.kind === "text" ? clip.lines.map(plainOf).join("\n") : clip.kind === "item" ? (clip.noun === "layer" ? layerPlain(clip.value) : itemPlain(clip.value)) : "";
+  const one = (noun: string, v: unknown) => (noun === "layer" ? layerPlain(v) : itemPlain(v));
+  const plain =
+    clip.kind === "text" ? clip.lines.map(plainOf).join("\n") : clip.kind === "item" ? one(clip.noun, clip.value) : clip.kind === "items" ? clip.values.map((v) => one(clip.noun, v)).filter(Boolean).join("\n") : "";
   return { json: JSON.stringify({ liebstoeckel: 1, ...clip }), plain };
 }
 
@@ -116,6 +125,40 @@ function copyFrom(doc: SlideDoc, path: string): Clip | { why: string } {
   if (node.kind === "text" && typeof node.value === "string") return { kind: "text", lines: [node.value] };
   if (node.kind === "container" || node.kind === "list") return { why: CLIP_WORDS.container };
   return { why: CLIP_WORDS.notHere };
+}
+
+/** What a copy of several parts of a slide puts on the clipboard: its text boxes,
+ *  pictures and shapes (in their order, back to front), or bullets or figures of one list
+ *  (in the list's order, each with its own overrides); or why they cannot be copied
+ *  together. One part is copied as `copyClip` copies it. */
+export function copyManyClip(file: string, src: string, paths: readonly string[]): Clip | { why: string } {
+  if (!Array.isArray(paths) || paths.length === 0 || paths.length > CLIP_LIMITS.items) return { why: CLIP_WORDS.many };
+  const named = [...new Set(paths)].filter((p) => typeof p === "string" && p.length <= 60);
+  if (named.length === 1) return copyClip(file, src, named[0]!);
+  if (named.every((p) => LAYER_PATH.test(p))) {
+    const layer = readLayer(file, src);
+    if (!layer || "why" in layer) return { why: layer ? layer.why : CLIP_WORDS.notHere };
+    const items = named.map((p) => layerItem(layer, p));
+    if (items.some((i) => !i)) return { why: CLIP_WORDS.notHere };
+    const values = items.sort((a, b) => a!.index - b!.index).map((i) => itemValue(i!));
+    if (values.some((v) => !v)) return { why: CLIP_WORDS.notHere };
+    return { kind: "items", noun: "layer", values };
+  }
+  const doc = readSlide(file, src);
+  if (!doc) return { why: CLIP_WORDS.notLayout };
+  const got: Array<{ list: string; index: number; clip: Extract<Clip, { kind: "item" }> }> = [];
+  for (const p of named) {
+    const node = nodeAt(doc, p);
+    if (!node || node.kind !== "item" || !node.item || ITEM.exec(p)?.[1] !== node.item.list) return { why: CLIP_WORDS.many };
+    const c = copyFrom(doc, p);
+    if ("why" in c) return c;
+    if (c.kind !== "item") return { why: CLIP_WORDS.many };
+    got.push({ list: node.item.list, index: node.item.index, clip: c });
+  }
+  if (new Set(got.map((g) => g.list)).size !== 1) return { why: CLIP_WORDS.many };
+  got.sort((a, b) => a.index - b.index);
+  const parts = got.map((g) => g.clip.parts ?? null);
+  return { kind: "items", noun: got[0]!.clip.noun, values: got.map((g) => g.clip.value), ...(parts.some(Boolean) ? { parts } : {}) };
 }
 
 /** The words [a, b) of a text (in characters as it shows) with their marks, as a copy
@@ -196,6 +239,19 @@ function plainData(v: unknown, depth = 0, budget = { n: 400 }): unknown {
   return undefined;
 }
 
+/** An item's own overrides from a clipboard, by piece (`""` the item itself), each through
+ *  the override validator; null when none is left. */
+function cleanParts(v: unknown): Record<string, PartOverride> | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const parts: Record<string, PartOverride> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 8)) {
+    if (k !== "" && !/^[a-z]{1,20}$/.test(k)) continue;
+    const c = cleanOverride(x);
+    if (c) parts[k] = c;
+  }
+  return Object.keys(parts).length ? parts : null;
+}
+
 /** The JSON form, read through its closed kinds; null for anything else. */
 export function readClipJson(raw: unknown): Clip | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -213,15 +269,24 @@ export function readClipJson(raw: unknown): Clip | null {
     let parts: Record<string, PartOverride> | undefined;
     if (o.parts !== undefined) {
       if (!o.parts || typeof o.parts !== "object" || Array.isArray(o.parts)) return null;
-      parts = {};
-      for (const [k, v] of Object.entries(o.parts as Record<string, unknown>).slice(0, 8)) {
-        if (k !== "" && !/^[a-z]{1,20}$/.test(k)) continue;
-        const c = cleanOverride(v);
-        if (c) parts[k] = c;
-      }
-      if (Object.keys(parts).length === 0) parts = undefined;
+      parts = cleanParts(o.parts) ?? undefined;
     }
     return { kind: "item", noun, value, ...(parts ? { parts } : {}) };
+  }
+  if (o.kind === "items") {
+    if (!Array.isArray(o.values) || o.values.length < 1 || o.values.length > CLIP_LIMITS.items) return null;
+    const noun = o.noun === "bullet" || o.noun === "figure" || o.noun === "layer" ? o.noun : "item";
+    // One budget across all the values: a clip of many items is no larger than one of a few.
+    const budget = { n: CLIP_LIMITS.budget };
+    const values = o.values.map((v) => plainData(v, 0, budget));
+    if (values.some((v) => v === undefined || v === null)) return null;
+    let parts: Array<Record<string, PartOverride> | null> | undefined;
+    if (o.parts !== undefined) {
+      if (!Array.isArray(o.parts) || o.parts.length !== values.length) return null;
+      parts = o.parts.map((x) => (x === null ? null : cleanParts(x)));
+      if (!parts.some(Boolean)) parts = undefined;
+    }
+    return { kind: "items", noun, values, ...(parts ? { parts } : {}) };
   }
   if (o.kind === "slide") return typeof o.token === "string" && /^[A-Za-z0-9-]{8,64}$/.test(o.token) ? { kind: "slide", token: o.token } : null;
   return null;

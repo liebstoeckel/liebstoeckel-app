@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { alignBoxes, distributeBoxes, snapBox, type PlacedBox } from "./arrange";
+import { alignBoxes, distributeBoxes, freeSpot, snapBox, snapEdges, type PlacedBox } from "./arrange";
 
 const box = (path: string, x: number, y: number, w: number, h: number): PlacedBox => ({ path, x, y, w, h });
 
@@ -151,5 +151,96 @@ describe("snapBox", () => {
   test("runs on its own (the deck's page inlines its source)", () => {
     const fn = new Function(`return (${snapBox.toString()})`)() as typeof snapBox;
     expect(fn(text, { x: 397, y: 0 }, { x: true, y: false }, [other], { lines: canvas, scale: 1 }).x).toEqual({ d: 400, line: 500 });
+  });
+});
+
+describe("equal gaps", () => {
+  const none = { x: [], y: [] };
+  // Three in a row: a (0..100), b (140..240), the dragged box (100 wide) right of b.
+  const a = { x: 0, y: 100, w: 100, h: 50 };
+  const b = { x: 140, y: 100, w: 100, h: 50 };
+  const box = { x: 500, y: 100, w: 100, h: 50 };
+
+  test("a box beside a row lands where its gap matches the gap between the others", () => {
+    // Dragged to 283: its gap to b would be 43; a and b are 40 apart, so it lands at 280.
+    const s = snapBox(box, { x: -217, y: 0 }, { x: true, y: false }, [a, b], { lines: none, scale: 1 });
+    expect(s.x).toEqual({ d: -220, line: 280, gaps: [{ from: 100, to: 140, across: 125 }, { from: 240, to: 280, across: 125 }] });
+  });
+
+  test("halfway between two neighbours: the same gap on both sides", () => {
+    const c = { x: 400, y: 100, w: 100, h: 50 };
+    const small = { x: 0, y: 0, w: 60, h: 50 };
+    // Between b (ends 240) and c (starts 400): 60 wide fits with 50 on each side at 290.
+    const s = snapBox(small, { x: 288, y: 100 }, { x: true, y: false }, [b, c], { lines: none, scale: 1 });
+    expect(s.x?.d).toBe(290);
+    expect(s.x?.gaps).toEqual([{ from: 240, to: 290, across: 125 }, { from: 350, to: 400, across: 125 }]);
+  });
+
+  test("parts outside its row do not count; an edge line nearer than a gap wins", () => {
+    const far = { x: 0, y: 400, w: 100, h: 50 };
+    const farB = { x: 140, y: 400, w: 100, h: 50 };
+    expect(snapBox(box, { x: -217, y: 0 }, { x: true, y: false }, [far, farB], { lines: none, scale: 1 }).x).toBeNull();
+    // An edge exactly at 283 (1 px from where it is) beats the gap 3 px away.
+    const s = snapBox(box, { x: -218, y: 0 }, { x: true, y: false }, [a, b, { x: 283, y: 600, w: 10, h: 10 }], { lines: none, scale: 1 });
+    expect(s.x).toEqual({ d: -217, line: 283 });
+  });
+});
+
+describe("snapEdges", () => {
+  const lines = { x: [0, 640, 1280], y: [0, 360, 720] };
+  const other = { x: 500, y: 300, w: 200, h: 100 };
+
+  test("the pulled edge snaps to another part's edge or centre, or the slide's", () => {
+    expect(snapEdges({ x: 497 }, [other], { lines, scale: 1 })).toEqual({ x: { d: 3, line: 500 }, y: null });
+    expect(snapEdges({ y: 352 }, [other], { lines, scale: 1 })).toEqual({ x: null, y: { d: -2, line: 350 } });
+    expect(snapEdges({ x: 1276, y: 718 }, [], { lines, scale: 1 })).toEqual({ x: { d: 4, line: 1280 }, y: { d: 2, line: 720 } });
+  });
+
+  test("nothing near, or no edge pulled: null; the distance is in screen pixels", () => {
+    expect(snapEdges({ x: 480 }, [other], { lines, scale: 1 }).x).toBeNull();
+    expect(snapEdges({}, [other], { lines, scale: 1 })).toEqual({ x: null, y: null });
+    expect(snapEdges({ x: 490 }, [other], { lines, scale: 0.5 }).x).toEqual({ d: 10, line: 500 });
+  });
+});
+
+describe("freeSpot", () => {
+  const size = { w: 320, h: 40 };
+  const clear = (s: { x: number; y: number }, boxes: Array<{ x: number; y: number; w: number; h: number }>, gap = 24) =>
+    boxes.every((b) => s.x + size.w + gap <= b.x || b.x + b.w + gap <= s.x || s.y + size.h + gap <= b.y || b.y + b.h + gap <= s.y || Math.hypot(Math.max(b.x - (s.x + size.w), s.x - (b.x + b.w), 0), Math.max(b.y - (s.y + size.h), s.y - (b.y + b.h), 0)) >= gap);
+
+  test("nothing on the slide, or nothing free: the middle", () => {
+    expect(freeSpot(size, [])).toEqual({ x: 480, y: 340 });
+    expect(freeSpot(size, [{ x: 0, y: 0, w: 1280, h: 720 }])).toEqual({ x: 480, y: 340 });
+  });
+
+  test("a title and bullets on the left half: beside the content, not on it, as high as it goes", () => {
+    const boxes = [
+      { x: 80, y: 60, w: 1120, h: 70 },
+      { x: 80, y: 170, w: 560, h: 330 },
+    ];
+    const s = freeSpot(size, boxes);
+    expect(clear(s, boxes)).toBe(true);
+    // Right of the bullets, just under the title.
+    expect(s.x).toBeGreaterThanOrEqual(640 + 24);
+    expect(s.y).toBeLessThan(200);
+  });
+
+  test("two columns side by side: below them", () => {
+    const boxes = [
+      { x: 80, y: 60, w: 1120, h: 70 },
+      { x: 80, y: 160, w: 540, h: 380 },
+      { x: 660, y: 160, w: 540, h: 380 },
+    ];
+    const s = freeSpot(size, boxes);
+    expect(clear(s, boxes)).toBe(true);
+    expect(s.y).toBeGreaterThanOrEqual(540 + 24);
+  });
+
+  test("a title slide: a heading in the middle, room above and below", () => {
+    const boxes = [{ x: 140, y: 280, w: 1000, h: 160 }];
+    const s = freeSpot(size, boxes);
+    expect(clear(s, boxes)).toBe(true);
+    // Above the heading, the first free spot reading from the top.
+    expect(s.y + size.h).toBeLessThanOrEqual(280);
   });
 });

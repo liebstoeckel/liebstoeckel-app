@@ -131,9 +131,17 @@ export type FrameEditMessage =
   | { type: "edit-drag"; phase: "end"; box?: EditBox; capped?: true }
   | { type: "edit-drag"; phase: "drop"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
   | { type: "edit-drag"; phase: "order"; seq: number; slide: number; part: string; to: number }
-  /** Several selected parts moved by the same amount (the arrow keys): the parts the
-   *  editor selected, by name, and how far, in whole canvas pixels. */
+  /** Several selected parts moved by the same amount (the arrow keys, or a drag of any
+   *  of them): the parts the editor selected, by name, and how far, in whole canvas
+   *  pixels. */
   | { type: "edit-drag"; phase: "group"; seq: number; slide: number; parts: string[]; change: { dx: number; dy: number } }
+  /** Where a new item goes, while the editor has a placing cursor out (`edit-place` with
+   *  `arm`): the point the person clicked (canvas pixels), with the size they drew (a
+   *  line's or an arrow's other end, as how far it is from the first), or the first free
+   *  spot beside the content the editor asked for (`spot`). `cancel`: Esc on the page.
+   *  Only ever numbers; the editor puts in what it armed, and only once. */
+  | { type: "edit-place"; phase: "at"; slide: number; at: { x: number; y: number }; size?: { w: number; h: number } }
+  | { type: "edit-place"; phase: "cancel" }
   /** Files are dragged over the page (the editor raises its own drop zone over the stage,
    *  so the drop lands outside deck code's window), or a picture was pasted on it while no
    *  text was being edited: only an offer, the editor asks the person before it adds it. */
@@ -238,11 +246,20 @@ export type EditorEditMessage =
    *  write for this (a copy then goes to the editor as a key). The page writes it only
    *  while it still has that part or those words selected, and says so with
    *  `edit-copy`. */
-  | { type: "edit-clip"; id: number; slide: number; part?: string; words?: { session: number; a: number; b: number }; clip: { json: string; plain: string } | null };
+  | { type: "edit-clip"; id: number; slide: number; part?: string; items?: string[]; words?: { session: number; a: number; b: number }; clip: { json: string; plain: string } | null }
+  /** A placing cursor for a new item (`arm`: what it is and its size, in canvas pixels; a
+   *  line's `h` is 0): a click on the slide puts it there, a drag draws its size, Esc
+   *  cancels. `arm` null: the cursor goes. `spot`: answer at once with the first free spot
+   *  beside the slide's content for an item of that size. */
+  | { type: "edit-place"; arm: { kind: PlaceKind; w: number; h: number } | null }
+  | { type: "edit-place"; spot: { w: number; h: number } };
+
+/** What a placing cursor puts on the slide. */
+export type PlaceKind = "text" | "rect" | "ellipse" | "line" | "arrow" | "picture";
 
 /** The message that hands the page a clip to write on its next copy (null: nothing for
  *  this selection), with its strings within the clipboard's caps. */
-export function clipMessage(id: number, slide: number, bound: { part: string } | { words: { session: number; a: number; b: number } }, clip: Clip | null): Extract<EditorEditMessage, { type: "edit-clip" }> {
+export function clipMessage(id: number, slide: number, bound: { part: string } | { items: string[] } | { words: { session: number; a: number; b: number } }, clip: Clip | null): Extract<EditorEditMessage, { type: "edit-clip" }> {
   const f = clip ? clipFormats(clip) : null;
   const fits = !!f && f.json.length <= CLIP_LIMITS.json && f.plain.length <= CLIP_LIMITS.plain;
   return { type: "edit-clip", id, slide, ...bound, clip: fits ? { json: f.json, plain: f.plain } : null };
@@ -640,6 +657,21 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         return parts && parts.every((p): p is string => p !== null) && c && c.w === undefined && c.h === undefined ? { type: "edit-drag", phase: "group", seq, slide, parts, change: { dx: c.dx, dy: c.dy } } : null;
       }
       return null;
+    }
+    case "edit-place": {
+      if (d.phase === "cancel") return { type: "edit-place", phase: "cancel" };
+      if (d.phase !== "at") return null;
+      const slide = int(d.slide, 10_000);
+      const at = obj(d.at);
+      const x = at ? whole(at.x, -MAX_MOVE, MAX_MOVE) : null;
+      const y = at ? whole(at.y, -MAX_MOVE, MAX_MOVE) : null;
+      if (slide === null || x === null || y === null) return null;
+      if (d.size === undefined) return { type: "edit-place", phase: "at", slide, at: { x, y } };
+      const z = obj(d.size);
+      // Signed for a line's other end; a box's size is checked again where it is made.
+      const w = z ? whole(z.w, -CANVAS_W, CANVAS_W) : null;
+      const h = z ? whole(z.h, -CANVAS_H, CANVAS_H) : null;
+      return w !== null && h !== null ? { type: "edit-place", phase: "at", slide, at: { x, y }, size: { w, h } } : null;
     }
     case "edit-file": {
       if (d.drag === true) return { type: "edit-file", drag: true };

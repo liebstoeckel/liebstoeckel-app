@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
-import { CLIP_MIME, clipFormats, copyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, wordsClip, type Clip } from "./clipboard";
+import { CLIP_MIME, CLIP_WORDS, clipFormats, copyClip, copyManyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, wordsClip, type Clip } from "./clipboard";
 import { planDuplicate, planPaste, planPasteTyping } from "./paste";
 import { readSlide } from "./read";
 
@@ -320,5 +320,91 @@ describe("a clipboard that kept only the plain text", () => {
     expect(readClip({ plain: "" }, { clip: { kind: "item", noun: "layer", value: { kind: "shape", shape: "rect", w: 10, h: 10 } } })).toBeNull();
     const other: Clip = { kind: "text", lines: ["Other"] };
     expect(readClip({ json: clipFormats(other).json, plain: "Open two" }, { clip: bullet })).toEqual(other);
+  });
+});
+
+describe("several items in one clip", () => {
+  const LAYERED = `${imp("QuoteSlide")}export default function S() {
+  return (
+    <QuoteSlide
+      quote="Less"
+      layer={[
+        { id: "s1", kind: "shape", shape: "rect", x: 100, y: 400, w: 200, h: 100, fill: "accent" },
+        { id: "t1", kind: "text", x: 120, y: 420, w: 160, text: "**Hi** there" },
+        { id: "s2", kind: "shape", shape: "ellipse", x: 400, y: 400, w: 80, h: 80 },
+      ]}
+    />
+  );
+}
+`;
+  const BARE = `${imp("QuoteSlide")}export default function S() {\n  return <QuoteSlide quote="More" />;\n}\n`;
+
+  test("text boxes and shapes: in their order, back to front, each at its own place", () => {
+    const clip = copyManyClip(FILE, LAYERED, ["layer.s2", "layer.t1", "layer.s1"]) as Clip;
+    expect(clip.kind).toBe("items");
+    const items = clip as Extract<Clip, { kind: "items" }>;
+    expect(items.noun).toBe("layer");
+    expect(items.values.map((v) => (v as { x: number }).x)).toEqual([100, 120, 400]);
+    expect(clipFormats(clip).plain).toBe("Hi there");
+    expect(readClip({ json: clipFormats(clip).json, plain: "Hi there" })).toEqual(clip);
+  });
+
+  test("pasted on another slide: the same arrangement, all of them selected", () => {
+    const clip = copyManyClip(FILE, LAYERED, ["layer.s1", "layer.t1", "layer.s2"]) as Clip;
+    const p = planPaste(FILE, BARE, "", clip);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(BARE, p.splices);
+    const text = r.ok ? r.text : "";
+    expect(text).toContain(`kind: "shape", shape: "rect", x: 100, y: 400, w: 200, h: 100`);
+    expect(text).toContain(`kind: "text", x: 120, y: 420, w: 160`);
+    expect(text).toContain(`shape: "ellipse", x: 400, y: 400`);
+    expect(p.many).toHaveLength(3);
+    expect(p.words).toBe("Three pasted.");
+  });
+
+  test("pasted on their own slide: all move by the same step, so they keep their places to each other", () => {
+    const clip = copyManyClip(FILE, LAYERED, ["layer.s1", "layer.t1"]) as Clip;
+    const p = planPaste(FILE, LAYERED, "", clip);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(LAYERED, p.splices);
+    const text = r.ok ? r.text : "";
+    expect(text).toContain(`shape: "rect", x: 116, y: 416,`);
+    expect(text).toContain(`kind: "text", x: 136, y: 436,`);
+  });
+
+  test("bullets of one list: in the list's order with their own overrides; pasted after the selected bullet", () => {
+    const clip = copyManyClip(FILE, BULLETS, ["bullets.2", "bullets.1"]) as Extract<Clip, { kind: "items" }>;
+    expect(clip).toEqual({ kind: "items", noun: "bullet", values: [{ text: "Two", detail: "More" }, "Three"], parts: [{ "": { x: 10 }, detail: { tone: "accent" } }, null] });
+    const p = planPaste(FILE, OTHER, "bullets.0", readClip({ json: clipFormats(clip).json })!);
+    const text = apply(OTHER, p);
+    expect(text).toContain(`bullets={['Alpha', { text: 'Two', detail: 'More' }, 'Three', 'Beta']}`);
+    expect(p.ok && p.many).toEqual(["bullets.1", "bullets.2"]);
+  });
+
+  test("parts that do not go together say why", () => {
+    for (const paths of [["bullets.0", "title"], ["bullets.0", "layer.t1"], ["title", "kicker"]]) expect((copyManyClip(FILE, BULLETS, paths) as { why: string }).why).toBe(CLIP_WORDS.many);
+    // One part alone is copied as a part is.
+    expect(copyManyClip(FILE, BULLETS, ["bullets.2"])).toEqual(copyClip(FILE, BULLETS, "bullets.2"));
+  });
+
+  test("caps: at most 16 items, one budget across all their values, every value plain data", () => {
+    const value = { kind: "text", x: 1, y: 1, w: 100, text: "x" };
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: Array.from({ length: 16 }, () => value) })).not.toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: Array.from({ length: 17 }, () => value) })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: [] })).toBeNull();
+    // Each value alone is small, together they are more than one clip holds.
+    const big = { kind: "text", x: 1, y: 1, w: 100, text: "x", list: Array.from({ length: 45 }, (_, i) => i), more: Array.from({ length: 45 }, (_, i) => i) };
+    expect(readClipJson({ liebstoeckel: 1, kind: "item", noun: "layer", value: big })).not.toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: Array.from({ length: 16 }, () => big) })).toBeNull();
+    // Code, functions and odd keys are refused; overrides must line up with the values.
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: [value, { "a-b": 1 }] })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "bullet", values: ["a", "b"], parts: [null] })).toBeNull();
+    expect(readClipJson({ liebstoeckel: 1, kind: "items", noun: "bullet", values: ["a", "b"], parts: [{ "": { x: 99999, evil: 1 } }, null] })).toEqual({ kind: "items", noun: "bullet", values: ["a", "b"], parts: [{ "": { x: 1280 } }, null] });
+  });
+
+  test("hostile items in a clip of several: the paste is refused as a whole", () => {
+    const clip = readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: [{ kind: "text", x: 1, y: 1, w: 100, text: "ok" }, { kind: "image", src: "../../etc/passwd.png", x: 0, y: 0, w: 10 }] });
+    const p = clip ? planPaste(FILE, BARE, "", clip) : { ok: false };
+    expect(p.ok).toBe(false);
   });
 });

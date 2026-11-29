@@ -24,7 +24,8 @@ function layerText(file: string, src: string, path: string): string | null {
   return it && typeof it.value.text === "string" ? it.value.text : null;
 }
 
-export type PastePlanned = (Extract<OpPlanned, { ok: true }> & { words?: string }) | Extract<OpPlanned, { ok: false }>;
+/** `many`: several items pasted at once, all selected afterwards (in their order). */
+export type PastePlanned = (Extract<OpPlanned, { ok: true }> & { words?: string; many?: string[] }) | Extract<OpPlanned, { ok: false }>;
 
 export const PASTE_WORDS = {
   slide: "A slide pastes in the slide list: select a slide there and paste.",
@@ -51,10 +52,14 @@ function boundWords(l: { part: string; min: number; max: number; count: number }
   return `${fullWords({ ...l, path: l.part, container: null, newItem: null, shorthand: null, item: { kind: "text" }, pieces: [] })} ${free === 0 ? "It is full." : `Only ${count(free)} more ${noun} fit${free === 1 ? "s" : ""}, and this pastes ${count(n)}.`}`;
 }
 
-/** The ops that put `values` in after `index - 1` of a list, and the overrides of the first. */
-function insertOps(list: string, index: number, values: unknown[], parts?: Record<string, PartOverride>): Op[] {
+/** The ops that put `values` in after `index - 1` of a list, and each one's overrides
+ *  (`parts[i]` for the i-th; one record alone is the first's). */
+function insertOps(list: string, index: number, values: unknown[], parts?: Record<string, PartOverride> | ReadonlyArray<Record<string, PartOverride> | null>): Op[] {
   const ops: Op[] = values.map((value, i) => ({ op: "insert", list, index: index + i, value }));
-  for (const [piece, o] of Object.entries(parts ?? {})) ops.push({ op: "override", path: piece ? `${list}.${index}.${piece}` : `${list}.${index}`, patch: { kind: "put", value: o } });
+  const each: ReadonlyArray<Record<string, PartOverride> | null> = Array.isArray(parts) ? (parts as ReadonlyArray<Record<string, PartOverride> | null>) : [(parts as Record<string, PartOverride> | undefined) ?? null];
+  each.forEach((p, i) => {
+    for (const [piece, o] of Object.entries(p ?? {}) as Array<[string, PartOverride]>) ops.push({ op: "override", path: piece ? `${list}.${index + i}.${piece}` : `${list}.${index + i}`, patch: { kind: "put", value: o } });
+  });
   return ops;
 }
 
@@ -68,6 +73,13 @@ function run(file: string, src: string, ops: Op[], selection: OpSelection, words
 export function planPaste(file: string, src: string, path: string, clip: Clip): PastePlanned {
   // An item of the free layer goes on this slide's layer, whatever is selected.
   if (clip.kind === "item" && clip.noun === "layer") return planLayerPaste(file, src, [clip.value]) as PastePlanned;
+  // Several: all of them, at their own places; all of them selected afterwards.
+  if (clip.kind === "items" && clip.noun === "layer") {
+    const p = planLayerPaste(file, src, clip.values);
+    if (!p.ok) return p;
+    const many = (p.ids ?? []).map((id) => `layer.${id}`);
+    return { ok: true, splices: p.splices, selection: p.selection, ...(many.length >= 2 ? { many } : {}), words: `${capital(count(clip.values.length))} pasted.` };
+  }
   if (typeof path === "string" && LAYER_PATH.test(path)) {
     // Words over a selected text box's words.
     if (clip.kind !== "text") return refuse("invalid", CLIP_WORDS.notHere) as PastePlanned;
@@ -91,18 +103,20 @@ function pasteIntoList(file: string, src: string, doc: SlideDoc, ls: NonNullable
   if (!l) return refuse("unknown", CLIP_WORDS.select) as PastePlanned;
   const index = ls.index === null ? ls.count : ls.index + 1;
   let values: unknown[];
-  if (clip.kind === "item") {
-    const v = cleanItem(l, clip.value);
-    if (v === null) return refuse("invalid", l.part === "stat" ? PASTE_WORDS.bulletInFigures : clip.noun === "figure" ? PASTE_WORDS.figureInBullets : CLIP_WORDS.select) as PastePlanned;
-    values = [v];
+  if (clip.kind === "item" || clip.kind === "items") {
+    const vs = (clip.kind === "item" ? [clip.value] : clip.values).map((x) => cleanItem(l, x));
+    if (vs.some((v) => v === null)) return refuse("invalid", l.part === "stat" ? PASTE_WORDS.bulletInFigures : clip.noun === "figure" ? PASTE_WORDS.figureInBullets : CLIP_WORDS.select) as PastePlanned;
+    values = vs;
   } else {
     if (!l.shorthand && l.item.kind !== "text") return refuse("invalid", PASTE_WORDS.figureWords) as PastePlanned;
     values = clip.lines.map((x) => cleanItem(l, x));
     if (values.some((v) => v === null)) return refuse("invalid", CLIP_WORDS.nothing) as PastePlanned;
   }
   if (l.count + values.length > l.max) return refuse("bounds", boundWords(l, values.length)) as PastePlanned;
-  const ops = insertOps(l.part, index, values, clip.kind === "item" ? clip.parts : undefined);
-  return run(file, src, ops, { path: `${l.part}.${index + values.length - 1}` });
+  const ops = insertOps(l.part, index, values, clip.kind === "item" ? clip.parts : clip.kind === "items" ? clip.parts : undefined);
+  const planned = run(file, src, ops, { path: `${l.part}.${index + values.length - 1}` });
+  if (!planned.ok || clip.kind !== "items" || values.length < 2) return planned;
+  return { ...planned, many: values.map((_, i) => `${l.part}.${index + i}`) };
 }
 
 function pasteIntoText(file: string, src: string, doc: SlideDoc, path: string, clip: Exclude<Clip, { kind: "slide" }>): PastePlanned {
@@ -111,7 +125,7 @@ function pasteIntoText(file: string, src: string, doc: SlideDoc, path: string, c
     const why = whyAt(doc, path);
     return refuse(why ? "code" : "invalid", why ?? CLIP_WORDS.notHere) as PastePlanned;
   }
-  const lines = clip.kind === "item" ? [itemText(clip.value)].filter(Boolean) : clip.lines;
+  const lines = clip.kind === "item" ? [itemText(clip.value)].filter(Boolean) : clip.kind === "items" ? clip.values.map(itemText).filter(Boolean) : clip.lines;
   if (lines.length === 0) return refuse("invalid", CLIP_WORDS.nothing) as PastePlanned;
   const one = oneLine(path, lines);
   const len = plainLength(s.value);

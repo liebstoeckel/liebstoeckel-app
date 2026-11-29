@@ -232,7 +232,7 @@ export function planRequest(ctx: LayoutContext, req: EditRequest): RequestPlanne
       if (!file || src === null) return { ok: false, refusal: { code: "not-on-slide", words: WORDS["not-on-slide"] } };
       const p = req.kind === "paste" ? planPaste(file, src, req.path, req.clip) : planDuplicate(file, src, req.path);
       if (!p.ok) return { ok: false, refusal: opRefusal(p) };
-      return { ok: true, file, splices: p.splices, selection: p.selection, ...(p.words ? { words: p.words } : {}) };
+      return { ok: true, file, splices: p.splices, selection: p.selection, ...(p.many ? { many: { selection: p.many, applied: p.many.length, skipped: 0 } } : {}), ...(p.words ? { words: p.words } : {}) };
     }
   }
 }
@@ -422,7 +422,7 @@ export function markCommit(save: { commit: EditCommit; sel: TextSnapshot }, acti
 /** The lines a clip pastes as into a text being typed in (null: not text, why in words). */
 export function clipLines(clip: Clip): string[] | { why: string } {
   if (clip.kind === "slide") return { why: "A slide pastes in the slide list: select a slide there and paste." };
-  const lines = clip.kind === "text" ? clip.lines : [itemText(clip.value)].filter(Boolean);
+  const lines = clip.kind === "text" ? clip.lines : clip.kind === "items" ? clip.values.map(itemText).filter(Boolean) : [itemText(clip.value)].filter(Boolean);
   return lines.length ? lines : { why: CLIP_WORDS.nothing };
 }
 

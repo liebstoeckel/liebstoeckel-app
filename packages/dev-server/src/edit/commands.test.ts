@@ -2,8 +2,8 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { BEHIND_HINT, COMMANDS, GROUPS, PRIMARY, blockNoun, command, commandView, runCommand, selectionKind, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
-import { barState } from "./messages";
+import { BEHIND_HINT, COMMANDS, GROUPS, PRIMARY, blockNoun, command, commandView, runCommand, selectionKind, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, newItem, newItemSize, placeWords, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
+import { barState, type PlaceKind } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
 const noMarks = { bold: false, italic: false, strike: false, underline: false, link: false, tone: null, size: null, highlight: null };
@@ -54,7 +54,7 @@ function recorder() {
   };
   // A change is recorded by what it asks for: a mark, a part change, a block move, a list
   // change, a picture change.
-  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate", many: "many", place: "place" } as const;
+  const NAMES = { mark: "format", part: "partChange", block: "blockAction", list: "listOp", picture: "pictureChange", clip: "clip", paste: "paste", duplicate: "duplicate", many: "many", place: "place", placing: "placing", layerPicture: "layerPicture" } as const;
   const a: EditActions = {
     edit: (ask) => {
       const [k, v] = Object.entries(ask)[0]!;
@@ -652,8 +652,25 @@ describe("several parts selected", () => {
     const { a, calls } = recorder();
     runCommand("duplicate", s, a);
     expect(calls).toEqual([["many", { kind: "duplicate" }]]);
-    expect(absent("duplicate", many([it("title"), it("kicker", {}, { item: false })]))).toBe("Only bullets and figures can be duplicated.");
+    expect(absent("duplicate", many([it("title"), it("kicker", {}, { item: false })]))).toBe("Only bullets, figures, text boxes, pictures and shapes can be duplicated.");
+    // Text boxes, pictures and shapes duplicate together too.
+    expect(shown("duplicate", many([it("layer.t1", {}, { item: false }), it("layer.s1", {}, { item: false })]))).toBe(true);
+    // A host that does not copy several: one part at a time.
     for (const id of ["copy", "cut", "paste"] as const) expect(absent(id, s), id).toContain("one part at a time");
+  });
+
+  test("Copy, Cut and Paste of several where the host copies them together", () => {
+    const withClip = (copyWhy: string | null, deleteWhy: string | null = null): EditState => ({ ...NONE, many: { items: [it("layer.t1", {}, { item: false }), it("layer.s1", {}, { item: false })], deleteWhy, copyWhy }, movable: true });
+    const ok = withClip(null);
+    for (const id of ["copy", "cut", "paste"] as const) expect(view(id, ok), id).toMatchObject({ shown: true, disabled: null });
+    expect(view("copy", ok).title).toBe("Copy them");
+    const { a, calls } = recorder();
+    runCommand("copy", ok, a);
+    runCommand("cut", ok, a);
+    expect(calls).toEqual([["clip", "copy"], ["clip", "cut"]]);
+    // Not together: said why, and Cut follows Delete's bounds.
+    expect(view("copy", withClip("Several parts copy together when...")).disabled).toBe("Several parts copy together when...");
+    expect(view("cut", withClip(null, "This list keeps at least one bullet.")).disabled).toBe("This list keeps at least one bullet.");
   });
 
   test("what does not apply to several stays out: strike, links, the figure, list moves, the assistant", () => {
@@ -877,5 +894,59 @@ describe("kinds of selection and their primary group", () => {
     runCommand("chart.data", { ...NONE, sized: { why: null, data: null } }, { ...r.a, chartData: () => void opened++ });
     expect(opened).toBe(1);
     expect(command("chart.data").editorOnly).toBe(true);
+  });
+});
+
+describe("placing a new item by click", () => {
+  const host = (kind: PlaceKind | null): EditState => ({ ...NONE, host: { ...NONE.host, layer: { ok: true as const, pictures: true }, place: { kind } } });
+
+  test("Insert from the toolbar puts a placing cursor out; the same entry again places it now", () => {
+    const { a, calls } = recorder();
+    runCommand("insert.text", host(null), a);
+    runCommand("insert.rect", host("text"), a);
+    runCommand("insert.text", host("text"), a);
+    expect(calls).toEqual([
+      ["placing", { kind: "text", w: 320, h: 40 }],
+      ["placing", { kind: "rect", w: 240, h: 160 }],
+      ["placing", { kind: "text", w: 320, h: 40, now: true }],
+    ]);
+  });
+
+  test("at a point (the slide's menu, or the click itself) it goes there, at the size drawn", () => {
+    const { a, calls } = recorder();
+    runCommand("insert.text", host(null), a, { point: { x: 900, y: 500 } });
+    runCommand("insert.line", host(null), a, { point: { x: 100, y: 100 }, size: { w: -60, h: 80 } });
+    runCommand("insert.rect", host(null), a, { point: { x: 10, y: 20 }, size: { w: 2, h: 2 } });
+    expect(calls).toEqual([
+      [undefined, [{ op: "insert", list: "layer", value: { kind: "text", x: 900, y: 500, w: 320, text: "Text" } }]],
+      [undefined, [{ op: "insert", list: "layer", value: { kind: "shape", shape: "line", x: 100, y: 100, w: -60, h: 80 } }]],
+      // A drag too small to mean a size: its own size.
+      [undefined, [{ op: "insert", list: "layer", value: { kind: "shape", shape: "rect", x: 10, y: 20, w: 240, h: 160 } }]],
+    ]);
+    expect(newItem("ellipse", { x: 5, y: 6 }, { w: 300, h: 90 })).toEqual({ kind: "shape", shape: "ellipse", x: 5, y: 6, w: 300, h: 90 });
+    expect(newItem("text")).toEqual({ kind: "text", x: 480, y: 344, w: 320, text: "Text" });
+  });
+
+  test("a picture: the file first, then the cursor with it; a host without a cursor puts it in the middle", () => {
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    const { a, calls } = recorder();
+    expect(runCommand("insert.picture", host(null), a)).toEqual({ input: "picture-file" });
+    runCommand("insert.picture", host(null), a, { file });
+    runCommand("insert.picture", { ...NONE, host: { ...NONE.host, layer: { ok: true, pictures: true } } }, a, { file });
+    expect(calls).toEqual([
+      ["placing", { kind: "picture", w: 480, h: 320, file }],
+      ["layerPicture", { file }],
+    ]);
+  });
+
+  test("Esc puts the cursor away first, also with nothing selected", () => {
+    const calls: string[] = [];
+    const { a } = recorder();
+    const s = host("rect");
+    expect(view("escape", s)).toMatchObject({ shown: true, disabled: null, title: "Put the new item away" });
+    runCommand("escape", s, { ...a, cancelPlace: () => void calls.push("cancel") });
+    expect(calls).toEqual(["cancel"]);
+    expect(placeWords("line")).toContain("drag from one end to the other");
+    expect(newItemSize("picture")).toEqual({ w: 480, h: 320 });
   });
 });

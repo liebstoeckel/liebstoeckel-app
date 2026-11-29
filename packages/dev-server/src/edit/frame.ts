@@ -36,7 +36,7 @@
 
 import { keyName, pageKeeps } from "./key-name";
 import { pressIntent, wordAt } from "./selection";
-import { snapBox } from "./arrange";
+import { freeSpot, snapBox, snapEdges } from "./arrange";
 
 export interface EditFrameNames {
   /** `source` of messages from the page to its parent. */
@@ -54,6 +54,8 @@ export interface EditFrameKeys {
   press: typeof pressIntent;
   word: typeof wordAt;
   snap: typeof snapBox;
+  edges: typeof snapEdges;
+  spot: typeof freeSpot;
 }
 
 export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
@@ -194,6 +196,15 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  page writes one only while it still has that part or those words selected. */
   type Held = { id: number; slide: number; json: string; plain: string };
   let heldPart: (Held & { part: string }) | null = null;
+  /** The editor's clip for several parts it selected, by their names. */
+  let heldItems: (Held & { items: string[] }) | null = null;
+  /** The clip the editor handed for what is selected now (one part, or the group). */
+  const heldNow = (): Held | null => {
+    if (heldPart && part && !group && heldPart.part === part.name && heldPart.slide === slideIndex()) return heldPart;
+    const g = group;
+    if (heldItems && g && !part && heldItems.slide === slideIndex() && heldItems.items.length === g.names.length && heldItems.items.every((n, i) => n === g.names[i])) return heldItems;
+    return null;
+  };
   let heldWords: (Held & { session: number; a: number; b: number }) | null = null;
   /** The words the page last asked the editor for a clip of. */
   let askedWords: { session: number; a: number; b: number; base: string } | null = null;
@@ -307,7 +318,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "[data-lst-edit-on] [data-lst-placeholder]{opacity:.5!important;text-decoration:underline dashed rgba(200,169,106,.95)!important;text-decoration-thickness:2px!important;text-underline-offset:.2em!important}" +
     // An empty layout text (a new bullet) keeps a line's height in Edit mode, so it shows and takes a click.
     "[data-lst-edit-on] [data-lst-rich]:empty{min-height:1lh;min-width:2ch}" +
-    "[data-lst-edit-on] [data-lst-rich]:empty:not([data-lst-editing]){outline:1px dashed rgba(200,169,106,.6);outline-offset:2px}";
+    "[data-lst-edit-on] [data-lst-rich]:empty:not([data-lst-editing]){outline:1px dashed rgba(200,169,106,.6);outline-offset:2px}" +
+    // A new item waits for a click (or a drag) that says where it goes.
+    "[data-lst-placing],[data-lst-placing] *{cursor:crosshair!important}";
   const mountStyle = () => {
     if (!style.isConnected) (document.head || document.documentElement).appendChild(style);
   };
@@ -821,6 +834,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     offY: number;
     sw: number;
     sh: number;
+    /** Where the sized part's top-left corner is on the canvas (a resize's edges snap from it). */
+    sl: number;
+    st: number;
     dx: number;
     dy: number;
     w: number | undefined;
@@ -830,8 +846,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     /** The height stopped at the room the layout leaves the part (a picture over its caption). */
     capped?: boolean;
     saved: Saved[];
-    /** The boxes of the slide's other parts on the canvas, which a move snaps to (empty
-     *  for a resize or a line's end). */
+    /** The boxes of the slide's other parts on the canvas, which a move and a resize's
+     *  edges snap to (empty for a line's end). */
     others: Array<{ x: number; y: number; w: number; h: number }>;
     /** Dragging an item of a list (`bullets.2`): its list's items in order, the part
      *  around them, and where it would land when let go inside that part (its place
@@ -1054,7 +1070,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     requestAnimationFrame(() => {
       drawQueued = false;
       drawGroup();
-      if (groupNudge || (group && inflightLayout)) draw();
+      if (groupNudge || groupDrag || (group && inflightLayout)) draw();
       const p = layoutPart();
       if (!p) {
         frameBox.style.display = "none";
@@ -1163,19 +1179,20 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const saved = [save(p.moveEl)];
     if (p.sizeEl !== p.moveEl) saved.push(save(p.sizeEl));
     const order = kind === "move" && p.target.kind === "part" && e.pointerId !== -1 ? listOf(p.target.part, p.moveEl as HTMLElement) : null;
-    const others = kind === "move" && e.pointerId !== -1 ? otherBoxes(p.moveEl) : [];
-    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved, others, order };
+    const others = kind !== "end" && e.pointerId !== -1 ? otherBoxes(p.moveEl) : [];
+    return { kind, corner, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, target: p.target, moveEl: p.moveEl, sizeEl: p.sizeEl, scaleSize: p.scaleSize, left: r.left, top: r.top, width: r.width, height: r.height, offX, offY, sw: sr.width, sh: sr.height, sl: sr.left, st: sr.top, dx: 0, dy: 0, w: undefined, h: undefined, movedX: false, movedY: false, saved, others, order };
   };
 
   /** The boxes of the slide's other parts (the layout's parts, the free layer's items,
    *  an MDX slide's top-level blocks) on the canvas, for a drag of `el` to snap to:
    *  not `el`, nothing inside it and nothing around it, nothing that does not show. */
-  const otherBoxes = (el: Element): Array<{ x: number; y: number; w: number; h: number }> => {
+  const otherBoxes = (el: Element | Element[]): Array<{ x: number; y: number; w: number; h: number }> => {
     const root = deckRoot();
     if (!root) return [];
+    const mine = Array.isArray(el) ? el : [el];
     const out: Array<{ x: number; y: number; w: number; h: number }> = [];
     for (const o of Array.from(root.querySelectorAll("[data-lst-part], [data-lst-b]"))) {
-      if (o === el || o.contains(el) || el.contains(o)) continue;
+      if (mine.some((m) => o === m || o.contains(m) || m.contains(o))) continue;
       if (o.hasAttribute("data-lst-b") && !o.hasAttribute("data-lst-part") && o.parentElement?.closest("[data-lst-b]")) continue;
       // Laid out but not drawn (a part placed freely keeps its space so): nothing to line up with.
       if (undrawn(o)) continue;
@@ -1258,9 +1275,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  screen pixels), else its offset on the grid; Alt: where the pointer is. An axis
    *  the pointer has not gone along stays where it is (a drag to the right does not
    *  pull the part up or down onto a line). */
-  const snapMove = (g: Gesture, rx: number, ry: number, free: boolean): { x: { d: number; line: number | null }; y: { d: number; line: number | null } } => {
+  type Gaps = Array<{ from: number; to: number; across: number }>;
+  const snapMove = (g: Gesture, rx: number, ry: number, free: boolean): { x: { d: number; line: number | null; gaps?: Gaps }; y: { d: number; line: number | null; gaps?: Gaps } } => {
     const hit = free ? null : keys.snap({ x: g.left, y: g.top, w: g.width, h: g.height }, { x: rx, y: ry }, { x: g.movedX, y: g.movedY }, g.others, { lines: { x: [0, CANVAS_W / 2, CANVAS_W], y: [0, CANVAS_H / 2, CANVAS_H] }, home: { x: g.left - g.offX, y: g.top - g.offY }, scale: scaleNow(), px: SNAP });
-    const axis = (moved: boolean, d: number, off: number, s: { d: number; line: number } | null) => {
+    const axis = (moved: boolean, d: number, off: number, s: { d: number; line: number; gaps?: Gaps } | null): { d: number; line: number | null; gaps?: Gaps } => {
       if (!moved) return { d: 0, line: null };
       if (free) return { d: Math.round(d), line: null };
       if (s) return s;
@@ -1277,6 +1295,31 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     // Across the slide only, where the line it met is.
     if (root && x !== null) Object.assign(guideX.style, { left: `${root.left + x * s}px`, top: `${root.top}px`, height: `${root.height}px` });
     if (root && y !== null) Object.assign(guideY.style, { top: `${root.top + y * s}px`, left: `${root.left}px`, width: `${root.width}px` });
+  };
+  /** Equal gaps a move landed on: a short bar across each of them (along the axis it
+   *  moved on, at the height or place of the parts beside it). */
+  const gapMarks: HTMLDivElement[] = [];
+  const showGaps = (gx?: Gaps, gy?: Gaps) => {
+    const root = deckRoot()?.getBoundingClientRect();
+    const s = scaleNow();
+    const all = [...(gx ?? []).map((g) => ({ ...g, h: true })), ...(gy ?? []).map((g) => ({ ...g, h: false }))].slice(0, 8);
+    while (gapMarks.length < all.length) {
+      const m = document.createElement("div");
+      m.setAttribute("data-lst-gap", "");
+      m.style.cssText = "position:fixed;display:none;background:#e0559b;box-shadow:0 0 0 1px rgba(16,20,14,0.45)";
+      layer.appendChild(m);
+      gapMarks.push(m);
+    }
+    gapMarks.forEach((m, i) => {
+      const g = all[i];
+      if (!g || !root) {
+        m.style.display = "none";
+        return;
+      }
+      m.style.display = "block";
+      if (g.h) Object.assign(m.style, { left: `${root.left + g.from * s}px`, top: `${root.top + g.across * s - 1}px`, width: `${Math.max(1, (g.to - g.from) * s)}px`, height: "2px" });
+      else Object.assign(m.style, { left: `${root.left + g.across * s - 1}px`, top: `${root.top + g.from * s}px`, width: "2px", height: `${Math.max(1, (g.to - g.from) * s)}px` });
+    });
   };
   const showLabel = (g: Gesture | null) => {
     if (!g || g.kind !== "resize") {
@@ -1363,7 +1406,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         g.order.to = to === g.order.index ? null : to;
         showDrop(g.order);
       }
-      showGuides(g.order?.to != null ? null : sx.line, g.order?.to != null ? null : sy.line);
+      const listed = g.order?.to != null;
+      showGuides(listed || sx.gaps ? null : sx.line, listed || sy.gaps ? null : sy.line);
+      showGaps(listed ? undefined : sx.gaps, listed ? undefined : sy.gaps);
     } else {
       const west = g.corner.endsWith("w");
       const north = g.corner.startsWith("n");
@@ -1374,6 +1419,24 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const kind = g.target.kind === "part" && part?.name === g.target.part ? part.handles : undefined;
       if ((!side || g.corner === "e" || g.corner === "w") && (g.w !== undefined || Math.abs(ev.clientX - g.x0) >= 3)) g.w = Math.min(CANVAS_W, Math.max(8, round(g.sw + (west ? -rx : rx))));
       if ((!side || g.corner === "n" || g.corner === "s") && (g.h !== undefined || Math.abs(ev.clientY - g.y0) >= 3)) g.h = Math.min(CANVAS_H, Math.max(8, round(g.sh + (north ? -ry : ry))));
+      // The pulled edges snap to the other parts' edges and centres and the slide's (Alt: not).
+      const pullX = g.w !== undefined && (!side || g.corner === "e" || g.corner === "w");
+      const pullY = g.h !== undefined && (!side || g.corner === "n" || g.corner === "s");
+      const edgeX = () => (west ? g.sl + g.sw - g.w! : g.sl + g.w!);
+      const edgeY = () => (north ? g.st + g.sh - g.h! : g.st + g.h!);
+      let lineX: number | null = null;
+      let lineY: number | null = null;
+      if (!free && (pullX || pullY)) {
+        const hit = keys.edges({ ...(pullX ? { x: edgeX() } : {}), ...(pullY ? { y: edgeY() } : {}) }, g.others, { lines: { x: [0, CANVAS_W / 2, CANVAS_W], y: [0, CANVAS_H / 2, CANVAS_H] }, scale: scaleNow(), px: SNAP });
+        if (hit.x && pullX) {
+          g.w = Math.min(CANVAS_W, Math.max(8, g.w! + (west ? -hit.x.d : hit.x.d)));
+          lineX = hit.x.line;
+        }
+        if (hit.y && pullY) {
+          g.h = Math.min(CANVAS_H, Math.max(8, g.h! + (north ? -hit.y.d : hit.y.d)));
+          lineY = hit.y.line;
+        }
+      }
       // A picture keeps its proportions from a corner (Shift frees them).
       if (kind === "picture" && !side && !ev.shiftKey && g.sw > 0 && g.sh > 0) {
         const ratio = g.sh / g.sw;
@@ -1385,6 +1448,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       g.dy = north && g.h !== undefined ? Math.round(g.sh - g.h) : 0;
       preview(g);
       capHeight(g, kind === "picture" && !side && !ev.shiftKey);
+      // A guide where an edge still sits on the line it met (a picture's proportions may
+      // have moved the other one off it again).
+      if (lineX !== null && (g.w === undefined || Math.abs(edgeX() - lineX) > 0.5)) lineX = null;
+      if (lineY !== null && (g.h === undefined || Math.abs(edgeY() - lineY) > 0.5)) lineY = null;
+      showGuides(lineX, lineY);
     }
     preview(g);
     showLabel(g);
@@ -1394,6 +1462,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** Send a finished gesture (or nudge) to the editor; nothing changed: put it back. */
   const send = (g: Gesture) => {
     showGuides(null, null);
+    showGaps();
     showDrop(null);
     if (g.kind === "end") {
       endLine.style.display = "none";
@@ -1608,6 +1677,160 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     groupNudge = null;
   };
 
+  // ---- a drag on one of several selected parts: all of them move ----
+
+  /** The group being dragged: each part's element and its offset when the drag began,
+   *  the box around all of them (canvas pixels), the other parts' boxes it snaps to. */
+  let groupDrag: {
+    pointer: number;
+    x0: number;
+    y0: number;
+    items: Array<{ el: HTMLElement; off: [number, number] }>;
+    saved: Saved[];
+    names: string[];
+    box: { x: number; y: number; w: number; h: number };
+    others: Array<{ x: number; y: number; w: number; h: number }>;
+    movedX: boolean;
+    movedY: boolean;
+    dx: number;
+    dy: number;
+  } | null = null;
+  const beginGroupDrag = (pointer: number, x0: number, y0: number): boolean => {
+    if (inflightLayout || !group || groupNudge || gesture) return false;
+    const els = groupEls();
+    // A part inside another selected one moves with that one.
+    const top = els.filter((el) => !els.some((o) => o !== el && o.contains(el)));
+    if (top.length === 0) return false;
+    if (session) finish(session);
+    if (session) return false;
+    const rs = top.map(canvasRect);
+    const x = Math.min(...rs.map((r) => r.left));
+    const y = Math.min(...rs.map((r) => r.top));
+    const box = { x, y, w: Math.max(...rs.map((r) => r.left + r.width)) - x, h: Math.max(...rs.map((r) => r.top + r.height)) - y };
+    groupDrag = { pointer, x0, y0, items: top.map((el) => ({ el, off: offsetOf(el) })), saved: top.map(save), names: group.names.slice(), box, others: otherBoxes(top), movedX: false, movedY: false, dx: 0, dy: 0 };
+    return true;
+  };
+  /** The group follows the pointer: the box around it snaps as one part does (the
+   *  slide's edges and middle, the other parts' edges and centres, equal gaps), else
+   *  lands on the grid; Alt: where the pointer is. */
+  const trackGroup = (ev: { clientX: number; clientY: number; altKey: boolean }) => {
+    const g = groupDrag;
+    if (!g) return;
+    const s = scaleNow();
+    const rx = (ev.clientX - g.x0) / s;
+    const ry = (ev.clientY - g.y0) / s;
+    if (Math.abs(ev.clientX - g.x0) >= 3) g.movedX = true;
+    if (Math.abs(ev.clientY - g.y0) >= 3) g.movedY = true;
+    const free = ev.altKey;
+    const hit = free ? null : keys.snap(g.box, { x: rx, y: ry }, { x: g.movedX, y: g.movedY }, g.others, { lines: { x: [0, CANVAS_W / 2, CANVAS_W], y: [0, CANVAS_H / 2, CANVAS_H] }, scale: s, px: SNAP });
+    const axis = (moved: boolean, r: number, a: { d: number } | null) => (!moved ? 0 : free ? Math.round(r) : a ? a.d : Math.round(r / GRID) * GRID);
+    g.dx = axis(g.movedX, rx, hit?.x ?? null);
+    g.dy = axis(g.movedY, ry, hit?.y ?? null);
+    for (const it of g.items) it.el.style.translate = `${it.off[0] + g.dx}px ${it.off[1] + g.dy}px`;
+    const hx = g.movedX && !free ? (hit?.x ?? null) : null;
+    const hy = g.movedY && !free ? (hit?.y ?? null) : null;
+    showGuides(hx && !hx.gaps ? hx.line : null, hy && !hy.gaps ? hy.line : null);
+    showGaps(hx?.gaps, hy?.gaps);
+    draw();
+  };
+  /** The group let go: one move for all of them goes to the editor (nothing moved, or
+   *  cancelled: they go back). */
+  const endGroupDrag = (cancel: boolean) => {
+    const g = groupDrag;
+    groupDrag = null;
+    if (!g) return;
+    showGuides(null, null);
+    showGaps();
+    post({ type: "edit-drag", phase: "end" });
+    swallowUntil = Date.now() + 400;
+    if (cancel || (g.dx === 0 && g.dy === 0)) {
+      restore(g.saved);
+      draw();
+      return;
+    }
+    const id = ++seq;
+    inflightLayout = { seq: id, saved: g.saved, sizeEl: null, scaleSize: false, until: Date.now() + 8000 };
+    post({ type: "edit-drag", phase: "group", seq: id, slide: slideIndex(), parts: g.names, change: { dx: g.dx, dy: g.dy } });
+    draw();
+  };
+
+  // ---- a new item placed where the person clicks ----
+
+  /** The editor's placing cursor: what goes on the slide and its size (canvas pixels). */
+  let placing: { kind: string; w: number; h: number } | null = null;
+  /** A press while placing, and where the pointer is now (a drag draws the item's size). */
+  let placeDraw: { pointer: number; x0: number; y0: number; x: number; y: number } | null = null;
+  const PLACE_KINDS = ["text", "rect", "ellipse", "line", "arrow", "picture"];
+  const setPlacing = (next: { kind: string; w: number; h: number } | null) => {
+    placing = next;
+    placeDraw = null;
+    if (next) document.documentElement.setAttribute("data-lst-placing", "");
+    else document.documentElement.removeAttribute("data-lst-placing");
+    marqueeBox.style.display = "none";
+    endLine.style.display = "none";
+  };
+  /** A point of the viewport on the slide's canvas, in whole canvas pixels. */
+  const canvasPoint = (x: number, y: number): { x: number; y: number } => {
+    const r = deckRoot()?.getBoundingClientRect();
+    const s = scaleNow();
+    return r ? { x: Math.round((x - r.left) / s), y: Math.round((y - r.top) / s) } : { x: 0, y: 0 };
+  };
+  /** The boxes of what shows on the slide (the innermost parts and blocks, the free
+   *  layer's items), on the canvas: what a new item keeps clear of. */
+  const contentBoxes = (): Array<{ x: number; y: number; w: number; h: number }> => {
+    const root = deckRoot();
+    if (!root) return [];
+    const out: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const all = Array.from(root.querySelectorAll("[data-lst-part], [data-lst-b]"));
+    for (const o of all) {
+      if (all.some((c) => c !== o && o.contains(c))) continue;
+      if (undrawn(o)) continue;
+      const b = canvasRect(o);
+      if (b.width < 1 || b.height < 1) continue;
+      out.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+      if (out.length >= 200) break;
+    }
+    return out;
+  };
+  /** Where the new item goes: the point (and the size drawn), told to the editor once. */
+  const placeAt = (at: { x: number; y: number }, size?: { w: number; h: number }) => {
+    setPlacing(null);
+    swallowUntil = Date.now() + 400;
+    post({ type: "edit-place", phase: "at", slide: slideIndex(), at, ...(size ? { size } : {}) });
+  };
+  const showPlaceDraw = () => {
+    const d = placeDraw;
+    const k = placing?.kind;
+    if (!d || !k || Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_START) {
+      marqueeBox.style.display = "none";
+      endLine.style.display = "none";
+      return;
+    }
+    mountLayer();
+    if (k === "line" || k === "arrow") {
+      endStroke.setAttribute("x1", String(d.x0));
+      endStroke.setAttribute("y1", String(d.y0));
+      endStroke.setAttribute("x2", String(d.x));
+      endStroke.setAttribute("y2", String(d.y));
+      endLine.style.display = "block";
+      return;
+    }
+    Object.assign(marqueeBox.style, { display: "block", left: `${Math.min(d.x0, d.x)}px`, top: `${Math.min(d.y0, d.y)}px`, width: `${Math.abs(d.x - d.x0)}px`, height: `${Math.abs(d.y - d.y0)}px` });
+  };
+  const endPlaceDraw = () => {
+    const d = placeDraw;
+    const k = placing?.kind;
+    placeDraw = null;
+    showPlaceDraw();
+    if (!d || !k) return;
+    const a = canvasPoint(d.x0, d.y0);
+    const b = canvasPoint(d.x, d.y);
+    // A click puts it there at its own size; a drag draws it (a line: its two ends).
+    if (Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_START) placeAt(a);
+    else if (k === "line" || k === "arrow") placeAt(a, { w: b.x - a.x, h: b.y - a.y });
+    else placeAt({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, { w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
+  };
+
   // ---- a box drawn on empty slide: the parts it touches go to the editor ----
 
   let marquee: { pointer: number; x0: number; y0: number; x: number; y: number; add: boolean } | null = null;
@@ -1667,6 +1890,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       endLine.style.display = "none";
       restore(g.saved);
       showGuides(null, null);
+      showGaps();
       showLabel(null);
       draw();
     } else send(g);
@@ -1678,6 +1902,19 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (!on || !layoutOn || e.button !== 0 || !e.isTrusted) return;
       // The arrow keys go to the page after a click on the slide (they nudge).
       if (!document.hasFocus()) window.focus();
+      if (placing) {
+        // Where the new item goes: a click, or a drag that draws it.
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (session) finish(session);
+        placeDraw = { pointer: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+        try {
+          document.documentElement.setPointerCapture(e.pointerId);
+        } catch {
+          // a pointer that went away
+        }
+        return;
+      }
       const t = e.target instanceof Element ? e.target : null;
       const h = t?.closest("[data-lst-handle]");
       if (h && layer.contains(h)) {
@@ -1704,6 +1941,21 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "pointermove",
     (e) => {
       if (!on) return;
+      const pd = placeDraw;
+      if (pd && e.pointerId === pd.pointer) {
+        e.stopImmediatePropagation();
+        pd.x = e.clientX;
+        pd.y = e.clientY;
+        showPlaceDraw();
+        return;
+      }
+      const gd = groupDrag;
+      if (gd && e.pointerId === gd.pointer) {
+        e.stopImmediatePropagation();
+        if (e.buttons === 0) return endGroupDrag(false);
+        trackGroup(e);
+        return;
+      }
       const mq = marquee;
       if (mq && e.pointerId === mq.pointer) {
         e.stopImmediatePropagation();
@@ -1724,6 +1976,23 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const p = press;
       if (!p || e.pointerId !== p.pointer || Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_START) return;
       press = null;
+      // On one of several selected parts: all of them move together.
+      if (group && !inSession(p.el)) {
+        const els = groupEls();
+        const on1 = els.some((g) => g === p.el || g.contains(p.el)) || inGroup(partUnder(p.x, p.y, p.el));
+        if (on1) {
+          if (!beginGroupDrag(e.pointerId, p.x, p.y)) return;
+          post({ type: "edit-drag", phase: "start" });
+          try {
+            document.documentElement.setPointerCapture(e.pointerId);
+          } catch {
+            // a pointer that went away
+          }
+          e.stopImmediatePropagation();
+          trackGroup(e);
+          return;
+        }
+      }
       // What a press-and-drag moves: the picked chart (when it may move), also from
       // anywhere inside the frame drawn around it (the part that holds it), else the
       // block under the press, selected first.
@@ -1775,6 +2044,19 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "pointerup",
     (e) => {
       press = null;
+      if (on && placeDraw && e.pointerId === placeDraw.pointer) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        placeDraw.x = e.clientX;
+        placeDraw.y = e.clientY;
+        return endPlaceDraw();
+      }
+      if (on && groupDrag && e.pointerId === groupDrag.pointer) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        trackGroup(e);
+        return endGroupDrag(false);
+      }
       if (on && marquee && e.pointerId === marquee.pointer) {
         e.stopImmediatePropagation();
         e.preventDefault();
@@ -1795,6 +2077,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "pointercancel",
     (e) => {
       press = null;
+      if (placeDraw && e.pointerId === placeDraw.pointer) {
+        placeDraw = null;
+        showPlaceDraw();
+      }
+      if (groupDrag && e.pointerId === groupDrag.pointer) endGroupDrag(true);
       if (marquee && e.pointerId === marquee.pointer) endMarquee(true);
       if (gesture && e.pointerId === gesture.pointer) endGesture(true);
     },
@@ -2794,6 +3081,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (!layoutOn) {
         endGesture(true);
         endMarquee(true);
+        endGroupDrag(true);
+        setPlacing(null);
         stopGroupNudge();
         group = null;
         if (nudge) {
@@ -2813,6 +3102,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       } else {
         document.documentElement.removeAttribute("data-lst-edit-on");
         heldPart = null;
+        heldItems = null;
         heldWords = null;
         askedWords = null;
         clipKey = null;
@@ -2984,8 +3274,24 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const slide = typeof c.slide === "number" && Number.isInteger(c.slide) ? c.slide : -1;
       const held = id && slide >= 0 && clip && typeof clip.json === "string" && typeof clip.plain === "string" && clip.json.length <= 65536 && clip.plain.length <= 65536 ? { id, slide, json: clip.json, plain: clip.plain } : null;
       const w = (c.words ?? null) as { session?: unknown; a?: unknown; b?: unknown } | null;
-      if (typeof c.part === "string") heldPart = held ? { ...held, part: c.part } : null;
+      const items = (c as { items?: unknown }).items;
+      if (Array.isArray(items)) heldItems = held ? { ...held, items: items.filter((x): x is string => typeof x === "string").slice(0, 16) } : null;
+      else if (typeof c.part === "string") heldPart = held ? { ...held, part: c.part } : null;
       else if (w && typeof w.session === "number" && typeof w.a === "number" && typeof w.b === "number") heldWords = held ? { ...held, session: w.session, a: w.a, b: w.b } : null;
+    } else if (d.type === "edit-place") {
+      // The editor's placing cursor for a new item, or its question for a free spot.
+      const w = d as { arm?: unknown; spot?: unknown };
+      const num = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+      if (w.spot && typeof w.spot === "object") {
+        const z = w.spot as { w?: unknown; h?: unknown };
+        if (!on || !layoutOn || !num(z.w, 1, CANVAS_W) || !num(z.h, 0, CANVAS_H)) return;
+        return placeAt(keys.spot({ w: z.w, h: Math.max(1, z.h) }, contentBoxes()));
+      }
+      const a = w.arm as { kind?: unknown; w?: unknown; h?: unknown } | null | undefined;
+      if (a === null) return setPlacing(null);
+      if (!on || !layoutOn || !a || typeof a !== "object" || typeof a.kind !== "string" || !PLACE_KINDS.includes(a.kind) || !num(a.w, 1, CANVAS_W) || !num(a.h, 0, CANVAS_H)) return;
+      if (session) finish(session);
+      setPlacing({ kind: a.kind, w: a.w, h: a.h });
     } else if (d.type === "edit-stop") {
       const keep = (d as { keep?: unknown }).keep;
       if (typeof keep === "number" && Number.isInteger(keep) && keep >= 0) return snapshot(keep);
@@ -3388,6 +3694,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       downInEdit.add(e.code);
       flushReport();
       e.stopImmediatePropagation();
+      // A placing cursor out: Esc puts it away, Enter places the item at the first free
+      // spot beside the slide's content.
+      if (placing && !session && !e.isComposing && (e.key === "Escape" || e.key === "Enter")) {
+        e.preventDefault();
+        if (e.key === "Escape") {
+          setPlacing(null);
+          post({ type: "edit-place", phase: "cancel" });
+        } else placeAt(keys.spot({ w: placing.w, h: Math.max(1, placing.h) }, contentBoxes()));
+        return;
+      }
       // After a list key, until the text it selects opens: what is typed is kept for it.
       if (listWait && Date.now() > listWait.until) listWait = null;
       if (listWait && !e.isComposing) {
@@ -3432,8 +3748,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const kn = keys.name(e, mac);
       if (!s && !e.isComposing && (kn === "Mod+C" || kn === "Mod+X" || kn === "Mod+V")) {
         if (kn === "Mod+V") catchKey(" ");
-        else if (heldPart && part && !group && heldPart.part === part.name && heldPart.slide === slideIndex()) {
-          catchKey(heldPart.plain);
+        else if (heldNow()) {
+          catchKey(heldNow()!.plain);
           clipKey = { cut: kn === "Mod+X", key: e, unsaved };
           setTimeout(() => {
             // No clipboard event came: the editor copies, as for its own key.
@@ -3566,8 +3882,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const k = clipKey;
     if (!k) return;
     clipKey = null;
-    const h = heldPart;
-    const ok = !!h && !!part && h.part === part.name && h.slide === slideIndex() && k.cut === cut && write(h);
+    const h = heldNow();
+    const ok = !!h && k.cut === cut && write(h);
     // Nothing of the editor's could be written: the key goes to it as a key.
     if (!ok) post({ type: "edit-key", key: k.key.key, code: k.key.code, ctrl: k.key.ctrlKey, meta: k.key.metaKey, alt: k.key.altKey, shift: k.key.shiftKey, typing: false, unsaved: k.unsaved });
   };
@@ -3693,12 +4009,32 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (s && !s.blocked) commit(s);
   });
 
+  // No selection of the slide's words but in the text being typed: a Shift+click that
+  // adds a part, or a box drawn over the slide, would otherwise drag the browser's own
+  // selection across everything between.
+  window.addEventListener(
+    "selectstart",
+    (e) => {
+      if (!on) return;
+      const t = e.target instanceof Element ? e.target : e.target instanceof Node ? e.target.parentElement : null;
+      if (!t || inSession(t) || !deckRoot()?.contains(t)) return;
+      e.preventDefault();
+    },
+    true,
+  );
   for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
     window.addEventListener(
       type,
       (e) => {
         if (!on) return;
         e.stopImmediatePropagation();
+        // With Shift outside the text being typed, a selection left on the slide would grow
+        // to the press: it goes.
+        if ((type === "pointerdown" || type === "mousedown") && e.isTrusted && (e as MouseEvent).shiftKey && !inSession(e.target)) {
+          const sel = getSelection();
+          const root = deckRoot();
+          if (sel && sel.rangeCount > 0 && root && sel.anchorNode && root.contains(sel.anchorNode) && !inSession(sel.anchorNode)) sel.removeAllRanges();
+        }
         // A press lets go of keys kept after a list key, and of what a change asked to
         // select once the slide shows it: the person went elsewhere, and their own
         // click decides what is selected.
@@ -3903,10 +4239,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
 /** The functions the page shares with the editor (its key router, its click rule, the
  *  word, the snapping its Align shares the geometry of). */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox };
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()} })`;
 }

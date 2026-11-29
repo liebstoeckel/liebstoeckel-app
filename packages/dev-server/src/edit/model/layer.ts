@@ -732,6 +732,19 @@ export function planLayerPaste(file: string, src: string, values: readonly unkno
   const ids: string[] = [];
   const taken = new Set<string>();
   const placed: Array<{ kind: string; x: number; y: number }> = doc.items.map((i) => ({ kind: i.kind, x: Number(i.value.x), y: Number(i.value.y) }));
+  // Several at once move together: where any of them would land on an item of its kind
+  // (pasted on the slide they were copied from), all go 16 px down and to the right, so
+  // they keep their arrangement beside the originals.
+  if (news.length > 1) {
+    const all = news as NewItem[];
+    const hit = (k: number) => all.some((n) => placed.some((p) => p.kind === n.kind && p.x === (n.fields.x as number) + k * 16 && p.y === (n.fields.y as number) + k * 16));
+    let k = 0;
+    while (k < 20 && hit(k)) k++;
+    for (const n of all) {
+      n.fields.x = (n.fields.x as number) + k * 16;
+      n.fields.y = (n.fields.y as number) + k * 16;
+    }
+  }
   for (const n of news as NewItem[]) {
     // Pasted where the same kind of item already sits (on the slide it was copied
     // from): 16 px down and to the right, so the copy shows beside the original.
@@ -757,6 +770,18 @@ export function planLayerPaste(file: string, src: string, values: readonly unkno
   return planned.ok ? { ...planned, ids } : planned;
 }
 
+
+/** What is left in a text box once typing in it ends: `blank`, no words at all;
+ *  `start`, only the word a new one starts with (nothing was typed in it); null, words of
+ *  its own, or no such text box. The editor takes a box left so out again. */
+export function textBoxLeft(file: string, src: string, path: string): "blank" | "start" | null {
+  const doc = readLayer(file, src);
+  const it = doc && !("why" in doc) ? layerItem(doc, path) : undefined;
+  if (!it || it.kind !== "text") return null;
+  const text = typeof it.value.text === "string" ? it.value.text : "";
+  if (plainText(text).replace(/[\s\u00a0]+/g, "") === "") return "blank";
+  return text === LAYER_NEW_TEXT ? "start" : null;
+}
 
 // ---- what the editor shows for a selected item ----
 

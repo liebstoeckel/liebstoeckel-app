@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
-import { planMany, outermost, nounList, withoutContainers, type ManyChange } from "./many";
+import { manyPick, planMany, outermost, nounList, withoutContainers, type ManyChange } from "./many";
 import { readSlide } from "./read";
 
 const imp = (layout: string) => `import { ${layout} } from "@liebstoeckel/components";\n\n`;
@@ -166,5 +166,53 @@ describe("what a box takes", () => {
     expect(withoutContainers([v("title", null, null), v("list", "bullets", null), v("bullets.0", "bullets", 0), v("bullets.1", "bullets", 1)]).map((x) => x.name)).toEqual(["title", "bullets.0", "bullets.1"]);
     // A list alone in the box stays.
     expect(withoutContainers([v("title", null, null), v("list", "bullets", null)]).map((x) => x.name)).toEqual(["title", "list"]);
+  });
+});
+
+describe("a group of free items and parts", () => {
+  const LAYERED = `${imp("BulletsSlide")}export default function S() {
+  return (
+    <BulletsSlide
+      title="Plan"
+      bullets={["One", "Two"]}
+      layer={[
+        { id: "s1", kind: "shape", shape: "rect", x: 100, y: 400, w: 200, h: 100 },
+        { id: "s2", kind: "shape", shape: "ellipse", x: 400, y: 400, w: 80, h: 80 },
+        { id: "t1", kind: "text", x: 120, y: 420, w: 160, text: "Hi" },
+      ]}
+    />
+  );
+}
+`;
+
+  test("a drag of two shapes and a text box: one change set moves all three by the same amount", () => {
+    const r = run(LAYERED, ["layer.s1", "layer.s2", "layer.t1"], { kind: "move", dx: 40, dy: -24 });
+    expect(r.text).toContain(`shape: "rect", x: 140, y: 376,`);
+    expect(r.text).toContain(`shape: "ellipse", x: 440, y: 376,`);
+    expect(r.text).toContain(`kind: "text", x: 160, y: 396,`);
+    expect(r.applied).toBe(3);
+    // They stay selected.
+    expect(r.selection).toEqual(["layer.s1", "layer.s2", "layer.t1"]);
+  });
+
+  test("with a part of the layout: the part's offset and the items' numbers, still one change set", () => {
+    const r = run(LAYERED, ["layer.s1", "title"], { kind: "move", dx: 16, dy: 0 });
+    expect(r.text).toContain(`shape: "rect", x: 116, y: 400,`);
+    expect(r.text).toContain(`title: { x: 16 }`);
+    expect(r.selection).toEqual(["layer.s1", "title"]);
+  });
+
+  test("Duplicate of free items: copied together beside the originals, the copies selected", () => {
+    const r = run(LAYERED, ["layer.s1", "layer.t1"], { kind: "duplicate" });
+    expect(r.text).toContain(`shape: "rect", x: 116, y: 416,`);
+    expect(r.text).toContain(`kind: "text", x: 136, y: 436,`);
+    expect(r.selection).toHaveLength(2);
+    expect(r.selection.every((p) => /^layer\./.test(p) && !["layer.s1", "layer.t1"].includes(p))).toBe(true);
+  });
+
+  test("what an undo step keeps of the selection: several together, one alone, or nothing", () => {
+    expect(manyPick(["layer.s1", "layer.s2", "layer.t1"])).toEqual({ pick: { kind: "part", part: "layer.s1" }, items: ["layer.s1", "layer.s2", "layer.t1"] });
+    expect(manyPick(["title"])).toEqual({ pick: { kind: "part", part: "title" } });
+    expect(manyPick([])).toBeNull();
   });
 });

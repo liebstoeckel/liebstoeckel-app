@@ -4,8 +4,9 @@
 // layer item, an `override` offset on a layout part), and the numbers are clamped
 // there as always.
 //
-// `snapBox` also runs in the deck's page as it is (its source is inlined into it,
-// beside the key functions), so it uses nothing from around it.
+// `snapBox`, `snapEdges` and `freeSpot` also run in the deck's page as they are (their
+// source is inlined into it, beside the key functions), so they use nothing from around
+// them.
 // The rest is the editor's. Pure and browser-safe; imports nothing.
 
 /** A part's box on the canvas, in canvas pixels. */
@@ -93,10 +94,13 @@ export function distributeBoxes(axis: DistributeAxis, boxes: readonly PlacedBox[
 }
 
 /** Where a dragged box snaps on one axis: its offset, and the line it met (an edge or
- *  a centre of the slide or of another part, or its own place). */
+ *  a centre of the slide or of another part, or its own place). `gaps`: it met an equal
+ *  gap instead, and these are the gaps that are equal now (from, to along the axis, at
+ *  `across` on the other axis), for the page to mark. */
 export interface AxisSnap {
   d: number;
   line: number;
+  gaps?: Array<{ from: number; to: number; across: number }>;
 }
 
 /**
@@ -140,7 +144,125 @@ export function snapBox(
       const dist = Math.abs(start - home);
       if (dist <= tol && (!best || dist < best.dist)) best = { d: by + (home - start), dist, line: home };
     }
+    // Equal gaps: the parts beside it in its row (or column) and the gaps between them;
+    // the box lands where its gap to a neighbour is one of those, or halfway between two.
+    const cs = (h ? box.y + d.y : box.x + d.x);
+    const cz = h ? box.h : box.w;
+    const row = others.filter((b) => {
+      const s = h ? b.y : b.x;
+      const z = h ? b.h : b.w;
+      return s < cs + cz && s + z > cs;
+    }).map((b) => ({ s: h ? b.x : b.y, e: (h ? b.x : b.y) + (h ? b.w : b.h), c0: h ? b.y : b.x, c1: (h ? b.y : b.x) + (h ? b.h : b.w) })).sort((a, b) => a.s - b.s);
+    let gapBest: { d: number; dist: number; line: number; gaps: Array<{ from: number; to: number; across: number }> } | null = null;
+    if (row.length >= 1) {
+      const across = (a: { c0: number; c1: number }) => (Math.max(a.c0, cs) + Math.min(a.c1, cs + cz)) / 2;
+      const pairs: Array<{ from: number; to: number; across: number }> = [];
+      for (let i = 0; i + 1 < row.length; i++) {
+        const a = row[i]!;
+        const b = row[i + 1]!;
+        if (b.s - a.e >= 1) pairs.push({ from: a.e, to: b.s, across: (across(a) + across(b)) / 2 });
+      }
+      const prev = row.filter((b) => b.e <= start + tol).sort((a, b) => b.e - a.e)[0];
+      const next = row.filter((b) => b.s >= start + size - tol).sort((a, b) => a.s - b.s)[0];
+      const consider = (at: number, mine: Array<{ from: number; to: number; across: number }>) => {
+        const dist = Math.abs(at - start);
+        if (dist <= tol && (!gapBest || dist < gapBest.dist)) gapBest = { d: by + (at - start), dist, line: at, gaps: mine };
+      };
+      for (const g of pairs) {
+        const len = g.to - g.from;
+        if (prev) consider(prev.e + len, [g, { from: prev.e, to: prev.e + len, across: across(prev) }]);
+        if (next) consider(next.s - len - size, [g, { from: next.s - len, to: next.s, across: across(next) }]);
+      }
+      if (prev && next && next.s - prev.e > size + 2) {
+        const at = (prev.e + next.s - size) / 2;
+        const len = at - prev.e;
+        consider(at, [{ from: prev.e, to: at, across: across(prev) }, { from: at + size, to: at + size + len, across: across(next) }]);
+      }
+    }
+    const g = gapBest as { d: number; dist: number; line: number; gaps: Array<{ from: number; to: number; across: number }> } | null;
+    if (g && (!best || g.dist < best.dist)) return { d: Math.round(g.d), line: g.line, gaps: g.gaps.map((x) => ({ from: Math.round(x.from), to: Math.round(x.to), across: Math.round(x.across) })) };
     return best ? { d: Math.round(best.d), line: best.line } : null;
   };
   return { x: axis(true), y: axis(false) };
+}
+
+/**
+ * Where the edges a resize pulls snap: `edges` are where the pulled vertical edge (`x`)
+ * and horizontal edge (`y`) are now, in canvas pixels (left out: that axis is not
+ * pulled). Each snaps to the nearest edge or centre of `others` or of `lines` (the
+ * canvas's edges and middle) within `px` screen pixels at `scale`. Returns how far each
+ * edge moves and the line it met, or null where nothing is near. Self-contained: the
+ * deck's page runs it too.
+ */
+export function snapEdges(
+  edges: { x?: number; y?: number },
+  others: ReadonlyArray<{ x: number; y: number; w: number; h: number }>,
+  o: { lines: { x: number[]; y: number[] }; scale: number; px?: number },
+): { x: AxisSnap | null; y: AxisSnap | null } {
+  const tol = (o.px ?? 6) / (o.scale > 0 ? o.scale : 1);
+  const axis = (h: boolean): AxisSnap | null => {
+    const e = h ? edges.x : edges.y;
+    if (typeof e !== "number" || !Number.isFinite(e)) return null;
+    const lines: number[] = (h ? o.lines.x : o.lines.y).slice();
+    for (const b of others) {
+      const s = h ? b.x : b.y;
+      const z = h ? b.w : b.h;
+      lines.push(s, s + z / 2, s + z);
+    }
+    let best: { d: number; dist: number; line: number } | null = null;
+    for (const l of lines) {
+      const dist = Math.abs(e - l);
+      if (dist <= tol && (!best || dist < best.dist)) best = { d: l - e, dist, line: l };
+    }
+    return best ? { d: Math.round(best.d), line: best.line } : null;
+  };
+  return { x: axis(true), y: axis(false) };
+}
+
+/**
+ * Where a new item of `size` goes when nothing says where: the first free spot beside
+ * the slide's content (`boxes`, canvas pixels), reading from the top left, at least
+ * `gap` from every box and `margin` from the canvas's edges, on a grid of `step`; the
+ * spot nearest to the content wins, then the one higher up, then the one further left.
+ * The middle of the slide when nothing is on it or nothing is free. Self-contained: the
+ * deck's page runs it too.
+ */
+export function freeSpot(
+  size: { w: number; h: number },
+  boxes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>,
+  o: { canvas?: { w: number; h: number }; margin?: number; gap?: number; step?: number } = {},
+): { x: number; y: number } {
+  const cw = o.canvas?.w ?? 1280;
+  const ch = o.canvas?.h ?? 720;
+  const margin = o.margin ?? 40;
+  const gap = o.gap ?? 24;
+  const step = o.step ?? 8;
+  const w = Math.max(1, Math.round(size.w));
+  const h = Math.max(1, Math.round(size.h));
+  const centre = { x: Math.round((cw - w) / 2), y: Math.round((ch - h) / 2) };
+  const shown = boxes.filter((b) => b.w >= 1 && b.h >= 1 && b.x < cw && b.y < ch && b.x + b.w > 0 && b.y + b.h > 0).slice(0, 200);
+  if (shown.length === 0) return centre;
+  let best: { x: number; y: number; dist: number } | null = null;
+  for (let y = margin; y + h <= ch - margin; y += step) {
+    for (let x = margin; x + w <= cw - margin; x += step) {
+      let dist = Infinity;
+      let free = true;
+      for (const b of shown) {
+        // How far apart the two boxes are (0 where they touch or overlap).
+        const dx = Math.max(b.x - (x + w), x - (b.x + b.w), 0);
+        const dy = Math.max(b.y - (y + h), y - (b.y + b.h), 0);
+        const d = Math.hypot(dx, dy);
+        if (d < gap) {
+          free = false;
+          break;
+        }
+        if (d < dist) dist = d;
+      }
+      if (!free) continue;
+      // Rounded to the grid, so a spot a pixel nearer does not beat one higher up.
+      const near = Math.round(dist / step);
+      if (!best || near < best.dist) best = { x, y, dist: near };
+    }
+  }
+  return best ? { x: best.x, y: best.y } : centre;
 }

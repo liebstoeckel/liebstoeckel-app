@@ -13,10 +13,10 @@ import type { BlockAction } from "./blocks";
 import type { Clip, ListOp, ListState } from "./model";
 import type { SlideAction } from "./entry";
 import { IMAGE_WORDS, type PictureChange, type PictureState } from "./image";
-import type { BarAction, BarState } from "./messages";
+import type { BarAction, BarState, PlaceKind } from "./messages";
 import type { PartFigure } from "./parts";
 import type { ManyChange, Op, PartChange } from "./model";
-import { ORDER_LAYER_WORDS, type LayerOrder, type LayerView } from "./model/layer";
+import { LAYER_NEW_TEXT, ORDER_LAYER_WORDS, type LayerOrder, type LayerView } from "./model/layer";
 import { HIGHLIGHTS, TONES } from "./plan";
 import { stepMarks } from "./model/text";
 import type { CharMarks } from "@liebstoeckel/components/markup";
@@ -74,7 +74,9 @@ export interface EditState {
   sized: { why: string | null; data?: string | null } | null;
   /** Two or more parts of a layout slide selected together (`part` is null then);
    *  `deleteWhy`: why Delete takes none of them (a list keeps its minimum). */
-  many?: { items: ManyItem[]; deleteWhy?: string | null } | null;
+  /** `copyWhy`: why they cannot be copied together (null: they can); left out where the
+   *  host does not copy several. */
+  many?: { items: ManyItem[]; deleteWhy?: string | null; copyWhy?: string | null } | null;
   /** A picked picture the host offers its tools for. */
   picture: PictureState | null;
   /** Something selected on the slide moves with the arrow keys. */
@@ -101,6 +103,9 @@ export interface EditState {
   /** `modes`: the host has the Look, Point and Edit switch under the stage (the
    *  dashboard); without it an Edit button turns Edit mode on and off (the dev shell). */
   host: { assistant?: boolean; slides?: boolean; nav?: boolean; point?: boolean; modes?: boolean; shortcuts?: boolean; selectAll?: boolean; walk?: boolean; layer?: LayerHost; newSlide?: { off: string | null };
+    /** The host places a new item where the person clicks (Insert arms a placing
+     *  cursor); `kind`: the one out now, null when none is. */
+    place?: { kind: PlaceKind | null };
     /** Change layout for the slide on the stage, or why not. */
     changeLayout?: { off: string | null } };
 }
@@ -130,8 +135,13 @@ export type EditAsk =
   /** Ops of the document model on the slide on the stage, as one change: the free
    *  layer's items put on it, ordered, styled, taken out. */
   | { ops: Op[] }
-  /** A picture from a file put on the slide's layer (at a point of the canvas). */
-  | { layerPicture: { file: File; at?: { x: number; y: number } } }
+  /** A picture from a file put on the slide's layer (at a point of the canvas, fitted
+   *  into `size` when one was drawn). */
+  | { layerPicture: { file: File; at?: { x: number; y: number }; size?: { w: number; h: number } } }
+  /** A placing cursor for a new item: a click on the slide says where it goes (`file`:
+   *  the picture it puts there). `now`: the same entry chosen again, so it goes at the
+   *  first free spot beside the content at once. */
+  | { placing: { kind: PlaceKind; w: number; h: number; file?: File; now?: boolean } }
   /** Each of the selected parts moved by its own amount (Align, Distribute), as one
    *  change; the selection stays. */
   | { place: PlaceMove[]; done?: string };
@@ -151,6 +161,8 @@ export interface EditActions {
   stopText(): void;
   /** Let go of the selected part, block, chart or picture. */
   unselect(): void;
+  /** Put the placing cursor away (Esc while a new item waits for its place). */
+  cancelPlace?(): void;
   /** Leave Edit mode. */
   leave(): void;
   /** Hand the selection to the assistant as a pointer for the next message. */
@@ -314,6 +326,8 @@ export interface RunArg {
   value?: string | null;
   file?: File;
   point?: { x: number; y: number };
+  /** The size drawn for a new item at `point` (a line's other end, as how far it is). */
+  size?: { w: number; h: number };
   /** A crop: the point of the picture that stays in view (percent) and its zoom (1 to 4). */
   crop?: { x: number; y: number; zoom: number };
   key?: string;
@@ -860,6 +874,7 @@ function railWalk(id: "rail.prev" | "rail.next" | "rail.first" | "rail.last", ti
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const styledNow = (c: PartCurrent) => c.moved || !!c.tone || !!c.size || !!c.align || c.bold || c.italic || c.hidden;
 
+const LAYER_ITEM = /^layer\.[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 const COPY_LAYOUT = "Copy and paste of whole parts work on slides made from a layout. Click into a text to copy its words.";
 const COPY_NOT = "Only texts, bullets and figures can be copied by hand.";
 const PASTE_KEYS = "Nothing copied here yet. To paste from another app, press Ctrl+V (Cmd+V on a Mac).";
@@ -867,8 +882,9 @@ const PASTE_KEYS = "Nothing copied here yet. To paste from another app, press Ct
 /** Why the selection is never copied, cut or pasted onto by hand (left out of the
  *  toolbar and the menus, said when its key is pressed), null when it is, "hidden"
  *  with nothing selected. */
-function clipWhy(s: EditState): { absent: string } | null | "hidden" {
-  if (s.many) return { absent: ONE_AT_A_TIME };
+function clipWhy(s: EditState): { absent: string } | { disabled: string } | null | "hidden" {
+  // Several parts: together where the host copies several and they go together.
+  if (s.many) return s.many.copyWhy === undefined ? { absent: ONE_AT_A_TIME } : s.many.copyWhy ? { disabled: s.many.copyWhy } : null;
   if (s.part) return null;
   if (s.block) return { absent: COPY_LAYOUT };
   if (s.sized || s.picture) return { absent: COPY_NOT };
@@ -1009,14 +1025,36 @@ function shapeSetting(id: "layer.fill" | "layer.outline" | "layer.weight" | "lay
   };
 }
 
-/** Where a new item goes: at the point the menu was opened (canvas pixels), else in the
- *  middle of the slide. */
-function newItem(kind: "text" | "rect" | "ellipse" | "line" | "arrow", at?: { x: number; y: number }): Record<string, unknown> {
-  const size = kind === "text" ? { w: 320 } : kind === "line" || kind === "arrow" ? { w: 240, h: 0 } : { w: 240, h: 160 };
-  const x = at ? Math.round(at.x) : Math.round(640 - size.w / 2);
-  const y = at ? Math.round(at.y) : Math.round(360 - (kind === "text" ? 16 : kind === "line" || kind === "arrow" ? 0 : 80));
-  if (kind === "text") return { kind: "text", x, y, ...size, text: "Text" };
-  return { kind: "shape", shape: kind, x, y, ...size };
+const PLACE_NOUN: Record<PlaceKind, string> = { text: "text box", picture: "picture", rect: "rectangle", ellipse: "ellipse", line: "line", arrow: "arrow" };
+
+/** What the editor says while a new item waits for its place. */
+export function placeWords(kind: PlaceKind): string {
+  const line = kind === "line" || kind === "arrow";
+  return `Click on the slide where the ${PLACE_NOUN[kind]} goes, or drag ${line ? "from one end to the other" : "to draw it"}. Enter puts it beside what is on the slide; Esc puts it away.`;
+}
+
+/** A new item's own size, in canvas pixels (a text box's height follows its words; a
+ *  line's is how far down its other end is). */
+export function newItemSize(kind: PlaceKind): { w: number; h: number } {
+  if (kind === "text") return { w: 320, h: 40 };
+  if (kind === "line" || kind === "arrow") return { w: 240, h: 0 };
+  if (kind === "picture") return { w: 480, h: 320 };
+  return { w: 240, h: 160 };
+}
+
+/** A new item: its top-left corner at `at` (canvas pixels: where the person clicked or
+ *  the menu was opened), else in the middle of the slide; `size` as the person drew it
+ *  (a line's other end, as how far it is from the first), else its own. */
+export function newItem(kind: "text" | "rect" | "ellipse" | "line" | "arrow", at?: { x: number; y: number }, size?: { w: number; h: number }): Record<string, unknown> {
+  const own = newItemSize(kind);
+  const line = kind === "line" || kind === "arrow";
+  const drawn = size && Number.isFinite(size.w) && Number.isFinite(size.h) && (line ? Math.hypot(size.w, size.h) >= 8 : Math.abs(size.w) >= 8);
+  const w = drawn ? Math.round(line ? size!.w : Math.min(1280, Math.max(kind === "text" ? 40 : 8, Math.abs(size!.w)))) : own.w;
+  const h = drawn ? Math.round(line ? size!.h : Math.min(720, Math.max(8, Math.abs(size!.h)))) : own.h;
+  const x = at ? Math.round(at.x) : Math.round(640 - w / 2);
+  const y = at ? Math.round(at.y) : Math.round(360 - (kind === "text" ? 16 : line ? 0 : h / 2));
+  if (kind === "text") return { kind: "text", x, y, w, text: LAYER_NEW_TEXT };
+  return { kind: "shape", shape: kind, x, y, w, h };
 }
 
 const INSERT_WORDS: Record<"text" | "rect" | "ellipse" | "line" | "arrow" | "picture", [string, string]> = {
@@ -1028,8 +1066,11 @@ const INSERT_WORDS: Record<"text" | "rect" | "ellipse" | "line" | "arrow" | "pic
   arrow: ["Arrow", "move-up-right"],
 };
 
-/** Put a text box, a picture or a shape on this slide: in the middle (the toolbar) or
- *  where the menu was opened (the slide's menu), selected; a text box ready to type. */
+/** Put a text box, a picture or a shape on this slide, selected (a text box ready to
+ *  type): where the menu was opened (the slide's menu), or, from the toolbar, where the
+ *  person then clicks on the slide (a placing cursor; a drag draws its size, Esc puts it
+ *  away, Enter or this entry again puts it at the first free spot beside the content);
+ *  in the middle where the host has no placing cursor. */
 function insertOn(kind: "text" | "rect" | "ellipse" | "line" | "arrow" | "picture"): Command {
   const [title, icon] = INSERT_WORDS[kind];
   return {
@@ -1047,12 +1088,18 @@ function insertOn(kind: "text" | "rect" | "ellipse" | "line" | "arrow" | "pictur
       if (kind === "picture" && !l.pictures) return { disabled: "Put the picture in the deck's folder and ask your agent to place it on the slide." };
       return "shown";
     },
-    run(_s, _a, arg) {
+    run(s, _a, arg) {
+      const place = s.host.place;
+      const size = newItemSize(kind);
+      // Chosen again while its cursor is out: at the first free spot, now.
+      if (place && place.kind === kind && !arg?.point) return edit({ placing: { kind, ...size, now: true } });
       if (kind === "picture") {
         if (!arg?.file) return { input: "picture-file" };
-        return edit({ layerPicture: { file: arg.file, ...(arg.point ? { at: arg.point } : {}) } });
+        if (place && !arg.point) return edit({ placing: { kind, ...size, file: arg.file } });
+        return edit({ layerPicture: { file: arg.file, ...(arg.point ? { at: arg.point } : {}), ...(arg.size ? { size: arg.size } : {}) } });
       }
-      return ops([{ op: "insert", list: "layer", value: newItem(kind, arg?.point) }]);
+      if (place && !arg?.point) return edit({ placing: { kind, ...size } });
+      return ops([{ op: "insert", list: "layer", value: newItem(kind, arg?.point, arg?.size) }]);
     },
   };
 }
@@ -1077,7 +1124,7 @@ const LAYER_COMMANDS: readonly Command[] = [
 const CLIPBOARD: readonly Command[] = [
   {
     id: "copy",
-    title: (s) => (s.part ? `Copy ${s.part.noun}` : "Copy"),
+    title: (s) => (s.part ? `Copy ${s.part.noun}` : s.many ? "Copy them" : "Copy"),
     group: "clipboard",
     icon: "copy",
     keys: ["Mod+C"],
@@ -1092,7 +1139,7 @@ const CLIPBOARD: readonly Command[] = [
   },
   {
     id: "cut",
-    title: (s) => (s.part ? `Cut ${s.part.noun}` : "Cut"),
+    title: (s) => (s.part ? `Cut ${s.part.noun}` : s.many ? "Cut them" : "Cut"),
     group: "clipboard",
     icon: "scissors",
     keys: ["Mod+X"],
@@ -1102,6 +1149,8 @@ const CLIPBOARD: readonly Command[] = [
       if (s.text) return "hidden";
       const why = clipWhy(s);
       if (why) return why;
+      // Several that copy together leave their lists (or the slide) as Delete takes them.
+      if (s.many) return s.many.deleteWhy ? { disabled: s.many.deleteWhy } : "shown";
       if (s.part?.layer) return s.part.copyWhy ? { disabled: s.part.copyWhy } : "shown";
       const l = wholeItem(s);
       if (!l) return { disabled: `${capital(s.part!.noun)} stays on the slide: copy it instead.` };
@@ -1111,7 +1160,7 @@ const CLIPBOARD: readonly Command[] = [
   },
   {
     id: "paste",
-    title: (s) => (s.text ? "Paste at the caret" : !s.part && !s.many && !s.block && !s.sized && !s.picture ? "Paste on this slide" : s.list && s.list.index !== null && !s.list.piece ? `Paste after ${s.part?.noun ?? "it"}` : s.part && !s.list ? `Paste over ${s.part.noun}` : "Paste"),
+    title: (s) => (s.text ? "Paste at the caret" : s.many ? "Paste" : !s.part && !s.many && !s.block && !s.sized && !s.picture ? "Paste on this slide" : s.list && s.list.index !== null && !s.list.piece ? `Paste after ${s.part?.noun ?? "it"}` : s.part && !s.list ? `Paste over ${s.part.noun}` : "Paste"),
     group: "clipboard",
     icon: "clipboard-paste",
     keys: ["Mod+V"],
@@ -1123,6 +1172,9 @@ const CLIPBOARD: readonly Command[] = [
       const why = clipWhy(s);
       // Nothing selected: a copied text box, picture or shape goes on this slide.
       if (why === "hidden") return s.on && s.host.layer?.ok ? "shown" : "hidden";
+      // Several selected: copied items of the free layer go on the slide (the host says
+      // so for anything else).
+      if (s.many && s.many.copyWhy !== undefined) return "shown";
       return why ?? "shown";
     },
     run(_s, a, arg) {
@@ -1142,7 +1194,7 @@ const CLIPBOARD: readonly Command[] = [
     keyWhen: "with a bullet or a figure selected",
     changes: true,
     when(s) {
-      if (s.many && !s.text) return s.many.items.some((i) => i.item) ? "shown" : { absent: "Only bullets and figures can be duplicated." };
+      if (s.many && !s.text) return s.many.items.some((i) => i.item || LAYER_ITEM.test(i.path)) ? "shown" : { absent: "Only bullets, figures, text boxes, pictures and shapes can be duplicated." };
       if (s.text || !s.part) return "hidden";
       if (s.part.layer) return "shown";
       const l = s.list && s.list.index !== null ? s.list : null;
@@ -1519,14 +1571,20 @@ export const COMMANDS: readonly Command[] = [
     id: "escape",
     title: (s) => {
       const l = selectionLevel(s);
+      if (s.host.place?.kind) return "Put the new item away";
       return l === "text" ? "Stop typing, keep the part selected" : l === "object" ? (s.many ? "Let go of the parts" : "Let go of the part") : "Nothing is selected";
     },
     group: "select",
     icon: "x",
     keys: ["Escape"],
     keyWhen: "Edit mode stays on until you leave it (E, or Look)",
-    when: (s) => (!s.on ? "hidden" : selectionLevel(s) === "none" ? { disabled: s.host.modes ? STAYS_ON.modes : STAYS_ON.button } : "shown"),
+    when: (s) => (!s.on ? "hidden" : s.host.place?.kind ? "shown" : selectionLevel(s) === "none" ? { disabled: s.host.modes ? STAYS_ON.modes : STAYS_ON.button } : "shown"),
     run(s, a) {
+      // A new item waiting for its place: Esc puts it away first.
+      if (s.host.place?.kind && a.cancelPlace) {
+        a.cancelPlace();
+        return null;
+      }
       const l = selectionLevel(s);
       if (l === "text") a.stopText();
       else if (l === "object") a.unselect();

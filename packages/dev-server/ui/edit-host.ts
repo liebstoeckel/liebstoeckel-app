@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { SELECT_PART, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -62,7 +62,9 @@ export interface EditView {
   heading: EditBox | null;
   /** Two or more parts of a layout slide selected together (`layoutPart` is null then),
    *  each as its file stated it at the last read. */
-  many: { slide: number; names: string[]; parts: Array<Omit<NonNullable<EditView["layoutPart"]>, "box">> } | null;
+  /** `clip`: all of them as one clip (null with `copyWhy` when they do not copy together;
+   *  left out until the server said). */
+  many: { slide: number; names: string[]; parts: Array<Omit<NonNullable<EditView["layoutPart"]>, "box">>; clip?: Clip | null; copyWhy?: string | null } | null;
   /** A drag is going on the page: the bar lets the pointer through. */
   dragging: boolean;
   /** The context menu, open where the right click was (fractions of the frame). */
@@ -107,6 +109,8 @@ export interface EditHost {
 export interface Place {
   pick: Pick;
   text?: { from: number; to: number };
+  /** Several parts selected together, by name (`pick` is the first of them). */
+  items?: string[];
 }
 
 export interface EditHostOptions {
@@ -166,6 +170,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   const redo: Step[] = [];
   /** What is selected now, as the page can select it again. */
   const placeNow = (): Place | null => {
+    if (v.many && v.many.names.length >= 2) return manyPick(v.many.names);
     const pick: Pick | null = selected ?? (selectedPart ? { kind: "part", part: selectedPart } : picked);
     if (!pick) return null;
     return v.session?.range ? { pick, text: v.session.range } : { pick };
@@ -223,6 +228,15 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** The page writes the selected part's clip on a copy (a key pressed there lets only the
    *  page's own window write the clipboard in every browser): sent whenever it changes. */
   function syncClip() {
+    const mn = v.on && v.many && v.many.clip !== undefined ? v.many : null;
+    if (mn) {
+      // Several selected: the clip of all of them, bound to their names.
+      const key = `${mn.slide}\n${mn.names.join(" ")}\n${mn.clip ? JSON.stringify(mn.clip) : ""}`;
+      if (partOut?.key === key) return;
+      partOut = { id: ++clipSeq, key, clip: mn.clip ?? null };
+      post(clipMessage(partOut.id, mn.slide, { items: mn.names.slice() }, mn.clip ?? null));
+      return;
+    }
     const p = v.on && !v.many && v.layoutPart && selectedPart === v.layoutPart.name ? v.layoutPart : null;
     if (!p) return;
     const slide = currentSlide();
@@ -272,7 +286,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     // mark too; typing selects its part); the page holds it until that slide shows.
     if (last.slide !== currentSlide()) opts.goto?.(last.slide);
     const place = fromRedo ? last.after : last.before;
-    if (place) post({ type: "edit-select", slide: last.slide, pick: place.pick, ...(place.text && last.group === undefined ? { text: place.text } : {}) });
+    // Several selected before (or after) the change: selected together again.
+    if (place?.items && place.items.length >= 2) await selectItems(place.items, last.slide);
+    else if (place) {
+      if (v.many) set({ many: null });
+      post({ type: "edit-select", slide: last.slide, pick: place.pick, ...(place.text && last.group === undefined ? { text: place.text } : {}) });
+    }
     // The selected layout part's bar shows its styles as the file has them now.
     if (selectedPart) void refreshPart(selectedPart, currentSlide());
     else if (v.many) filesChanged();
@@ -286,6 +305,19 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   let conflict: TextConflict | null = null;
   /** This tab's last copy: what the bar's and the menu's Paste use. */
   let lastCopy: Clip | null = null;
+  /** The text box the text being typed in belongs to (its session), if it is one. */
+  let sessionBox: { session: number; path: string } | null = null;
+  /** A text box this tab just put on the slide (its insert still the step on top of the
+   *  undo stack): taken back again when typing in it ends with nothing typed. */
+  let fresh: { path: string; step: Step } | null = null;
+  /** The placing cursor out on the page: what a click there puts on the slide. */
+  let placing: { kind: PlaceKind; slide: number; w: number; h: number } | null = null;
+  const cancelPlace = () => {
+    if (!placing) return;
+    placing = null;
+    post({ type: "edit-place", arm: null });
+    set({ notice: null });
+  };
   let keepSeq = 0;
   const format = (action: BarAction) => {
     if (!v.session) return;
@@ -322,6 +354,36 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (m && m.empty.length > 0 && v.on && currentSlide() === slide) await listOp({ kind: "ops", ops: m.empty });
   };
 
+  /** A text box left with no words when typing in it ends goes, as one undo step with
+   *  its last typing; one just put on the slide and left as it came (nothing typed) is
+   *  taken back with its insert, so Undo has nothing to take back for it. */
+  const dropEmptyBox = async (path: string, session: number, slide: number) => {
+    const a = (await ask({ action: "box", slideIndex: slide, path })) as Answer & { left?: unknown };
+    if (a.ok !== true || (a.left !== "blank" && a.left !== "start") || !v.on || currentSlide() !== slide) return;
+    const top = undo[undo.length - 1];
+    if (a.left === "start") {
+      const f = fresh;
+      if (!f || f.path !== path || !top || f.step !== top) return;
+      fresh = null;
+      const r = await ask({ action: "ops", undo: { file: top.file, splices: top.splices } });
+      if (r.ok !== true) return;
+      if (undo[undo.length - 1] === top) undo.pop();
+    } else {
+      const r = await request(slide, { kind: "ops", ops: [{ op: "remove", path }] });
+      if (r.ok !== true) return;
+      // With the typing that emptied it: one Undo brings the box back with its words.
+      const typing = top?.group !== undefined && top.group.startsWith(`typing:${session}:`) ? top.group : undefined;
+      if (typeof r.file === "string" && Array.isArray(r.inverse) && r.inverse.length > 0) pushStep(r.file, r.inverse as Splice[], null, undefined, typing);
+      fresh = null;
+    }
+    if (selectedPart === path) {
+      selectedPart = null;
+      post({ type: "edit-select", pick: null });
+      set({ layoutPart: null, part: null });
+    }
+    saved();
+  };
+
   const onMessage = async (e: MessageEvent) => {
     if (e.source !== iframe.contentWindow || e.origin !== location.origin) return;
     const m = readFrameEdit(e.data, DEV_EDIT_FRAME);
@@ -355,6 +417,22 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       return;
     }
     if (m.type === "edit-drag") return onDrag(m, slide);
+    if (m.type === "edit-place") {
+      const pl = placing;
+      if (m.phase === "cancel") {
+        if (pl) {
+          placing = null;
+          set({ notice: null });
+        }
+        return;
+      }
+      // Only for the cursor this side put out, on the slide shown, once.
+      if (!pl || m.slide !== slide || pl.slide !== slide || pl.kind === "picture") return;
+      placing = null;
+      set({ notice: null });
+      void listOp({ kind: "ops", ops: [{ op: "insert", list: "layer", value: newItem(pl.kind, m.at, m.size) }] });
+      return;
+    }
     if (m.type === "edit-key") {
       // Only while the deck's frame has the focus: a real key in the page means it
       // has, so a key posted at any other time is deck code's, and dropped.
@@ -422,6 +500,18 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const names = parts.map((x) => x.name);
     post({ type: "edit-select", slide, items: names });
     set({ many: { slide, names, parts }, layoutPart: null, part: null, block: null, session: null, notice: { text: `${COUNT[names.length] ?? names.length} parts selected. Shift+click adds or takes one out, Esc lets go.` } });
+    void manyClip();
+  }
+  /** The clip of the parts selected together, from their file on disk (what a copy of
+   *  them writes), or why they do not copy together. */
+  async function manyClip() {
+    const mn = v.many;
+    if (!mn) return;
+    const a = (await ask({ action: "clip", slideIndex: mn.slide, paths: mn.names })) as Answer & { clip?: unknown; why?: unknown };
+    const now = v.many;
+    if (!now || now.slide !== mn.slide || now.names.join(" ") !== mn.names.join(" ")) return;
+    const clip = a.ok === true && a.clip && typeof a.clip === "object" ? readClipJson({ ...(a.clip as object), liebstoeckel: 1 }) : null;
+    set({ many: { ...now, clip, copyWhy: clip ? null : typeof a.why === "string" ? a.why : CLIP_WORDS.many } });
   }
   /** Align and Distribute: each selected part moved by its own amount, as one undo step;
    *  the selection stays. Only parts this shell selected, on the slide shown. */
@@ -436,7 +526,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ saving: null, notice: { text: words(a) } });
       return words(a);
     }
-    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], null, null);
+    // The selection stays: Undo and Redo select the same parts.
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[]);
     saved();
     const applied = typeof a.many?.applied === "number" ? a.many.applied : 0;
     const skipped = typeof a.many?.skipped === "number" ? a.many.skipped : 0;
@@ -461,10 +552,11 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       set({ saving: null, notice: { text: words(a) } });
       return words(a);
     }
-    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], null, null);
-    saved();
     const r = a.many;
     const sel = Array.isArray(r?.selection) ? r.selection.filter((x): x is string => typeof x === "string" && selectable(x)) : mn.names;
+    // Undo selects them again; Redo what the change selected.
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], manyPick(sel));
+    saved();
     const applied = typeof r?.applied === "number" ? r.applied : 0;
     const skipped = typeof r?.skipped === "number" ? r.skipped : 0;
     const told = typeof a.words === "string" ? a.words : skipped > 0 ? `Changed ${(COUNT[applied] ?? applied).toString().toLowerCase()} of the ${(COUNT[applied + skipped] ?? applied + skipped).toString().toLowerCase()} selected parts. The others do not take this.` : null;
@@ -532,6 +624,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       post({ type: "edit-select", seq: m.seq, ok, marks, ...(!ok && a.code === "stale" ? { code: "stale" as const } : {}), ...(listText ? { list: listText } : {}) });
       if (ok) {
         pendingMark = null;
+        const tp = what.target.kind === "rich" && typeof what.target.part === "string" && /^layer\./.test(what.target.part) ? what.target.part : null;
+        sessionBox = tp ? { session: m.seq, path: tp } : null;
         set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
       } else if (a.code !== "stale") set({ notice: { text: words(a) } });
       return;
@@ -624,6 +718,11 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         w.run();
       }
       void dropEmptyTexts(slide);
+      const box = sessionBox && sessionBox.session === m.session ? sessionBox : null;
+      if (box) {
+        sessionBox = null;
+        void dropEmptyBox(box.path, box.session, slide);
+      }
       return;
     }
     if (m.phase === "miss") {
@@ -803,7 +902,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       clearTimeout(followTimer);
       followTimer = setTimeout(() => {
         const mn = v.many;
-        if (mn && v.on) void partViews(mn.names, currentSlide()).then((parts) => v.many === mn && (parts.length >= 2 ? set({ many: { slide: mn.slide, names: parts.map((x) => x.name), parts } }) : void selectItems(parts.map((x) => x.name), currentSlide(), parts)));
+        if (mn && v.on) void partViews(mn.names, currentSlide()).then((parts) => v.many === mn && (parts.length >= 2 ? (set({ many: { slide: mn.slide, names: parts.map((x) => x.name), parts } }), void manyClip()) : void selectItems(parts.map((x) => x.name), currentSlide(), parts)));
       }, 150);
       return;
     }
@@ -884,11 +983,24 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     const sel = readOpSelection(a.selection);
     const before = placeNow();
-    const after: Place | null = sel ? { pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : null;
-    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) pushStep(a.file, a.inverse as Splice[], after, before);
+    // Several pasted at once: all of them selected afterwards.
+    const pasted = (a as { many?: { selection?: unknown } }).many?.selection;
+    const many = Array.isArray(pasted) && pasted.length >= 2 && pasted.every((x) => typeof x === "string" && selectable(x)) ? (pasted as string[]) : null;
+    const after: Place | null = many ? manyPick(many) : sel ? { pick: pickOf(sel, a.file), ...(sel.text ? { text: { from: sel.text.from, to: sel.text.to } } : {}) } : null;
+    if (typeof a.file === "string" && Array.isArray(a.inverse) && a.inverse.length > 0) {
+      pushStep(a.file, a.inverse as Splice[], after, before);
+      // A new text box: taken back again if nothing is typed in it.
+      const one = "kind" in op && op.kind === "ops" && op.ops.length === 1 ? op.ops[0] : null;
+      fresh = one && one.op === "insert" && "list" in one && one.list === "layer" && (one.value as { kind?: unknown } | undefined)?.kind === "text" && sel && /^layer\./.test(sel.path) ? { path: sel.path, step: undo[undo.length - 1]! } : null;
+    }
     const told = said ?? (typeof a.words === "string" ? a.words : null);
     set({ notice: told ? { text: told } : null });
     saved();
+    if (many) {
+      await selectItems(many, slide);
+      if (told) set({ notice: { text: told } });
+      return null;
+    }
     // What the change selects (the new bullet with its text to type in, the one in a
     // deleted one's place), once the slide shows it.
     if (sel) {
@@ -904,6 +1016,18 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   function copyOrCut(what: "copy" | "cut", written?: Clip): string | null {
     const p = v.layoutPart;
     const fail = (text: string) => (set({ notice: { text } }), text);
+    const mn = v.many;
+    if (mn) {
+      // Several parts: together in one clip, keeping their places (or why not).
+      const clip = written ?? mn.clip ?? null;
+      if (!clip) return fail(mn.copyWhy ?? CLIP_WORDS.many);
+      lastCopy = clip;
+      if (!written) void writeClip(clip);
+      const n = COUNT[mn.names.length] ?? String(mn.names.length);
+      if (what === "copy") return (set({ notice: { text: `${n} parts copied.` } }), null);
+      void manyChange({ kind: "delete" }).then((why) => why === null && set({ notice: { text: `${n} parts cut. Paste puts them back, on this slide or another.` } }));
+      return null;
+    }
     if (!p || selectedPart !== p.name) return fail(selected ? "Copy and paste of whole parts work on slides made from a layout. Click into a text to copy its words." : CLIP_WORDS.select);
     if (!p.clip) return fail(p.copyWhy ?? CLIP_WORDS.notHere);
     lastCopy = written ?? p.clip;
@@ -932,7 +1056,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
     const name = selectedPart;
     // A copied text box, picture or shape goes on the slide, whatever is selected.
-    if (clip.kind === "item" && clip.noun === "layer") return (void listOp({ kind: "paste", path: name ?? "", clip }), null);
+    if ((clip.kind === "item" || clip.kind === "items") && clip.noun === "layer") return (void listOp({ kind: "paste", path: name ?? "", clip }), null);
     if (!name) {
       const text = selected ? CLIP_WORDS.notLayout : CLIP_WORDS.select;
       return (set({ notice: { text } }), text);
@@ -970,7 +1094,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       list: v.layoutPart?.list ?? null,
       block: v.part === "block" ? { noun: v.block?.noun ?? "part", options: v.block?.options ?? null, why: v.block?.options ? null : "This part changed since the slide was shown. Click it again in a moment." } : null,
       sized: sized ? { why: null } : null,
-      many: v.many ? { items: v.many.parts.map((x) => ({ path: x.name, noun: x.noun, text: x.text, current: x.current, item: !!x.list && x.list.index !== null && !x.list.piece })), deleteWhy: null } : null,
+      many: v.many ? { items: v.many.parts.map((x) => ({ path: x.name, noun: x.noun, text: x.text, current: x.current, item: !!x.list && x.list.index !== null && !x.list.piece })), deleteWhy: null, copyWhy: v.many.clip ? null : (v.many.copyWhy ?? null) } : null,
       picture: null,
       movable: v.part === "block" || v.part === "moves" || !!v.layoutPart || !!v.many,
       boxes: boxes && boxes.slide === currentSlide() ? boxes.at : null,
@@ -979,7 +1103,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       rail: null,
       // Text boxes and shapes go on the slide by hand; pictures are the agent's here (the
       // deck's folder holds them). The server says why a slide takes none.
-      host: { nav: !!opts.goto, shortcuts: true, selectAll: true, walk: true, layer: { ok: true } },
+      host: { nav: !!opts.goto, shortcuts: true, selectAll: true, walk: true, layer: { ok: true }, place: { kind: placing?.kind ?? null } },
     };
   }
 
@@ -993,6 +1117,21 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
 
   const actions: EditActions = {
     edit: (ask: EditAsk) => {
+      if ("placing" in ask) {
+        const p = ask.placing;
+        if (p.kind === "picture") return null;
+        if (p.now) {
+          // The same entry again: at the first free spot beside the content, now.
+          if (placing) post({ type: "edit-place", spot: { w: placing.w, h: placing.h } });
+          return null;
+        }
+        placing = { kind: p.kind, slide: currentSlide(), w: p.w, h: p.h };
+        post({ type: "edit-place", arm: { kind: p.kind, w: p.w, h: p.h } });
+        set({ notice: { text: placeWords(p.kind) } });
+        // The page takes the click: the focus goes there.
+        iframe.focus();
+        return null;
+      }
       if ("many" in ask) return manyChange(ask.many);
       if ("place" in ask) return placeChange(ask.place, ask.done);
       if ("mark" in ask) return (format(ask.mark), null);
@@ -1016,6 +1155,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     nudge: (dx, dy) => post({ type: "edit-preview", nudge: { dx, dy } }),
     stopText: () => post({ type: "edit-stop" }),
     unselect,
+    cancelPlace,
     leave: () => setOn(false),
     navigate: (dir) => opts.goto?.(Math.max(0, currentSlide() + (dir === "next" ? 1 : -1))),
     shortcuts: () => set({ sheet: !v.sheet, menu: null }),
@@ -1053,6 +1193,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       selected = null;
       picked = null;
       selectedPart = null;
+      placing = null;
     }
     set({ menu: null, sheet: false, on, session: on ? v.session : null, notice: null, part: on ? v.part : null, block: on ? v.block : null, layoutPart: on ? v.layoutPart : null, many: on ? v.many : null });
     if (on) void refreshMarks();
@@ -1098,6 +1239,13 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       if (from === "editor" && words && !words.isCollapsed && (e.ctrlKey || e.metaKey) && /^[cx]$/i.test(e.key)) return false;
       // A paste in the shell outside its fields: its paste event comes in every browser.
       if (from === "editor" && !field && typeof KeyboardEvent !== "undefined" && e instanceof KeyboardEvent) catchPaste(e, mac);
+      // A new item waiting for its place: Enter puts it at the first free spot beside the
+      // slide's content (Esc, the escape command, puts it away).
+      if (placing && !field && e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        post({ type: "edit-place", spot: { w: placing.w, h: placing.h } });
+        e.preventDefault?.();
+        return true;
+      }
       const taken = runKey(e, from, { field });
       if (taken) e.preventDefault?.();
       return taken;

@@ -13,10 +13,10 @@ export { boxOpen, planBoxOverride, sizedParts, type BoxOptions, type Sized } fro
 export { componentEditOp, componentPath, planComponentOp, type ComponentOp } from "./component";
 export { canAddFirstSlide, planEntryOp, readEntry, slideActionOp, SLIDE_WORDS, type EntryNode, type EntryOp, type EntryPlanned, type NewSlide } from "./entry";
 export { blockPathAt, planInsertOp, type InsertOp, type InsertPlanned, type SlideContext } from "./insert";
-export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipFormats, copyClip, htmlLines, itemText, plainLines, readClip, readClipJson, wordsClip, type Clip, type ClipStrings, type LastCopy } from "./clipboard";
+export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipFormats, copyClip, copyManyClip, htmlLines, itemText, plainLines, readClip, readClipJson, wordsClip, type Clip, type ClipStrings, type LastCopy } from "./clipboard";
 export { PASTE_WORDS, planDuplicate, planPaste, planPasteTyping, type PastePlanned } from "./paste";
-export { MANY_WORDS, nounList, outermost, planMany, manyListBounds, withoutContainers, type ManyChange, type ManyPlanned } from "./many";
-export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, ORDER_LAYER_WORDS, planLayerOp, planLayerPaste, readLayer, seenOrder, behindWhy, type LayerDoc, type LayerOrder, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
+export { MANY_WORDS, manyPick, nounList, outermost, planMany, manyListBounds, withoutContainers, type ManyChange, type ManyPlanned } from "./many";
+export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, ORDER_LAYER_WORDS, planLayerOp, planLayerPaste, readLayer, seenOrder, textBoxLeft, behindWhy, type LayerDoc, type LayerOrder, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
 export { FREE_WORDS, freeable, freedOf, freedPart, freeWhy, mirrorPart, type FreeBox, type FreeOp, type UnfreeOp } from "./free";
 export { galleryLayouts, layoutHint, layoutSlideText, layoutSuffix, newSlideTitle, type GalleryLayout } from "./new-slide";
 export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout, type LayoutChangePlanned } from "./map-layout";

@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, answerHit, applySplices, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, readTarget, slidePlaceholders, wordsOf, type CatalogEntry, type SlideFiles } from "./edit";
+import { LAYER_PATH, PART_NAME, SELECT_MAX, WORDS, answerHit, applySplices, copyManyClip, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, readTarget, slidePlaceholders, textBoxLeft, wordsOf, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -348,6 +348,9 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     // The words selected in the text being typed, with their marks as the file has them
     // (what a copy of them writes): read only too.
     if (body.action === "words") return handWords(body, readSource, slideFiles);
+    // Several selected parts as one clip (what a copy of them writes), and what is left in
+    // a text box once typing in it ended: read only too.
+    if (body.action === "clip" || body.action === "box") return handRead(body, readSource, slideFiles);
     if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
     if (body.action !== "hit" && body.action !== "ops") return { ok: false, code: "invalid", words: WORDS.invalid };
     if (body.action === "ops" && body.undo !== undefined) {
@@ -394,6 +397,21 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
     writeSource(plan.file, r.text);
     return { ok: true, file: plan.file, inverse: r.inverse, ...shifts, ...extra };
+  }
+
+  /** The clip of several parts of a slide (`clip`, null with `why` when they do not copy
+   *  together), or what is left in one of its text boxes (`left`), from the file on disk. */
+  function handRead(body: { action?: unknown; slideIndex?: unknown; paths?: unknown; path?: unknown }, read: (file: string) => string | null, files: (i: number) => SlideFiles | null): unknown {
+    const index = typeof body.slideIndex === "number" && Number.isInteger(body.slideIndex) && body.slideIndex >= 0 ? body.slideIndex : -1;
+    const file = index >= 0 ? (files(index)?.file ?? null) : null;
+    const src = file ? read(file) : null;
+    if (!file || src === null) return { ok: false, code: "not-on-slide", words: WORDS["not-on-slide"] };
+    const name = (x: unknown): x is string => typeof x === "string" && (PART_NAME.test(x) || LAYER_PATH.test(x));
+    if (body.action === "box") return name(body.path) && LAYER_PATH.test(body.path) ? { ok: true, left: textBoxLeft(file, src, body.path) } : { ok: false, code: "invalid", words: WORDS.invalid };
+    const paths = Array.isArray(body.paths) && body.paths.length <= SELECT_MAX && body.paths.every(name) ? (body.paths as string[]) : null;
+    if (!paths || paths.length === 0) return { ok: false, code: "invalid", words: WORDS.invalid };
+    const c = copyManyClip(file, src, paths);
+    return "why" in c ? { ok: true, clip: null, why: c.why } : { ok: true, clip: c };
   }
 
   /** The clip of the words [a, b) of a layout's text on a slide, from the file on disk;
