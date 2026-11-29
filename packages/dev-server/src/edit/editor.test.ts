@@ -92,6 +92,14 @@ describe("paste", () => {
   test("the dev route reads Place freely and Put back, the page's box checked; the heading placed freely is selected as its text box", () => {
     const box = { x: 96.5, y: 200, w: 900, h: 80, own: 56, words: { x: 96.5, y: 200, w: 900, h: 80 } };
     expect(readRequest({ kind: "part", part: "title", change: { kind: "free", box } })).toEqual({ kind: "part", part: "title", change: { kind: "free", box } });
+    // The one order, and Delete on a text box placed freely (its part hidden with it).
+    expect(readRequest({ kind: "ops", ops: [{ op: "order", path: "layer.s1", to: "back" }] })).toEqual({ kind: "ops", ops: [{ op: "order", path: "layer.s1", to: "back" }] });
+    expect(readRequest({ kind: "ops", ops: [{ op: "order", path: "layer.s1", to: "under" }] })).toBeNull();
+    expect(readRequest({ kind: "ops", ops: [{ op: "remove", path: "layer.title" }, { op: "override", path: "title", patch: { kind: "hide", hidden: true } }] })).toEqual({ kind: "ops", ops: [{ op: "remove", path: "layer.title" }, { op: "override", path: "title", patch: { kind: "hide", hidden: true } }] });
+    expect(readRequest({ kind: "ops", ops: [{ op: "override", path: "title", patch: { kind: "move", dx: 4, dy: 0 } }] })).toBeNull();
+    expect(readRequest({ kind: "ops", ops: [{ op: "override", path: "title", patch: { kind: "hide", hidden: false } }] })).toBeNull();
+    expect(readRequest({ kind: "part", part: "chart", change: { kind: "order", z: -1 } })).toEqual({ kind: "part", part: "chart", change: { kind: "order", z: -1 } });
+    expect(readRequest({ kind: "part", part: "chart", change: { kind: "order", z: 2 } })).toBeNull();
     expect(readRequest({ kind: "part", part: "title", change: { kind: "free", box: { ...box, x: "1" } } })).toBeNull();
     expect(readRequest({ kind: "part", part: "title", change: { kind: "free", box: { ...box, w: 1e9 } } })).toBeNull();
     expect(readRequest({ kind: "part", part: "layer.title", change: { kind: "putBack" } })).toEqual({ kind: "part", part: "layer.title", change: { kind: "putBack" } });

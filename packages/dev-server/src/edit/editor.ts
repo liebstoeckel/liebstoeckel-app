@@ -281,6 +281,9 @@ export function readLayerOps(v: unknown): Op[] | null {
     else if (o.op === "remove" && path) out.push({ op: "remove", path });
     else if (o.op === "set" && path && isPlain(o.value)) out.push({ op: "set", path, value: JSON.parse(JSON.stringify(o.value)) as unknown });
     else if (o.op === "move" && path && o.to && typeof o.to === "object" && (o.to as { list?: unknown }).list === "layer" && Number.isInteger((o.to as { index?: unknown }).index)) out.push({ op: "move", path, to: { list: "layer", index: (o.to as { index: number }).index } });
+    else if (o.op === "order" && path && (o.to === "forward" || o.to === "backward" || o.to === "front" || o.to === "back")) out.push({ op: "order", path, to: o.to });
+    // With a text box or picture placed freely deleted: its part hidden, the space it kept closed.
+    else if (o.op === "override" && typeof o.path === "string" && readPartName(o.path) === o.path && !LAYER_PATH.test(o.path) && (o.patch as { kind?: unknown; hidden?: unknown } | null)?.kind === "hide" && (o.patch as { hidden?: unknown }).hidden === true) out.push({ op: "override", path: o.path, patch: { kind: "hide", hidden: true } });
     else return null;
   }
   return out;
