@@ -386,9 +386,10 @@ LAYER_ITEM_FIELDS.shape.weight;
 // { kind: "enum", values: ["thin", "regular", "bold"] }
 ```
 
-`LAYOUT_PARTS`, the table of part names per layout, is still exported and now derived from the
-schema; new code reads the schema. Both, with the inline markup's parser, are also exported on
-their own as `@liebstoeckel/components/markup`, which has no React in it.
+The part names of a layout's `parts` prop come from the schema too: a prop's `part`, a list's
+`container`, and each list's items from `layoutLists`. (`LAYOUT_PARTS`, the table of part names
+the schema replaced, is no longer exported.) The schema, with the inline markup's parser, is also
+exported on its own as `@liebstoeckel/components/markup`, which has no React in it.
 
 The building blocks are exported too, for custom slides that should match:
 `Kicker` (uppercase eyebrow label), `SlideHeading` (animated heading; size it with

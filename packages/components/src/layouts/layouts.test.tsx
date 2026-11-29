@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { BigStatSlide, ImageSlide, BulletsSlide, ChartSlide, ClosingSlide, QuoteSlide, SectionSlide, TitleSlide, TwoColumnSlide } from "./index";
 import { RichText } from "./edit";
 import { Layer } from "../layer";
-import { LAYOUT_PARTS, parseRich, plainText, serialiseRich } from "../markup";
+import { LAYOUT_SCHEMA, layoutLists, parseRich, plainText, serialiseRich } from "../markup";
 
 const LONG = "The readout focuses on flour ordering, operating concerns, adoption barriers and the cost of switching suppliers mid season";
 
@@ -105,7 +105,7 @@ describe("the free layer", () => {
       const before = render(C, props);
       expect(render(C, { ...props, layer }), name).toBe(before + own);
     }
-    expect(new Set(CASES.map(([, C]) => C)).size).toBe(Object.keys(LAYOUT_PARTS).length);
+    expect(new Set(CASES.map(([, C]) => C)).size).toBe(Object.keys(LAYOUT_SCHEMA).length);
   });
   test("an empty or broken layer changes nothing", () => {
     for (const [name, C, props] of CASES) {
@@ -309,7 +309,7 @@ describe("parts", () => {
     const far = render(TitleSlide as ComponentType<never>, { title: "T", parts: { title: { x: 1e9, w: -5 } } });
     expect(far).toContain("translate:2560px 0px;width:8px");
   });
-  test("every layout's named parts are documented in LAYOUT_PARTS", () => {
+  test("every layout's named parts are named in its schema", () => {
     marks(true);
     const names = (h: string) => [...h.matchAll(/data-lst-part="([^"]+)"/g)].map((m) => m[1]!.replace(/\.\d+/, ""));
     const seen: Record<string, Set<string>> = {};
@@ -317,10 +317,13 @@ describe("parts", () => {
     for (const [, C, props] of CASES) for (const n of names(render(C, props))) all.push([(C as { name: string }).name, n]);
     for (const [layout, n] of all) (seen[layout] ??= new Set()).add(n);
     for (const [layout, set] of Object.entries(seen)) {
-      const spec = LAYOUT_PARTS[layout]!;
-      for (const n of set) expect([...spec.fixed, ...spec.indexed]).toContain(n);
+      // The schema's names: a prop's part (a list by the part around it), each list's
+      // items and their pieces (without the index).
+      const props = Object.values(LAYOUT_SCHEMA[layout]!.props);
+      const named = [...props.flatMap((f) => (f.kind === "list" ? (f.container ? [f.container] : []) : f.part ? [f.part] : [])), ...layoutLists(layout).flatMap((l) => [l.part, ...l.pieces.map((p) => `${l.part}.${p}`)])];
+      for (const n of set) expect(named).toContain(n);
     }
-    expect(Object.keys(seen).sort()).toEqual(Object.keys(LAYOUT_PARTS).sort());
+    expect(Object.keys(seen).sort()).toEqual(Object.keys(LAYOUT_SCHEMA).sort());
   });
 });
 

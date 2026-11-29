@@ -6,7 +6,7 @@
 // The changes themselves are the `override` op of the document model. Pure and
 // browser-safe.
 
-import { LAYOUT_PARTS, type PartOverride } from "@liebstoeckel/components/markup";
+import { LAYOUT_SCHEMA, layoutLists, type LayoutValue, type PartOverride } from "@liebstoeckel/components/markup";
 import { attrOf, type JsxElement } from "./jsx-scan";
 import { readLiteral, valueOf } from "./literal-value";
 import { layoutElement, type LayoutElement } from "./rich";
@@ -21,12 +21,60 @@ export interface PartInfo {
   text: boolean;
 }
 
+/** A layout's part names, as its schema gives them. */
+export interface LayoutParts {
+  /** Parts named as they are: `title`, `kicker`. */
+  fixed: readonly string[];
+  /** Indexed parts by their name without the index: `bullets` for `bullets.2`,
+   *  `bullets.detail` for `bullets.2.detail`. */
+  indexed: readonly string[];
+  /** The array an index counts in, by the name's words before the index (`stat` counts
+   *  in the prop `stats`, `left.bullets` in the `bullets` of the prop `left`). */
+  arrays: Readonly<Record<string, string>>;
+  /** Parts that hold other parts or content (a list, a column, the chart): they
+   *  move and resize, and their text is styled through its own parts. */
+  containers: readonly string[];
+}
+
+const partsMemo = new Map<string, LayoutParts>();
+
+/** The parts a layout names for its `parts` prop, read from its schema (null for a
+ *  name that is no layout; never an inherited key). */
+export function layoutParts(layout: string): LayoutParts | null {
+  if (typeof layout !== "string" || !Object.hasOwn(LAYOUT_SCHEMA, layout)) return null;
+  const known = partsMemo.get(layout);
+  if (known) return known;
+  const fixed: string[] = [];
+  const containers: string[] = [];
+  const box = (k: LayoutValue["kind"]) => k === "picture" || k === "slot" || k === "object" || k === "number";
+  for (const f of Object.values(LAYOUT_SCHEMA[layout]!.props)) {
+    if (f.kind === "list") {
+      if (f.container && !fixed.includes(f.container)) {
+        fixed.push(f.container);
+        containers.push(f.container);
+      }
+    } else if (f.part && !fixed.includes(f.part)) {
+      fixed.push(f.part);
+      if (box(f.kind)) containers.push(f.part);
+    }
+  }
+  const indexed: string[] = [];
+  const arrays: Record<string, string> = {};
+  for (const l of layoutLists(layout)) {
+    indexed.push(l.part, ...l.pieces.map((p) => `${l.part}.${p}`));
+    arrays[l.part] = l.path;
+  }
+  const out = { fixed, indexed, arrays, containers };
+  partsMemo.set(layout, out);
+  return out;
+}
+
 /** Whether `name` is a part of `layout` as written: `title`, `bullets.2`,
  *  `stat.1.label`. Lookups never reach inherited keys. */
 export function partName(layout: string, name: unknown): PartInfo | null {
   if (typeof layout !== "string" || typeof name !== "string" || name.length > 40) return null;
-  if (!Object.hasOwn(LAYOUT_PARTS, layout)) return null;
-  const spec = LAYOUT_PARTS[layout]!;
+  const spec = layoutParts(layout);
+  if (!spec) return null;
   if (spec.fixed.includes(name)) return { base: name, index: null, array: null, text: !spec.containers.includes(name) };
   // The words before the index name the array (`stat`, `left.bullets`), a word after it a piece of the item.
   const m = /^([a-z]+(?:\.[a-z]+)?)\.(0|[1-9]\d?)(?:\.([a-z]+))?$/.exec(name);

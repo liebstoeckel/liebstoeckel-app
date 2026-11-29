@@ -7,7 +7,7 @@
 // text: a forged page can at most name text the slide shows in a layout's text prop.
 // Pure and browser-safe.
 
-import { LAYOUT_PARTS, plainText } from "@liebstoeckel/components/markup";
+import { LAYOUT_SCHEMA, plainText } from "@liebstoeckel/components/markup";
 import { elementsOf, namedImports } from "./components";
 import { attrOf, type JsxElement } from "./jsx-scan";
 import { readLiteral, type Lit } from "./literal-value";
@@ -40,7 +40,7 @@ export interface LayoutElement {
  *  package (under its own name or another), or null: none, or more than one. */
 export function layoutElement(file: string, src: string): LayoutElement | null {
   const local = new Map<string, string>();
-  for (const b of namedImports(src)) if (b.spec === LAYOUT_PACKAGE && Object.hasOwn(LAYOUT_PARTS, b.imported)) local.set(b.local, b.imported);
+  for (const b of namedImports(src)) if (b.spec === LAYOUT_PACKAGE && Object.hasOwn(LAYOUT_SCHEMA, b.imported)) local.set(b.local, b.imported);
   if (local.size === 0) return null;
   const els = elementsOf(file, src);
   if (!els) return null;

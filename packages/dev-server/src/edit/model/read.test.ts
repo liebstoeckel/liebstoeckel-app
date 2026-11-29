@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LAYOUT_PARTS } from "@liebstoeckel/components/markup";
+import { LAYOUT_SCHEMA } from "@liebstoeckel/components/markup";
 import { readLiteral } from "../literal-value";
 import { partName } from "../parts";
 import corpus from "./fixtures/assistant-slides.json";
@@ -157,7 +157,7 @@ export default () => <BulletsSlide title="x" bullets={["a"]} parts={look} />;
   });
 
   test("the layouts the model reads are the layouts the parts table names", () => {
-    for (const layout of Object.keys(LAYOUT_PARTS)) {
+    for (const layout of Object.keys(LAYOUT_SCHEMA)) {
       const doc = readSlide("s.tsx", `import { ${layout} } from "@liebstoeckel/components";\nexport default () => <${layout} title="x" />;\n`);
       expect(doc?.layout, layout).toBe(layout);
     }

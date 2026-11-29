@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
-import { PART_NAME, partName, partNoun, readParts } from "./parts";
+import { LAYOUT_SCHEMA } from "@liebstoeckel/components/markup";
+import { PART_NAME, layoutParts, partName, partNoun, readParts } from "./parts";
 import { partChangeOps } from "./model";
 import { planSlideOps } from "./page-ops";
 import { editFrame } from "./frame";
@@ -84,5 +85,45 @@ export default function Compare() {
     expect(readLayoutTarget({ kind: "part", part: "right.bullets.0.detail" })).toEqual({ kind: "part", part: "right.bullets.0.detail" });
     for (const part of ["left.bullets.1.detail.x", "a.b.c", "left..bullets.1", "Left.bullets.1"]) expect(readLayoutTarget({ kind: "part", part })).toBeNull();
     expect(editFrame.toString()).toContain(PART_NAME.source);
+  });
+});
+
+// The part names each layout documented before the schema existed: the schema has to
+// say exactly these, so `parts` keys in existing decks keep their meaning.
+const BEFORE: Record<string, { fixed: string[]; indexed: string[]; arrays: Record<string, string>; containers: string[] }> = {
+  TitleSlide: { fixed: ["kicker", "title", "subtitle", "byline", "image"], indexed: [], arrays: {}, containers: ["image"] },
+  SectionSlide: { fixed: ["index", "title", "subtitle"], indexed: [], arrays: {}, containers: ["index"] },
+  BulletsSlide: { fixed: ["kicker", "title", "list"], indexed: ["bullets", "bullets.detail"], arrays: { bullets: "bullets" }, containers: ["list"] },
+  TwoColumnSlide: {
+    fixed: ["kicker", "title", "left", "right"],
+    indexed: ["left.bullets", "left.bullets.detail", "right.bullets", "right.bullets.detail"],
+    arrays: { "left.bullets": "left.bullets", "right.bullets": "right.bullets" },
+    containers: ["left", "right"],
+  },
+  QuoteSlide: { fixed: ["quote", "attribution"], indexed: [], arrays: {}, containers: [] },
+  BigStatSlide: { fixed: ["kicker", "title", "stats", "aside"], indexed: ["stat", "stat.label", "stat.note"], arrays: { stat: "stats" }, containers: ["stats", "aside"] },
+  ChartSlide: { fixed: ["kicker", "title", "insight", "aside", "chart"], indexed: [], arrays: {}, containers: ["aside", "chart"] },
+  ClosingSlide: { fixed: ["title", "subtitle", "contact"], indexed: [], arrays: {}, containers: [] },
+  ImageSlide: { fixed: ["kicker", "title", "image", "caption"], indexed: [], arrays: {}, containers: ["image"] },
+};
+
+const sorted = (xs: readonly string[]) => [...xs].sort();
+
+describe("layoutParts", () => {
+  test("the part names read from the layout schema are the ones the layouts documented", () => {
+    expect(sorted(Object.keys(LAYOUT_SCHEMA))).toEqual(sorted(Object.keys(BEFORE)));
+    for (const [layout, want] of Object.entries(BEFORE)) {
+      const got = layoutParts(layout)!;
+      expect({ fixed: sorted(got.fixed), indexed: sorted(got.indexed), arrays: got.arrays, containers: sorted(got.containers) }, layout).toEqual({
+        fixed: sorted(want.fixed),
+        indexed: sorted(want.indexed),
+        arrays: want.arrays,
+        containers: sorted(want.containers),
+      });
+    }
+  });
+  test("a name that is no layout has none", () => {
+    expect(layoutParts("toString")).toBeNull();
+    expect(layoutParts("Nope")).toBeNull();
   });
 });

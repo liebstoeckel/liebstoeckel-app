@@ -13,7 +13,7 @@
 // part's own look there. Lists and their items, columns, charts and texts drawn
 // together with another one stay in the layout. Pure and browser-safe.
 
-import { LAYER_LOOKS, LAYOUT_SCHEMA, LAYOUT_PARTS, TEXT_SIZE_PX, partHidden, plainText, stepOf, type PartOverride } from "@liebstoeckel/components/markup";
+import { LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_SIZE_PX, partHidden, plainText, stepOf, type PartOverride } from "@liebstoeckel/components/markup";
 import { locatePicture, stateOf } from "../image";
 import { partName, partNoun } from "../parts";
 import { readSlide, nodeAt } from "./read";
@@ -99,7 +99,7 @@ export function freeWhy(file: string, src: string, path: string): string | null 
 export function freedPart(file: string, src: string, item: LayerEntry, layer?: LayerDoc): string | null {
   if (file.endsWith(".mdx") || (layer && layer.form !== "layout")) return null;
   const doc = readSlide(file, src);
-  if (!doc || "why" in doc.parts || !Object.hasOwn(LAYOUT_PARTS, doc.layout)) return null;
+  if (!doc || "why" in doc.parts || !Object.hasOwn(LAYOUT_SCHEMA, doc.layout)) return null;
   const name = item.id;
   if (!partName(doc.layout, name) || partHidden(doc.parts.overrides[name]?.hidden) === null) return null;
   const f = freeable(file, src, name);
