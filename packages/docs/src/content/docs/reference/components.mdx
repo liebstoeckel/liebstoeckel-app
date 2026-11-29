@@ -62,7 +62,7 @@ this package is changed by hand: an MDX file that imports or defines a `Box` of 
 places as they are written.
 
 `<Layer items={[...]} />` is in the map too: the slide's [free layer](#free-layer) of text boxes,
-pictures and shapes placed by numbers, the same list the layouts take as `layer`.
+pictures, shapes and charts placed by numbers, the same list the layouts take as `layer`.
 
 ## Image
 
@@ -193,7 +193,7 @@ remove yourself.
 | Key | Meaning |
 | --- | --- |
 | `x`, `y` | shift the part from the place the layout gives it, in canvas pixels (as `Box` does) |
-| `w`, `h` | its width and height in canvas pixels; a height holds also where the layout would otherwise stretch or shrink the part (a picture filling a column) |
+| `w`, `h` | its width and height in canvas pixels; a height holds also where the layout would otherwise stretch or shrink the part (a picture filling a column), and a width also where the layout lets the part grow with its row (a `ChartSlide`'s chart frame beside the heading takes no more than `w`; where the row has less room, it keeps to the room) |
 | `tone` | a brand colour for its text |
 | `step` | its text one or more steps larger (up to `8`) or smaller (down to `-4`) than the layout makes it, each step 1.125 times the one below, from the size the layout worked out (a heading sized to its length included) |
 | `size` | a fixed size from `Text`'s scale for its text, as older decks write it (with `step`, the step goes from it) |
@@ -232,12 +232,12 @@ size for that part; a `size` override replaces it. TypeScript knows each layout'
 
 ### Free layer
 
-Every layout takes `layer`: text boxes, pictures and shapes placed freely on the slide, in
+Every layout takes `layer`: text boxes, pictures, shapes and charts placed freely on the slide, in
 front of the layout's own content, or behind it with `behind: true` (a tinted panel behind a
 column, a box behind a figure). It is a plain list, one item per line, so a person, an
 editor or an agent reads and changes it easily. Use it for a callout, a logo, a box around a
-number or an arrow, not in place of a layout: items have fixed places and do not move when the
-layout's content changes.
+number, an arrow or a small chart beside the text, not in place of a layout: items have fixed
+places and do not move when the layout's content changes.
 
 ```tsx
 import { BulletsSlide } from "@liebstoeckel/components";
@@ -251,6 +251,21 @@ import logo from "../assets/logo.svg";
     { id: "note", kind: "text", x: 904, y: 452, w: 272, text: "**Up 12%** since May", tone: "accent" },
     { id: "arrow", kind: "shape", shape: "arrow", x: 870, y: 470, w: -110, h: -70 },
     { id: "logo", kind: "image", src: logo, alt: "Our logo", x: 1104, y: 72, w: 96, fit: "contain" },
+  ]}
+/>
+```
+
+A chart beside the bullets, from the deck's own registry chart:
+
+```tsx
+import { BulletsSlide } from "@liebstoeckel/components";
+import { BarChart } from "../charts/BarChart";
+
+<BulletsSlide
+  title="Where the year goes"
+  bullets={["Cautious case first", "Then the expected one"]}
+  layer={[
+    { id: "c1", kind: "chart", chart: BarChart, x: 660, y: 200, w: 560, h: 400, data: [{ label: "Cautious", value: 220 }, { label: "Expected", value: 280 }] },
   ]}
 />
 ```
@@ -292,7 +307,7 @@ the layer, still in front of the text.
 | Field | Meaning |
 | --- | --- |
 | `id` | a short name unique on the slide (`t1`, `logo`, `arrow-2`): letters, digits and hyphens. Editors use it to find the item. |
-| `kind` | `text`, `image` or `shape` |
+| `kind` | `text`, `image`, `shape` or `chart` |
 | `x`, `y` | the left and top edge (a line or an arrow starts here) |
 | `w` | the width (a line or an arrow ends at `x + w`, so it may be negative) |
 | `h` | the height, optional: see each kind |
@@ -302,6 +317,7 @@ the layer, still in front of the text.
 | --- | --- | --- |
 | `text` | `text` (the [marks](#marks-in-layout-text) of layout text), `look`, `tone`, `step` (a size in steps from its own size, `-4` to `8`), `align` (`start`, `center`, `end`), `bold`, `italic` | 24 px body text in the `text` tone, 400 px wide; the height follows the text, a line break in the string starts a new line. Size some of its words with the markup: `[Big]{step=3}`. `look` (`title`, `kicker`, `subtitle`, `insight`, `caption`, `quote`) draws it in the type of the layout's text of that name instead: face, size, weight, spacing and colour as the layout draws that text on this slide (on an MDX slide, or a layout without such a text, as most layouts draw it); `step` and `tone` then count from that. |
 | `image` | `src`, `alt`, `fit` (`cover` or `contain`), `focus`, `zoom` (1 to 4) | as [`Image`](#image): `src` is the value an import of the file gives, `alt` what it shows (`""` when decorative). Without `h` the picture keeps its proportions at its width. |
+| `chart` | `chart`, `data` | one of the deck's charts from the registry (`liebstoeckel add bar-chart` puts it into `charts/`): `chart` is the name a named import of it binds, `data` its rows in that chart's own data shape (`{ label, value }` for bars), at most 100. It is drawn `w` by `h` (without `h`, seven tenths of `w`). Rows reach the chart as plain strings, numbers and booleans only (one level of rows under a field, such as a line's `points`); a chart that fails to draw leaves its place empty. |
 | `shape` | `shape` (`rect`, `ellipse`, `line`, `arrow`), `fill`, `stroke`, `weight` (`thin` 2 px, `regular` 4 px, `bold` 8 px), `radius` (`none`, `soft` 12 px, `round` 32 px; rectangles only) | `fill` and `stroke` are any of [`Text`'s tones](#mdx-element-map) (`accent`, `primary-soft`, `viz-2`, ...) or `none`. Without a fill a shape is outlined in `accent`; with a fill it has no outline unless you give one. A rectangle or an ellipse without `h` is as high as it is wide. A line or an arrow runs from `(x, y)` to `(x + w, y + h)`, its head at the end; without `h` it is level. |
 
 Anything else is left out rather than guessed at: an unknown kind or field, a colour outside the
@@ -310,7 +326,8 @@ picture's `src` must be what an import gives (a path on the deck's own server, a
 `data:image/...` URL or a `blob:` URL); an outside address such as `https://...` is not drawn, as
 the built deck works offline and tells no other server who is watching. Text in an item takes
 links like other layout text (`http`, `https` and `mailto`). There is no rotation, opacity or free
-colour. TypeScript knows the item types (`LayerItem`, `LayerText`, `LayerImage`, `LayerShape`).
+colour. TypeScript knows the item types (`LayerItem`, `LayerText`, `LayerImage`, `LayerShape`,
+`LayerChart` with its rows as `LayerChartRow`).
 A layout's own text or picture *placed freely* by hand is such an item whose `id` is the
 part's name, while the layout's `parts` hides that part in its space
 (`parts={{ title: { hidden: "keep-space" } }}` beside `{ id: "title", kind: "text", look: "title", ... }`,
@@ -357,7 +374,7 @@ layoutLists("BigStatSlide");
 | `BigStatSlide` `stats` | 1 to 4 | `{ value: 0, label: "New figure" }` |
 
 The free layer's items are described beside it in `LAYER_ITEM_FIELDS`: the fields every item
-has (`common`, `behind` among them) and those of each kind (`text`, `image`, `shape`), with the
+has (`common`, `behind` among them) and those of each kind (`text`, `image`, `shape`, `chart`), with the
 closed sets their values come from, the same the renderer draws from. `PART_FIELDS` does the same
 for the fields of a `parts` override (`x` ... `italic`, `hidden` with `true` or `"keep-space"`,
 `z` with `1` or `-1`).

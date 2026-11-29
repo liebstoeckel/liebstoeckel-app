@@ -577,7 +577,7 @@ assistant** at its end. What comes first follows what is selected:
 - **A bullet or a figure**: **Add after**, **Move up**, **Move down** and **Delete**, then its text.
 - **A picture**: **Replace...**, **Crop**, **Fill** or **Fit**, **Description** and **Order**.
 - **A shape**: **Fill**, **Outline**, **Weight**, **Corners** and **Order**.
-- **A chart**: **Edit data**.
+- **A chart**: **Edit data**; a chart placed on the slide also its **Order** and **Delete**.
 - **Several parts**: the marks when all of them have words, else **Align and distribute**.
 - **Nothing**: **Layout**, **New slide** and **Paste**, with a hint to click a part of the slide.
 
@@ -729,8 +729,9 @@ the slides the assistant writes.
 Select a bullet, a figure or a text such as the title and
 press **Ctrl+C** to copy it (Cmd+C on a Mac); the line under the stage says what was copied.
 A copied bullet keeps its bold, links and colours, and the colour or place you gave the whole
-bullet. A text box, a picture or a shape copies the same way and pastes onto any slide, with
-nothing or anything selected there. Select a bullet on any slide, also in another deck, and press **Ctrl+V**: the copy goes
+bullet. A text box, a picture, a shape or a chart placed on the slide copies the same way and
+pastes onto any slide, with nothing or anything selected there; a chart comes with its data, and
+pasted in another deck that lacks the chart's files, they come along in the same step. Select a bullet on any slide, also in another deck, and press **Ctrl+V**: the copy goes
 in after it (with the list itself selected, at its end), as one step for **Undo**, and is
 selected. Words you select while you type copy with their bold, italic, links, colours and
 sizes: pasted into another text on a slide, they keep them. All of it works the same in Chrome,
@@ -756,12 +757,15 @@ texts the slide's layout takes that the slide does not have yet (**Add a kicker*
 subtitle**, **Add a caption**): one opens on the slide with its first words selected for typing,
 as **Add** in [Properties](#properties) does. Then what goes on the slide in front of you,
 placed freely over its content: a **Text box**, a **Picture...** and a **Shape** (rectangle,
-ellipse, line or arrow). After you choose one, the pointer over the slide turns into a cross:
+ellipse, line or arrow). A chart goes there too: **Chart**, then the chart (bars, horizontal bars,
+line, area or donut), then **On this slide**. After you choose one, the pointer over the slide turns into a cross:
 click where the item goes (its top left corner lands there), or drag to draw its size (for a
 line or an arrow, from one end to the other). **Enter**, or choosing the same entry again, puts
 it at the first free spot beside what is on the slide instead, never on top of it (in the
 middle only when the slide has no room left); **Esc** puts the cross away without adding
-anything. For a picture you choose the file first, then click where it goes. The item is then
+anything. For a picture you choose the file first, then click where it goes. A chart starts
+with sample data, which opens in Properties to change (see [Properties](#properties)); the deck
+gets the chart's files and packages the first time, in the same step. The item is then
 selected; a text box has its word *Text* selected, so what you type replaces it. A text box you
 leave without typing in it goes again (Undo has nothing to take back for it), and so does one
 whose words you delete: Undo then brings it back with its words, in one step. A right click on
@@ -798,8 +802,9 @@ picture is imported as the slide's other pictures are. The fields and what they 
 
 ![The toolbar with a rectangle selected on the slide: its fill and outline colours, line weight, corners and Order come first, then Delete, Align and the clipboard](../../../assets/editing/shape.png)
 
-**Insert** in the toolbar also adds **Text**, a **Quote**, a **Chart** or a **Live poll** (its
-question and options come first). On a slide written in MDX, or one the assistant did not
+**Insert** in the toolbar also adds **Text**, a **Quote**, a **Chart** (**On a new slide**, or
+**In the slide's text**, beside **On this slide** above) or a **Live poll** (its question and
+options come first). On a slide written in MDX, or one the assistant did not
 build from a layout, the part goes at the end of the slide, or after the part you selected;
 slides made from a layout (most slides the assistant writes) have fixed places, so a quote, a
 chart or a poll comes on a new slide right after it, and the menu says so before you choose.
@@ -889,7 +894,11 @@ the slide places it.
 **Hide** takes the part off the slide without deleting it: in Edit mode it stays on the stage,
 dimmed, where a click selects it and **Show** brings it back; everywhere else (the preview, the
 presentation, the pictures of the slides) the slide closes up around it. **Delete** or
-**Backspace** on a part that is not a bullet or a figure hides it the same way, and says so. A selected picture brings its own buttons to the
+**Backspace** on a part that is not a bullet or a figure hides it the same way, and says so. A
+chart slide keeps its own chart: **Delete** with it selected says to use **Change layout** (or
+to delete the slide in the list) instead; a chart placed on the slide is deleted like a text box.
+On a chart slide, narrowing the chart's frame by its corner narrows it on the slide (it no longer
+takes all the room beside the heading). A selected picture brings its own buttons to the
 toolbar (see *Pictures by hand* above). Over the slide itself there is only the selected
 part's frame and its handles.
 
@@ -1005,8 +1014,9 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   left and from the top; **Show on the slide** puts the cross over the picture to drag
   instead; it applies when the picture fills its frame), and its **Description**, or **Only
   decoration** for a picture screen readers should skip.
-- **A chart:** its data as a table, also opened by **Edit data** (first in the toolbar and in the
-  right-click menu with a chart selected) or a double click on the chart; for a chart this tab
+- **A chart** (a chart slide's, or one placed on the slide): its data as a table, also opened by
+  **Edit data** (first in the toolbar and in the right-click menu with a chart selected) or a
+  double click on the chart; for a chart this tab
   cannot change, **Edit data** is off and says to ask the assistant. Type into a cell (a value takes `2,1` as well as `2.1`),
   add a row, delete one, or move it up or down. **Chart type** switches between charts that
   read the same data (bars, horizontal bars and donut), and the other settings (its size,
@@ -1079,9 +1089,9 @@ pictures and shapes placed freely on the slide stay where they are. When the new
 no place for something (a chart, column headings, who said a quote, the numbers of big
 figures, bullets past the most a list takes, the link of a part you placed freely), the gallery lists it in plain words and asks
 before anything changes: **Remove and change layout**, or **Pick another layout**. The change
-is one step: **Undo** (or Ctrl+Z) brings the slide back as it was, removed parts included. A
-chart slide can only be made from a slide that has a chart, so add a new chart slide with
-**New slide** instead. Only slides made from a layout change layout by hand: a slide written
+is one step: **Undo** (or Ctrl+Z) brings the slide back as it was, removed parts included.
+Choosing **Chart** asks which chart next, as a new chart slide does; it starts with sample data
+to change in Properties, and the deck gets the chart's files the first time, in the same step. Only slides made from a layout change layout by hand: a slide written
 in MDX or in code, or one whose words are worked out in code, says so and leaves it to the
 assistant. Changing a layout waits while the assistant works on the deck, and is not part of
 `liebstoeckel dev`.
