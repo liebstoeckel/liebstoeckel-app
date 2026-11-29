@@ -725,8 +725,14 @@ in any text (bold, italic, colours and sizes of the brand); with the box selecte
 **Italic**, **Colour**, **Smaller**, **Larger** and **Align** go on all of it. A shape takes **Fill** and **Outline**
 from the brand's colours (or *None*), a **Line weight** (thin, regular, bold) and, for a
 rectangle, **Corners** (square, soft, round). **Bring forward**, **Send backward**, **Bring to
-front** and **Send to back** change which item is in front; all of them stay in front of the
-layout's own text and pictures. **Delete**, **Duplicate** (a copy 16 pixels down and to the
+front** and **Send to back** walk one order: the items behind the layout's own text and pictures,
+the layout's content, the items in front of it. **Send backward** on the first item in front puts
+it behind the layout's content, so a tinted rectangle behind a column or a box behind a figure
+lets the words read on top; **Send to back** goes there at once, and **Bring forward** or **Bring
+to front** brings it back in front. The first time you give a shape in front a fill, the line
+under the stage says how it goes behind the text. Behind means under the whole layout: on a title
+slide whose picture fills the slide, and on a slide written in MDX, items stay in front, and the
+commands say why. A click on an empty spot of the layout selects an item behind it there. **Delete**, **Duplicate** (a copy 16 pixels down and to the
 right), **Copy**, **Cut** and **Paste** work as for other parts; a text box pasted on another
 slide lands at the same place, looking the same. Several items can be selected with
 Shift+click or a box to move or delete them together. In the slide's source the items are one
@@ -824,17 +830,33 @@ part's frame and its handles.
 it stay where they were. To take it out of the layout instead, select the heading, kicker,
 subtitle, caption, quote or picture and choose **Place freely** in the toolbar (or in the menu
 of a right click). It turns into a text box, or a picture, at the same place and in the same
-type and colour, and the rest of the slide is laid out as if the part were not there (as with
-**Hide**: on a slide whose content is centred, the parts above it move down a little too, and a
-picture's column goes, so the text takes the width). Drag it anywhere, size it and style it like
+type and colour, and the rest of the slide stays where it was: the original keeps its space,
+empty (`parts={{ title: { hidden: "keep-space" } }}` in the slide's source). Drag it anywhere, size it and style it like
 any text box. What you type in it stays the slide's title (or subtitle) too, for the
 slide list and the assistant. With it selected, **Put back into the layout** returns it to its
 place in the layout, with your words and the layout's look there (a colour, size or place you set
-on it as a text box is not kept). **Delete** on it deletes it and leaves the original hidden in
-the slide; select the dimmed part in Edit mode and **Show** brings it back. Bullets, figures,
+on it as a text box is not kept), and again nothing else moves. **Delete** on it deletes it and
+leaves the original hidden in the slide, now without its space, so the slide closes up around it;
+select the dimmed part in Edit mode and **Show** brings it back. **Change layout** says in its
+confirm step when the new layout has no place for the original, so the text box stays but can no
+longer go back into the layout. Bullets, figures,
 columns and charts stay in the layout (the button is off and says why), and so do a byline and a
 contact line, which the layout draws together with the date or the address. Each step is one
 change for **Undo**.
+
+**Which part is in front.** A part of the layout that you moved onto another (a chart dragged
+over the title) is drawn over it. Select the moved part and **Send backward** or **Send to back**
+draws it behind the layout's other parts, so the title reads on top of the chart and the chart's
+frame no longer blurs it; **Bring forward** or **Bring to front** draws it in front again. In the
+slide's source this is `z: -1` or `z: 1` in its `parts` entry. A part you did not move has no
+order of its own, and a bullet inside a list you moved stays in the list's order: the commands are
+off then and say why.
+
+**Reaching what is underneath.** With a part selected, **Alt+click** (Option+click on a Mac)
+selects the next part or item under it at that point, and again the one under that, round to the
+front again; **Select what is underneath** in the menu of a right click does the same where you
+right-clicked. **Tab** and **Shift+Tab** select the next part of the slide or the one before, in
+reading order; while you type in a text, Tab stays in it.
 
 **Several parts at once.** On slides the assistant writes, **Shift+click** (or Ctrl+click,
 Cmd+click on a Mac) adds a part to the selection, and again takes it out. Drag from an empty
@@ -943,7 +965,7 @@ line the note under it, starting at a figure of 0 to type over. A coloured or bo
 its look, a bullet you moved or coloured keeps that in its new place, and text boxes,
 pictures and shapes placed freely on the slide stay where they are. When the new layout has
 no place for something (a chart, column headings, who said a quote, the numbers of big
-figures, bullets past the most a list takes), the gallery lists it in plain words and asks
+figures, bullets past the most a list takes, the link of a part you placed freely), the gallery lists it in plain words and asks
 before anything changes: **Remove and change layout**, or **Pick another layout**. The change
 is one step: **Undo** (or Ctrl+Z) brings the slide back as it was, removed parts included. A
 chart slide can only be made from a slide that has a chart, so add a new chart slide with
@@ -1093,8 +1115,11 @@ the slide list, the assistant or the gallery of layouts, which `liebstoeckel dev
 | --- | --- | --- | --- |
 | Step out: the text, then the part (or all the selected parts), then nothing selected | <kbd>Esc</kbd> | <kbd>Esc</kbd> | Edit mode stays on until you leave it (E, or Look) |
 | Select every part of the slide | <kbd>Ctrl+A</kbd> | <kbd>⌘A</kbd> | With no text being typed (while typing: all of its text) |
+| Select the next part | <kbd>Tab</kbd> | <kbd>Tab</kbd> | With a part selected (not while typing) |
+| Select the part before | <kbd>Shift+Tab</kbd> | <kbd>⇧Tab</kbd> | With a part selected (not while typing) |
 | Add a part to the selection, or take it out | <kbd>Shift+Click</kbd> or <kbd>Ctrl+Click</kbd> | <kbd>⇧Click</kbd> or <kbd>⌘Click</kbd> |  |
 | Select the parts in a box | <kbd>Drag</kbd> | <kbd>Drag</kbd> | From empty slide |
+| Select what is under the selected part there | <kbd>Alt+Click</kbd> | <kbd>⌥Click</kbd> | With a part selected |
 
 #### Slides
 

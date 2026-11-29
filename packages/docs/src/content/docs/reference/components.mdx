@@ -194,7 +194,8 @@ remove yourself.
 | `size` | a fixed size from `Text`'s scale for its text, as older decks write it (with `step`, the step goes from it) |
 | `align` | `start`, `center` or `end` for its text |
 | `bold`, `italic` | its whole text bold or italic |
-| `hidden` | take the part off the slide (an editor still shows it, dimmed, while editing) |
+| `hidden` | `true` takes the part off the slide and the layout closes up the space it took (an editor still shows it, dimmed, while editing); `"keep-space"` keeps the space: the part is laid out but not drawn (and not read out by screen readers), so nothing else on the slide moves. A part placed freely is hidden so. |
+| `z` | on a part moved by hand, its order among the layout's other parts: `1` in front of them, `-1` behind them (under their text too). It does not reach the free layer: its items stay behind or in front of all the layout's parts. Two parts with the same `z` keep the order the layout draws them in. A part inside another moved part (a bullet in a moved list) stays in that part's order. |
 
 | Layout | Parts |
 | --- | --- |
@@ -217,10 +218,18 @@ resize and hide, and their text is styled through its own parts. A `step` scales
 size for that part; a `size` override replaces it. TypeScript knows each layout's names (`BulletsSlidePart`, ...,
 `PartOverride`).
 
+```tsx
+// The chart dragged over the title and sent behind it: the title reads on top.
+<ChartSlide title="Phone remains the default" parts={{ chart: { x: -360, y: -40, z: -1 } }}>
+  ...
+</ChartSlide>
+```
+
 ### Free layer
 
 Every layout takes `layer`: text boxes, pictures and shapes placed freely on the slide, in
-front of the layout's own content. It is a plain list, one item per line, so a person, an
+front of the layout's own content, or behind it with `behind: true` (a tinted panel behind a
+column, a box behind a figure). It is a plain list, one item per line, so a person, an
 editor or an agent reads and changes it easily. Use it for a callout, a logo, a box around a
 number or an arrow, not in place of a layout: items have fixed places and do not move when the
 layout's content changes.
@@ -257,7 +266,23 @@ import logo from "../assets/logo.svg";
 
 Every item has these fields. Numbers are canvas pixels on the 1280x720 slide, from its top left
 corner (not from the layout's padded content area). Items are drawn in list order, so a later
-item is in front of an earlier one, and fade in with the slide.
+item is in front of an earlier one, and fade in with the slide. Items with `behind: true` are
+drawn under the layout's content and above the slide's background; write them first in the list
+(a list that does not is read the same way). Behind means under the whole layout: where the
+layout covers the slide itself (a `TitleSlide` picture with `placement: "background"`) such an
+item does not show, and under a `ChartSlide`'s frame it is blurred as the background is. On an
+MDX slide `<Layer>` cannot reach under the slide's text: items behind are drawn at the back of
+the layer, still in front of the text.
+
+```tsx
+<BulletsSlide
+  title="Where we already win"
+  bullets={["Same-day delivery in Vienna", "Two more depots"]}
+  layer={[
+    { id: "panel", kind: "shape", shape: "rect", x: 72, y: 250, w: 760, h: 230, fill: "primary-soft", radius: "soft", behind: true },
+  ]}
+/>
+```
 
 | Field | Meaning |
 | --- | --- |
@@ -266,6 +291,7 @@ item is in front of an earlier one, and fade in with the slide.
 | `x`, `y` | the left and top edge (a line or an arrow starts here) |
 | `w` | the width (a line or an arrow ends at `x + w`, so it may be negative) |
 | `h` | the height, optional: see each kind |
+| `behind` | `true` draws it under the layout's content instead of in front of it |
 
 | Kind | Fields | Defaults and notes |
 | --- | --- | --- |
@@ -281,9 +307,11 @@ the built deck works offline and tells no other server who is watching. Text in 
 links like other layout text (`http`, `https` and `mailto`). There is no rotation, opacity or free
 colour. TypeScript knows the item types (`LayerItem`, `LayerText`, `LayerImage`, `LayerShape`).
 A layout's own text or picture *placed freely* by hand is such an item whose `id` is the
-part's name, while the layout's `parts` hides that part (`parts={{ title: { hidden: true } }}`
-beside `{ id: "title", kind: "text", look: "title", ... }`): the editor keeps the two texts the
-same and can put the part back. Written by hand, keep both, or neither.
+part's name, while the layout's `parts` hides that part in its space
+(`parts={{ title: { hidden: "keep-space" } }}` beside `{ id: "title", kind: "text", look: "title", ... }`,
+so the rest of the slide stays where it was; decks from before write `hidden: true`, which works
+the same and lets the layout close up): the editor keeps the two texts the same and can put the
+part back. Written by hand, keep both, or neither.
 In the dashboard's Edit mode and in `liebstoeckel dev` the items are added, moved, sized,
 ordered and styled by hand (see [Editing by hand](/guides/cloud/#adding-to-a-slide) and
 [Text boxes and shapes](/guides/dev-mode/#text-boxes-and-shapes)); each change by hand is one
@@ -321,8 +349,10 @@ layoutLists("BigStatSlide");
 | `BigStatSlide` `stats` | 1 to 4 | `{ value: 0, label: "New figure" }` |
 
 The free layer's items are described beside it in `LAYER_ITEM_FIELDS`: the fields every item
-has (`common`) and those of each kind (`text`, `image`, `shape`), with the closed sets their
-values come from, the same the renderer draws from.
+has (`common`, `behind` among them) and those of each kind (`text`, `image`, `shape`), with the
+closed sets their values come from, the same the renderer draws from. `PART_FIELDS` does the same
+for the fields of a `parts` override (`x` ... `italic`, `hidden` with `true` or `"keep-space"`,
+`z` with `1` or `-1`).
 
 ```ts
 import { LAYER_ITEM_FIELDS } from "@liebstoeckel/components/markup";

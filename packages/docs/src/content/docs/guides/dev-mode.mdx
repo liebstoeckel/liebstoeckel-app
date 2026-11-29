@@ -309,8 +309,11 @@ a picture keeps its proportions from a corner unless you hold Shift, a side crop
 `fit: "contain"`, leaves room around it), or drag one of the two end handles of a line or an
 arrow. The bar sets a text box's bold, italic, colour and alignment, a shape's **Fill**,
 **Outline**, **Line weight** and **Corners** from the brand's tones, and the order (**Bring
-forward**, **Send backward**, **Bring to front**, **Send to back**; all items stay in front of the
-layout's own content). **Delete**, **Ctrl+D**, **Ctrl+C**, **Ctrl+X** and **Ctrl+V** work on them
+forward**, **Send backward**, **Bring to front**, **Send to back**: one order of the items behind the
+layout's own content, the content, and the items in front, so **Send to back** puts a filled box
+behind a column's words; on an MDX slide items stay in front). The same commands put a part of the
+layout you moved in front of or behind the layout's other parts. **Alt+click** selects what is under
+the selected part, and **Tab** and **Shift+Tab** walk the slide's parts in reading order. **Delete**, **Ctrl+D**, **Ctrl+C**, **Ctrl+X** and **Ctrl+V** work on them
 (a paste on the same slide lands 16 px down and to the right, on another slide at the same place),
 and so do Shift+click and a box for several. An item keeps at least 8 px of itself on the slide.
 
@@ -331,14 +334,14 @@ resize like the others. A list your code builds, two items with one id, or two `
 are refused with the reason.
 
 **Place freely.** A selected heading, kicker, subtitle, insight, caption or quote of a layout,
-or its picture, has **Place freely** in the bar: it leaves the layout (the rest of the slide is laid out as if it were not there, as with **Hide**) and becomes an item of the layer at the place it showed, in the same type
-and colour, so you can drag it anywhere. The part stays in your file, hidden, and the item takes
+or its picture, has **Place freely** in the bar: it leaves the layout (its space stays, empty, so nothing else on the slide moves) and becomes an item of the layer at the place it showed, in the same type
+and colour, so you can drag it anywhere. The part stays in your file, hidden in its space, and the item takes
 the part's name as its id, which is how the editor knows the two belong together:
 
 ```diff
 -      title="Where we already win"
 +      title="Where we already win"
-+      parts={{ title: { hidden: true } }}
++      parts={{ title: { hidden: "keep-space" } }}
 +      layer={[
 +        { id: "title", kind: "text", look: "title", x: 96, y: 212, w: 915, text: "Where we already win" },
 +      ]}
