@@ -77,6 +77,8 @@ export type FrameEditMessage =
   | { type: "edit-hit"; how: "pick"; seq: number; slide: number; what: HitWhat; box: EditBox; mods: HitMods }
   | { type: "edit-hit"; how: "none"; seq: number; slide: number; of: "part" | "block" }
   | { type: "edit-hit"; how: "context"; slide: number; at: { x: number; y: number }; mods: HitMods; canvas?: { x: number; y: number } }
+  /** A double click on the picked chart: the person asks for its data (Properties). */
+  | { type: "edit-hit"; how: "open"; seq: number; slide: number }
   /** A box drawn over the slide from empty slide (or the page's answer to Select all,
    *  over all of it): where it is, and the names of the layout's parts it touches. The
    *  editor decides what of it is selected (marqueeItems) and checks each against the
@@ -485,6 +487,7 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         return box && parts && parts.every((p): p is string => p !== null) ? { type: "edit-hit", how: "marquee", seq, slide, box, parts, mods: MOD_KEYS(d.mods) } : null;
       }
       if (d.how === "none") return d.of === "part" || d.of === "block" ? { type: "edit-hit", how: "none", seq, slide, of: d.of } : null;
+      if (d.how === "open") return { type: "edit-hit", how: "open", seq, slide };
       if (d.how !== "pick") return null;
       const what = readHitWhat(d.what);
       const box = readBox(d.rect, d.vw, d.vh);

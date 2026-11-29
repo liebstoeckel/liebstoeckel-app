@@ -4,7 +4,7 @@ import "@fontsource-variable/jetbrains-mono";
 import type { AnnotationEntry, DevTransport } from "../drawer/bridge";
 import { MAX_FIGURE, figureHint } from "../src/edit/figure";
 import { command, commandView, shortcutSheet, type CommandId } from "../src/edit/commands";
-import { barMenu, slideMenu, type MenuSection } from "../src/edit/menu";
+import { barMenu, menuHeading, slideMenu, type MenuItem, type MenuSection } from "../src/edit/menu";
 import { isMac, keyLabel } from "../src/edit/keys";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
@@ -813,7 +813,9 @@ export function DevEditBar({ host }: { host: EditHost }) {
       </span>
       {sections.map((g) => (
         <div key={g.id} role="group" className="lst-dockbar-group">
-          {g.items.map((item) => {
+          {g.items.map((it) => {
+            // The bar's entries are commands, never submenus.
+            const item = it as MenuItem & { id: CommandId };
             const key = item.keys[0];
             const title = item.disabled ?? (key ? `${item.hint ?? item.title} (${keyLabel(key, mac)})` : (item.hint ?? item.title));
             if (item.id === "ask") return null;
@@ -966,7 +968,8 @@ export function DevContextMenu({ host }: { host: EditHost }) {
   const v = useEditView(host);
   const ref = useRef<HTMLDivElement | null>(null);
   const [asking, setAsking] = useState<{ id: CommandId; value: string } | null>(null);
-  const [open, setOpen] = useState<CommandId | null>(null);
+  /** The submenus and choices opened, outermost first. */
+  const [open, setOpen] = useState<string[]>([]);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const menu = v?.menu ?? null;
   useLayoutEffect(() => {
@@ -981,7 +984,7 @@ export function DevContextMenu({ host }: { host: EditHost }) {
   useEffect(() => {
     if (!menu) {
       setAsking(null);
-      setOpen(null);
+      setOpen([]);
       setAt(null);
       return;
     }
@@ -1015,52 +1018,69 @@ export function DevContextMenu({ host }: { host: EditHost }) {
   };
   return (
     <div ref={ref} className="lst-menu" role="menu" aria-label="Edit" data-testid="dev-context-menu" style={at ?? { left: 0, top: 0, visibility: "hidden" }} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}>
+      <p className="lst-menu-heading">{menuHeading(host.state())}</p>
       {shared && <p className="lst-menu-note">{shared}</p>}
       {sections.map((g, n) => (
-        <div key={g.id} role="group" className="lst-menu-group" data-first={n === 0 || undefined}>
-          {g.items.map((item) => {
-            const key = item.keys[0];
-            if (asking?.id === item.id)
-              return (
-                <form key={item.id} className="lst-menu-field" onSubmit={(e) => (e.preventDefault(), run(item.id, asking.value))}>
-                  <input className="lst-input" autoFocus aria-label={item.title} value={asking.value} onChange={(e) => setAsking({ id: item.id, value: e.target.value })} />
-                </form>
-              );
-            return (
-              <div key={item.id}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="lst-menu-item"
-                  data-command={item.id}
-                  data-pressed={item.pressed || undefined}
-                  disabled={!!item.disabled}
-                  title={item.disabled ?? item.hint ?? item.title}
-                  aria-haspopup={item.options ? "menu" : undefined}
-                  aria-expanded={item.options ? open === item.id : undefined}
-                  onClick={() => (item.options ? setOpen(open === item.id ? null : item.id) : run(item.id))}
-                >
-                  <span className="lst-menu-title">
-                    {item.title}
-                    {item.value && <span className="lst-menu-value"> {item.options?.find((o) => o.value === item.value)?.label ?? item.value}</span>}
-                    {item.disabled && !shared && <span className="lst-menu-why">{item.disabled}</span>}
-                  </span>
-                  {key && !item.disabled && <kbd className="lst-menu-key">{keyLabel(key, mac)}</kbd>}
-                </button>
-                {item.options && open === item.id && (
-                  <div role="menu" className="lst-menu-sub" aria-label={item.title}>
-                    {item.options.map((o) => (
-                      <button key={o.value ?? "none"} type="button" role="menuitemradio" aria-checked={o.value === item.value} className="lst-menu-item" onClick={() => run(item.id, o.value)}>
-                        <span className="lst-menu-title">{o.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        <div key={g.id} role="group" className="lst-menu-group" data-first={n === 0 || undefined} data-row={g.row || undefined}>
+          {g.items.map((item) => (
+            <DevMenuEntry key={item.id} item={item} row={!!g.row} quiet={!!shared} mac={mac} open={open} setOpen={setOpen} asking={asking} setAsking={setAsking} run={run} />
+          ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** One entry of the dev menu: a command, a choice of values, or a submenu of commands
+ *  (Order, Move, Insert), opened in place. */
+function DevMenuEntry({ item, row, quiet, mac, open, setOpen, asking, setAsking, run }: { item: MenuItem; row: boolean; quiet: boolean; mac: boolean; open: string[]; setOpen: (o: string[]) => void; asking: { id: CommandId; value: string } | null; setAsking: (a: { id: CommandId; value: string } | null) => void; run: (id: CommandId, value?: string | null) => void }) {
+  const key = item.keys[0];
+  const isOpen = open.includes(item.id);
+  const toggle = () => setOpen(isOpen ? open.filter((o) => o !== item.id) : [...open, item.id]);
+  if (asking?.id === item.id)
+    return (
+      <form className="lst-menu-field" onSubmit={(e) => (e.preventDefault(), run(asking.id, asking.value))}>
+        <input className="lst-input" autoFocus aria-label={item.title} value={asking.value} onChange={(e) => setAsking({ id: asking.id, value: e.target.value })} />
+      </form>
+    );
+  const pick = () => (item.items || item.options ? toggle() : run(item.id as CommandId, item.arg ? item.arg.value : undefined));
+  return (
+    <div className={row ? "lst-menu-cell" : undefined}>
+      <button
+        type="button"
+        role="menuitem"
+        className="lst-menu-item"
+        data-command={item.items ? undefined : item.id}
+        data-sub={item.items ? item.id : undefined}
+        data-pressed={item.pressed || undefined}
+        disabled={!!item.disabled}
+        title={item.disabled ?? (key ? `${item.hint ?? item.title} (${keyLabel(key, mac)})` : (item.hint ?? item.title))}
+        aria-haspopup={item.options || item.items ? "menu" : undefined}
+        aria-expanded={item.options || item.items ? isOpen : undefined}
+        onClick={pick}
+      >
+        <span className="lst-menu-title">
+          {item.title}
+          {item.value && <span className="lst-menu-value"> {item.options?.find((o) => o.value === item.value)?.label ?? item.value}</span>}
+        </span>
+        {key && !item.disabled && !row && <kbd className="lst-menu-key">{keyLabel(key, mac)}</kbd>}
+      </button>
+      {item.options && isOpen && (
+        <div role="menu" className="lst-menu-sub" aria-label={item.title}>
+          {item.options.map((o) => (
+            <button key={o.value ?? "none"} type="button" role="menuitemradio" aria-checked={o.value === item.value} className="lst-menu-item" onClick={() => run(item.id as CommandId, o.value)}>
+              <span className="lst-menu-title">{o.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {item.items && isOpen && (
+        <div role="menu" className="lst-menu-sub" aria-label={item.title}>
+          {item.items.map((i) => (
+            <DevMenuEntry key={i.id} item={i} row={false} quiet={quiet} mac={mac} open={open} setOpen={setOpen} asking={asking} setAsking={setAsking} run={run} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

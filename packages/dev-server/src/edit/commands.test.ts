@@ -2,7 +2,7 @@
 // when it is off, shows its pressed state, and runs the host's function for it (a
 // change goes to the host's one `edit` function as what it asks for).
 import { describe, expect, test } from "bun:test";
-import { BEHIND_HINT, COMMANDS, GROUPS, blockNoun, command, commandView, runCommand, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
+import { BEHIND_HINT, COMMANDS, GROUPS, PRIMARY, blockNoun, command, commandView, runCommand, selectionKind, selectionLevel, STAYS_ON, shortcutSheet, SELECT_KEYS, DRAG_KEYS, TYPING_KEYS, appliesTo, type CommandId, type ManyItem, type EditActions, type EditState } from "./commands";
 import { barState } from "./messages";
 
 const NONE: EditState = { on: true, text: null, part: null, block: null, sized: null, picture: null, movable: false, canUndo: false, canRedo: false, rail: null, host: { assistant: true, slides: true, nav: true, point: true, shortcuts: true } };
@@ -38,6 +38,12 @@ const FIX = {
 } satisfies Record<string, EditState>;
 
 const view = (id: CommandId, s: EditState) => commandView(id, s);
+/** Why a command is left out of the toolbar and the menus for this kind of selection
+ *  (its key says this), or null when it is not left out. */
+const absent = (id: CommandId, s: EditState) => {
+  const w = command(id).when(s);
+  return typeof w === "object" && "absent" in w ? w.absent : null;
+};
 const shown = (id: CommandId, s: EditState) => view(id, s).shown;
 
 function recorder() {
@@ -331,8 +337,10 @@ describe("parts, blocks, pictures", () => {
   test("picture tools: fit pressed, focus off while it fits, a plain img says why", () => {
     expect(view("picture.fit", FIX.picture)).toMatchObject({ pressed: true, disabled: null });
     expect(view("picture.focus", FIX.picture).disabled).toContain("fills its frame");
-    expect(view("picture.fill", FIX.img).disabled).toContain("Image");
-    expect(view("picture.replace", FIX.img).disabled).toContain("not one of the deck's own files");
+    // A plain img never takes them: left out, the reason kept for a key.
+    expect(view("picture.fill", FIX.img).shown).toBe(false);
+    expect(absent("picture.fill", FIX.img)).toContain("Image");
+    expect(absent("picture.replace", FIX.img)).toContain("not one of the deck's own files");
     const r = recorder();
     expect(runCommand("picture.description", FIX.picture, r.a)).toEqual({ input: "description" });
     runCommand("picture.fill", FIX.picture, r.a);
@@ -544,8 +552,11 @@ describe("copy, cut, paste and duplicate", () => {
   test("off with words: a full list, the last item, a block, a chart; hidden while typing (the text's own)", () => {
     expect(view("duplicate", bullet(1, { full: "This list takes at most twelve bullets." })).disabled).toBe("This list takes at most twelve bullets.");
     expect(view("cut", bullet(0, { last: "keeps one" })).disabled).toBe("keeps one");
-    expect(view("copy", FIX.coded).disabled).toContain("slides made from a layout");
-    expect(view("paste", FIX.chart).disabled).toBe("Only texts, bullets and figures can be copied by hand.");
+    // Never for a block or a chart: left out, and the key says why.
+    expect(view("copy", FIX.coded).shown).toBe(false);
+    expect(absent("copy", FIX.coded)).toContain("slides made from a layout");
+    expect(absent("paste", FIX.chart)).toBe("Only texts, bullets and figures can be copied by hand.");
+    expect(runCommand("copy", FIX.chart, recorder().a)).toEqual({ refused: "Only texts, bullets and figures can be copied by hand." });
     expect(view("copy", { ...bullet(1), part: { ...bullet(1).part!, copyWhy: "in code" } }).disabled).toBe("in code");
     for (const id of ["copy", "cut", "duplicate"] as const) expect(shown(id, FIX.caret), id).toBe(false);
     expect(shown("paste", FIX.caret)).toBe(true);
@@ -586,12 +597,14 @@ describe("several parts selected", () => {
     expect(calls).toEqual([["many", { kind: "style", bold: true }], ["many", { kind: "style", bold: false }]]);
   });
 
-  test("a part without words is skipped, and the title says how many it applies to", () => {
+  test("text styles only when every selected part has words; the title says how many", () => {
+    // A mix with a picture: no text group at all (a mark would skip the picture unseen).
     const s = many([it("bullets.0"), it("bullets.1"), it("image", {}, { text: false, noun: "the picture" })]);
-    expect(view("italic", s).title).toBe("Italic: two of three selected parts");
-    expect(view("colour", s).title).toBe("Colour: two of three selected parts");
+    for (const id of ["bold", "italic", "colour", "size", "size.up", "align"] as const) expect(view(id, s).shown, id).toBe(false);
+    expect(absent("bold", s)).toContain("Select only parts with words");
+    expect(runCommand("bold", s, recorder().a)).toEqual({ refused: absent("bold", s)! });
     expect(view("bold", many([it("bullets.0"), it("bullets.1")])).title).toBe("Bold: two parts");
-    expect(view("colour", many([it("image", {}, { text: false }), it("chart", {}, { text: false })])).disabled).toBe("None of the selected parts has words to format.");
+    expect(absent("colour", many([it("image", {}, { text: false }), it("chart", {}, { text: false })]))).toBe("None of the selected parts has words to format.");
     expect(appliesTo(3, 3)).toBe("three parts");
   });
 
@@ -627,8 +640,8 @@ describe("several parts selected", () => {
     const { a, calls } = recorder();
     runCommand("duplicate", s, a);
     expect(calls).toEqual([["many", { kind: "duplicate" }]]);
-    expect(view("duplicate", many([it("title"), it("kicker", {}, { item: false })])).disabled).toBe("Only bullets and figures can be duplicated.");
-    for (const id of ["copy", "cut", "paste"] as const) expect(view(id, s).disabled, id).toContain("one part at a time");
+    expect(absent("duplicate", many([it("title"), it("kicker", {}, { item: false })]))).toBe("Only bullets and figures can be duplicated.");
+    for (const id of ["copy", "cut", "paste"] as const) expect(absent(id, s), id).toContain("one part at a time");
   });
 
   test("what does not apply to several stays out: strike, links, the figure, list moves, the assistant", () => {
@@ -724,7 +737,8 @@ describe("Align and Distribute", () => {
   });
 
   test("off where a part cannot move: a chart on a slide built in code; not there for typing, blocks or nothing", () => {
-    expect(view("arrange", { ...NONE, sized: { why: null }, movable: false })).toMatchObject({ shown: true, disabled: "On a slide built in code a chart resizes but does not move. The assistant can move it." });
+    expect(view("arrange", { ...NONE, sized: { why: null }, movable: false }).shown).toBe(false);
+    expect(absent("arrange", { ...NONE, sized: { why: null }, movable: false })).toBe("On a slide built in code a chart resizes but does not move. The assistant can move it.");
     expect(shown("arrange", { ...NONE, sized: { why: null }, movable: true })).toBe(false);
     expect(shown("arrange", FIX.words)).toBe(false);
     expect(shown("arrange", { ...FIX.words, text: null })).toBe(false);
@@ -759,7 +773,8 @@ describe("sizes in steps: Smaller, the size shown, Larger", () => {
     expect(view("size.up", words({ step: "8" }, 66)).disabled).toBe("Already as large as a size by hand goes (8 steps up).");
     expect(view("size.up", FIX.frame).disabled).toContain("click a text inside it");
     const shape = { ...NONE, part: { noun: "the rectangle", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null, path: "layer.r1", layer: { step: 0 } as never } };
-    expect(view("size.up", shape).disabled).toBe("A shape has no words to size. Its line is its Weight.");
+    expect(view("size.up", shape).shown).toBe(false);
+    expect(absent("size.up", shape)).toBe("A shape has no words to size. Its line is its Weight.");
     // Pressed at the end anyway (its key): said in words, nothing changed.
     const r = recorder();
     expect(runCommand("size.up", title({ step: 8 }), r.a)).toEqual({ refused: "Already as large as a size by hand goes (8 steps up)." });
@@ -791,5 +806,64 @@ describe("sizes in steps: Smaller, the size shown, Larger", () => {
       ["format", { unwrap: "size" }],
       ["partChange", { kind: "style", size: null }],
     ]);
+  });
+});
+
+describe("kinds of selection and their primary group", () => {
+  const cur = { bold: false, italic: false, hidden: false, moved: false };
+  const layer = (kind: "text" | "image" | "shape") => ({ id: "x1", kind, shape: kind === "shape" ? "rect" : null, index: 0, count: 2 }) as never;
+  const shape: EditState = { ...NONE, part: { noun: "the rectangle", text: false, current: cur, figure: null, path: "layer.x1", layer: layer("shape") }, movable: true };
+  const textBox: EditState = { ...NONE, part: { noun: "the text box", text: true, current: cur, figure: null, path: "layer.x1", layer: layer("text") }, movable: true };
+  const bullet: EditState = { ...NONE, part: { noun: "bullet 2", text: true, current: cur, figure: null }, list: { list: "bullets", index: 1, count: 3, noun: "bullet", full: null, last: null, other: null, why: null }, movable: true };
+  const item = (path: string, text: boolean): ManyItem => ({ path, noun: path, text, item: false, current: cur });
+
+  test("each selection has its kind", () => {
+    expect(selectionKind(NONE)).toBe("none");
+    expect(selectionKind(FIX.part)).toBe("text");
+    expect(selectionKind(FIX.words)).toBe("text");
+    expect(selectionKind(bullet)).toBe("item");
+    expect(selectionKind({ ...bullet, text: barState(true, { marks: noMarks, range: true, whole: false }) })).toBe("text");
+    expect(selectionKind(FIX.picture)).toBe("picture");
+    expect(selectionKind(shape)).toBe("shape");
+    expect(selectionKind(textBox)).toBe("textbox");
+    expect(selectionKind(FIX.chart)).toBe("chart");
+    expect(selectionKind(FIX.coded)).toBe("block");
+    expect(selectionKind({ ...NONE, many: { items: [item("title", true), item("kicker", true)] } })).toBe("many-text");
+    expect(selectionKind({ ...NONE, many: { items: [item("title", true), item("image", false)] } })).toBe("many-mixed");
+  });
+
+  test("every primary command is a command, and a kind's primary commands are each its own once", () => {
+    for (const [kind, ids] of Object.entries(PRIMARY)) {
+      expect(new Set(ids).size, kind).toBe(ids.length);
+      for (const id of ids) expect(command(id), `${kind}: ${id}`).toBeDefined();
+    }
+    expect(PRIMARY.chart).toEqual(["chart.data"]);
+    expect(PRIMARY.none).toEqual(["slide.layout", "slide.new", "paste"]);
+    expect(PRIMARY["many-mixed"]).toEqual(["arrange"]);
+  });
+
+  test("what never applies to a kind is left out, with its reason kept for the key", () => {
+    // A picture: no marks, no colour or size, no copy until pictures copy by hand.
+    for (const id of ["bold", "italic", "colour", "size", "size.up", "copy", "cut", "paste"] as const) expect(view(id, FIX.picture).shown, id).toBe(false);
+    // A shape: no text styles; a line has no fill, a circle no corners.
+    for (const id of ["bold", "colour", "size", "align"] as const) expect(view(id, shape).shown, id).toBe(false);
+    expect(absent("colour", shape)).toBe("Colours of a shape are its Fill and Outline.");
+    const line = { ...shape, part: { ...shape.part!, layer: { ...(shape.part!.layer as object), shape: "line" } as never } };
+    expect(view("layer.fill", line).shown).toBe(false);
+    expect(absent("layer.fill", line)).toContain("no inside to fill");
+    // Briefly unavailable stays shown, off with why: the front-most item's Bring forward.
+    expect(view("layer.forward", { ...shape, part: { ...shape.part!, layer: { ...(shape.part!.layer as object), index: 1 } as never } }).disabled).toContain("in front already");
+  });
+
+  test("Edit data: a chart's own command, off with why where Properties cannot change it", () => {
+    expect(view("chart.data", FIX.chart).shown).toBe(false);
+    expect(view("chart.data", { ...NONE, sized: { why: null, data: null } })).toMatchObject({ shown: true, disabled: null, title: "Edit data" });
+    const off = "This chart is not one Properties can change. Ask the assistant to change its data.";
+    expect(view("chart.data", { ...NONE, sized: { why: null, data: off } }).disabled).toBe(off);
+    const r = recorder();
+    let opened = 0;
+    runCommand("chart.data", { ...NONE, sized: { why: null, data: null } }, { ...r.a, chartData: () => void opened++ });
+    expect(opened).toBe(1);
+    expect(command("chart.data").editorOnly).toBe(true);
   });
 });

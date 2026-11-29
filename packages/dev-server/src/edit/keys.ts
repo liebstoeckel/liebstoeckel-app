@@ -5,7 +5,7 @@
 // Pure and browser-safe. `keyName` and `pageKeeps` run in the deck's page as well
 // (their source is inlined into it), so they use nothing from around them.
 
-import { COMMANDS, type Command, type CommandId, type EditState } from "./commands";
+import { COMMANDS, whyNot, type Command, type CommandId, type EditState } from "./commands";
 import { keyName, pageKeeps, type KeyLike } from "./key-name";
 
 export { keyName, pageKeeps, type KeyLike } from "./key-name";
@@ -109,7 +109,7 @@ export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
     if (ctx.from === "page" && c.editorOnly) continue;
     const w = c.when(s);
     if (w === "hidden") continue;
-    return w === "shown" ? { command: c.id, key: name } : { command: c.id, key: name, disabled: w.disabled };
+    return w === "shown" ? { command: c.id, key: name } : { command: c.id, key: name, disabled: whyNot(w)! };
   }
   return null;
 }

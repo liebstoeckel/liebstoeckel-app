@@ -69,8 +69,9 @@ export interface EditState {
   list?: ListState | null;
   /** The selected block of an MDX slide, and what can be done with it (null: nothing, `why` says). */
   block: { noun: string; options: { up: boolean; down: boolean; remove: boolean } | null; why: string | null } | null;
-  /** A picked chart (a part sized by its props). */
-  sized: { why: string | null } | null;
+  /** A picked chart (a part sized by its props). `data`: whether Properties edits its
+   *  data (null: it does; words: why not); left out where the host has no Properties. */
+  sized: { why: string | null; data?: string | null } | null;
   /** Two or more parts of a layout slide selected together (`part` is null then);
    *  `deleteWhy`: why Delete takes none of them (a list keeps its minimum). */
   many?: { items: ManyItem[]; deleteWhy?: string | null } | null;
@@ -154,6 +155,8 @@ export interface EditActions {
   leave(): void;
   /** Hand the selection to the assistant as a pointer for the next message. */
   ask?(): void;
+  /** Open the picked chart's data in Properties. */
+  chartData?(): void;
   picture?: { replace(file: File): void };
   slide?(action: SlideAction): void;
   /** The editor's own last copy, for Paste from its toolbar and menus. */
@@ -217,6 +220,7 @@ export type CommandId =
   | "picture.fit"
   | "picture.focus"
   | "picture.description"
+  | "chart.data"
   | "layer.forward"
   | "layer.backward"
   | "layer.front"
@@ -263,7 +267,7 @@ export type CommandId =
   | "rail.last"
   | "rail.stage";
 
-export type CommandGroup = "history" | "clipboard" | "text" | "part" | "list" | "block" | "picture" | "layer" | "insert" | "move" | "select" | "slides" | "mode" | "assistant";
+export type CommandGroup = "history" | "clipboard" | "text" | "part" | "list" | "block" | "picture" | "chart" | "layer" | "insert" | "move" | "select" | "slides" | "mode" | "assistant";
 
 /** The groups in the order the shortcut sheet lists them, with their headings. */
 export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
@@ -274,6 +278,7 @@ export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
   { id: "list", title: "Bullets and figures" },
   { id: "block", title: "Blocks" },
   { id: "picture", title: "Pictures" },
+  { id: "chart", title: "Charts" },
   { id: "layer", title: "Text boxes, pictures and shapes" },
   { id: "insert", title: "Adding to the slide" },
   { id: "move", title: "Moving" },
@@ -283,8 +288,14 @@ export const GROUPS: ReadonlyArray<{ id: CommandGroup; title: string }> = [
   { id: "assistant", title: "Assistant" },
 ];
 
-/** Shown, hidden (not for this selection), or shown but off, with why in words. */
-export type When = "shown" | "hidden" | { disabled: string };
+/** Shown; hidden (not for this selection); shown but off for now, with why in words
+ *  (Paste with nothing copied, Move up on the first bullet); or `absent`: never for
+ *  this kind of selection (Bold on a picture, Copy on a chart), so the toolbar and the
+ *  menus leave it out, while its key still says why. */
+export type When = "shown" | "hidden" | { disabled: string } | { absent: string };
+
+/** Why a command is off or left out, from what `when` says (null: it is shown). */
+export const whyNot = (w: When): string | null => (typeof w === "object" ? ("disabled" in w ? w.disabled : w.absent) : null);
 
 /** What a run asks of its host: input first (a menu, a field, a file), or why it
  *  was not applied; null when it ran. */
@@ -383,10 +394,26 @@ const refused = (why: string | null | void): RunResult => (why ? { refused: why 
 const COUNTS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const counted = (n: number) => COUNTS[n] ?? String(n);
 const NO_WORDS_MANY = "None of the selected parts has words to format.";
+const MIXED_MANY = "Marks, colours and sizes go on words, and some of the selected parts have none (a picture, a shape). Select only parts with words to format them together.";
 const ONE_AT_A_TIME = "Copy, cut and paste take one part at a time: click one part first.";
+const NO_WORDS_PICTURE = "A picture has no words to format.";
 
 /** The selected parts with words of their own, when several are selected. */
 const manyText = (s: EditState) => (s.many ? s.many.items.filter((i) => i.text) : []);
+/** Text styles for several selected parts: only when every one of them has words (a
+ *  mark that silently skipped the picture among them would mislead); else why not. */
+function manyWords(s: EditState): When {
+  const t = manyText(s);
+  if (!s.many || t.length === s.many.items.length) return "shown";
+  return { absent: t.length === 0 ? NO_WORDS_MANY : MIXED_MANY };
+}
+/** A selected part without words that never takes text styles (a shape, a picture):
+ *  why, else null (a part whose words are inside it says to click them instead). */
+function wordless(s: EditState, shape: string): { absent: string } | null {
+  if (s.part?.layer && !s.part.text) return { absent: s.part.layer.kind === "image" ? NO_WORDS_PICTURE : shape };
+  if (s.picture) return { absent: NO_WORDS_PICTURE };
+  return null;
+}
 /** How many of the selected parts a command applies to, in words: "3 parts", "2 of 3 parts". */
 export function appliesTo(n: number, total: number): string {
   return n === total ? `${counted(n)} parts` : `${counted(n)} of ${counted(total)} selected parts`;
@@ -422,7 +449,7 @@ function mark(id: "bold" | "italic" | "strike" | "underline", title: string, ico
         return "shown";
       }
       if (!words && s.part?.text) return "shown";
-      if (!words && s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
+      if (!words && s.many) return manyWords(s);
       return "hidden";
     },
     state(s) {
@@ -466,8 +493,8 @@ const COLOUR: Command = {
   changes: true,
   when(s) {
     if (s.text) return s.text.marks ? "shown" : { disabled: s.text.hint ?? "Only the words of this text change here." };
-    if (s.part) return s.part.text ? "shown" : { disabled: s.part.layer ? "Colours of a shape are its Fill and Outline." : NO_TEXT_STYLE };
-    if (s.many) return manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY };
+    if (s.part) return s.part.text ? "shown" : (wordless(s, "Colours of a shape are its Fill and Outline.") ?? { disabled: NO_TEXT_STYLE });
+    if (s.many) return manyWords(s);
     return "hidden";
   },
   state: (s) => ({ value: s.text ? s.text.active.tone : s.many ? common(manyText(s), "tone") : (s.part?.current.tone ?? null) }),
@@ -515,7 +542,10 @@ function canStep(size: string | null | undefined, step: number | null | undefine
   return m !== "limit";
 }
 
-function sizeTarget(s: EditState): SizeTarget | { disabled: string } | null {
+type Off = { disabled: string } | { absent: string };
+const isOff = (z: SizeTarget | Off): z is Off => "disabled" in z || "absent" in z;
+
+function sizeTarget(s: EditState): SizeTarget | Off | null {
   if (s.text) {
     if (!s.text.marks) return { disabled: s.text.hint ?? "Only the words of this text change here." };
     const a = s.text.active;
@@ -526,7 +556,7 @@ function sizeTarget(s: EditState): SizeTarget | { disabled: string } | null {
     return { px, mixed, up: mixed || canStep(a.size, step, 1, s.text.own), down: mixed || canStep(a.size, step, -1, s.text.own), own: !!a.size || !!step || s.text.range };
   }
   if (s.part) {
-    if (!s.part.text) return { disabled: s.part.layer ? SIZE_WORDS.shape : NO_TEXT_STYLE };
+    if (!s.part.text) return wordless(s, SIZE_WORDS.shape) ?? { disabled: NO_TEXT_STYLE };
     const c = s.part.current;
     const box = s.part.path ? s.boxes?.[s.part.path] : undefined;
     const step = s.part.layer ? s.part.layer.step : (c.step ?? 0);
@@ -535,7 +565,8 @@ function sizeTarget(s: EditState): SizeTarget | { disabled: string } | null {
   }
   if (s.many) {
     const t = manyText(s);
-    if (!t.length) return { disabled: NO_WORDS_MANY };
+    const w = manyWords(s);
+    if (w !== "shown") return w as Off;
     const sizes = new Set(t.map((i) => s.boxes?.[i.path]?.px ?? null));
     const px = sizes.size === 1 ? [...sizes][0]! : null;
     const can = (by: 1 | -1) => t.some((i) => canStep(i.current.size, i.current.step, by, s.boxes?.[i.path]?.own));
@@ -555,7 +586,7 @@ function stepCommand(id: "size.up" | "size.down", by: 1 | -1): Command {
       const t = manyText(s);
       if (!s.text && s.many && t.length) return `${word}: ${appliesTo(t.length, s.many.items.length)}, each one step`;
       const z = sizeTarget(s);
-      return z && "mixed" in z && z.mixed ? `${word}: each one step ${by > 0 ? "up" : "down"}` : `${word} (one step)`;
+      return z && !isOff(z) && z.mixed ? `${word}: each one step ${by > 0 ? "up" : "down"}` : `${word} (one step)`;
     },
     group: "text",
     icon: by > 0 ? "a-arrow-up" : "a-arrow-down",
@@ -565,13 +596,13 @@ function stepCommand(id: "size.up" | "size.down", by: 1 | -1): Command {
     when(s) {
       const z = sizeTarget(s);
       if (!z) return "hidden";
-      if ("disabled" in z) return z;
+      if (isOff(z)) return z;
       if (!(by > 0 ? z.up : z.down)) return { disabled: by > 0 ? SIZE_WORDS.largest : SIZE_WORDS.smallest };
       return "shown";
     },
     run(s) {
       const z = sizeTarget(s);
-      if (!z || "disabled" in z) return z ? { refused: z.disabled } : null;
+      if (!z || isOff(z)) return z ? { refused: whyNot(z)! } : null;
       if (!(by > 0 ? z.up : z.down)) return { refused: by > 0 ? SIZE_WORDS.largest : SIZE_WORDS.smallest };
       if (s.text) return edit({ mark: { step: by, own: s.text.own ?? null } });
       if (s.part?.layer && s.part.path) {
@@ -601,7 +632,7 @@ const SIZE: Command = {
   id: "size",
   title(s) {
     const z = sizeTarget(s);
-    if (!z || "disabled" in z) return "Size";
+    if (!z || isOff(z)) return "Size";
     return z.px !== null ? `Size: ${z.px} (canvas pixels)` : z.mixed ? "Size: the selection has more than one size" : "Size";
   },
   group: "text",
@@ -611,11 +642,11 @@ const SIZE: Command = {
   when(s) {
     const z = sizeTarget(s);
     if (!z) return "hidden";
-    return "disabled" in z ? z : "shown";
+    return isOff(z) ? z : "shown";
   },
   state(s) {
     const z = sizeTarget(s);
-    if (!z || "disabled" in z) return { value: null };
+    if (!z || isOff(z)) return { value: null };
     return { value: z.px !== null ? String(z.px) : null, mixed: z.mixed };
   },
   options: () => [AS_SET],
@@ -623,7 +654,7 @@ const SIZE: Command = {
     if (!arg || arg.value === undefined) return { input: "size" };
     if (arg.value !== null) return null;
     const z = sizeTarget(s);
-    if (!z || "disabled" in z) return z ? { refused: z.disabled } : null;
+    if (!z || isOff(z)) return z ? { refused: whyNot(z)! } : null;
     if (!z.own) return { refused: SIZE_WORDS.noSize };
     if (s.text) return edit({ mark: { unwrap: "size" } });
     if (s.part) return edit({ part: { kind: "style", size: null } });
@@ -703,7 +734,7 @@ const ARRANGE: Command = {
     if (s.part) return s.part.path ? "shown" : "hidden";
     // A chart that cannot move at all says why; a block or a chart that is dragged into
     // place (an offset around it) has no Align: nothing to line it up with by hand.
-    if (s.sized && !s.movable) return { disabled: ARRANGE_WORDS.codeChart };
+    if (s.sized && !s.movable) return { absent: ARRANGE_WORDS.codeChart };
     return "hidden";
   },
   options(s) {
@@ -830,12 +861,14 @@ const COPY_LAYOUT = "Copy and paste of whole parts work on slides made from a la
 const COPY_NOT = "Only texts, bullets and figures can be copied by hand.";
 const PASTE_KEYS = "Nothing copied here yet. To paste from another app, press Ctrl+V (Cmd+V on a Mac).";
 
-/** Why the selection has nothing to copy, cut or paste onto, or null when it has. */
-function clipWhy(s: EditState): string | null | "hidden" {
-  if (s.many) return ONE_AT_A_TIME;
+/** Why the selection is never copied, cut or pasted onto by hand (left out of the
+ *  toolbar and the menus, said when its key is pressed), null when it is, "hidden"
+ *  with nothing selected. */
+function clipWhy(s: EditState): { absent: string } | null | "hidden" {
+  if (s.many) return { absent: ONE_AT_A_TIME };
   if (s.part) return null;
-  if (s.block) return COPY_LAYOUT;
-  if (s.sized || s.picture) return COPY_NOT;
+  if (s.block) return { absent: COPY_LAYOUT };
+  if (s.sized || s.picture) return { absent: COPY_NOT };
   return "hidden";
 }
 
@@ -955,8 +988,9 @@ function shapeSetting(id: "layer.fill" | "layer.outline" | "layer.weight" | "lay
     when(s) {
       const v = layerOf(s);
       if (!v || v.kind !== "shape") return "hidden";
+      // A setting the shape has no use for (a line's fill) is left out, with why for a key.
       const why = fits(v);
-      return why ? { disabled: why } : "shown";
+      return why ? { absent: why } : "shown";
     },
     state: (s) => ({ value: layerOf(s)?.[key] ?? null }),
     options: () => (key === "weight" ? WEIGHTS : key === "radius" ? CORNERS : toneOptions()),
@@ -1048,8 +1082,7 @@ const CLIPBOARD: readonly Command[] = [
     when(s) {
       if (s.text) return "hidden";
       const why = clipWhy(s);
-      if (why === "hidden") return "hidden";
-      if (why) return { disabled: why };
+      if (why) return why;
       return s.part?.copyWhy ? { disabled: s.part.copyWhy } : "shown";
     },
     run: () => edit({ clip: "copy" }),
@@ -1065,8 +1098,7 @@ const CLIPBOARD: readonly Command[] = [
     when(s) {
       if (s.text) return "hidden";
       const why = clipWhy(s);
-      if (why === "hidden") return "hidden";
-      if (why) return { disabled: why };
+      if (why) return why;
       if (s.part?.layer) return s.part.copyWhy ? { disabled: s.part.copyWhy } : "shown";
       const l = wholeItem(s);
       if (!l) return { disabled: `${capital(s.part!.noun)} stays on the slide: copy it instead.` };
@@ -1088,7 +1120,7 @@ const CLIPBOARD: readonly Command[] = [
       const why = clipWhy(s);
       // Nothing selected: a copied text box, picture or shape goes on this slide.
       if (why === "hidden") return s.on && s.host.layer?.ok ? "shown" : "hidden";
-      return why ? { disabled: why } : "shown";
+      return why ?? "shown";
     },
     run(_s, a, arg) {
       // From the toolbar or a menu: the editor's own last copy (the page cannot read the
@@ -1107,7 +1139,7 @@ const CLIPBOARD: readonly Command[] = [
     keyWhen: "with a bullet or a figure selected",
     changes: true,
     when(s) {
-      if (s.many && !s.text) return s.many.items.some((i) => i.item) ? "shown" : { disabled: "Only bullets and figures can be duplicated." };
+      if (s.many && !s.text) return s.many.items.some((i) => i.item) ? "shown" : { absent: "Only bullets and figures can be duplicated." };
       if (s.text || !s.part) return "hidden";
       if (s.part.layer) return "shown";
       const l = s.list && s.list.index !== null ? s.list : null;
@@ -1177,7 +1209,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "align-left",
     keys: [],
     changes: true,
-    when: (s) => (s.many ? (manyText(s).length ? "shown" : { disabled: NO_WORDS_MANY }) : !s.part || (s.part.layer && !s.part.text) ? "hidden" : s.part.text ? "shown" : { disabled: NO_TEXT_ALIGN }),
+    when: (s) => (s.many ? manyWords(s) : !s.part || (s.part.layer && !s.part.text) ? "hidden" : s.part.text ? "shown" : s.picture ? { absent: NO_WORDS_PICTURE } : { disabled: NO_TEXT_ALIGN }),
     state: (s) => ({ value: s.many ? common(manyText(s), "align") : (s.part?.current.align ?? null) }),
     options: () => [...ALIGNS.map((x) => ({ value: x.value as string, label: x.label as string })), AS_SET],
     run(s, a, arg) {
@@ -1387,7 +1419,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "image-up",
     keys: [],
     changes: true,
-    when: (s) => (!s.picture ? "hidden" : s.picture.path ? "shown" : { disabled: IMAGE_WORDS.notOurs }),
+    when: (s) => (!s.picture ? "hidden" : s.picture.path ? "shown" : { absent: IMAGE_WORDS.notOurs }),
     run(s, a, arg) {
       if (!s.picture) return null;
       if (!arg?.file) return { input: "picture-file" };
@@ -1402,7 +1434,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "crop",
     keys: [],
     changes: true,
-    when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { disabled: IMAGE_WORDS.plain }),
+    when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { absent: IMAGE_WORDS.plain }),
     state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "cover" }),
     run: () => edit({ picture: { kind: "fit", fit: "cover" } }),
   },
@@ -1413,7 +1445,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "shrink",
     keys: [],
     changes: true,
-    when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { disabled: IMAGE_WORDS.plain }),
+    when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { absent: IMAGE_WORDS.plain }),
     state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "contain" }),
     run: () => edit({ picture: { kind: "fit", fit: "contain" } }),
   },
@@ -1424,7 +1456,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "crosshair",
     keys: [],
     changes: true,
-    when: (s) => (!s.picture ? "hidden" : !s.picture.fits ? { disabled: IMAGE_WORDS.plain } : s.picture.fit === "contain" ? { disabled: IMAGE_WORDS.focus } : "shown"),
+    when: (s) => (!s.picture ? "hidden" : !s.picture.fits ? { absent: IMAGE_WORDS.plain } : s.picture.fit === "contain" ? { disabled: IMAGE_WORDS.focus } : "shown"),
     run(_s, _a, arg) {
       if (!arg?.point) return { input: "focus" };
       return edit({ picture: { kind: "focus", x: arg.point.x, y: arg.point.y } });
@@ -1443,6 +1475,18 @@ export const COMMANDS: readonly Command[] = [
       if (typeof arg?.value !== "string") return { input: "description" };
       return edit({ picture: { kind: "alt", alt: arg.value } });
     },
+  },
+  {
+    // A chart's own command: its data opens in Properties (a click on a chart leaves
+    // the side panel as it is). Off, with why, for a chart Properties cannot change.
+    id: "chart.data",
+    title: () => "Edit data",
+    group: "chart",
+    icon: "table",
+    keys: [],
+    editorOnly: true,
+    when: (s) => (!s.sized || s.sized.data === undefined || s.text || s.picture ? "hidden" : s.sized.data ? { disabled: s.sized.data } : "shown"),
+    run: (_s, a) => (a.chartData?.(), null),
   },
   ARRANGE,
   nudge("nudge.left", -1, 0, "ArrowLeft", "left"),
@@ -1696,8 +1740,50 @@ export function commandView(id: CommandId, s: EditState): { id: CommandId; title
   const c = command(id);
   const w = c.when(s);
   const st = c.state?.(s) ?? {};
-  return { id, title: c.title(s), shown: w !== "hidden", disabled: typeof w === "object" ? w.disabled : null, pressed: st.pressed === true, mixed: st.mixed === true, value: st.value ?? null };
+  // A command never for this kind of selection is not drawn at all.
+  const shown = w !== "hidden" && !(typeof w === "object" && "absent" in w);
+  return { id, title: c.title(s), shown, disabled: shown && typeof w === "object" ? whyNot(w) : null, pressed: st.pressed === true, mixed: st.mixed === true, value: st.value ?? null };
 }
+
+// ---- what kind of thing is selected, and the commands that come first for it ----
+
+/** The kinds of selection the toolbar and the menus lay out for: a text part (or words
+ *  being typed), a bullet or figure whole, a picture, a shape, a text box, a chart, an
+ *  MDX block, several parts (all with words, or a mix), nothing. */
+export type SelectionKind = "none" | "text" | "item" | "picture" | "shape" | "textbox" | "chart" | "block" | "many-text" | "many-mixed";
+
+export function selectionKind(s: EditState): SelectionKind {
+  if (s.many && !s.text) return s.many.items.every((i) => i.text) ? "many-text" : "many-mixed";
+  const layer = s.part?.layer;
+  if (layer) return layer.kind === "text" ? "textbox" : layer.kind === "image" ? "picture" : s.text ? "textbox" : "shape";
+  if (s.picture && !s.text) return "picture";
+  if (s.sized) return "chart";
+  if (!s.text && s.part && s.list && s.list.index !== null && !s.list.piece) return "item";
+  if (s.text || s.part) return "text";
+  if (s.block) return "block";
+  return "none";
+}
+
+/** Bold to Larger: what a selection with words takes first. */
+export const TEXT_COMMANDS: readonly CommandId[] = ["bold", "italic", "underline", "strike", "link", "colour", "highlight", "size.down", "size", "size.up"];
+/** A text box's, picture's or shape's place in the order, back to front. */
+export const ORDER_COMMANDS: readonly CommandId[] = ["layer.back", "layer.backward", "layer.forward", "layer.front"];
+
+/** Each kind's primary group: the commands that come first in the toolbar (right after
+ *  Undo, Redo and Insert, so the last to go under More) and first in the menu of a
+ *  right click. The rest follow in their usual order. */
+export const PRIMARY: Readonly<Record<SelectionKind, readonly CommandId[]>> = {
+  none: ["slide.layout", "slide.new", "paste"],
+  text: TEXT_COMMANDS,
+  item: ["item.add", "item.up", "item.down", "item.otherColumn", "item.delete"],
+  picture: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description", ...ORDER_COMMANDS],
+  shape: ["layer.fill", "layer.outline", "layer.weight", "layer.corners", ...ORDER_COMMANDS],
+  textbox: [...TEXT_COMMANDS, ...ORDER_COMMANDS],
+  chart: ["chart.data"],
+  block: ["block.up", "block.down", "block.delete"],
+  "many-text": [...TEXT_COMMANDS, "arrange"],
+  "many-mixed": ["arrange"],
+};
 
 /** Run a command if it applies now: null when it ran (or was not for this selection),
  *  else what it asks for first or why it was not applied. */
@@ -1705,7 +1791,7 @@ export function runCommand(id: CommandId, s: EditState, a: EditActions, arg?: Ru
   const c = command(id);
   const w = c.when(s);
   if (w === "hidden") return null;
-  if (typeof w === "object") return { refused: w.disabled };
+  if (typeof w === "object") return { refused: whyNot(w)! };
   const out = c.run(s, a, arg);
   if (!out || out instanceof Promise || !("edit" in out)) return out;
   const told = (why: string | null) => {

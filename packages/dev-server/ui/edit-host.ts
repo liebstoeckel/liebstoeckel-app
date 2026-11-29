@@ -446,6 +446,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       }
       return;
     }
+    // The dev shell has no Properties: a double click on a chart asks for nothing here.
+    if (m.how === "open") return;
     const what = m.what;
     if (what.kind === "text") {
       if (m.slide !== slide) return post({ type: "edit-select", seq: m.seq, ok: false, marks: false, code: "stale" });

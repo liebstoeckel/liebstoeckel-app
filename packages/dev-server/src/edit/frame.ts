@@ -3267,7 +3267,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  part hidden by hand whole, else the block or the layout's part around what is
    *  there (nothing on empty slide). Null when that was all (a chart, a hidden part);
    *  else the text under the press, and whether the part was selected before. */
-  const pickUnder = (x: number, y: number, target: EventTarget | null): { hit: { node: Text; offset: number } | null; figure: boolean; inObject: boolean; selected: boolean } | null => {
+  const pickUnder = (x: number, y: number, target: EventTarget | null, clicks = 1): { hit: { node: Text; offset: number } | null; figure: boolean; inObject: boolean; selected: boolean } | null => {
     staleClick = null;
     wantBlock = null;
     wantSized = null;
@@ -3296,6 +3296,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const chart = layoutOn ? sizedAround(el) : null;
     if (chart) {
       if (sized?.el !== chart) pickSized(chart);
+      // A double click on the picked chart asks for its data.
+      else if (clicks >= 2) post({ type: "edit-hit", how: "open", seq: ++seq, slide: slideIndex() });
       return null;
     }
     // A press inside the picked chart's frame, off any text, keeps it picked.
@@ -3363,7 +3365,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { kind: "part", part: pa.getAttribute("data-lst-part") }, rect: rectOf(pa.getBoundingClientRect()), vw: vw(), vh: vh(), mods: { shift: e.shiftKey, alt: e.altKey, mod: mac ? e.metaKey : e.ctrlKey } });
         return;
       }
-      const p = pickUnder(e.clientX, e.clientY, e.target);
+      const p = pickUnder(e.clientX, e.clientY, e.target, e.detail || 1);
       if (!p) return;
       // Object first: a click selects the part; a click on the selected part's text,
       // or a double click, edits it (a code slide's text has no part: straight in).

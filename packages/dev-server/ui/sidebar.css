@@ -972,3 +972,19 @@
   border-radius: var(--lst-radius-sm);
   font: 400 var(--lst-text-xs) / 1.6 var(--lst-mono);
 }
+
+/* The menu's heading: what it is for, named once ("Bullet 3", "Picture"). */
+.lst-menu-heading {
+  margin: 0;
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--lst-fg-muted, #8a8a80);
+}
+/* Cut, Copy, Paste and Duplicate on one line. */
+.lst-menu-group[data-row] {
+  display: flex;
+  gap: 2px;
+}
+.lst-menu-cell {
+  flex: 1;
+}
