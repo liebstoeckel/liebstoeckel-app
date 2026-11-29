@@ -39,6 +39,39 @@ describe("override", () => {
     expect(four).toContain(`parts={{ "bullets.1": { tone: "accent", size: "lg" } }}`);
     expect(step(four, "bullets.1", { kind: "reset" })).toBe(BULLETS);
   });
+  test("a first parts prop goes on a line of its own after a layer list or an object prop, and goes again with it", () => {
+    const layered = `import { BulletsSlide } from "@liebstoeckel/components";
+
+export default function Plan() {
+  return (
+    <BulletsSlide
+      title="Grow where we already win"
+      bullets={["One", "Two"]}
+      layer={[
+        { id: "t1", kind: "text", x: 40, y: 600, w: 300, text: "Note" },
+      ]}
+    />
+  );
+}
+`;
+    const hidden = step(layered, "title", { kind: "hide", hidden: true });
+    expect(hidden).toContain(`      ]}\n      parts={{ title: { hidden: true } }}\n    />`);
+    expect(step(hidden, "title", { kind: "reset" })).toBe(layered);
+    // One line of attributes ending in an object that runs over lines: under it, one step in.
+    const obj = `import { BulletsSlide } from "@liebstoeckel/components";
+
+export default function Plan() {
+  return <BulletsSlide title="Plan" bullets={["One"]} theme={{
+    accent: "red",
+  }} />;
+}
+`;
+    const moved = step(obj, "title", { kind: "move", dx: 8, dy: 0 });
+    expect(moved).toContain(`  }}\n    parts={{ title: { x: 8 } }} />`);
+    expect(step(moved, "title", { kind: "reset" })).toBe(obj);
+    // All on one line: after a space, as before.
+    expect(step(BULLETS, "title", { kind: "move", dx: 8, dy: 0 })).toContain(`detail: "Leipzig and Graz" }]} parts={{ title: { x: 8 } }} />`);
+  });
   test("a resize from the top-left corner moves and sizes in one change", () => {
     expect(step(BULLETS, "list", { kind: "move", dx: -20, dy: -10, w: 640, h: 300 })).toContain(`parts={{ list: { x: -20, y: -10, w: 640, h: 300 } }}`);
   });

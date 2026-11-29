@@ -258,16 +258,36 @@ export function writeParts(parts: Record<string, PartOverride>): string | null {
   return `{ ${entries.map(([k, o]) => `${/^[a-z]+$/.test(k) ? k : JSON.stringify(k)}: ${obj(o)}`).join(", ")} }`;
 }
 
+/** Where a new attribute after the element's last one goes: on a line of its own,
+ *  indented as the last one, when the attributes are written one per line or the last
+ *  one runs over several lines (a `layer` list, an object); else after a space. */
+function newAttrLead(src: string, el: JsxElement): string {
+  const last = el.attrs[el.attrs.length - 1];
+  if (!last) return " ";
+  const lineStart = src.lastIndexOf("\n", last.from - 1) + 1;
+  const own = /^[ \t]*$/.test(src.slice(lineStart, last.from));
+  if (!own && !src.slice(last.from, last.to).includes("\n")) return " ";
+  const elLine = src.lastIndexOf("\n", el.from - 1) + 1;
+  const indent = own ? src.slice(lineStart, last.from) : `${/^[ \t]*/.exec(src.slice(elLine))![0]}  `;
+  return `\n${indent}`;
+}
+
 /** The splices that write the `parts` prop as `parts`: replaced, added after the
- *  element's last attribute, or removed with the space before it. */
+ *  element's last attribute (on a line of its own where the attributes have theirs),
+ *  or removed with the white space before it. */
 function attrSplices(src: string, el: JsxElement, parts: Record<string, PartOverride>): Splice[] {
   const a = attrOf(el, "parts");
   const text = writeParts(parts);
   if (a) {
     if (text === null) {
-      // The attribute and the space before it go.
+      // The attribute and the white space before it go (its line too, when it has one).
       let from = a.from;
       while (from > el.nameTo && /[ \t]/.test(src[from - 1]!)) from--;
+      if (src[from - 1] === "\n") {
+        let back = from - 1;
+        while (back > el.nameTo && /\s/.test(src[back - 1]!)) back--;
+        from = back;
+      }
       return [{ from, to: a.to, expect: src.slice(from, a.to), insert: "" }];
     }
     const now = `parts={${text}}`;
@@ -276,6 +296,6 @@ function attrSplices(src: string, el: JsxElement, parts: Record<string, PartOver
   if (text === null) return [];
   // A new attribute after the element's last one.
   const at = el.attrs.length ? el.attrs[el.attrs.length - 1]!.to : el.nameTo;
-  return [{ from: at, to: at, expect: "", insert: ` parts={${text}}` }];
+  return [{ from: at, to: at, expect: "", insert: `${newAttrLead(src, el)}parts={${text}}` }];
 }
 
