@@ -107,6 +107,8 @@ export class DevCore {
   /** modules a page has loaded (only those take part in hot updates) */
   private loaded = new Set<string>();
   private importers = new Map<string, Set<string>>();
+  /** the modules that import each asset (a picture), by its URL */
+  private assetImporters = new Map<string, Set<string>>();
   /** the deck files (modules and stylesheets) each module imports, as its last good
    *  transform found them */
   private importsOf = new Map<string, string[]>();
@@ -183,9 +185,13 @@ export class DevCore {
     return `${this.base}/@fs${encodeURI(path)}?css`;
   }
 
+  /** An asset's URL. Once its file changed (a picture replaced under the same name) it
+   *  carries the change's number, so a page that kept the old bytes by URL (the browser
+   *  preview keeps each URL's bytes) asks for the new ones. */
   assetUrl(path: string): string {
     this.allowed.add(path);
-    return `${this.base}/@fs${encodeURI(path)}`;
+    const v = this.version(path);
+    return `${this.base}/@fs${encodeURI(path)}${v ? `?v=${v}` : ""}`;
   }
 
   /** Current problems of the deck as it is. A problem left over from an earlier
@@ -340,7 +346,12 @@ export class DevCore {
                     styles.add(resolved.path);
                     return { path: self.cssUrl(resolved.path), external: true };
                   }
-                  if (isAsset(resolved.path)) return { path: resolved.path, namespace: "lst-asset" };
+                  if (isAsset(resolved.path)) {
+                    let set = self.assetImporters.get(resolved.path);
+                    if (!set) self.assetImporters.set(resolved.path, (set = new Set()));
+                    set.add(path);
+                    return { path: resolved.path, namespace: "lst-asset" };
+                  }
                 }
                 if (isBare) {
                   bare.add(spec);
@@ -552,8 +563,22 @@ export class DevCore {
     }
   }
 
-  private async applyChange(paths: string[]): Promise<DevMessage[]> {
+  private async applyChange(changed: string[]): Promise<DevMessage[]> {
     const messages: DevMessage[] = [];
+    // An asset a module imports changed (a picture replaced under the same name): its URL
+    // takes a new number, and the modules importing it are transformed again to carry it,
+    // as if they had changed.
+    const paths = [...changed];
+    for (const p of changed) {
+      if (!isAsset(p)) continue;
+      const users = [...(this.assetImporters.get(p) ?? [])].filter((u) => this.modules.has(u) || this.loaded.has(u));
+      if (users.length === 0) continue;
+      this.versions.set(p, this.version(p) + 1);
+      for (const u of users) {
+        this.modules.delete(u);
+        if (!paths.includes(u)) paths.push(u);
+      }
+    }
     const boundaries = new Set<string>();
     let reload: string | null = null;
     let errorsChanged = false;

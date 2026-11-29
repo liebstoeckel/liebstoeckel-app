@@ -228,6 +228,35 @@ describe("a removed module", () => {
   });
 });
 
+describe("a picture replaced under the same name", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+
+  test("its URL takes a new number, the slide importing it is updated, and the new bytes are served", async () => {
+    const pic = r.edit("photo.png", "first");
+    // The slide shows the picture: served with the URL its import gives.
+    const slide = r.edit("slide.tsx", 'import photo from "./photo.png";\nexport default function Slide() {\n  return <img src={photo} alt="" />;\n}\n');
+    await r.core.change([slide]);
+    const first = await r.core.serve(`/@fs${encodeURI(slide)}`, new URLSearchParams("v=1"));
+    const url1 = /"(\/@fs[^"]*photo\.png[^"]*)"/.exec(String(first.body))?.[1];
+    expect(url1).toBe(`/@fs${encodeURI(pic)}`);
+    expect(new TextDecoder().decode((await r.core.serve(url1!, new URLSearchParams())).body as Uint8Array)).toBe("first");
+    // Other bytes at the same path: the slide moves on to a new version, which names the picture anew.
+    r.edit("photo.png", "second");
+    const messages = await r.core.change([pic]);
+    expect(types(messages)).toContain("update");
+    const v = r.core.version(slide);
+    const next = await r.core.serve(`/@fs${encodeURI(slide)}`, new URLSearchParams(`v=${v}`));
+    const url2 = /"(\/@fs[^"]*photo\.png[^"]*)"/.exec(String(next.body))?.[1];
+    expect(url2).toBe(`/@fs${encodeURI(pic)}?v=1`);
+    const [path2, query2] = url2!.split("?");
+    expect(new TextDecoder().decode((await r.core.serve(path2!, new URLSearchParams(query2))).body as Uint8Array)).toBe("second");
+    // A picture nothing imports changes nothing.
+    expect(types(await r.core.change([r.edit("other.png", "x")]))).not.toContain("update");
+  });
+});
 
 describe("stylesheets after a change", () => {
   let r: Rig;
