@@ -1,7 +1,11 @@
 // The list changes of an MDX slide, printed: a block (`block.N`) or a list item
 // (`block.N.item.M`) moved among its own siblings or taken out, and the list keys
 // while an item's text is typed in (Enter cuts the item in two at the caret,
-// Backspace at its start joins it to the item before; an empty one is taken out).
+// Backspace at its start joins it to the item before, an empty one is taken out;
+// Delete at its end joins the next one to it; Tab puts it under the item above, as
+// the last item of a list inside that one, and Shift+Tab brings an item of such a
+// list back out after the item it was under; Up and Down at its first or last line
+// go on to the item above or below, at any depth).
 // Neighbours that are code (an import, a code block, an expression) never trade places
 // with a block. Items keep their markers where they are, so a numbered list keeps
 // counting; a list that counts up (1, 2, 3) is numbered again after an item comes or
@@ -13,12 +17,16 @@ import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } 
 import { blockStartAt } from "./mdx-text";
 import { MDX_WORDS, mdxListItems, mdxNodeAt, readMdx, type MdxDoc, type MdxNode } from "./read-mdx";
 import { refuse, type OpPlanned, type OpSelection } from "./result";
+import type { ListKey } from "./keys";
 
 
 export const MDX_KEY_WORDS = {
-  lines: "This bullet runs over more than one line, so Enter and Backspace cannot split or join it here. Ask the assistant.",
+  lines: "This bullet runs over more than one line, so Enter, Backspace and Delete cannot split or join it here. Ask the assistant.",
   marks: "Enter splits a bullet outside bold, italic, links and colours only. Move the caret, or ask the assistant.",
-  nest: "Tab puts a bullet under the one above on slides made from a layout. On this slide, ask the assistant.",
+  nestLines: "This bullet or the one above runs over more than one line, so Tab and Shift+Tab cannot move it here. Ask the assistant.",
+  first: "The first bullet has no bullet above it to go under.",
+  nestMany: "The bullet above holds more than one list, so Tab cannot put this one under it. Ask the assistant.",
+  outdentRest: "The bullets after this one are indented differently, so Shift+Tab cannot bring it out here. Ask the assistant.",
   joined: "These two bullets cannot be joined by hand. Ask the assistant.",
 } as const;
 
@@ -244,11 +252,20 @@ function oneLine(src: string, n: MdxNode): { content: number; line: string; show
 }
 
 /** Whether the text at [from, to) of the file (a stamp) is the text of a list item
- *  that takes the list keys. */
-export function mdxListTextAt(doc: MdxDoc, src: string, from: number, to: number): "item" | null {
+ *  that takes the list keys: an item of a top-level list, or of a list inside an item
+ *  (`nested`, which takes Shift+Tab too). */
+export function mdxListTextAt(doc: MdxDoc, src: string, from: number, to: number): "item" | "nested" | null {
   let best: MdxNode | null = null;
   for (const n of doc.nodes) if (n.range.from <= from && to <= n.range.to && (!best || n.range.to - n.range.from <= best.range.to - best.range.from)) best = n;
-  return best && best.kind === "item" && oneLine(src, best) ? "item" : null;
+  if (!best || best.kind !== "item" || !oneLine(src, best)) return null;
+  return parentOf(best.item!.list) ? "nested" : "item";
+}
+
+/** The path of the item a list is inside (`block.2.item.1` for `block.2.item.1.item`),
+ *  or null for a top-level list. */
+function parentOf(list: string): string | null {
+  const m = /^(.+\.item\.\d+)\.item$/.exec(list);
+  return m ? m[1]! : null;
 }
 
 /** A line's source that starts a heading, a list or a quote, escaped as prose. */
@@ -284,11 +301,18 @@ export type MdxKeyPlanned = OpPlanned | { ok: false; code: "quiet"; words: null 
 
 /** Plan a list key in the text of the item at `path`, the caret at `at` (characters
  *  of the item as it shows). */
-export function planMdxListKey(file: string, src: string, path: string, key: "split" | "join" | "indent" | "outdent", at: number): MdxKeyPlanned {
+export function planMdxListKey(file: string, src: string, path: string, key: ListKey, at: number): MdxKeyPlanned {
   const doc = readMdx(file, src);
   const node = typeof path === "string" ? mdxNodeAt(doc, path) : undefined;
   if (!node || node.kind !== "item" || !node.item) return refuse("stale", BLOCK_WORDS.stale);
-  if (key === "indent" || key === "outdent") return { ok: false, code: "invalid", words: MDX_KEY_WORDS.nest, once: true };
+  const quiet: MdxKeyPlanned = { ok: false, code: "quiet", words: null };
+  if (key === "up" || key === "down") return moveTo(src, doc, node, key);
+  if (key === "joinNext") {
+    // Delete at the end of an item: the next one joins it, as Backspace at its start would.
+    const next = mdxNodeAt(doc, `${node.item.list}.${node.item.index + 1}`);
+    return next ? planMdxListKey(file, src, next.path, "join", 0) : quiet;
+  }
+  if (key === "indent" || key === "outdent") return nest(file, src, doc, node, key, at);
   const me = oneLine(src, node);
   if (!me) return refuse("invalid", MDX_KEY_WORDS.lines);
   const list = node.item.list;
@@ -340,13 +364,18 @@ export function planMdxListKey(file: string, src: string, path: string, key: "sp
   }
 
   // join: Backspace at the start of the item.
-  if (i === 0) return { ok: false, code: "quiet", words: null };
+  if (i === 0) return quiet;
   const prevNode = mdxNodeAt(doc, `${list}.${i - 1}`);
   const prev = prevNode ? oneLine(src, prevNode) : null;
   if (!prevNode || !prev) return refuse("invalid", MDX_KEY_WORDS.lines);
   const empty = me.shown.text.trim() === "";
   const prevText = prev.shown.text.trim() === "" ? "" : prev.line;
-  const joined = empty ? prev.line : prevText + me.line;
+  let joined = empty ? prev.line : prevText + me.line;
+  // The same mark on both sides of the seam (`**One**` and `**Two**`) becomes one.
+  if (!empty && prevText && !inlineCuts(joined)) {
+    const m = ["***", "**", "*", "___", "__", "_", "~~", "~"].find((k) => prevText.endsWith(k) && me.line.startsWith(k));
+    if (m) joined = prevText.slice(0, -m.length) + me.line.slice(m.length);
+  }
   const shown = inlineCuts(joined);
   // Read back: the two texts as one must show as the two did (marks that meet can merge).
   if (!shown || shown.text !== (empty ? prev.shown.text : (prevText ? prev.shown.text : "") + me.shown.text)) return refuse("invalid", MDX_KEY_WORDS.joined);
@@ -356,4 +385,115 @@ export function planMdxListKey(file: string, src: string, path: string, key: "sp
   if (first !== null) splices.push(...renumber(src, items, i + 1, -1, first));
   const caret = prevText ? prev.shown.text.length : 0;
   return done(splices, `${list}.${i - 1}`, { from: caret, to: caret });
+}
+
+/** The items of the top-level list an item is in, at every depth, in reading order. */
+function itemsAround(doc: MdxDoc, node: MdxNode): MdxNode[] {
+  const top = /^(block\.\d+\.item)\./.exec(node.path)?.[1];
+  if (!top) return [];
+  return doc.nodes.filter((n) => n.kind === "item" && n.path.startsWith(`${top}.`)).sort((a, b) => a.range.from - b.range.from);
+}
+
+/** What an item's first line shows (the line its marker is on), or null when that line
+ *  is not prose and marks. */
+function firstShown(src: string, n: MdxNode): string | null {
+  const b = n.block;
+  if (b.kind !== "item" || b.content === undefined) return null;
+  const end = src.indexOf("\n", b.content);
+  return inlineCuts(src.slice(b.content, end < 0 || end > b.to ? b.to : end))?.text ?? null;
+}
+
+/** Up or Down at an item's first or last line: the item above or below (at any depth)
+ *  with the caret at the end or the start of its first line. Nothing when there is
+ *  none, or its first line is not prose. */
+function moveTo(src: string, doc: MdxDoc, node: MdxNode, key: "up" | "down"): MdxKeyPlanned {
+  const all = itemsAround(doc, node);
+  const here = all.findIndex((n) => n.path === node.path);
+  const to = here < 0 ? undefined : all[here + (key === "down" ? 1 : -1)];
+  const shown = to ? firstShown(src, to) : null;
+  if (!to || shown === null) return { ok: false, code: "quiet", words: null };
+  const caret = key === "down" ? 0 : shown.length;
+  return { ok: true, splices: [], selection: { path: to.path, at: { kind: "item", ...to.range }, text: { from: caret, to: caret, expect: shown } } };
+}
+
+/** The marker a new item of a list gets after `items`: the next number of a list that
+ *  counts up, else the last item's marker. */
+function nextMarker(items: Block[]): string {
+  const last = items[items.length - 1]!;
+  const first = counting(items);
+  return first === null ? last.marker! : `${first + items.length}${last.marker!.slice(-1)}`;
+}
+
+/**
+ * Tab: the item goes under the item above it, as the last item of the list inside that
+ * one (a new list there, as wide as that item's own text is indented, its marker the
+ * same kind as the item's: a bullet stays a bullet, a number starts at 1). Shift+Tab:
+ * an item of a list inside another item comes back out after it; the items after it in
+ * its list stay under it, as its own list. Only for items of one line of prose, and the
+ * item above with one line of its own; the text and the caret stay as they are.
+ */
+function nest(file: string, src: string, doc: MdxDoc, node: MdxNode, key: "indent" | "outdent", at: number): MdxKeyPlanned {
+  const me = oneLine(src, node);
+  if (!me) return refuse("invalid", MDX_KEY_WORDS.nestLines);
+  if (!Number.isInteger(at) || at < 0 || at > me.shown.text.length) return refuse("invalid", BLOCK_WORDS.invalid);
+  const list = node.item!.list;
+  const items = mdxListItems(doc, list).map((n) => n.block);
+  const i = node.item!.index;
+  const self = node.block;
+  const first = counting(items);
+  const pad = src.slice(self.from + self.marker!.length, me.content);
+  const lineAt = lineStart(src, self.from);
+  const done = (splices: Splice[], target: string): MdxKeyPlanned => {
+    const sorted = orderedSplices(splices);
+    if (!sorted || !splicesFit(src, sorted)) return refuse("invalid", BLOCK_WORDS.invalid);
+    const r = applySplices(src, sorted);
+    if (!r.ok) return refuse("invalid", BLOCK_WORDS.invalid);
+    const n = mdxNodeAt(readMdx(file, r.text), target);
+    // Read back: the item is where it should be, showing what it showed (an item that
+    // came out keeps the items after it under it).
+    if (!n || firstShown(r.text, n) !== me.shown.text) return refuse("invalid", MDX_KEY_WORDS.nestLines);
+    return { ok: true, splices: sorted, selection: { path: target, at: { kind: "item", ...n.range }, text: { from: at, to: at, expect: me.shown.text } } };
+  };
+
+  if (key === "indent") {
+    if (i === 0) return refuse("invalid", MDX_KEY_WORDS.first);
+    const prevNode = mdxNodeAt(doc, `${list}.${i - 1}`);
+    if (!prevNode) return refuse("stale", BLOCK_WORDS.stale);
+    const prev = prevNode.block;
+    if (prev.content === undefined) return refuse("invalid", MDX_KEY_WORDS.nestLines);
+    const inner = prev.children ?? [];
+    if (inner.length > 1) return refuse("invalid", MDX_KEY_WORDS.nestMany);
+    // The item above is one line of its own (a list of its own under it may follow).
+    const prevEnd = inner.length ? lineStart(src, inner[0]!.from) - 1 : prev.to;
+    if (src.slice(prev.content, prevEnd).includes("\n")) return refuse("invalid", MDX_KEY_WORDS.nestLines);
+    const sub = inner[0]?.children ?? [];
+    const indent = sub.length ? src.slice(lineStart(src, sub[0]!.from), sub[0]!.from) : " ".repeat(prev.content - lineStart(src, prev.from));
+    const marker = sub.length ? nextMarker(sub) : /^\d/.test(self.marker!) ? `1${self.marker!.slice(-1)}` : self.marker!;
+    // The item's line (with the gap before it) goes; it comes back as the last line
+    // under the item above.
+    const splices: Splice[] = [{ from: prev.to, to: self.to, expect: src.slice(prev.to, self.to), insert: `\n${indent}${marker}${pad}${me.line}` }];
+    if (first !== null) splices.push(...renumber(src, items, i + 1, -1, first));
+    return done(splices, `${prevNode.path}.item.${sub.length}`);
+  }
+
+  // outdent
+  const parentPath = parentOf(list);
+  if (!parentPath) return { ok: false, code: "quiet", words: null };
+  const parentNode = mdxNodeAt(doc, parentPath);
+  if (!parentNode || !parentNode.item) return refuse("stale", BLOCK_WORDS.stale);
+  const parent = parentNode.block;
+  const outer = mdxListItems(doc, parentNode.item.list).map((n) => n.block);
+  const j = parentNode.item.index;
+  const outerFirst = counting(outer);
+  const outerIndent = src.slice(lineStart(src, parent.from), parent.from);
+  const marker = outerFirst === null ? parent.marker! : `${outerFirst + j + 1}${parent.marker!.slice(-1)}`;
+  const prefix = `${outerIndent}${marker}${pad}`;
+  const rest = items.slice(i + 1);
+  // The items after it stay where they are and become its own list: they must be
+  // indented as far as its text now starts.
+  if (rest.length && src.slice(lineStart(src, rest[0]!.from), rest[0]!.from).length !== prefix.length) return refuse("invalid", MDX_KEY_WORDS.outdentRest);
+  const splices: Splice[] = [{ from: lineAt, to: me.content, expect: src.slice(lineAt, me.content), insert: prefix }];
+  if (first !== null && rest.length) splices.push(...renumber(src, items, i + 1, -(i + 1), first));
+  if (outerFirst !== null) splices.push(...renumber(src, outer, j + 1, 1, outerFirst));
+  return done(splices, `${parentNode.item.list}.${j + 1}`);
 }

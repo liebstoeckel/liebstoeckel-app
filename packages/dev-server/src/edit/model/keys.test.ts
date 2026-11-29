@@ -124,6 +124,41 @@ describe("Backspace at the start joins a bullet to the one before", () => {
   });
 });
 
+describe("Delete at the end joins the next bullet to it", () => {
+  test("the texts join with their marks at the seam; the caret stays where they meet", () => {
+    const src = slide(B(`"Grow **fa**"`, `"**st** now"`, `"Three"`), `"bullets.1": { tone: "accent" }, "bullets.2": { x: 4 }`);
+    const r = run(src, "bullets.0", "joinNext", 7);
+    expect(bulletsOf(r.text)).toBe(B(`"Grow **fast** now"`, `"Three"`));
+    // The joined bullet's look goes, the ones after it keep theirs.
+    expect(partsOf(r.text)).toBe(`"bullets.1": { x: 4 }`);
+    expect(r.selection).toEqual({ path: "bullets.0", text: { from: 7, to: 7, expect: "Grow fast now" } });
+  });
+
+  test("the same as Backspace at the start of the next one; at the last bullet nothing happens", () => {
+    const src = slide(B(`"One"`, `{ text: "Two", detail: "More" }`));
+    expect(run(src, "bullets.0", "joinNext", 3).text).toBe(run(src, "bullets.1", "join").text);
+    expect(refusal(src, "bullets.1", "joinNext", 3)).toEqual({ code: "quiet", words: null });
+  });
+});
+
+describe("Up and Down at a text's edge go to the text above or below", () => {
+  const src = slide(B(`"One"`, `{ text: "Two", detail: "More **words**" }`, `"Three"`));
+
+  test("through the bullets and their second lines, nothing changed in the file", () => {
+    const down = planListKey("slides/s.tsx", src, "bullets.0", "down", 3);
+    expect(down).toEqual({ ok: true, splices: [], selection: { path: "bullets.1", text: { from: 0, to: 0, expect: "Two" } } });
+    expect(planListKey("slides/s.tsx", src, "bullets.1", "down", 3)).toMatchObject({ ok: true, selection: { path: "bullets.1.detail", text: { from: 0, to: 0, expect: "More words" } } });
+    // Up ends at the end of the text above.
+    expect(planListKey("slides/s.tsx", src, "bullets.2", "up", 0)).toMatchObject({ ok: true, selection: { path: "bullets.1.detail", text: { from: 10, to: 10, expect: "More words" } } });
+    expect(planListKey("slides/s.tsx", src, "bullets.1.detail", "up", 0)).toMatchObject({ ok: true, selection: { path: "bullets.1", text: { from: 3, to: 3 } } });
+  });
+
+  test("past the first or the last text nothing happens, without a word", () => {
+    expect(refusal(src, "bullets.0", "up")).toEqual({ code: "quiet", words: null });
+    expect(refusal(src, "bullets.2", "down")).toEqual({ code: "quiet", words: null });
+  });
+});
+
 describe("Tab and Shift+Tab: a second line under the bullet above, and back", () => {
   const src = slide(B(`"One"`, `"Two **bold**"`, `"Three"`), `"bullets.1": { tone: "accent" }, "bullets.2": { x: 4 }`);
 

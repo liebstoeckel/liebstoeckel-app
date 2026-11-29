@@ -176,8 +176,11 @@ export function canvasBoxOf(b: PartBox): { x: number; y: number; w: number; h: n
   return { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.px ? { px: b.px } : {}), ...(b.own ? { own: b.own } : {}), ...(b.words ? { words: b.words } : {}) };
 }
 
-export type MissReason = "code" | "mixed" | "changed" | "lost";
-const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
+export type MissReason = "code" | "mixed" | "changed" | "lost" | "break";
+const MISS = new Set<string>(["code", "mixed", "changed", "lost", "break"]);
+/** What the hosts say when Shift+Enter is pressed in a text (`break`): a text on a slide
+ *  takes no line break, and the edit goes on. */
+export const BREAK_WORDS = "A text on a slide takes no line break. Enter finishes the text; in a list it starts a new bullet.";
 /** Why the page did not send the text for a mark: the text changed elsewhere (the
  *  person chooses first), it could not be kept, its selection could not be read, or the
  *  save before it was refused. */

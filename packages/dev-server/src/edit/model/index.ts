@@ -5,7 +5,7 @@ export { TEXT_WORDS, applyRich, joinRich, planTextOp, replacedRange, splitRich, 
 export { ORDER_WORDS, OVERRIDE_WORDS, orderWhy, partsAround, planOverride, writeParts, type OverrideOp, type PartChange, type OverridePatch } from "./override";
 export { FIGURE_PATH, planFigureSet } from "./figure";
 export { PICTURE_PATH, pictureSetOp, planPictureChange, planPictureSet, type SetOp } from "./picture";
-export { KEY_WORDS, LIST_KEYS, keyFits, listTextAt, planListKey, type KeyPlanned, type ListKey, type ListText } from "./keys";
+export { KEY_WORDS, LIST_KEYS, MOVE_KEYS, keyFits, listTextAt, planListKey, type KeyPlanned, type ListKey, type ListText } from "./keys";
 export { MDX_WORDS, boxIsOurs, componentIsOurs, mdxListItems, mdxTexts, type MdxText, mdxNodeAround, mdxNodeAt, mdxPathAt, readMdx, type BoxNumbers, type MdxDoc, type MdxNode } from "./read-mdx";
 export { MDX_KEY_WORDS, inlineCuts, mdxListTextAt, planMdxListKey, planMdxMove, planMdxRemove, type MdxKeyPlanned } from "./mdx-blocks";
 export { planAtOps, textOpen, type TextAt } from "./mdx-text";

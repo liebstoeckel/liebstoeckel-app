@@ -37,6 +37,7 @@
 import { keyName, pageKeeps } from "./key-name";
 import { pressIntent, wordAt } from "./selection";
 import { freeSpot, snapBox, snapEdges } from "./arrange";
+import type { ListKey, ListText } from "./model/keys";
 
 export interface EditFrameNames {
   /** `source` of messages from the page to its parent. */
@@ -119,8 +120,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     peer: number;
     /** The slide it is on: found again only there. */
     slide: number;
-    /** The editor said it is a bullet's text or its second line: it takes the list keys. */
-    list?: "item" | "detail";
+    /** The editor said it is a bullet's text, its second line, or an MDX item of a list
+     *  inside another: it takes the list keys. */
+    list?: ListText;
     /** The layout part it is in (`bullets.2`): names it to the editor when it is empty. */
     part?: string;
     /** Typing the page could not follow: the element tree as it was before, so Esc can
@@ -222,6 +224,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  types until the text the editor selects next opens is kept here and typed there
    *  (`\n` another Enter, `\b` a Backspace at its start). */
   let listWait: { typed: string; until: number } | null = null;
+  /** Shift+Enter was said to take no line break in this page already. */
+  let toldBreak = false;
   /** A key held back for the editor (Ctrl/Cmd with a key it binds, a mark most of the
    *  time) or the text sent for its mark: what the person types until the mark is on
    *  the slide is kept here and typed then, so no letter goes missing in the slide's
@@ -2323,7 +2327,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     return (Array.from(deck.querySelectorAll(sel)) as HTMLElement[]).filter((e) => (e.textContent ?? "") === text).slice(0, 200);
   };
 
-  const start = (b: NonNullable<typeof pendingBegin>, marks: boolean, list?: "item" | "detail") => {
+  const start = (b: NonNullable<typeof pendingBegin>, marks: boolean, list?: ListText) => {
     const root = b.owner;
     // What was typed after a list key, for the text it opened.
     const waited = listWait?.typed ?? "";
@@ -2377,25 +2381,57 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  the page sends with a bullet's text. Each is pressed again, in order, once the text
    *  opens, so none is dropped in the slide's rebuild. More rows go here, with what
    *  the key does in LIST_PRESS. */
-  const KEPT: ReadonlyArray<{ key: string; shift?: boolean; code: string }> = [
-    { key: "Enter", code: "\n" },
+  const KEPT: ReadonlyArray<{ key: string; shift?: boolean; code: string; move?: true }> = [
+    { key: "Enter", shift: false, code: "\n" },
     { key: "Backspace", code: "\b" },
+    { key: "Delete", shift: false, code: "\x7f" },
     { key: "Tab", shift: false, code: "\t" },
     { key: "Tab", shift: true, code: "\ue000" },
+    { key: "ArrowUp", shift: false, code: "\ue001", move: true },
+    { key: "ArrowDown", shift: false, code: "\ue002", move: true },
   ];
-  const KEPT_KEY = /[\n\b\t\ue000-\ue0ff]/;
+  const KEPT_KEY = /[\n\b\t\x7f\ue000-\ue0ff]/;
+  /** The texts that take each list key: a bullet's text (and an MDX item under another
+   *  one) splits, joins and goes under the one above; a second line (and that MDX
+   *  item) comes back out; every list text moves the caret on with Up and Down. */
+  const joins = (s: Session) => s.list === "item" || s.list === "nested";
+  const outdents = (s: Session) => s.list === "detail" || s.list === "nested";
   /** What a kept key does in the text that opens: the list key it sends, if it sends one there. */
-  const LIST_PRESS: Record<string, (s: Session, c: { a: number; b: number; collapsed: boolean }) => { key: "split" | "join" | "indent" | "outdent"; at: number } | null> = {
+  const LIST_PRESS: Record<string, (s: Session, c: { a: number; b: number; collapsed: boolean }) => { key: ListKey; at: number } | null> = {
     "\n": (_s, c) => ({ key: "split", at: c.b }),
-    "\b": (s, c) => (((c.collapsed && c.a === 0) || blankNow(s)) && s.list === "item" ? { key: "join", at: 0 } : null),
-    "\t": (s, c) => (s.list === "item" ? { key: "indent", at: c.a } : null),
-    "\ue000": (s, c) => (s.list === "detail" ? { key: "outdent", at: c.a } : null),
+    "\b": (s, c) => (((c.collapsed && c.a === 0) || blankNow(s)) && joins(s) ? { key: "join", at: 0 } : null),
+    "\x7f": (s, c) => (c.collapsed && c.a === textLength(s) && joins(s) ? { key: "joinNext", at: c.a } : null),
+    "\t": (s, c) => (joins(s) ? { key: "indent", at: c.a } : null),
+    "\ue000": (s, c) => (outdents(s) ? { key: "outdent", at: c.a } : null),
+    "\ue001": (s, c) => (c.collapsed && atLineEdge(s, "up") ? { key: "up", at: c.a } : null),
+    "\ue002": (s, c) => (c.collapsed && atLineEdge(s, "down") ? { key: "down", at: c.a } : null),
+  };
+  /** The text being edited, as typed, in characters. */
+  const textLength = (s: Session): number => s.tracked.reduce((n, t) => n + typed(t).length, 0);
+  /** The caret is on the text's first line (up) or its last (down), as it shows: the
+   *  browser would not move it out of the text, Up and Down go on to the next text. */
+  const atLineEdge = (s: Session, dir: "up" | "down"): boolean => {
+    const sel = getSelection();
+    if (!sel || sel.rangeCount === 0 || !s.root.contains(sel.focusNode)) return false;
+    const c = caretChars(s);
+    if (c && c.collapsed && c.a === (dir === "up" ? 0 : textLength(s))) return true;
+    const caret = sel.getRangeAt(0).cloneRange();
+    caret.collapse(dir === "up");
+    const at = Array.from(caret.getClientRects()).find((r) => r.height > 0) ?? caret.getBoundingClientRect();
+    const all = document.createRange();
+    all.selectNodeContents(s.root);
+    const lines = Array.from(all.getClientRects()).filter((r) => r.height > 0 && r.width > 0);
+    if (!lines.length || at.height === 0) return true;
+    const mid = (at.top + at.bottom) / 2;
+    return dir === "up" ? mid < Math.min(...lines.map((r) => r.bottom)) : mid > Math.max(...lines.map((r) => r.top));
   };
   /** Keep a key in a wait (true: kept, the browser does nothing with it). A Backspace
-   *  takes back the last character kept, else it is kept as a key. */
-  const keepKey = (w: { typed: string }, e: KeyboardEvent): boolean => {
+   *  takes back the last character kept, else it is kept as a key. `moves`: the keys
+   *  that only move the caret (Up and Down) are kept too, for the text a list key
+   *  opens; while a mark lands they move the caret as they always do. */
+  const keepKey = (w: { typed: string }, e: KeyboardEvent, moves = true): boolean => {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
-    const row = KEPT.find((k) => k.key === e.key && (k.shift === undefined || k.shift === e.shiftKey));
+    const row = KEPT.find((k) => k.key === e.key && (k.shift === undefined || k.shift === e.shiftKey) && (moves || !k.move));
     if (!row && e.key !== " " && !startsTyping(e)) return false;
     e.preventDefault();
     if (e.key === "Backspace") w.typed = w.typed && !KEPT_KEY.test(w.typed.slice(-1)) ? Array.from(w.typed).slice(0, -1).join("") : w.typed + "\b";
@@ -2404,7 +2440,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   /** A list key in a bullet's text: sent with the text as one change (after a change
    *  still on its way), the keys typed after it kept for the text that opens next. */
-  const listKey = (s: Session, key: "split" | "join" | "indent" | "outdent", at: number, rest = ""): boolean => {
+  const listKey = (s: Session, key: ListKey, at: number, rest = ""): boolean => {
     // Not while another editor's change waits for the person: the key would save over it.
     if (!s.list || s.blocked === "broken" || s.blocked === "changed" || s.kind === "literal") return false;
     listWait = { typed: rest, until: Date.now() + 6000 };
@@ -2432,6 +2468,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const c = caretChars(s);
     const press = c ? LIST_PRESS[seq[k]!]?.(s, c) : undefined;
     if (press && listKey(s, press.key, press.at, rest)) return;
+    // Up or Down inside the text: the caret moves a line, as the key would have.
+    if (seq[k] === "\ue001" || seq[k] === "\ue002") (getSelection() as (Selection & { modify?: (a: string, d: string, g: string) => void }) | null)?.modify?.("move", seq[k] === "\ue001" ? "backward" : "forward", "line");
     replay(s, rest);
   };
 
@@ -3033,7 +3071,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (!el) return;
     // A new item: the part of that name shows the text it starts with once the slide
     // is rebuilt; until then it is still the one that had the name before.
-    if (w.expect !== null && (el.textContent ?? "").trim() !== w.expect.trim()) return;
+    // (Its own text: an MDX item with a list inside it shows that list's words too.)
+    if (w.expect !== null && ((w.text ? textRootIn(el) : null) ?? el).textContent!.trim() !== w.expect.trim() && (el.textContent ?? "").trim() !== w.expect.trim()) return;
     if (p.kind === "part") {
       if (part?.el !== el) selectPart(el as HTMLElement);
     } else if (p.kind === "sized") {
@@ -3150,7 +3189,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (!b || b.seq !== d.seq) return;
       pendingBegin = null;
       const lt = (d as { list?: unknown }).list;
-      if (d.ok === true && on && !session) start(b, d.marks === true, lt === "item" || lt === "detail" ? lt : undefined);
+      if (d.ok === true && on && !session) start(b, d.marks === true, lt === "item" || lt === "detail" || lt === "nested" ? lt : undefined);
       else if (d.code === "stale" && on && !session) staleClick = { caret: b.caret, range: b.range, until: Date.now() + 3000 };
     } else if (d.type === "edit-result" && inflightLayout && inflightLayout.seq === d.seq) {
       layoutResult(d as Parameters<typeof layoutResult>[0]);
@@ -3714,25 +3753,38 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // While a mark is on its way: what is typed is kept, and typed after it.
       if (markWait && session && !e.isComposing) {
         if (e.key === "Escape") releaseTyping();
-        else if (keepKey(markWait, e)) return;
+        else if (keepKey(markWait, e, false)) return;
       }
       const s = session;
       const here = !!s && (inSession(e.target) || inSession(document.activeElement));
       const unsaved = !!s && (changed(s).length > 0 || !!s.inflight);
       if (s && here && keys.keeps(e, true, unsaved, mac)) {
         // In a bullet's text: Enter cuts it in two at the caret, Backspace at its start
-        // joins it to the one before, Tab makes it the second line of the one above,
-        // Shift+Tab a second line a bullet of its own (all with the text, one change).
+        // joins it to the one before, Delete at its end joins the next one to it, Tab
+        // makes it the second line of the one above (on an MDX slide: an item under it),
+        // Shift+Tab brings it out again (all with the text, one change); Up and Down at
+        // its first or last line go on to the text above or below.
         if (s.list && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const c = caretChars(s);
           let sent = false;
           if (c && e.key === "Enter" && !e.shiftKey) sent = listKey(s, "split", c.b);
-          else if (c && e.key === "Backspace" && !e.shiftKey && ((c.collapsed && c.a === 0) || blankNow(s)) && s.list === "item") sent = listKey(s, "join", 0);
-          else if (c && e.key === "Tab") sent = e.shiftKey ? s.list === "detail" && listKey(s, "outdent", c.a) : s.list === "item" && listKey(s, "indent", c.a);
+          else if (c && e.key === "Backspace" && !e.shiftKey && ((c.collapsed && c.a === 0) || blankNow(s)) && joins(s)) sent = listKey(s, "join", 0);
+          else if (c && e.key === "Delete" && !e.shiftKey && c.collapsed && c.a === textLength(s) && joins(s)) sent = listKey(s, "joinNext", c.a);
+          else if (c && e.key === "Tab") sent = e.shiftKey ? outdents(s) && listKey(s, "outdent", c.a) : joins(s) && listKey(s, "indent", c.a);
+          else if (c && c.collapsed && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && atLineEdge(s, e.key === "ArrowUp" ? "up" : "down")) sent = listKey(s, e.key === "ArrowUp" ? "up" : "down", c.a);
           if (sent) {
             e.preventDefault();
             return;
           }
+        }
+        // Shift+Enter: a text on a slide takes no line break. Said once; the edit goes on.
+        if (!e.isComposing && e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          if (!toldBreak) {
+            toldBreak = true;
+            post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "break" });
+          }
+          return;
         }
         if (!e.isComposing && (e.key === "Enter" || e.key === "Escape")) {
           e.preventDefault();

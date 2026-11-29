@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { BREAK_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -132,6 +132,7 @@ const MISS: Record<string, string> = {
   mixed: "This text cannot be changed by typing across its formatting. Press Esc to put it back as saved, then change one part at a time, or ask your agent.",
   changed: "This text changed on disk while you typed. Nothing is saved over it until you choose: use your text, or undo your typing. Your text:",
   lost: "The slide changed while you typed, and your text could not stay on it. Here is what you typed:",
+  break: BREAK_WORDS,
 };
 
 /** A list key's answer from the dev server: applied, with what to select next, or not,
@@ -160,8 +161,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   let selected: BlockTarget | null = null;
   let picked: Extract<LayoutTarget, { kind: "sized" }> | null = null;
   let marks = false;
-  /** The text being typed in is a bullet's text or its second line (it takes the list keys). */
-  let listText: "item" | "detail" | null = null;
+  /** The text being typed in is a bullet's text, its second line, or an MDX item under
+   *  another (it takes the list keys). */
+  let listText: "item" | "detail" | "nested" | null = null;
   /** Words said once in this tab (a list key the slide does not take, pressed again). */
   const toldOnce = new Set<string>();
   /** A step: its inverse, the slide it was made on, what was selected before and after. */
@@ -620,7 +622,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       const a = await ask({ action: "hit", slideIndex: slide, what });
       const ok = a.ok === true;
       marks = ok && a.marks === true;
-      listText = ok && (a.list === "item" || a.list === "detail") ? a.list : null;
+      listText = ok && (a.list === "item" || a.list === "detail" || a.list === "nested") ? a.list : null;
       post({ type: "edit-select", seq: m.seq, ok, marks, ...(!ok && a.code === "stale" ? { code: "stale" as const } : {}), ...(listText ? { list: listText } : {}) });
       if (ok) {
         pendingMark = null;
@@ -755,8 +757,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       return;
     }
     const { commit, mark, again } = decided;
-    // A list key within the page's budget.
-    if (commit.list) {
+    // A list key within the page's budget (Up and Down only move the caret: not counted).
+    if (commit.list && !MOVE_KEYS.includes(commit.list.key)) {
       const now = Date.now();
       while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
       if (keyTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });

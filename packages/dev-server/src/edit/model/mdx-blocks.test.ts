@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { compile } from "@mdx-js/mdx";
 import { applySplices } from "../splice";
 import { planCommit } from "../page-ops";
-import { inlineCuts, mdxListTextAt, planMdxListKey } from "./mdx-blocks";
+import { MDX_KEY_WORDS, inlineCuts, mdxListTextAt, planMdxListKey } from "./mdx-blocks";
+import type { ListKey } from "./keys";
 import { planOps } from "./ops";
 import { readMdx } from "./read-mdx";
 
 const FILE = "slides/a.mdx";
 
-function key(src: string, path: string, k: "split" | "join" | "indent" | "outdent", at: number) {
+function key(src: string, path: string, k: ListKey, at: number) {
   const p = planMdxListKey(FILE, src, path, k, at);
   if (!p.ok) return { refused: p.code, words: p.words };
   const r = applySplices(src, p.splices);
@@ -84,10 +85,80 @@ describe("Enter in a list item", () => {
     expect(mdxListTextAt(readMdx(FILE, "- a `b`\n"), "- a `b`\n", 2, 4)).toBeNull();
   });
 
-  test("Tab is said once to be the assistant's here", () => {
-    const p = planMdxListKey(FILE, "- a\n- b\n", "block.0.item.1", "indent", 0);
-    expect(p.ok).toBe(false);
-    expect(!p.ok && "once" in p && p.once).toBe(true);
+});
+
+describe("Tab and Shift+Tab in a list item", () => {
+  test("Tab puts the item under the one above, a new list there; the text and the caret stay", async () => {
+    const r = key("- a\n- b\n- c\n", "block.0.item.1", "indent", 1);
+    expect(r.text).toBe("- a\n  - b\n- c\n");
+    expect(r.selection).toEqual({ path: "block.0.item.0.item.0", at: { kind: "item", from: 6, to: 9 }, text: { from: 1, to: 1, expect: "b" } });
+    expect((await itemsOf(r.text!)).map((t) => t.split("\n")[0])).toEqual(["a", "b", "c"]);
+    // Under an item that has a list already: its last item, as that list writes them.
+    expect(key("- a\n  * x\n- b\n", "block.0.item.1", "indent", 0).text).toBe("- a\n  * x\n  * b\n");
+  });
+
+  test("numbered lists: a new list under a number starts at 1, both lists count on", () => {
+    expect(key("1. a\n2. b\n3. c\n", "block.0.item.1", "indent", 0).text).toBe("1. a\n   1. b\n2. c\n");
+    expect(key("1. a\n   1. x\n2. b\n3. c\n", "block.0.item.1", "indent", 0).text).toBe("1. a\n   1. x\n   2. b\n2. c\n");
+    // A bullet list under a number stays a bullet list.
+    expect(key("1. a\n   - x\n2. b\n", "block.0.item.1", "indent", 0).text).toBe("1. a\n   - x\n   - b\n");
+  });
+
+  test("Shift+Tab brings an item out after the one it was under; the items after it stay under it", async () => {
+    expect(key("- a\n  - b\n- c\n", "block.0.item.0.item.0", "outdent", 1).text).toBe("- a\n- b\n- c\n");
+    const r = key("- a\n  - b\n  - c\n  - d\n- e\n", "block.0.item.0.item.1", "outdent", 1);
+    expect(r.text).toBe("- a\n  - b\n- c\n  - d\n- e\n");
+    expect(r.selection).toMatchObject({ path: "block.0.item.1", text: { from: 1, to: 1, expect: "c" } });
+    expect((await itemsOf(r.text!)).map((t) => t.split("\n")[0])).toEqual(["a", "b", "c", "d", "e"]);
+    // Numbered: the outer list counts on, the items left under it start again.
+    expect(key("1. a\n   1. b\n   2. c\n2. e\n", "block.0.item.0.item.0", "outdent", 0).text).toBe("1. a\n2. b\n   1. c\n3. e\n");
+  });
+
+  test("Tab and back again is the file as it was", () => {
+    const src = "1. one\n2. two\n3. three\n";
+    const r = key(src, "block.0.item.1", "indent", 2);
+    expect(key(r.text!, r.selection!.path, "outdent", 2).text).toBe(src);
+  });
+
+  test("refusals: the first item, an item over several lines, the items after it indented otherwise", () => {
+    expect(key("- a\n- b\n", "block.0.item.0", "indent", 0).words).toBe(MDX_KEY_WORDS.first);
+    expect(key("- a\n- b\n  more\n", "block.0.item.1", "indent", 0).words).toBe(MDX_KEY_WORDS.nestLines);
+    expect(key("- a\n  more\n- b\n", "block.0.item.1", "indent", 0).words).toBe(MDX_KEY_WORDS.nestLines);
+    expect(key("10. a\n    - b\n    - c\n", "block.0.item.0.item.0", "outdent", 0).refused).toBeUndefined();
+    expect(key("1. a\n   - b\n   - c\n", "block.0.item.0.item.0", "outdent", 0).refused).toBeUndefined();
+    expect(key("- a\n    - b\n    - c\n", "block.0.item.0.item.0", "outdent", 0).words).toBe(MDX_KEY_WORDS.outdentRest);
+    // Shift+Tab on an item of the slide's own list: nothing to say.
+    expect(key("- a\n- b\n", "block.0.item.1", "outdent", 0).refused).toBe("quiet");
+  });
+
+  test("an item under another takes the list keys as one that is nested", () => {
+    const src = "- a\n  - b\n";
+    expect(mdxListTextAt(readMdx(FILE, src), src, 8, 9)).toBe("nested");
+  });
+});
+
+describe("Delete at the end, Up and Down at the edges of a list item", () => {
+  test("Delete joins the next item to it, the caret where they meet", () => {
+    const r = key("- One\n- Two\n- Three\n", "block.0.item.0", "joinNext", 3);
+    expect(r.text).toBe("- OneTwo\n- Three\n");
+    expect(r.selection).toMatchObject({ path: "block.0.item.0", text: { from: 3, to: 3, expect: "OneTwo" } });
+    expect(key("- a\n- b\n", "block.0.item.1", "joinNext", 1).refused).toBe("quiet");
+  });
+
+  test("marks at the seam: the same mark on both sides becomes one, others stay as they are", async () => {
+    expect(key("- **One**\n- **Two**\n", "block.0.item.0", "joinNext", 3).text).toBe("- **OneTwo**\n");
+    expect(key("- *One*\n- *Two* x\n", "block.0.item.0", "joinNext", 3).text).toBe("- *OneTwo* x\n");
+    const r = key("- One\n- **Two** x\n", "block.0.item.0", "joinNext", 3);
+    expect(r.text).toBe("- One**Two** x\n");
+    expect(await itemsOf(r.text!)).toEqual(["OneTwo x"]);
+  });
+
+  test("Up and Down go to the item above or below at any depth; nothing past the ends", () => {
+    const src = "- a\n  - b\n- c\n";
+    expect(planMdxListKey(FILE, src, "block.0.item.0.item.0", "down", 1)).toMatchObject({ ok: true, splices: [], selection: { path: "block.0.item.1", text: { from: 0, to: 0, expect: "c" } } });
+    expect(planMdxListKey(FILE, src, "block.0.item.1", "up", 0)).toMatchObject({ ok: true, selection: { path: "block.0.item.0.item.0", text: { from: 1, to: 1, expect: "b" } } });
+    expect(planMdxListKey(FILE, src, "block.0.item.0.item.0", "up", 0)).toMatchObject({ ok: true, selection: { path: "block.0.item.0", text: { from: 1, to: 1, expect: "a" } } });
+    expect(key(src, "block.0.item.1", "down", 1).refused).toBe("quiet");
   });
 });
 

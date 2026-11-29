@@ -1,7 +1,9 @@
 // The list keys while a bullet's text is typed in: Enter cuts the bullet in two at
 // the caret, Backspace at its start joins it to the bullet before (an empty one is
-// simply taken out), Tab makes it the second line of the bullet above and Shift+Tab
-// makes a second line a bullet of its own again. Each is planned on the document
+// simply taken out), Delete at its end joins the next one to it, Tab makes it the
+// second line of the bullet above and Shift+Tab makes a second line a bullet of its
+// own again. Up and Down at the text's first or last line go on to the text above or
+// below in the same list (a bullet's second line counts as a text of its own). Each is planned on the document
 // model against the file as it is (with what was typed already in it), in the file's
 // own style, the `parts` overrides of the list renamed in the same change, and
 // returns what to select next: the text to type in, the caret's place in it, and the
@@ -16,11 +18,15 @@ import type { Splice } from "../splice";
 import { entrySplices, finish, fullWords, insertSplices, lastWords, listAt, listNode, partsSplices, quoteNear, removeSplices, type OpPlanned, type Rename } from "./ops";
 import { nodeAt, readSlide, type SlideDoc } from "./read";
 
-export type ListKey = "split" | "join" | "indent" | "outdent";
-export const LIST_KEYS: readonly ListKey[] = ["split", "join", "indent", "outdent"];
+export type ListKey = "split" | "join" | "joinNext" | "indent" | "outdent" | "up" | "down";
+export const LIST_KEYS: readonly ListKey[] = ["split", "join", "joinNext", "indent", "outdent", "up", "down"];
+/** The keys that only move the caret to another text: they change nothing in the file
+ *  (what was typed is saved with them). */
+export const MOVE_KEYS: readonly ListKey[] = ["up", "down"];
 
-/** What a text of a slide is among its lists: a bullet's own text, or its second line. */
-export type ListText = "item" | "detail";
+/** What a text of a slide is among its lists: a bullet's own text, its second line, or
+ *  (on an MDX slide) the text of an item of a list inside another item. */
+export type ListText = "item" | "detail" | "nested";
 
 export const KEY_WORDS = {
   noLine: "This slide's bullets have no second line.",
@@ -72,6 +78,8 @@ export function listTextAt(doc: SlideDoc, path: string): ListText | null {
 
 /** The keys each kind of text takes. */
 export function keyFits(key: ListKey, text: ListText): boolean {
+  if (key === "up" || key === "down") return true;
+  if (text === "nested") return true;
   return key === "outdent" ? text === "detail" : text === "item";
 }
 
@@ -145,6 +153,30 @@ export function planListKey(file: string, src: string, path: string, key: ListKe
   const it = itemOf(l, items[i]!);
   if (!it) return refuse("code", KEY_WORDS.notList);
   const quote = quoteNear(listLit.lit);
+  const quiet: KeyPlanned = { ok: false, code: "quiet", words: null };
+
+  if (key === "up" || key === "down") {
+    // The texts of the list in reading order: each bullet, then its second line.
+    const texts: Array<{ path: string; value: string }> = [];
+    items.forEach((lit, k) => {
+      const t = itemOf(l, lit);
+      if (!t) return;
+      texts.push({ path: `${l.part}.${k}`, value: t.text.value });
+      if (t.detail && !blank(t.detail.value)) texts.push({ path: `${l.part}.${k}.detail`, value: t.detail.value });
+    });
+    const here = texts.findIndex((t) => t.path === (p.piece ? `${l.part}.${i}.detail` : `${l.part}.${i}`));
+    const to = here < 0 ? undefined : texts[here + (key === "down" ? 1 : -1)];
+    if (!to) return quiet;
+    // Up ends at the end of the text above, Down starts at the start of the one below.
+    const caret = key === "down" ? 0 : plainLen(to.value);
+    return finish(src, [], { path: to.path, text: { from: caret, to: caret, expect: plainText(to.value) } });
+  }
+  if (key === "joinNext") {
+    // Delete at the end of a bullet: the next one joins it, as Backspace at its start would.
+    if (i + 1 >= l.count) return quiet;
+    return planListKey(file, src, `${l.part}.${i + 1}`, "join", 0);
+  }
+
   const parts = (rename: Rename) => partsSplices(doc, src, lists, (list, index, piece) => (list === l.part ? rename(list, index, piece) : { list, index }));
   const done = (splices: Splice[], rename: Rename, path: string, caret: number, expect: string): KeyPlanned => {
     const ps = parts(rename);
@@ -169,7 +201,7 @@ export function planListKey(file: string, src: string, path: string, key: ListKe
   }
 
   if (key === "join") {
-    if (i === 0) return { ok: false, code: "quiet", words: null };
+    if (i === 0) return quiet;
     if (l.count <= l.min) return refuse("bounds", lastWords(l));
     const prev = itemOf(l, items[i - 1]!);
     if (!prev) return refuse("code", KEY_WORDS.notList);
