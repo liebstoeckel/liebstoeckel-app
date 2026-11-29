@@ -738,7 +738,7 @@ Edge, Firefox and Safari, with the keys and the right-click menu alike. Where a 
 only the plain words on the clipboard, a paste in the same tab still brings back what you copied
 there. **Ctrl+X** cuts a bullet or figure: copied, then taken out, so Cut and Paste move a
 bullet to another slide. **Ctrl+D** puts a copy of the selected bullet or figure right under
-it. Pasted onto a selected title or another text, the copy replaces its text; while you type in
+it. Several selected parts copy together (see [Several parts at once](#arranging)). Pasted onto a selected title or another text, the copy replaces its text; while you type in
 a text, it goes in at the caret. Text from elsewhere works too: several lines pasted on a
 bullet (or while you type in one) become one bullet per line, while a title or another text
 that takes one line gets them joined with spaces, and the line under the stage says so. Text
@@ -756,9 +756,16 @@ texts the slide's layout takes that the slide does not have yet (**Add a kicker*
 subtitle**, **Add a caption**): one opens on the slide with its first words selected for typing,
 as **Add** in [Properties](#properties) does. Then what goes on the slide in front of you,
 placed freely over its content: a **Text box**, a **Picture...** and a **Shape** (rectangle,
-ellipse, line or arrow). It lands in the middle of the slide and is selected; a text box has
-its word *Text* selected, so what you type replaces it. A right click on an empty spot of the
-slide offers the same at that spot (**Text box**, **Picture...**, **Rectangle**, **Ellipse**, **Line** and
+ellipse, line or arrow). After you choose one, the pointer over the slide turns into a cross:
+click where the item goes (its top left corner lands there), or drag to draw its size (for a
+line or an arrow, from one end to the other). **Enter**, or choosing the same entry again, puts
+it at the first free spot beside what is on the slide instead, never on top of it (in the
+middle only when the slide has no room left); **Esc** puts the cross away without adding
+anything. For a picture you choose the file first, then click where it goes. The item is then
+selected; a text box has its word *Text* selected, so what you type replaces it. A text box you
+leave without typing in it goes again (Undo has nothing to take back for it), and so does one
+whose words you delete: Undo then brings it back with its words, in one step. A right click on
+an empty spot of the slide offers the same at that spot (**Text box**, **Picture...**, **Rectangle**, **Ellipse**, **Line** and
 **Arrow**), with **Paste** for a copied text box or shape. On a title or picture slide with an empty picture place, **Picture...** fills that
 place first, and *Picture, placed freely...* comes after it. Drag an item anywhere; its
 corners and sides resize it: a text box takes its width and grows downwards with its words, a
@@ -780,7 +787,9 @@ slide whose picture fills the slide, and on a slide written in MDX, items stay i
 commands say why. A click on an empty spot of the layout selects an item behind it there. **Delete**, **Duplicate** (a copy 16 pixels down and to the
 right), **Copy**, **Cut** and **Paste** work as for other parts; a text box pasted on another
 slide lands at the same place, looking the same. Several items can be selected with
-Shift+click or a box to move or delete them together. In the slide's source the items are one
+Shift+click or a box to move, copy, duplicate or delete them together: pasted on another
+slide they keep their places to each other, and pasted on their own slide they all land 16
+pixels down and to the right of the originals. In the slide's source the items are one
 list, `layer={[ ... ]}` on a layout slide or one `<Layer items={[...]} />` block at the end of
 an MDX slide, with one line per item (`{ id: "t1", kind: "text", x: 480, y: 344, w: 320, text:
 "Text" }`): each change by hand is one change of that line, and one Undo takes it back. A
@@ -848,8 +857,12 @@ see [Images](/guides/building/#images).
 its text, a drag selects words instead: Esc first), pull a corner of its frame to resize it,
 or nudge it with the arrow keys (Shift moves 10 pixels). While you drag it snaps to the slide's edges and middle, to the edges and
 centres of the other parts on the slide, to the place the layout gives it, and to a grid of 8
-pixels; a pink dashed line shows the edge or centre it lines up with. Hold Alt to place it
-freely, without snapping (a bullet then moves freely too, instead of to another place in its
+pixels; a pink dashed line shows the edge or centre it lines up with. It also snaps to equal
+gaps: where its gap to the part beside it would match the gap between two other parts in the
+same row or column, or put it halfway between two parts, short pink bars mark the gaps that are
+now equal. A resize snaps the same way: the edge you pull lines up with the other parts' edges
+and centres and the slide's, with the same pink line. Hold Alt to place or size it freely,
+without snapping (a bullet then moves freely too, instead of to another place in its
 list). On a slide written in
 MDX the part is moved by wrapping it in [`<Box x y w h>`](/reference/components/#mdx-element-map):
 `x` and `y` shift it from its place in the layout, so nothing else on the slide moves, and
@@ -926,9 +939,15 @@ some not, **Bold** shows half pressed with a bar under it; a click makes all of 
 and shapes you placed, and hides the other parts
 (a title stays in the slide, hidden; Show brings it back), and the line under the stage says
 which went and which were hidden; a list keeps the bullets its layout needs, and says how many
-you may take out. **Ctrl+D** puts a copy of each selected bullet or figure right after it. The
-arrow keys move all of them by the same amount. Copy, Cut and Paste, dragging with the pointer,
-and resizing take one part at a time for now.
+you may take out. **Ctrl+D** puts a copy of each selected bullet or figure right after it, and
+copies selected text boxes, pictures and shapes together beside the originals. The arrow keys
+move all of them by the same amount, and so does a drag that starts on any of them: they snap
+as one box (to the slide's edges and middle, the other parts and equal gaps) and land as one
+change for **Undo**. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste several text
+boxes, pictures and shapes together, or several bullets or figures of one list (pasted after
+the bullet you select, in their order, each with its own colour and place); other mixes say
+that they do not copy together. After a paste of several, all of them are selected. Undo and
+Redo of a change to several parts select them again. Resizing takes one part at a time.
 
 **Line parts up.** **Align and distribute** in the toolbar (and in the menu of a right click)
 lines up the selected parts: **Align left**, **Align centre** and **Align right** move them to
@@ -942,7 +961,8 @@ by their own numbers, all of it as one change for **Undo**; a part the assistant
 stays where it is, and the line under the stage says how many moved. **Reset** puts a moved
 part of the layout back in its place. A chart on a slide built in code does not move, so its
 Align is off and says why. A click on one of the selected parts selects that
-one alone, and **Esc** lets go of all of them. Selecting several needs a mouse or a trackpad.
+one alone, and **Esc** lets go of all of them. Neither Shift+click nor a box drawn over the
+slide selects the slide's words as text. Selecting several needs a mouse or a trackpad.
 
 ### Properties
 
@@ -1097,7 +1117,8 @@ that slide's file starts a new one. **Undo** goes back to the slide where
 the change was made, also from another slide, and selects what it changed (the same words,
 for a mark). Every other change by hand (a move, a style, a
 bullet added or deleted, an item on the free layer, a new slide, a change of layout, a slide
-action) is one step too, and Undo takes it back across slides. The history of Undo lasts while the page
+action) is one step too, and Undo takes it back across slides. A change to several selected
+parts selects all of them again when Undo or Redo takes it back or puts it back. The history of Undo lasts while the page
 is open; after a reload, **Versions** has the deck's earlier states.
 
 ### What goes to the assistant
@@ -1121,10 +1142,11 @@ you ask for any other change.
 A key means the same whether the slide or the page around it has the
 focus, also right after you picked something from a menu of the toolbar. **Esc** steps out one
 level at a time: from the text you type in to the part around it, then to nothing selected,
-and stops there (Edit mode stays on until you choose Look or press E). **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
+and stops there (Edit mode stays on until you choose Look or press E); while a new item from
+**Insert** waits for its place, Esc puts it away and **Enter** puts it beside the slide's content. **Ctrl+Z** takes back your last edit, **Ctrl+Shift+Z** or **Ctrl+Y**
 puts it back; **Ctrl+B** and **Ctrl+I** make the selected words bold or italic, or all of a
 selected part's text. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste the selected
-bullet, figure or text, and **Ctrl+D** duplicates a bullet or figure. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
+bullet, figure or text (or several selected parts together), and **Ctrl+D** duplicates a bullet or figure. On a Mac it is Cmd instead of Ctrl. The arrow keys nudge a selected
 part (Shift: 10 pixels); with nothing selected that moves, they and Page Up and Page Down go
 to the previous or next slide. With nothing selected (or a part without text, such as a
 chart), **E** leaves Edit mode, **P** switches to Point and **?** lists the keys; with a part

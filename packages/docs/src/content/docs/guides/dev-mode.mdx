@@ -168,7 +168,10 @@ parts are hidden), **Ctrl+D** and the arrow keys act on all of them as one chang
 of them have shows half pressed. **Align and distribute** in the bar and the context menu lines
 them up (left, centre, right, top, middle, bottom of the box around them) or, for three or more,
 gives them equal gaps across or down, as one change; with one part selected it aligns that part
-on the slide. Copy, Cut, Paste and dragging take one part at a time. The arrow keys nudge a selected part (Shift: 10 px), and with
+on the slide. A drag on any of them moves all of them as one change, and **Ctrl+C**, **Ctrl+X**
+and **Ctrl+V** copy, cut and paste several text boxes and shapes, or several bullets or figures of
+one list, together, keeping their places to each other; Undo and Redo select them again. Resizing
+takes one part at a time. The arrow keys nudge a selected part (Shift: 10 px), and with
 nothing selected that moves they, and Page Up and Page Down, turn slides. **E** leaves Edit mode
 with nothing selected (or a part without text, such as a chart); with a part that has text
 selected on the slide, E is typed into it, so press Esc first. While you type, letters, Tab and
@@ -312,9 +315,13 @@ A `stats` array your code builds (a variable, a computed value) is left to your 
 
 On a slide built from a layout and on an MDX slide, a right click on an empty spot and **Insert**,
 then **Text box** or, under **Shape**, **Rectangle**, **Ellipse**, **Line** or **Arrow**, puts a text box, a rectangle, an ellipse, a line or an arrow on the slide's
-[free layer](/reference/components/#free-layer), in front of its content, where you clicked. A
-new text box has its word *Text* selected, so typing replaces it. Click an item to select it:
-drag it anywhere, pull its corners and sides (a text box its width, its height follows the words;
+[free layer](/reference/components/#free-layer), in front of its content, where you clicked.
+**Insert** in the bar above the slide does the same where you click next: the pointer turns into a
+cross, a click puts the item there and a drag draws its size (a line's two ends); **Enter** puts it
+at the first free spot beside the slide's content, and **Esc** puts the cross away. A
+new text box has its word *Text* selected, so typing replaces it; left without typing, it goes
+again. Click an item to select it:
+drag it anywhere, pull its corners and sides (the edge you pull snaps to the other parts' edges; a text box its width, its height follows the words;
 a picture keeps its proportions from a corner unless you hold Shift, a side crops it or, with
 `fit: "contain"`, leaves room around it), or drag one of the two end handles of a line or an
 arrow. The bar sets a text box's bold, italic, colour and alignment, a shape's **Fill**,
