@@ -246,6 +246,8 @@ describe("Layer: a text box in a layout's look", () => {
       expect(rows).toEqual([{ label: "<script>alert(1)</script>", value: 3 }, { label: "x".repeat(200), ok: true }, { value: 2 }, { value: 1e15 }]);
       expect(({} as Record<string, unknown>).polluted).toBeUndefined();
       expect(chartRows(Array.from({ length: 300 }, (_, i) => ({ value: i }))).length).toBe(100);
+      // One level of rows under a field (a line's points), never deeper.
+      expect(chartRows([{ label: "A", points: [{ x: 0, y: 1, deep: [{ z: 1 }] }, "no", { x: 1, y: 2 }] }])).toEqual([{ label: "A", points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }]);
       for (const v of [undefined, null, "x", 5, { length: 3 }]) expect(chartRows(v)).toEqual([]);
       // The markup the chart writes is escaped as any text is.
       const html = render([{ id: "c1", kind: "chart", chart: Bars, x: 0, y: 0, w: 400, h: 300, data: [{ label: "<b>hi</b>", value: 1 }] }]);

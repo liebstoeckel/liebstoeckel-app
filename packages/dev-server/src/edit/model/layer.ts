@@ -1,4 +1,4 @@
-// The free layer by hand: text boxes, pictures and shapes placed by numbers on a slide's
+// The free layer by hand: text boxes, pictures, shapes and charts placed by numbers on a slide's
 // canvas, as a literal list of items. A layout slide holds it in its `layer` prop, an MDX
 // slide in one top-level `<Layer items={[...]} />` block. An item is named `layer.<id>`
 // and changed with the ops every part takes: `insert` (a new item with a fresh short id;
@@ -11,8 +11,10 @@
 // on a line of its own, so a drag changes one line. A picture's `src` is the binding of a
 // default import of one of the deck's own pictures, the one place an identifier is read;
 // a picture brought by a paste or an insert is named by its deck path, checked as a
-// layout picture's is, and imported. Items keep at least 8 px of themselves on the
-// canvas. Pure and browser-safe.
+// layout picture's is, and imported. A chart's `chart` is the binding of a named import of
+// one of the deck's registry charts, brought by its registry item and imported the same
+// way (model/layer-chart.ts). Items keep at least 8 px of themselves on the canvas. Pure
+// and browser-safe.
 
 import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_TONES, plainText, stepOf } from "@liebstoeckel/components/markup";
 import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
@@ -26,6 +28,8 @@ import { componentIsOurs } from "./read-mdx";
 import { entrySplices, insertSplices, quoteNear, removeSplices } from "./ops";
 import { applyRich, changeOf, richWords, type MarkOp, type RichChange, type TextOp } from "./text";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
+import { CHART_SIZE, CHART_WORDS, chartBinding, chartOfBinding, cleanChartRows, freeChart } from "./layer-chart";
+import { sameShape, type CatalogEntry } from "../components";
 
 export const CANVAS = { w: 1280, h: 720 } as const;
 /** How much of an item stays on the canvas, at least. */
@@ -58,7 +62,7 @@ export const LAYER_WORDS = {
   text: "Only a text box takes words.",
 } as const;
 
-export type LayerKind = "text" | "image" | "shape";
+export type LayerKind = "text" | "image" | "shape" | "chart";
 export type ShapeKind = "rect" | "ellipse" | "line" | "arrow";
 
 /** One item as the file writes it. */
@@ -73,6 +77,9 @@ export interface LayerEntry {
   /** A picture's source: the import it names (its binding and the deck path), or a
    *  string the file states. */
   src?: { ident: string; path: string | null } | { text: string };
+  /** A chart's component: the binding it names and the registry chart its import is
+   *  (null: no import of one of the free charts). */
+  chart?: { ident: string; item: string | null };
 }
 
 /** A slide's layer as its file writes it. */
@@ -135,8 +142,14 @@ function readList(file: string, src: string, form: "layout" | "mdx", el: JsxElem
     if (item.kind !== "object") return { why: LAYER_WORDS.code };
     const value: Record<string, unknown> = {};
     let srcOf: LayerEntry["src"];
+    let chartOf: LayerEntry["chart"];
     for (const e of item.entries) {
-      if (Object.hasOwn(value, e.key) || (e.key === "src" && srcOf)) return { why: LAYER_WORDS.twice };
+      if (Object.hasOwn(value, e.key) || (e.key === "src" && srcOf) || (e.key === "chart" && chartOf)) return { why: LAYER_WORDS.twice };
+      if (e.value.kind === "ident" && e.key === "chart") {
+        // A chart's component: the binding of its registry file's import.
+        chartOf = { ident: e.value.name, item: chartOfBinding(file, src, e.value.name)?.name ?? null };
+        continue;
+      }
       if (e.value.kind === "ident") {
         // A name only where a picture's file is: the binding of its import.
         if (e.key !== "src") return { why: LAYER_WORDS.code };
@@ -152,14 +165,14 @@ function readList(file: string, src: string, form: "layout" | "mdx", el: JsxElem
     }
     const id = value.id;
     const kind = value.kind;
-    if (typeof id !== "string" || !ID.test(id) || (kind !== "text" && kind !== "image" && kind !== "shape")) {
+    if (typeof id !== "string" || !ID.test(id) || (kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "chart")) {
       // Not an item the editor can name: it stays as it is, but nothing else is changed
       // around it by hand either (its place in the order would be guessed).
       return { why: LAYER_WORDS.code };
     }
     if (seen.has(id)) return { why: LAYER_WORDS.twice };
     seen.add(id);
-    items.push({ id, kind, index, lit: item, value, ...(srcOf ? { src: srcOf } : {}) });
+    items.push({ id, kind, index, lit: item, value, ...(srcOf ? { src: srcOf } : {}), ...(chartOf ? { chart: chartOf } : {}) });
   }
   return { file, form, el, list: lit, whole: { from: a.from, to: a.to }, items };
 }
@@ -204,13 +217,13 @@ export function deckPicture(v: unknown): string | null {
 /** The fields of a new item, read from whatever brought it (a menu, a paste, a
  *  duplicate) through the item schema's closed sets: null when it is no item. A
  *  picture's `src` is a deck path here (`path`), imported when it is written. */
-export type NewItem = { kind: LayerKind; fields: Record<string, unknown>; path?: string };
+export type NewItem = { kind: LayerKind; fields: Record<string, unknown>; path?: string; chart?: CatalogEntry };
 
 export function cleanLayerItem(v: unknown): NewItem | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   const kind = o.kind;
-  if (kind !== "text" && kind !== "image" && kind !== "shape") return null;
+  if (kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "chart") return null;
   const f: Record<string, unknown> = {};
   const x = whole(o.x) ?? 0;
   const y = whole(o.y) ?? 0;
@@ -224,8 +237,19 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   f.x = x;
   f.y = y;
   const line = f.shape === "line" || f.shape === "arrow";
-  f.w = line ? (w ?? 200) : Math.max(MIN_SIZE, w ?? (kind === "text" ? 400 : kind === "image" ? 320 : 200));
+  f.w = line ? (w ?? 200) : Math.max(MIN_SIZE, w ?? (kind === "text" ? 400 : kind === "image" ? 320 : kind === "chart" ? CHART_SIZE.w : 200));
   if (h !== null && kind !== "text") f.h = line ? h : Math.max(MIN_SIZE, h);
+  if (kind === "chart") {
+    // A registry chart by its item's name, its rows as that chart's row schema takes them.
+    const chart = freeChart(o.chart);
+    if (!chart) return null;
+    if (f.h === undefined) f.h = CHART_SIZE.h;
+    const data = cleanChartRows(chart, o.data);
+    if (!data) return null;
+    f.data = data;
+    if (o.behind === true) f.behind = true;
+    return { kind, fields: f, chart };
+  }
   if (kind === "text") {
     if (typeof o.text !== "string" || o.text.length > MAX_RICH) return null;
     f.text = o.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/g, "");
@@ -276,6 +300,11 @@ export function itemValue(e: LayerEntry): Record<string, unknown> | null {
     if (!path) return null;
     out.src = path;
   }
+  if (e.kind === "chart") {
+    // A chart by its registry item, so a paste in another slide or deck imports it.
+    if (!e.chart?.item) return null;
+    out.chart = e.chart.item;
+  }
   return out;
 }
 
@@ -285,7 +314,7 @@ export function itemValue(e: LayerEntry): Record<string, unknown> | null {
  *  height is taken as one line where the file does not give it). */
 export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x: number; y: number; w: number; h?: number }): { x: number; y: number } {
   const line = shape === "line" || shape === "arrow";
-  const h = g.h ?? (line ? 0 : kind === "text" ? 32 : g.w);
+  const h = g.h ?? (line ? 0 : kind === "text" ? 32 : kind === "chart" ? CHART_SIZE.h : g.w);
   // A line by its extent from its smaller to its larger end.
   const left = line ? Math.min(0, g.w) : 0;
   const right = line ? Math.max(0, g.w) : g.w;
@@ -299,18 +328,18 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "zoom", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "behind"];
+const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "zoom", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "data", "behind"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
- *  source as the name of its import. */
+ *  source and a chart's component as the name of its import. */
 function itemText(id: string, n: NewItem, srcName: string | null, quote: '"' | "'"): string | null {
   const fields: Record<string, unknown> = { id, kind: n.kind, ...n.fields };
   const parts: string[] = [];
   for (const k of KEY_ORDER) {
-    if (k === "src") {
-      if (n.kind === "image") {
+    if (k === "src" || k === "chart") {
+      if ((k === "src" && n.kind === "image") || (k === "chart" && n.kind === "chart")) {
         if (!srcName) return null;
-        parts.push(`src: ${srcName}`);
+        parts.push(`${k}: ${srcName}`);
       }
       continue;
     }
@@ -322,7 +351,7 @@ function itemText(id: string, n: NewItem, srcName: string | null, quote: '"' | "
   return `{ ${parts.join(", ")} }`;
 }
 
-const PREFIX: Record<string, string> = { text: "t", image: "p", rect: "s", ellipse: "s", line: "l", arrow: "a" };
+const PREFIX: Record<string, string> = { text: "t", image: "p", chart: "c", rect: "s", ellipse: "s", line: "l", arrow: "a" };
 
 /** A short name for a new item, free on the slide: `t1`, `p2`, `s1`, `a1`. */
 export function freshId(doc: LayerDoc, n: NewItem, taken: ReadonlySet<string> = new Set()): string {
@@ -370,9 +399,9 @@ function insertItems(doc: LayerDoc, src: string, index: number, news: NewItem[],
   let names = src;
   for (const [k, n] of news.entries()) {
     let name: string | null = null;
-    if (n.kind === "image") {
-      const b = pictureBinding(doc.file, names, n.path!);
-      if (!b) return { why: LAYER_WORDS.picture };
+    if (n.kind === "image" || n.kind === "chart") {
+      const b = n.kind === "image" ? pictureBinding(doc.file, names, n.path!) : chartBinding(doc.file, names, n.chart!);
+      if (!b) return { why: n.kind === "image" ? LAYER_WORDS.picture : CHART_WORDS.import };
       name = b.name;
       if (b.splice && !out.some((s) => s.insert === b.splice!.insert)) {
         out.push(b.splice);
@@ -604,7 +633,7 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
   if (keys.length === 0 || keys.length > 12) return refuse("invalid", OP_WORDS.invalid);
   const shape = typeof item.value.shape === "string" ? item.value.shape : undefined;
   const line = shape === "line" || shape === "arrow";
-  const allowed = new Set<string>(["x", "y", "w", "h", ...Object.keys(item.kind === "text" ? LAYER_ITEM_FIELDS.text : item.kind === "image" ? LAYER_ITEM_FIELDS.image : LAYER_ITEM_FIELDS.shape)]);
+  const allowed = new Set<string>(["x", "y", "w", "h", ...Object.keys(item.kind === "text" ? LAYER_ITEM_FIELDS.text : item.kind === "image" ? LAYER_ITEM_FIELDS.image : item.kind === "chart" ? LAYER_ITEM_FIELDS.chart : LAYER_ITEM_FIELDS.shape)]);
   allowed.delete("text");
   allowed.delete("src");
   allowed.delete("shape");
@@ -612,9 +641,31 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
   if (line) allowed.delete("fill");
   if (shape !== "rect") allowed.delete("radius");
   const next: Record<string, unknown> = {};
+  // A chart's own: its rows checked against its registry item, another chart of the same
+  // rows (its import written), each as the splices of its own.
+  const own: Splice[] = [];
+  const chart = item.kind === "chart" ? freeChart(item.chart?.item) : null;
   for (const k of keys) {
     if (!allowed.has(k)) return refuse("invalid", LAYER_WORDS.value);
     const v = patch[k];
+    if (k === "data" || k === "chart") {
+      if (!chart) return refuse("code", CHART_WORDS.unknown);
+      if (k === "data") {
+        const rows = cleanChartRows(chart, v);
+        if (!rows) return refuse("invalid", CHART_WORDS.data);
+        next.data = rows;
+        continue;
+      }
+      const to = freeChart(v);
+      if (!to || !sameShape(chart, [to]).length) return refuse("invalid", CHART_WORDS.unknown);
+      if (to.name === chart.name) continue;
+      const b = chartBinding(doc.file, src, to);
+      const e = item.lit.entries.find((x) => x.key === "chart");
+      if (!b || !e) return refuse("invalid", CHART_WORDS.import);
+      if (b.splice) own.push(b.splice);
+      own.push({ from: e.value.from, to: e.value.to, expect: src.slice(e.value.from, e.value.to), insert: b.name });
+      continue;
+    }
     if (v === null) {
       if (k === "x" || k === "y" || k === "w") return refuse("invalid", LAYER_WORDS.value);
       next[k] = null;
@@ -648,14 +699,14 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
     next[k] = ((k === "bold" || k === "italic") && c === false) || (k === "step" && c === 0) ? null : c;
   }
   // The numbers afterwards, kept on the canvas.
-  const geo = { x: num(next.x, item.value.x, 0), y: num(next.y, item.value.y, 0), w: num(next.w, item.value.w, item.kind === "text" ? 400 : item.kind === "image" ? 320 : 200) };
+  const geo = { x: num(next.x, item.value.x, 0), y: num(next.y, item.value.y, 0), w: num(next.w, item.value.w, item.kind === "text" ? 400 : item.kind === "image" ? 320 : item.kind === "chart" ? CHART_SIZE.w : 200) };
   const h = next.h === null ? undefined : next.h !== undefined ? (next.h as number) : typeof item.value.h === "number" ? item.value.h : undefined;
   if ("x" in next || "y" in next || "w" in next || "h" in next) {
     const kept = keepOnCanvas(item.kind, shape, { ...geo, ...(h !== undefined ? { h } : {}) });
     if ("x" in next || kept.x !== geo.x) next.x = kept.x;
     if ("y" in next || kept.y !== geo.y) next.y = kept.y;
   }
-  return finish(src, patchSplices(src, item, next), { path: `layer.${item.id}` });
+  return finish(src, [...own, ...patchSplices(src, item, next)], { path: `layer.${item.id}` });
 }
 
 const num = (v: unknown, was: unknown, d: number): number => (typeof v === "number" ? v : typeof was === "number" && Number.isFinite(was) ? was : d);
@@ -819,9 +870,11 @@ export interface LayerView {
   stroke: string | null;
   weight: string | null;
   radius: string | null;
+  /** A chart's registry item (`bar-chart`; null: its import is no free chart's). */
+  chart?: string | null;
 }
 
-const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow" };
+const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", chart: "the chart", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow" };
 
 /** An item's name in words: "the text box", "the arrow". */
 export function layerNoun(kind: LayerKind, shape: string | null): string {
@@ -855,6 +908,7 @@ export function layerView(doc: LayerDoc, path: string, src = ""): LayerView | nu
     stroke: str(it.value.stroke),
     weight: str(it.value.weight),
     radius: str(it.value.radius),
+    ...(it.kind === "chart" ? { chart: it.chart?.item ?? null } : {}),
   };
 }
 

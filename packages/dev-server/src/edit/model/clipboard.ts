@@ -60,10 +60,27 @@ export function clipFormats(clip: Clip): { json: string; plain: string } {
 
 const plainOf = (markup: string) => parseRich(markup).map((r) => r.text).join("");
 
-/** A layer item as plain text: a text box's words, a picture's description. */
+/** A layer item as plain text: a text box's words, a picture's description, a chart's
+ *  rows (one line each, its values apart by tabs, as a spreadsheet takes them). */
 function layerPlain(v: unknown): string {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  if (o.kind === "chart" && Array.isArray(o.data)) {
+    const cell = (x: unknown) => (typeof x === "string" || typeof x === "number" || typeof x === "boolean" ? String(x).replace(/[\t\r\n]+/g, " ") : "");
+    return o.data.map((r) => (r && typeof r === "object" ? Object.values(r as Record<string, unknown>).map(cell).filter(Boolean).join("\t") : "")).filter(Boolean).join("\n");
+  }
   return typeof o.text === "string" ? plainOf(o.text) : typeof o.alt === "string" ? o.alt : "";
+}
+
+/** The registry charts the free layer items of a clip name (`bar-chart`), each once:
+ *  what a paste needs in the deck besides the slide's own change. */
+export function clipCharts(clip: Clip): string[] {
+  const values = clip.kind === "item" && clip.noun === "layer" ? [clip.value] : clip.kind === "items" && clip.noun === "layer" ? clip.values : [];
+  const out = new Set<string>();
+  for (const v of values) {
+    const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    if (o && o.kind === "chart" && typeof o.chart === "string") out.add(o.chart);
+  }
+  return [...out];
 }
 
 /** An item's text as plain lines: a bullet and its second line, a figure with its label. */
@@ -222,7 +239,8 @@ function plainData(v: unknown, depth = 0, budget = { n: 400 }): unknown {
   if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
   if (typeof v === "boolean") return v;
   if (Array.isArray(v)) {
-    if (v.length > 50) return undefined;
+    // A chart's rows: up to 100.
+    if (v.length > 100) return undefined;
     const out = v.map((x) => plainData(x, depth + 1, budget));
     return out.every((x) => x !== undefined) ? out : undefined;
   }

@@ -117,7 +117,8 @@ const MENUS: Readonly<Record<SelectionKind, { head: readonly Entry[]; tail: read
   picture: { head: [...PICTURE, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
   shape: { head: [...SHAPE, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
   textbox: { head: [...TEXT, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
-  chart: { head: ["chart.data"], tail: [ARRANGE, "ask"] },
+  chart: { head: ["chart.data"], tail: [ARRANGE, ...DELETE, "ask"] },
+  "free-chart": { head: ["chart.data", ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
   block: { head: [MOVE], tail: [...DELETE, "ask"] },
   "many-text": { head: ["bold", "italic", "colour", SIZE, "align", "arrange"], tail: [MANY_ARRANGE, ...DELETE] },
   "many-mixed": { head: ["arrange"], tail: [MANY_ARRANGE, ...DELETE] },
@@ -157,7 +158,7 @@ function label(id: CommandId, s: EditState, title: string): string {
       return "Move down";
     case "item.delete":
     case "block.delete":
-      return s.many || s.part?.layer || (s.list && s.list.index !== null && !s.list.piece) || id === "block.delete" ? "Delete" : "Delete (hides it)";
+      return s.many || s.part?.layer || (s.list && s.list.index !== null && !s.list.piece) || id === "block.delete" || (!s.part && s.sized) ? "Delete" : "Delete (hides it)";
     case "copy":
       return "Copy";
     case "cut":

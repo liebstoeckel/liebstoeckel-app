@@ -341,3 +341,97 @@ describe("a picture of the layer takes the picture tools", () => {
     expect(r.ok && r.text).toContain(`{ id: "p1", kind: "image", x: 900, y: 80, w: 240, h: 160, src: team, alt: "" },`);
   });
 });
+
+describe("a chart on the layer", () => {
+  const BARS = { kind: "chart", chart: "bar-chart", x: 640, y: 200, w: 560, h: 400, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] };
+
+  test("insert: the item names the chart by its import, written with it, and reads back", () => {
+    const { text, selection } = run(TSX, BULLETS, { op: "insert", list: "layer", value: BARS });
+    expect(text).toContain('import { BarChart } from "../charts/BarChart";');
+    expect(text).toContain('{ id: "c1", kind: "chart", chart: BarChart, x: 640, y: 200, w: 560, h: 400, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] },');
+    expect(selection).toEqual({ path: "layer.c1" });
+    const [it] = items(TSX, text);
+    expect(it!.kind).toBe("chart");
+    expect(it!.chart).toEqual({ ident: "BarChart", item: "bar-chart" });
+    const doc = readLayer(TSX, text);
+    if (!doc || "why" in doc) throw new Error("no layer");
+    expect(layerView(doc, "layer.c1", text)).toMatchObject({ kind: "chart", handles: "box", chart: "bar-chart" });
+    // A second chart of the same kind uses the same import.
+    const two = run(TSX, text, { op: "insert", list: "layer", value: { ...BARS, x: 40 } }).text;
+    expect(two.match(/import \{ BarChart \}/g)?.length).toBe(1);
+    expect(two).toContain('{ id: "c2", kind: "chart", chart: BarChart, x: 40');
+  });
+
+  test("on an MDX slide too, with the import at the top", () => {
+    const { text } = run(MDX, PROSE, { op: "insert", list: "layer", value: { ...BARS, chart: "donut-chart" } });
+    expect(text.startsWith('import { DonutChart } from "../charts/DonutChart";\n')).toBe(true);
+    expect(text).toContain("<Layer items={[\n  { id: \"c1\", kind: \"chart\", chart: DonutChart,");
+  });
+
+  test("a chart that is no free chart, or data that does not fit its rows, is refused", () => {
+    for (const v of [
+      { ...BARS, chart: "sparkline" },
+      { ...BARS, chart: "../evil" },
+      { ...BARS, chart: undefined },
+      { ...BARS, data: [] },
+      { ...BARS, data: [{ label: "A" }] },
+      { ...BARS, data: [{ label: "A", value: "12" }] },
+      { ...BARS, data: [{ label: "A", value: 1, extra: 2 }] },
+      { ...BARS, data: [{ label: "A ", value: 1 }] },
+      { ...BARS, data: Array.from({ length: 101 }, () => ({ label: "A", value: 1 })) },
+    ]) {
+      expect(cleanLayerItem(v)).toBeNull();
+      expect(refusal(TSX, BULLETS, { op: "insert", list: "layer", value: v })).not.toBeNull();
+    }
+    // A line's points are rows under a row.
+    expect(cleanLayerItem({ ...BARS, chart: "line-chart", data: [{ label: "A", points: [{ x: 0, y: 1 }] }] })?.fields.data).toEqual([{ label: "A", points: [{ x: 0, y: 1 }] }]);
+  });
+
+  test("set of a cell: the rows written again on the item's line, checked against the chart", () => {
+    const one = run(TSX, BULLETS, { op: "insert", list: "layer", value: BARS }).text;
+    const { text } = run(TSX, one, { op: "set", path: "layer.c1", value: { data: [{ label: "Q1", value: 2.1 }, { label: "Q2", value: 18 }] } });
+    expect(text).toContain('data: [{ label: "Q1", value: 2.1 }, { label: "Q2", value: 18 }] },');
+    expect(refusal(TSX, one, { op: "set", path: "layer.c1", value: { data: [{ label: "Q1", value: "x" }] } })).toBe("That data does not fit this chart.");
+    // Moved and sized as any item; a chart takes no tone.
+    expect(run(TSX, one, { op: "set", path: "layer.c1", value: { x: 100, w: 400, h: 300 } }).text).toContain("x: 100, y: 200, w: 400, h: 300");
+    expect(refusal(TSX, one, { op: "set", path: "layer.c1", value: { tone: "accent" } })).toBe(LAYER_WORDS.value);
+  });
+
+  test("another chart of the same rows: its import written, the old one kept", () => {
+    const one = run(TSX, BULLETS, { op: "insert", list: "layer", value: BARS }).text;
+    const { text } = run(TSX, one, { op: "set", path: "layer.c1", value: { chart: "donut-chart" } });
+    expect(text).toContain('import { DonutChart } from "../charts/DonutChart";');
+    expect(text).toContain('kind: "chart", chart: DonutChart,');
+    expect(refusal(TSX, one, { op: "set", path: "layer.c1", value: { chart: "line-chart" } })).not.toBeNull();
+  });
+
+  test("remove: the chart goes (with the list, when it was the last)", () => {
+    const one = run(TSX, BULLETS, { op: "insert", list: "layer", value: BARS }).text;
+    const { text } = run(TSX, one, { op: "remove", path: "layer.c1" });
+    expect(text).not.toContain("layer=");
+  });
+
+  test("a chart whose binding is not a free chart's import stays as it is, untouched by hand", () => {
+    const src = BULLETS.replace("/>", `layer={[{ id: "c1", kind: "chart", chart: Mine, x: 0, y: 0, w: 400, h: 300, data: [] }]}\n    />`);
+    const [it] = items(TSX, src);
+    expect(it!.chart).toEqual({ ident: "Mine", item: null });
+    expect(refusal(TSX, src, { op: "set", path: "layer.c1", value: { data: [{ label: "A", value: 1 }] } })).not.toBeNull();
+    // It still moves.
+    expect(planOp(TSX, src, { op: "set", path: "layer.c1", value: { x: 10 } }).ok).toBe(true);
+  });
+
+  test("paste: the chart arrives with its import, beside the original on its own slide", () => {
+    const one = run(TSX, BULLETS, { op: "insert", list: "layer", value: BARS }).text;
+    const doc = readLayer(TSX, one);
+    if (!doc || "why" in doc) throw new Error("no layer");
+    const p = planLayerPaste(TSX, one, [{ ...BARS }]);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(one, p.splices);
+    expect(r.ok && r.text).toContain('{ id: "c2", kind: "chart", chart: BarChart, x: 656, y: 216');
+    // On a slide without the import: written with it.
+    const q = planLayerPaste(TSX, ONE_LINE, [{ ...BARS }]);
+    if (!q.ok) throw new Error(q.words);
+    const t = applySplices(ONE_LINE, q.splices);
+    expect(t.ok && t.text).toContain('import { BarChart } from "../charts/BarChart";');
+  });
+});

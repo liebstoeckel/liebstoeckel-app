@@ -85,9 +85,13 @@ export interface LayerShape extends LayerItemBase {
   radius?: "none" | "soft" | "round";
 }
 
+/** A plain value of a chart's row: a string, a number, a boolean. */
+export type LayerChartCell = string | number | boolean;
+
 /** One row of a chart's data: plain strings, numbers and booleans by field name
- *  (`{ label: "Q1", value: 12 }`), in the row schema of the registry chart that draws it. */
-export type LayerChartRow = Record<string, string | number | boolean>;
+ *  (`{ label: "Q1", value: 12 }`), or one level of such rows under a field (a line's
+ *  `points`), in the row schema of the registry chart that draws it. */
+export type LayerChartRow = Record<string, LayerChartCell | Array<Record<string, LayerChartCell>>>;
 
 /** A chart the deck vendored from the registry, drawn at the item's size. */
 export type LayerChartComponent = ComponentType<{ data: LayerChartRow[]; width: number; height: number }>;
@@ -166,24 +170,43 @@ const size = (v: unknown): number | null => {
 const isComponent = (v: unknown): v is LayerChartComponent =>
   typeof v === "function" || (!!v && typeof v === "object" && typeof (v as { $$typeof?: unknown }).$$typeof === "symbol");
 
+const cell = (x: unknown): LayerChartCell | undefined => {
+  if (typeof x === "string") return x.slice(0, CELL_MAX);
+  if (typeof x === "number" && Number.isFinite(x)) return Math.max(-1e15, Math.min(1e15, x));
+  if (typeof x === "boolean") return x;
+  return undefined;
+};
+
+/** A row's plain fields (and, with `nested`, one level of rows under a field). */
+function chartRow(r: unknown, nested: boolean, budget: { n: number }): LayerChartRow | null {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+  const row: LayerChartRow = {};
+  let n = 0;
+  for (const [k, x] of Object.entries(r as Record<string, unknown>)) {
+    if (n >= 12 || budget.n <= 0 || !ROW_KEY.test(k) || NOT_KEYS.has(k)) continue;
+    const c = cell(x);
+    if (c !== undefined) {
+      row[k] = c;
+      budget.n--;
+    } else if (nested && Array.isArray(x)) {
+      const inner = x.slice(0, ROWS_MAX).map((y) => chartRow(y, false, budget)).filter((y): y is Record<string, LayerChartCell> => y !== null);
+      row[k] = inner;
+    } else continue;
+    n++;
+  }
+  return n > 0 ? row : null;
+}
+
 /** A chart's rows as plain data: up to 100 plain objects, each with fields of short
- *  strings, finite numbers and booleans under plain names; anything else is left out. */
+ *  strings, finite numbers and booleans under plain names, or one level of such rows
+ *  under a field (a line's points); at most 4000 values in all. Anything else is left out. */
 export function chartRows(v: unknown): LayerChartRow[] {
   if (!Array.isArray(v)) return [];
+  const budget = { n: 4000 };
   const out: LayerChartRow[] = [];
   for (const r of v.slice(0, ROWS_MAX)) {
-    if (!r || typeof r !== "object" || Array.isArray(r)) continue;
-    const row: LayerChartRow = {};
-    let n = 0;
-    for (const [k, x] of Object.entries(r as Record<string, unknown>)) {
-      if (n >= 12 || !ROW_KEY.test(k) || NOT_KEYS.has(k)) continue;
-      if (typeof x === "string") row[k] = x.slice(0, CELL_MAX);
-      else if (typeof x === "number" && Number.isFinite(x)) row[k] = Math.max(-1e15, Math.min(1e15, x));
-      else if (typeof x === "boolean") row[k] = x;
-      else continue;
-      n++;
-    }
-    if (n > 0) out.push(row);
+    const row = chartRow(r, true, budget);
+    if (row) out.push(row);
   }
   return out;
 }

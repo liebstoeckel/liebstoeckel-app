@@ -866,7 +866,8 @@ describe("kinds of selection and their primary group", () => {
       expect(new Set(ids).size, kind).toBe(ids.length);
       for (const id of ids) expect(command(id), `${kind}: ${id}`).toBeDefined();
     }
-    expect(PRIMARY.chart).toEqual(["chart.data"]);
+    expect(PRIMARY.chart).toEqual(["chart.data", "item.delete"]);
+    expect(PRIMARY["free-chart"]).toEqual(["chart.data", "layer.back", "layer.backward", "layer.forward", "layer.front", "item.delete"]);
     expect(PRIMARY.none).toEqual(["slide.layout", "slide.new", "paste"]);
     expect(PRIMARY["many-mixed"]).toEqual(["arrange"]);
   });
@@ -894,6 +895,26 @@ describe("kinds of selection and their primary group", () => {
     runCommand("chart.data", { ...NONE, sized: { why: null, data: null } }, { ...r.a, chartData: () => void opened++ });
     expect(opened).toBe(1);
     expect(command("chart.data").editorOnly).toBe(true);
+  });
+
+  test("a chart slide's own chart: Delete is there, off, and says what to do instead", () => {
+    const v = view("item.delete", FIX.chart);
+    expect(v.shown).toBe(true);
+    expect(v.disabled).toContain("Change layout");
+    expect(runCommand("item.delete", FIX.chart, recorder().a)).toEqual({ refused: v.disabled! });
+  });
+
+  test("a chart on the layer: Edit data, its place in the order and Delete", () => {
+    const layer = { id: "c1", kind: "chart", shape: null, index: 0, count: 1, handles: "box", tone: null, step: 0, look: null, align: null, bold: false, italic: false, fill: null, stroke: null, weight: null, radius: null, chart: "bar-chart" } as const;
+    const free: EditState = { ...NONE, part: { noun: "the chart", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null, layer }, movable: true };
+    expect(selectionKind(free)).toBe("free-chart");
+    expect(view("chart.data", free)).toMatchObject({ shown: true, disabled: null });
+    expect(view("item.delete", free)).toMatchObject({ shown: true, disabled: null, title: "Delete the chart" });
+    const r = recorder();
+    runCommand("item.delete", free, r.a);
+    expect(r.calls).toEqual([[undefined, [{ op: "remove", path: "layer.c1" }]]]);
+    // One whose import is no registry chart: its data is the assistant's.
+    expect(view("chart.data", { ...free, part: { ...free.part!, layer: { ...layer, chart: null } } }).disabled).toContain("Ask the assistant");
   });
 });
 

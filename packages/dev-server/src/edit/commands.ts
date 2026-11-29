@@ -17,6 +17,11 @@ import type { BarAction, BarState, PlaceKind } from "./messages";
 import type { PartFigure } from "./parts";
 import type { ManyChange, Op, PartChange } from "./model";
 import { LAYER_NEW_TEXT, ORDER_LAYER_WORDS, type LayerOrder, type LayerView } from "./model/layer";
+import { CHART_WORDS } from "./model/layer-chart";
+
+/** Why a chart on the layer whose import is not one of the deck's registry charts has
+ *  no data by hand. */
+const FREE_CHART_CODE = "This chart is not one of the deck's registry charts, so its data is changed in code. Ask the assistant.";
 import { HIGHLIGHTS, TONES } from "./plan";
 import { stepMarks } from "./model/text";
 import type { CharMarks } from "@liebstoeckel/components/markup";
@@ -1414,6 +1419,8 @@ export const COMMANDS: readonly Command[] = [
     changes: true,
     when(s) {
       if (s.many && !s.text) return s.many.deleteWhy ? { disabled: s.many.deleteWhy } : "shown";
+      // A layout's own chart (a chart slide's) stays: Delete says what to do instead.
+      if (!s.text && !s.part && s.sized && !s.picture) return { disabled: CHART_WORDS.layout };
       if (s.text || !s.part) return "hidden";
       if (s.part.layer) return "shown";
       const l = s.list;
@@ -1558,7 +1565,12 @@ export const COMMANDS: readonly Command[] = [
     icon: "table",
     keys: [],
     editorOnly: true,
-    when: (s) => (!s.sized || s.sized.data === undefined || s.text || s.picture ? "hidden" : s.sized.data ? { disabled: s.sized.data } : "shown"),
+    when: (s) => {
+      // A chart placed freely: its data is its own item's, from its registry chart.
+      const v = layerOf(s);
+      if (v && v.kind === "chart") return v.chart ? "shown" : { disabled: FREE_CHART_CODE };
+      return !s.sized || s.sized.data === undefined || s.text || s.picture ? "hidden" : s.sized.data ? { disabled: s.sized.data } : "shown";
+    },
     run: (_s, a) => (a.chartData?.(), null),
   },
   ARRANGE,
@@ -1829,12 +1841,12 @@ export function commandView(id: CommandId, s: EditState): { id: CommandId; title
 /** The kinds of selection the toolbar and the menus lay out for: a text part (or words
  *  being typed), a bullet or figure whole, a picture, a shape, a text box, a chart, an
  *  MDX block, several parts (all with words, or a mix), nothing. */
-export type SelectionKind = "none" | "text" | "item" | "picture" | "shape" | "textbox" | "chart" | "block" | "many-text" | "many-mixed";
+export type SelectionKind = "none" | "text" | "item" | "picture" | "shape" | "textbox" | "chart" | "free-chart" | "block" | "many-text" | "many-mixed";
 
 export function selectionKind(s: EditState): SelectionKind {
   if (s.many && !s.text) return s.many.items.every((i) => i.text) ? "many-text" : "many-mixed";
   const layer = s.part?.layer;
-  if (layer) return layer.kind === "text" ? "textbox" : layer.kind === "image" ? "picture" : s.text ? "textbox" : "shape";
+  if (layer) return layer.kind === "text" ? "textbox" : layer.kind === "image" ? "picture" : layer.kind === "chart" ? "free-chart" : s.text ? "textbox" : "shape";
   if (s.picture && !s.text) return "picture";
   if (s.sized) return "chart";
   if (!s.text && s.part && s.list && s.list.index !== null && !s.list.piece) return "item";
@@ -1858,7 +1870,8 @@ export const PRIMARY: Readonly<Record<SelectionKind, readonly CommandId[]>> = {
   picture: ["picture.replace", "picture.crop", "picture.fill", "picture.fit", "picture.description", ...ORDER_COMMANDS],
   shape: ["layer.fill", "layer.outline", "layer.weight", "layer.corners", ...ORDER_COMMANDS],
   textbox: [...TEXT_COMMANDS, ...ORDER_COMMANDS],
-  chart: ["chart.data"],
+  chart: ["chart.data", "item.delete"],
+  "free-chart": ["chart.data", ...ORDER_COMMANDS, "item.delete"],
   block: ["block.up", "block.down", "block.delete"],
   "many-text": [...TEXT_COMMANDS, "arrange"],
   "many-mixed": ["arrange"],

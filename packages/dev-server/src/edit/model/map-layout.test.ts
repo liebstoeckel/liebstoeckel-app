@@ -6,7 +6,8 @@ import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LAYOUT_SCHEMA } from "@liebstoeckel/components/markup";
 import { applySplices } from "../splice";
-import { changeLayoutWhy, LAYOUT_PATH, MAP_WORDS, planLayoutChange } from "./map-layout";
+import { changeLayoutWhy, LAYOUT_PATH, MAP_WORDS, planLayoutChange, type LayoutChangeOptions } from "./map-layout";
+import { freeChart } from "./layer-chart";
 import { planOp } from "./ops";
 import { readSlide } from "./read";
 
@@ -67,8 +68,8 @@ ${tail}`,
 
 const FILE = "slides/03-slide.tsx";
 
-function change(src: string, to: string) {
-  const p = planLayoutChange(FILE, src, to);
+function change(src: string, to: string, opts?: LayoutChangeOptions) {
+  const p = planLayoutChange(FILE, src, to, opts);
   if (!p.ok) throw new Error(`${to}: ${p.words}`);
   const r = applySplices(src, p.splices);
   if (!r.ok) throw new Error(`${to}: splices do not apply`);
@@ -232,6 +233,26 @@ describe("what has no place", () => {
     const v = values(change(FIXTURES.QuoteSlide!, "BulletsSlide").text);
     expect(v.title).toBe("Simple is [hard]{tone=accent}");
     expect(v.bullets).toEqual(LAYOUT_SCHEMA.BulletsSlide!.props.bullets!.placeholder);
+  });
+});
+
+describe("any layout to Chart, with the chart the person chose", () => {
+  const BAR = freeChart("bar-chart")!;
+  for (const from of Object.keys(FIXTURES)) {
+    if (from === "ChartSlide") continue;
+    test(`${from} to ChartSlide: the chart with its sample rows and its import, the layer kept, builds`, async () => {
+      const { text } = change(FIXTURES[from]!, "ChartSlide", { chart: { item: BAR, size: { width: 620, height: 440 } } });
+      expect(readSlide(FILE, text)?.layout).toBe("ChartSlide");
+      expect(text).toContain('import { BarChart } from "../charts/BarChart";');
+      expect(text).toMatch(/<ChartSlide\n[\s\S]*\n    >\n      <BarChart data=\{\[\n[\s\S]*width=\{620\} height=\{440\} \/>\n    <\/ChartSlide>/);
+      expect(text).toContain(LAYER);
+      const html = await render(text, `${from}-ChartSlide`);
+      expect(html).toContain('data-chart="bar" data-rows="5"');
+    });
+  }
+  test("the chart's name taken by something else in the file is refused", () => {
+    const src = FIXTURES.BulletsSlide!.replace("export default", "const BarChart = 1;\nexport default");
+    expect(planLayoutChange(FILE, src, "ChartSlide", { chart: { item: BAR } })).toMatchObject({ ok: false, words: MAP_WORDS.taken });
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
-import { CLIP_MIME, CLIP_WORDS, clipFormats, copyClip, copyManyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, wordsClip, type Clip } from "./clipboard";
+import { CLIP_MIME, CLIP_WORDS, clipCharts, clipFormats, copyClip, copyManyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, wordsClip, type Clip } from "./clipboard";
 import { planDuplicate, planPaste, planPasteTyping } from "./paste";
 import { readSlide } from "./read";
 
@@ -406,5 +406,50 @@ describe("several items in one clip", () => {
     const clip = readClipJson({ liebstoeckel: 1, kind: "items", noun: "layer", values: [{ kind: "text", x: 1, y: 1, w: 100, text: "ok" }, { kind: "image", src: "../../etc/passwd.png", x: 0, y: 0, w: 10 }] });
     const p = clip ? planPaste(FILE, BARE, "", clip) : { ok: false };
     expect(p.ok).toBe(false);
+  });
+});
+
+describe("a chart on the layer, copied and pasted", () => {
+  const WITH_CHART = BULLETS.replace(
+    'import { BulletsSlide } from "@liebstoeckel/components";\n',
+    'import { BulletsSlide } from "@liebstoeckel/components";\nimport { BarChart } from "../charts/BarChart";\n',
+  ).replace("      parts=", '      layer={[\n        { id: "c1", kind: "chart", chart: BarChart, x: 660, y: 200, w: 520, h: 380, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] },\n      ]}\n      parts=');
+
+  test("the clip carries its kind, its registry chart and its rows, and reads back", () => {
+    const clip = copyClip(FILE, WITH_CHART, "layer.c1");
+    expect(clip).toEqual({ kind: "item", noun: "layer", value: { kind: "chart", chart: "bar-chart", x: 660, y: 200, w: 520, h: 380, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] } });
+    if ("why" in clip) throw new Error(clip.why);
+    const f = clipFormats(clip);
+    // A spreadsheet takes its rows.
+    expect(f.plain).toBe("Q1\t12\nQ2\t18");
+    expect(readClip({ json: f.json, plain: f.plain })).toEqual(clip);
+    expect(clipCharts(clip)).toEqual(["bar-chart"]);
+    // A chart of 100 rows still fits a clip.
+    const big = { ...clip, value: { ...(clip as { value: object }).value, data: Array.from({ length: 100 }, (_, i) => ({ label: `R${i}`, value: i })) } };
+    expect(readClip({ json: clipFormats(big as Clip).json })).toEqual(big as Clip);
+  });
+
+  test("pasted on another slide: the chart and its rows arrive with the chart's import", () => {
+    const clip = copyClip(FILE, WITH_CHART, "layer.c1");
+    if ("why" in clip) throw new Error(clip.why);
+    const out = apply(OTHER, planPaste(FILE, OTHER, "", clip));
+    expect(out).toContain('import { BarChart } from "../charts/BarChart";');
+    expect(out).toContain('{ id: "c1", kind: "chart", chart: BarChart, x: 660, y: 200, w: 520, h: 380, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] }');
+  });
+
+  test("a clip from outside naming a chart that is no free chart, or rows that do not fit, pastes nothing", () => {
+    for (const value of [
+      { kind: "chart", chart: "../../etc/passwd", x: 0, y: 0, w: 400, h: 300, data: [{ label: "A", value: 1 }] },
+      { kind: "chart", chart: "bar-chart", x: 0, y: 0, w: 400, h: 300, data: [{ label: "A", value: "<script>" }] },
+    ]) {
+      const p = planPaste(FILE, OTHER, "", { kind: "item", noun: "layer", value });
+      expect(p.ok).toBe(false);
+    }
+  });
+
+  test("duplicate: a copy beside it, the import written once", () => {
+    const out = apply(WITH_CHART, planDuplicate(FILE, WITH_CHART, "layer.c1"));
+    expect(out.match(/import \{ BarChart \}/g)?.length).toBe(1);
+    expect(out).toContain('{ id: "c2", kind: "chart", chart: BarChart, x: 676, y: 216');
   });
 });

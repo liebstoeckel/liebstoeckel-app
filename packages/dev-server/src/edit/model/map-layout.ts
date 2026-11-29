@@ -10,8 +10,11 @@
 // the layer's reader check, are moved as the file writes them. The change is the
 // `set` of the slide's root element (`{ op: "set", path: "layout", value }`): the
 // element written again with the new tag, the layout's import changed, and a removed
-// chart's own import taken out, as one change set. A slide that is no layout slide, or
-// whose content is code, refuses with the way to the assistant. Pure and browser-safe.
+// chart's own import taken out, as one change set. A chart layout from a slide without a
+// chart takes the chart the person chose (its sample rows written out, its import
+// added; its registry files are the caller's, in the same change set). A slide that is
+// no layout slide, or whose content is code, refuses with the way to the assistant.
+// Pure and browser-safe.
 
 import { LAYOUT_SCHEMA, layoutLists, partHidden, plainText, type LayoutField, type LayoutList, type PartOverride } from "@liebstoeckel/components/markup";
 import { namedImports, wordCount } from "../components";
@@ -24,6 +27,9 @@ import { readLayer } from "./layer";
 import { freedPart } from "./free";
 import { readSlide, type SlideDoc } from "./read";
 import { finish, OP_WORDS, type OpPlanned, type OpRefusal, type OpSelection } from "./result";
+import { chartBinding, chartImport } from "./layer-chart";
+import { chartElement } from "../insert";
+import type { CatalogEntry } from "../components";
 
 /** The path a layout change is a `set` of. */
 export const LAYOUT_PATH = "layout";
@@ -35,7 +41,7 @@ export const MAP_WORDS = {
   notLayout: "Only a slide made from a layout can change its layout by hand. Ask the assistant to rework this one.",
   code: "Part of this slide is worked out in code, so its layout cannot be changed by hand. Ask the assistant to change it.",
   same: "The slide already has this layout.",
-  chart: "A chart slide needs a chart. Add one with New slide, or ask the assistant to turn this slide into a chart.",
+  chart: "A chart slide needs a chart: choose which one.",
   unknown: "There is no such layout.",
   taken: "This slide's file already uses the new layout's name for something else. Ask the assistant to change the layout.",
 } as const;
@@ -405,7 +411,7 @@ function usedOutsideImports(file: string, text: string, name: string): boolean {
  * place listed in words (`lost`), the element, its import and a removed chart's own
  * import written again, as splices on the file.
  */
-export function mapLayout(doc: SlideDoc, src: string, to: string): LayoutChangePlanned {
+export function mapLayout(doc: SlideDoc, src: string, to: string, opts: LayoutChangeOptions = {}): LayoutChangePlanned {
   if (typeof to !== "string" || !Object.hasOwn(LAYOUT_SCHEMA, to)) return { ok: false, code: "unknown", words: MAP_WORDS.unknown };
   if (to === doc.layout) return { ok: false, code: "invalid", words: MAP_WORDS.same };
   const c = readContent(doc, src);
@@ -424,6 +430,8 @@ export function mapLayout(doc: SlideDoc, src: string, to: string): LayoutChangeP
     return true;
   };
   const used = new Set<string>();
+  /** The chart a chart layout gets: the one the person chose, as an element. */
+  let newChart: { element: string; item: CatalogEntry; imported: boolean } | null = null;
 
   // Items: dealt out to the new layout's lists.
   const tLists = itemLists(to);
@@ -485,7 +493,15 @@ export function mapLayout(doc: SlideDoc, src: string, to: string): LayoutChangeP
       continue;
     }
     if (f.kind === "slot" && f.role === "figure") {
-      if (!c.figure) return { ok: false, code: "invalid", words: MAP_WORDS.chart };
+      if (!c.figure) {
+        if (!opts.chart) return { ok: false, code: "invalid", words: MAP_WORDS.chart };
+        const element = chartElement(opts.chart.item, pin, opts.chart.size);
+        if (!element) return { ok: false, code: "invalid", words: MAP_WORDS.unknown };
+        // The element uses the export's own name: free in the file, or its import there.
+        const b = chartBinding(doc.file, src, opts.chart.item);
+        if (!b || b.name !== (opts.chart.item.exports ?? "").split(",")[0]!.trim()) return { ok: false, code: "code", words: MAP_WORDS.taken };
+        newChart = { element, item: opts.chart.item, imported: !b.splice };
+      }
       continue;
     }
     if (f.kind === "list" && f.role === "items") {
@@ -552,7 +568,7 @@ export function mapLayout(doc: SlideDoc, src: string, to: string): LayoutChangeP
   const tag = own ? own.local : to;
   if (!own && usedOutsideImports(doc.file, src, to)) return { ok: false, code: "code", words: MAP_WORDS.taken };
   const open = `<${tag}${attrs.map((a) => `\n${pin}${a}`).join("")}`;
-  const element = `${open}\n${ind}/>`;
+  const element = newChart ? `${open}\n${ind}>\n${pin}${newChart.element}\n${ind}</${tag}>` : `${open}\n${ind}/>`;
   let text = src.slice(0, doc.element.from) + element + src.slice(doc.element.to);
   // The layout's import: the new one in, the old one out once nothing uses it.
   const was = doc.element.name;
@@ -561,6 +577,11 @@ export function mapLayout(doc: SlideDoc, src: string, to: string): LayoutChangeP
   // A removed chart's own import, once nothing uses it.
   if (c.figure) for (const name of c.figure.names) if (!usedOutsideImports(doc.file, text, name)) text = dropImport(text, name);
   if (!namedImports(text).some((b) => b.spec === LAYOUT_PACKAGE && b.local === tag)) return { ok: false, code: "code", words: MAP_WORDS.code };
+  if (newChart && !newChart.imported) {
+    // The chart's import, by the export's own name the element uses.
+    const sp = chartImport(doc.file, text, newChart.item);
+    text = text.slice(0, sp.from) + sp.insert + text.slice(sp.to);
+  }
 
   const planned = finish(src, diffSplices(src, text), null);
   if (!planned.ok) return planned;
@@ -576,12 +597,18 @@ function partWords(key: string): string {
   return /\.\d/.test(key) ? partNoun(key) : noun(key);
 }
 
+/** What a change of layout may bring: the chart a chart layout gets on a slide without
+ *  one (a registry chart, at the size that fits the layout's frame). */
+export interface LayoutChangeOptions {
+  chart?: { item: CatalogEntry; size?: { width: number; height: number } };
+}
+
 /** Plan a change of the slide in `file` to the layout `to`. */
-export function planLayoutChange(file: string, src: string, to: string): LayoutChangePlanned {
+export function planLayoutChange(file: string, src: string, to: string, opts: LayoutChangeOptions = {}): LayoutChangePlanned {
   // An MDX slide is prose with its own blocks, never one layout's element.
   const doc = file.endsWith(".mdx") ? null : readSlide(file, src);
   if (!doc) return { ok: false, code: "not-layout", words: MAP_WORDS.notLayout };
-  return mapLayout(doc, src, to);
+  return mapLayout(doc, src, to, opts);
 }
 
 /** The layout change as an op of the document model (`set` of `layout`). */
