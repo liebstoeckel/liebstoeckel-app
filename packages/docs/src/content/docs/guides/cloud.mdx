@@ -730,7 +730,10 @@ paste the words while you type; pasted text goes in as plain words there.
 
 ### Adding to a slide
 
-**Insert** has **New slide...** first (see [Slides](#slides)), then what goes on the slide in front of you,
+**Insert** has **New slide...** first (see [Slides](#slides)). Under **On this slide** come the
+texts the slide's layout takes that the slide does not have yet (**Add a kicker**, **Add a
+subtitle**, **Add a caption**): one opens on the slide with its first words selected for typing,
+as **Add** in [Properties](#properties) does. Then what goes on the slide in front of you,
 placed freely over its content: a **Text box**, a **Picture...** and a **Shape** (rectangle,
 ellipse, line or arrow). It lands in the middle of the slide and is selected; a text box has
 its word *Text* selected, so what you type replaces it. A right click on an empty spot of the
@@ -922,8 +925,13 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   its lists as rows: the points of a bullets slide, each column's heading and points on a
   two-column slide, the figures and labels of a big-number slide. Type into a row, drag it by
   its grip to a new place, remove it with its bin, or **Add a bullet** (or **Add a figure**) at the end (a list says
-  why when it is full or at its least). The slide's charts are listed under the fields; one
-  click opens a chart.
+  why when it is full or at its least). A text the layout takes that the slide was written
+  without has an **Add** button: **Add a kicker**, **Add a subtitle**, **Add a caption**,
+  **Add a byline**. It puts the text on the slide with its first words selected, so you type
+  over them; one Undo takes it out again. The slide's charts are listed under the fields; one
+  click opens a chart. Under them are the slide's **Speaker notes**, a field of several lines
+  (Enter starts a new line, **Ctrl+Enter** or **Cmd+Enter** or leaving the field saves), and
+  **Skip when presenting**, the same switch as in the slide's menu in the list.
 - **A part** (a heading, a bullet, a figure): its text, and its place and size on the slide
   in pixels of the 1280 x 720 canvas: **X** from the left edge, **Y** from the top edge, **W**
   and **H**. Type a number and press Enter: `X = 100` puts the part's left edge 100 pixels
@@ -947,9 +955,13 @@ takes back your typing first; once the field holds what is saved, it takes back 
 change to the deck, as Undo in the toolbar does. What the slide works out in code (bullets
 it calculates or loads from another file, a chart's data from a file) shows greyed out with
 the reason and **Ask the assistant**, which opens the assistant's tab with the part named.
-A text the slide does not have yet (a subtitle it was written without) is not offered there:
-ask the assistant to add it. A slide that is written as MDX or as code, not
-from a layout, says so and how to change its words: click a text on the slide.
+Empty a text the slide may leave out (the line above the title, a subtitle, a caption) and
+it goes from the slide, in the field or on the slide once you stop typing in it. Speaker
+notes are written into the slide's file as `export const notes = "..."` and show in the
+presenter view; empty notes take that line out. Notes the assistant wrote with formatting
+show greyed out with **Ask the assistant**. A slide that is written as MDX or as code, not
+from a layout, says so and how to change its words: click a text on the slide (its speaker
+notes are still a field).
 
 ### Slides
 
@@ -967,7 +979,14 @@ sample data that opens in **Properties**; a picture slide starts with an empty p
 that **Insert**, then **Picture...**, fills. The new slide opens in Edit mode with its heading's
 placeholder words selected, so you type over them; the other placeholder words (the points, a
 caption) are there to be replaced the same way, and bullets and figures are added and removed
-as on any slide. **Ctrl+M** opens the gallery too, with a slide in the list focused, or with nothing
+as on any slide. In Edit mode, words that still say what the layout started them with ("Title",
+"First point", "New figure") show dimmed with a dashed underline; in Look mode and on the
+deck's page they look as they will for the audience. **Present** names the slides that still
+hold such words ("Slide 7 still says "First point"") before it opens the deck's page or starts
+a live session, with **Go to slide** and **Present anyway**; skipped slides are left out. A
+deck with no slide yet, or none its main file names plainly, shows **Add a slide** in the list,
+which adds the new slide first. On a narrow window the strip of slides above the stage has a
+**+** at its end for a new slide after the one on the stage. **Ctrl+M** opens the gallery too, with a slide in the list focused, or with nothing
 selected and the focus on the toolbar or the page around the slide, not inside the slide (on a Mac:
 Control+M, since Cmd+M minimizes the window). In the
 slide's source the new slide is one file next to the slide before it, named for its layout

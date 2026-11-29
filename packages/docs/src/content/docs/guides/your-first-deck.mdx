@@ -102,7 +102,14 @@ out of the end card and returns you to the final slide with its reveals intact.
 
 ## Speaker notes
 
-Export `notes` (plain JSX) from a slide module. The presenter window renders it in a styled panel alongside the current/next slide previews and a timer.
+Export `notes` from a slide module: a plain string, or JSX when you want formatting. The presenter window renders it in a styled panel alongside the current/next slide previews and a timer. A string keeps its line breaks, so a template string of several lines shows as several lines (and it is the form the cloud workspace's Properties panel reads and writes):
+
+```tsx
+export const notes = `Open with the question.
+Then the three numbers.`;
+```
+
+With formatting:
 
 ```tsx
 export const notes = (

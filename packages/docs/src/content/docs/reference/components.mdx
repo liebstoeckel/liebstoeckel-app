@@ -323,7 +323,10 @@ change of the item's line.
 it, such as an editor or a check: each prop's kind (`text`, `number`, `number-or-text`, `enum`,
 `picture`, `object`, `list`, `slot` for JSX content, `parts`, `layer`), whether it is required, the part it
 renders as, a role (`title`, `kicker`, `lede`, `items`, `picture`, `figure`), and a `placeholder`:
-what a new slide made from the layout writes for it (words a person replaces). A list also says
+what a new slide made from the layout writes for it (words a person replaces). The `lede` is the
+layout's one sentence beside its title: a title or section slide's and a closing slide's
+`subtitle`, a chart slide's `insight`, a picture slide's `caption`; an editor that changes a
+slide's layout carries it from one to the other. A list also says
 what its items are called as parts, the part around them, how many items an editor keeps it to by
 hand, and what a new item starts as. Each layout has a `name` and a one-line `summary` of what it
 is for, as a gallery of layouts shows them. It is generated from the layouts' own TypeScript types
