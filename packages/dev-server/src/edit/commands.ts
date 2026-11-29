@@ -216,6 +216,7 @@ export type CommandId =
   | "block.down"
   | "block.delete"
   | "picture.replace"
+  | "picture.crop"
   | "picture.fill"
   | "picture.fit"
   | "picture.focus"
@@ -299,7 +300,7 @@ export const whyNot = (w: When): string | null => (typeof w === "object" ? ("dis
 
 /** What a run asks of its host: input first (a menu, a field, a file), or why it
  *  was not applied; null when it ran. */
-export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "picture-file" | "colour" | "highlight" | "size" | "align" | "fill" | "outline" | "weight" | "corners" | "arrange" } | { refused: string };
+export type RunResult = null | { input: "link" | "figure" | "description" | "focus" | "crop" | "picture-file" | "colour" | "highlight" | "size" | "align" | "fill" | "outline" | "weight" | "corners" | "arrange" } | { refused: string };
 
 /** What a run returns: its result, or a change for the host to plan and apply (`done`:
  *  words to say once it is applied). */
@@ -313,6 +314,8 @@ export interface RunArg {
   value?: string | null;
   file?: File;
   point?: { x: number; y: number };
+  /** A crop: the point of the picture that stays in view (percent) and its zoom (1 to 4). */
+  crop?: { x: number; y: number; zoom: number };
   key?: string;
 }
 
@@ -1428,10 +1431,27 @@ export const COMMANDS: readonly Command[] = [
     },
   },
   {
+    // The picture whole and dimmed with its frame as a window over it: dragged to choose
+    // what the frame shows, zoomed with a slider or the wheel; Enter applies (fill,
+    // focus and zoom as one change), Esc leaves it as it was.
+    id: "picture.crop",
+    title: () => "Crop: drag the picture and zoom to choose what the frame shows",
+    group: "picture",
+    icon: "crop",
+    keys: [],
+    changes: true,
+    when: (s) => (!s.picture ? "hidden" : !s.picture.fits ? { absent: IMAGE_WORDS.plain } : s.picture.zoomCode ? { disabled: IMAGE_WORDS.zoomCode } : "shown"),
+    state: (s) => ({ pressed: !!s.picture?.fits && s.picture.fit === "cover" && s.picture.zoom > 1 }),
+    run(_s, _a, arg) {
+      if (!arg?.crop) return { input: "crop" };
+      return edit({ picture: { kind: "crop", x: arg.crop.x, y: arg.crop.y, zoom: arg.crop.zoom } });
+    },
+  },
+  {
     id: "picture.fill",
     title: () => "Fill: fill the frame, cropping the edges",
     group: "picture",
-    icon: "crop",
+    icon: "maximize",
     keys: [],
     changes: true,
     when: (s) => (!s.picture ? "hidden" : s.picture.fits ? "shown" : { absent: IMAGE_WORDS.plain }),
@@ -1776,7 +1796,7 @@ export const PRIMARY: Readonly<Record<SelectionKind, readonly CommandId[]>> = {
   none: ["slide.layout", "slide.new", "paste"],
   text: TEXT_COMMANDS,
   item: ["item.add", "item.up", "item.down", "item.otherColumn", "item.delete"],
-  picture: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description", ...ORDER_COMMANDS],
+  picture: ["picture.replace", "picture.crop", "picture.fill", "picture.fit", "picture.description", ...ORDER_COMMANDS],
   shape: ["layer.fill", "layer.outline", "layer.weight", "layer.corners", ...ORDER_COMMANDS],
   textbox: [...TEXT_COMMANDS, ...ORDER_COMMANDS],
   chart: ["chart.data"],

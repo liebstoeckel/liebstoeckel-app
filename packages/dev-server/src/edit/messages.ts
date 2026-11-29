@@ -118,7 +118,9 @@ export type FrameEditMessage =
    *  without it). The editor checks the part against its selection and the file. */
   | { type: "edit-drag"; phase: "start" }
   | { type: "edit-drag"; phase: "end"; box?: EditBox }
-  | { type: "edit-drag"; phase: "drop"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange }
+  /** `capped`: the height stopped at the room the layout leaves the part (a picture
+   *  over its caption), so the editor says why it is not taller. */
+  | { type: "edit-drag"; phase: "drop"; seq: number; slide: number; target: LayoutTarget; change: LayoutChange; capped?: true }
   | { type: "edit-drag"; phase: "order"; seq: number; slide: number; part: string; to: number }
   /** Several selected parts moved by the same amount (the arrow keys): the parts the
    *  editor selected, by name, and how far, in whole canvas pixels. */
@@ -586,7 +588,7 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       if (d.phase === "drop") {
         const target = readLayoutTarget(d.target);
         const change = readLayoutChange(d.change);
-        return target && change ? { type: "edit-drag", phase: "drop", seq, slide, target, change } : null;
+        return target && change ? { type: "edit-drag", phase: "drop", seq, slide, target, change, ...(d.capped === true && change.h !== undefined ? { capped: true as const } : {}) } : null;
       }
       if (d.phase === "order") {
         const part = readPartName(d.part);

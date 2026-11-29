@@ -75,7 +75,7 @@ describe("changing a picture", () => {
   test("an Image: description, fill or fit, focus, each one splice, read back", () => {
     const d = deck();
     d.apply(2, photo);
-    expect(pictureAt(d.plan(2), sized)).toEqual({ ok: true, state: { file: "slides/03-notes.mdx", form: "element", fits: true, path: "assets/counter.webp", alt: "", fit: "cover", focus: "50% 50%" } });
+    expect(pictureAt(d.plan(2), sized)).toEqual({ ok: true, state: { file: "slides/03-notes.mdx", form: "element", fits: true, path: "assets/counter.webp", alt: "", fit: "cover", focus: "50% 50%", zoom: 1 } });
     expect(d.change(2, sized, { kind: "alt", alt: '  Loaves on   the "counter" ' }).ok).toBe(true);
     expect(d.files["slides/03-notes.mdx"]).toContain('alt={"Loaves on the \\"counter\\""}');
     d.change(2, sized, { kind: "focus", x: 30.4, y: 71.6 });

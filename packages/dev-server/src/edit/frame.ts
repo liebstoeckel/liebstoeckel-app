@@ -146,6 +146,31 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const vw = () => innerWidth;
   const vh = () => innerHeight;
   const rectOf = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+  /** An element's box on the screen. A picture enlarged in its frame (a crop's zoom) is
+   *  scaled around its focus and clipped back to its own box: its box is that frame,
+   *  without its own scale, so the selection, the handles and a resize go by the frame. */
+  const boxOf = (el: Element): DOMRect => {
+    const r = el.getBoundingClientRect();
+    if (el.tagName !== "IMG") return r;
+    const cs = getComputedStyle(el);
+    if (!cs.transform || cs.transform === "none") return r;
+    let m: DOMMatrixReadOnly;
+    try {
+      m = new DOMMatrixReadOnly(cs.transform);
+    } catch {
+      return r;
+    }
+    const z = m.a;
+    // A uniform scale only (what a zoom writes).
+    if (!(z > 0) || Math.abs(m.d - z) > 1e-6 || m.b !== 0 || m.c !== 0) return r;
+    const ow = (el as HTMLElement).offsetWidth;
+    const oh = (el as HTMLElement).offsetHeight;
+    if (!ow || !oh) return r;
+    // The scale of what is around it (the stage fitting the canvas to the window).
+    const k = r.width / (ow * z);
+    const [ox, oy] = cs.transformOrigin.split(" ").map((v) => parseFloat(v) || 0);
+    return new DOMRect(r.left - (ox ?? 0) * k * (1 - z) - m.e * k, r.top - (oy ?? 0) * k * (1 - z) - m.f * k, ow * k, oh * k);
+  };
 
   let on = false;
   /** The key names the editor binds (it names them with Edit mode), and whether the
@@ -582,7 +607,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (b) keepDrawing();
     if (!tell) return;
     if (!b) return post({ type: "edit-hit", how: "none", seq: ++seq, slide: slideIndex(), of: "block" });
-    post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { ...b.target, tag: tagOf(b) }, rect: rectOf(b.el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
+    post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { ...b.target, tag: tagOf(b) }, rect: rectOf(boxOf(b.el)), vw: vw(), vh: vh(), mods });
   };
   /** Select the block the editor asked for once the slide shows it (after a move). */
   const trySelectBlock = () => {
@@ -691,7 +716,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const name = el.getAttribute("data-lst-part") ?? "";
       if (!(el instanceof HTMLElement || el instanceof SVGElement) || (!PART_NAME.test(name) && !LAYER_PART.test(name))) return;
       if (el.closest("[hidden]") || undrawn(el)) return;
-      const r = el.getBoundingClientRect();
+      const r = boxOf(el);
       if (r.width < 1 && r.height < 1) return;
       els.push({ el: el as HTMLElement, top: r.top, left: r.left, i });
     });
@@ -732,7 +757,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     part = { el, name: el.getAttribute("data-lst-part")!, seq: id, allow: null };
     el.setAttribute("data-lst-block", "");
     // A pick that replaces the selection: a part added with Shift goes as its own hit (addHit).
-    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "part", part: part.name }, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods: NO_MODS });
+    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "part", part: part.name }, rect: rectOf(boxOf(el)), vw: vw(), vh: vh(), mods: NO_MODS });
     draw();
     keepDrawing();
   }
@@ -760,6 +785,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     height: string;
     scale: string;
     origin: string;
+    maxHeight: string;
   }
   interface Gesture {
     /** `end`: one end of a line or an arrow (its corner says which: start or end). */
@@ -790,6 +816,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     h: number | undefined;
     movedX: boolean;
     movedY: boolean;
+    /** The height stopped at the room the layout leaves the part (a picture over its caption). */
+    capped?: boolean;
     saved: Saved[];
     /** The boxes of the slide's other parts on the canvas, which a move snaps to (empty
      *  for a resize or a line's end). */
@@ -814,7 +842,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   const canvasRect = (el: Element) => {
     const root = deckRoot()!.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
+    const r = boxOf(el);
     const s = scaleNow();
     return { left: (r.left - root.left) / s, top: (r.top - root.top) / s, width: r.width / s, height: r.height / s };
   };
@@ -947,7 +975,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         f.style.display = "none";
         return;
       }
-      const r = el.getBoundingClientRect();
+      const r = boxOf(el);
       f.style.display = "block";
       f.style.left = `${r.left - 2}px`;
       f.style.top = `${r.top - 2}px`;
@@ -1030,7 +1058,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         return;
       }
       mountLayer();
-      const part = (p.scaleSize ? p.sizeEl : p.moveEl).getBoundingClientRect();
+      const part = boxOf((p.scaleSize ? p.sizeEl : p.moveEl));
       const fine = matchMedia("(any-pointer: fine)").matches;
       const size = fine ? 10 : 20;
       // Kept on the slide: a part that sticks out (a wide heading moved right)
@@ -1094,7 +1122,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     tick();
   };
 
-  const save = (el: HTMLElement | SVGElement): Saved => ({ el, translate: el.style.translate, width: el.style.width, height: el.style.height, scale: el.style.scale, origin: el.style.transformOrigin });
+  const save = (el: HTMLElement | SVGElement): Saved => ({ el, translate: el.style.translate, width: el.style.width, height: el.style.height, scale: el.style.scale, origin: el.style.transformOrigin, maxHeight: el.style.maxHeight });
   const restore = (list: Saved[]) => {
     for (const s of list) {
       s.el.style.translate = s.translate;
@@ -1102,6 +1130,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       s.el.style.height = s.height;
       s.el.style.scale = s.scale;
       s.el.style.transformOrigin = s.origin;
+      s.el.style.maxHeight = s.maxHeight;
     }
   };
   /** The CSS translate an element shows now, in canvas px (its own, or a Box's). */
@@ -1243,7 +1272,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       label.style.display = "none";
       return;
     }
-    const r = g.sizeEl.getBoundingClientRect();
+    const r = boxOf(g.sizeEl);
     label.style.display = "block";
     label.style.left = `${r.right + 8}px`;
     label.style.top = `${r.bottom + 8}px`;
@@ -1260,8 +1289,32 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       g.sizeEl.style.scale = `${(g.w ?? g.sw) / g.sw} ${(g.h ?? g.sh) / g.sh}`;
     } else {
       if (g.w !== undefined) g.sizeEl.style.width = `${g.w}px`;
-      if (g.h !== undefined) g.sizeEl.style.height = `${g.h}px`;
+      if (g.h !== undefined) {
+        g.sizeEl.style.height = `${g.h}px`;
+        // A height set by hand also caps the part where the layout lets it grow (as the
+        // part's own style does once it is written).
+        g.sizeEl.style.maxHeight = `${g.h}px`;
+      }
     }
+  };
+
+  /** A resize that pulls a part taller than the layout has room for (a picture over its
+   *  caption, which the layout lets shrink to the room) stops at that room. */
+  const capHeight = (g: Gesture, keepRatio: boolean) => {
+    if (g.kind !== "resize" || g.scaleSize || g.h === undefined || !(g.sizeEl instanceof HTMLElement) || getComputedStyle(g.sizeEl).minHeight !== "0px") return;
+    const shown = g.sizeEl.offsetHeight;
+    if (!(shown > 0) || g.h <= shown + 1) {
+      g.capped = false;
+      return;
+    }
+    g.h = Math.max(8, Math.floor(shown));
+    g.capped = true;
+    if (keepRatio && g.w !== undefined && g.sw > 0 && g.sh > 0) g.w = Math.min(CANVAS_W, Math.max(8, Math.round(g.h * (g.sw / g.sh))));
+    const north = g.corner.startsWith("n");
+    const west = g.corner.endsWith("w");
+    g.dx = west && g.w !== undefined ? Math.round(g.sw - g.w) : 0;
+    g.dy = north ? Math.round(g.sh - g.h) : 0;
+    preview(g);
   };
 
   const track = (g: Gesture, ev: { clientX: number; clientY: number; altKey: boolean; shiftKey?: boolean }) => {
@@ -1319,6 +1372,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // Pulling a left or top corner moves that edge: the part's corner follows.
       g.dx = west && g.w !== undefined ? Math.round(g.sw - g.w) : 0;
       g.dy = north && g.h !== undefined ? Math.round(g.sh - g.h) : 0;
+      preview(g);
+      capHeight(g, kind === "picture" && !side && !ev.shiftKey);
     }
     preview(g);
     showLabel(g);
@@ -1361,7 +1416,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (hChanged) change.h = g.h!;
     const id = ++seq;
     inflightLayout = { seq: id, saved: g.saved, sizeEl: g.scaleSize ? g.sizeEl : null, scaleSize: g.scaleSize, until: Date.now() + 8000 };
-    post({ type: "edit-drag", phase: "drop", seq: id, slide: slideIndex(), target: g.target, change });
+    post({ type: "edit-drag", phase: "drop", seq: id, slide: slideIndex(), target: g.target, change, ...(g.capped ? { capped: true } : {}) });
     draw();
   };
 
@@ -1448,7 +1503,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     group = null;
     sized = { el, target, seq: id, allow: null };
     el.setAttribute("data-lst-sized", "");
-    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: target, rect: rectOf(el.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
+    post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: target, rect: rectOf(boxOf(el)), vw: vw(), vh: vh(), mods });
     // The same part drawn at another size outside a gesture (an Undo, someone else's
     // change): picked again at that size, so the editor finds it by its size.
     sizedWatch?.disconnect();
@@ -1566,7 +1621,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const name = el.getAttribute("data-lst-part") ?? "";
       if (!PART_NAME.test(name) && !LAYER_PART.test(name)) continue;
       if (undrawn(el)) continue;
-      const b = el.getBoundingClientRect();
+      const b = boxOf(el);
       if (b.width <= 0 && b.height <= 0) continue;
       if (b.right >= r.left && b.left <= r.right && b.bottom >= r.top && b.top <= r.bottom) out.push(name);
       if (out.length >= 64) break;
@@ -1594,7 +1649,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     gesture = null;
     if (!g) return;
     // Where the part shows now, so the editor's bar comes back beside it.
-    post({ type: "edit-drag", phase: "end", rect: rectOf((g.scaleSize ? g.sizeEl : g.moveEl).getBoundingClientRect()), vw: vw(), vh: vh() });
+    post({ type: "edit-drag", phase: "end", rect: rectOf(boxOf((g.scaleSize ? g.sizeEl : g.moveEl))), vw: vw(), vh: vh() });
     swallowUntil = Date.now() + 400;
     if (cancel) {
       showDrop(null);
@@ -3509,6 +3564,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     } else end(s);
     return true;
   };
+  /** A part that is a picture: the picture itself, or a layer item holding one. */
+  const isPicture = (el: Element): boolean => el.tagName === "IMG" || (el.children.length === 1 && el.firstElementChild?.tagName === "IMG");
   /** The layout's part under a press, as a click with Shift would add it: a part hidden
    *  by hand whole, else the part around the text or element there; null on an MDX
    *  block, a chart or empty slide (those are selected one at a time). */
@@ -3625,11 +3682,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const add = layoutOn && (e.shiftKey || (mac ? e.metaKey : e.ctrlKey));
       const pa = add ? partUnder(e.clientX, e.clientY, e.target) : null;
       if (pa) {
-        post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { kind: "part", part: pa.getAttribute("data-lst-part") }, rect: rectOf(pa.getBoundingClientRect()), vw: vw(), vh: vh(), mods: { shift: e.shiftKey, alt: e.altKey, mod: mac ? e.metaKey : e.ctrlKey } });
+        post({ type: "edit-hit", how: "pick", seq: ++seq, slide: slideIndex(), what: { kind: "part", part: pa.getAttribute("data-lst-part") }, rect: rectOf(boxOf(pa)), vw: vw(), vh: vh(), mods: { shift: e.shiftKey, alt: e.altKey, mod: mac ? e.metaKey : e.ctrlKey } });
         return;
       }
       const p = pickUnder(e.clientX, e.clientY, e.target, e.detail || 1);
       if (!p) return;
+      // A double click on the selected picture (the layout's, or one of the layer) asks
+      // for its crop, as a double click on a picked chart asks for its data.
+      if (p.selected && (e.detail || 1) >= 2 && part && !group && isPicture(part.el)) {
+        post({ type: "edit-hit", how: "open", seq: ++seq, slide: slideIndex() });
+        return;
+      }
       // Object first: a click selects the part; a click on the selected part's text,
       // or a double click, edits it (a code slide's text has no part: straight in).
       const how = keys.press({ inObject: p.inObject, selected: p.selected, onText: !!p.hit && !p.figure, clicks: e.detail || 1 });

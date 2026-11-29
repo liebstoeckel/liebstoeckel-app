@@ -28,9 +28,9 @@ const FIX = {
   // A chart picked by its size, resize only.
   chart: { ...NONE, sized: { why: null } },
   // A picture in an <Image>.
-  picture: { ...NONE, picture: { file: "slides/01.mdx", form: "element", fits: true, path: "images/a.png", alt: "", fit: "contain", focus: "50% 50%" }, part: null, movable: true },
+  picture: { ...NONE, picture: { file: "slides/01.mdx", form: "element", fits: true, path: "images/a.png", alt: "", fit: "contain", focus: "50% 50%", zoom: 1 }, part: null, movable: true },
   // A plain <img> from elsewhere.
-  img: { ...NONE, picture: { file: "slides/01.mdx", form: "element", fits: false, path: null, alt: null, fit: "cover", focus: "50% 50%" } },
+  img: { ...NONE, picture: { file: "slides/01.mdx", form: "element", fits: false, path: null, alt: null, fit: "cover", focus: "50% 50%", zoom: 1 } },
   // A slide of the rail.
   rail: { ...NONE, rail: { index: 0, count: 3, skipped: true, actionable: true, off: null } },
   railCoded: { ...NONE, rail: { index: 2, count: 3, skipped: false, actionable: false, off: null } },
@@ -349,6 +349,18 @@ describe("parts, blocks, pictures", () => {
       ["pictureChange", { kind: "fit", fit: "cover" }],
       ["pictureChange", { kind: "alt", alt: "Loaves on the counter" }],
     ]);
+  });
+
+  test("Crop: asks for its layer, then writes fill, focus and zoom as one change", () => {
+    // Offered also while the picture fits its frame (the crop fills it again).
+    expect(view("picture.crop", FIX.picture)).toMatchObject({ shown: true, disabled: null, pressed: false });
+    expect(view("picture.crop", { ...FIX.picture, picture: { ...FIX.picture.picture!, fit: "cover", zoom: 2 } }).pressed).toBe(true);
+    expect(absent("picture.crop", FIX.img)).toContain("Image");
+    expect(view("picture.crop", { ...FIX.picture, picture: { ...FIX.picture.picture!, zoomCode: true } }).disabled).toContain("set in code");
+    const r = recorder();
+    expect(runCommand("picture.crop", FIX.picture, r.a)).toEqual({ input: "crop" });
+    runCommand("picture.crop", FIX.picture, r.a, { crop: { x: 100, y: 50, zoom: 1.5 } });
+    expect(r.calls).toEqual([["pictureChange", { kind: "crop", x: 100, y: 50, zoom: 1.5 }]]);
   });
 });
 

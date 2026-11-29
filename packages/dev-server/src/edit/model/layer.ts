@@ -39,6 +39,11 @@ const MIN_SIZE = 8;
 export const LAYER_PATH = /^layer\.([A-Za-z0-9][A-Za-z0-9-]{0,31})$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 const FOCUS = /^[\w\s.%-]{1,40}$/;
+/** A picture's zoom as written: a number from 1 to 4, two decimals; null for anything else. */
+const zoomValue = (v: unknown): number | null => {
+  const { min, max } = LAYER_ITEM_FIELDS.image.zoom;
+  return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? Math.round(v * 100) / 100 : null;
+};
 
 export const LAYER_WORDS = {
   notHere: "Text boxes, pictures and shapes go on slides made from a layout and on MDX slides. This slide is built in code: ask the assistant.",
@@ -49,6 +54,7 @@ export const LAYER_WORDS = {
   gone: "This item is not on the slide any more. Select it again.",
   picture: "That picture is not one of the deck's own files, so it cannot go on the slide.",
   value: "That setting does not fit this item.",
+  zoom: "A zoom goes from 1 (the picture just fills its frame) to 4.",
   text: "Only a text box takes words.",
 } as const;
 
@@ -243,6 +249,8 @@ export function cleanLayerItem(v: unknown): NewItem | null {
     const fit = enumOf(o.fit, LAYER_ITEM_FIELDS.image.fit.values);
     if (fit) f.fit = fit;
     if (typeof o.focus === "string" && FOCUS.test(o.focus)) f.focus = o.focus;
+    const zoom = zoomValue(o.zoom);
+    if (zoom !== null && zoom > 1) f.zoom = zoom;
     if (o.behind === true) f.behind = true;
     return { kind, fields: f, path };
   }
@@ -291,7 +299,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "behind"];
+const KEY_ORDER = ["id", "kind", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "zoom", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "behind"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source as the name of its import. */
@@ -628,6 +636,12 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
     else if (k === "focus") {
       const p = v as { x?: unknown; y?: unknown };
       c = typeof v === "string" && FOCUS.test(v) ? v : p && typeof p === "object" && typeof p.x === "number" && typeof p.y === "number" ? focusText(p.x, p.y) : null;
+    } else if (k === "zoom") {
+      // From 1 to 4; 1 is the picture as it fills its frame, written as no zoom.
+      const z = zoomValue(v);
+      if (z === null) return refuse("invalid", LAYER_WORDS.zoom);
+      next[k] = z > 1 ? z : null;
+      continue;
     }
     if (c === null || c === undefined) return refuse("invalid", LAYER_WORDS.value);
     // A mark that is off is not written, nor a size of no steps.

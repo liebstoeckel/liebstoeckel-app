@@ -8,6 +8,7 @@
 // from the slide's file. Changes are planned by the document model's picture ops.
 // Pure and browser-safe.
 
+import { LAYER_ITEM_FIELDS } from "@liebstoeckel/components/markup";
 import { attrOf, type JsxElement } from "./jsx-scan";
 import { mdxBlocks } from "./blocks";
 import { elementsOf, resolveSpec, specFor } from "./components";
@@ -149,19 +150,21 @@ export const IMAGE_WORDS = {
   notOurs: "This picture is not one of the deck's own files, so it cannot be changed by hand. Ask the assistant.",
   plain: "Fill, Fit and Focus work on pictures shown with Image. Ask the assistant to change this one.",
   focus: "Focus applies when the picture fills its frame.",
+  zoom: "A zoom goes from 1 (the picture just fills its frame) to 4.",
+  zoomCode: "This picture's zoom is set in code, so it cannot be cropped by hand. Ask the assistant.",
   invalid: "This change cannot be made to the picture by hand. Ask the assistant.",
 } as const;
 
 const refuse = (code: RefusalCode, words: string): { ok: false; refusal: Refusal } => ({ ok: false, refusal: { code, words } });
 
-/** One entry of a layout's image object: a string, an identifier (the picture), or
- *  code (anything else). */
+/** One entry of a layout's image object: a string, a number, an identifier (the
+ *  picture), or code (anything else). */
 export interface ObjEntry {
   key: string;
   /** The whole entry, key to value. */
   from: number;
   to: number;
-  value: { from: number; to: number; ident: string | null; string: (Lit & { kind: "string" }) | null };
+  value: { from: number; to: number; ident: string | null; string: (Lit & { kind: "string" }) | null; number?: number | null };
 }
 
 function skipSpace(src: string, i: number, end: number): number {
@@ -210,7 +213,7 @@ function readImageObject(src: string, from: number, to: number): { open: number;
     } else {
       const lit = readLiteralAt(src, i, end);
       if (!lit) return null;
-      value = { from: lit.lit.from, to: lit.lit.to, ident: null, string: lit.lit.kind === "string" ? lit.lit : null };
+      value = { from: lit.lit.from, to: lit.lit.to, ident: null, string: lit.lit.kind === "string" ? lit.lit : null, number: lit.lit.kind === "number" ? lit.lit.value : null };
     }
     if (entries.some((e) => e.key === key)) return null;
     i = skipSpace(src, value.to, end);
@@ -235,6 +238,10 @@ export interface PictureState {
   fit: "cover" | "contain";
   /** CSS object-position as written, "50% 50%" when the file does not say. */
   focus: string;
+  /** How far the picture is enlarged in its frame (1 to 4), 1 when the file does not say. */
+  zoom: number;
+  /** The file states the zoom in code (not a number): a crop by hand cannot change it. */
+  zoomCode?: boolean;
 }
 
 /** A picture on the stage, as the page names it. */
@@ -274,7 +281,7 @@ export function locatePicture(file: string, src: string, target: PictureTarget):
     if (!doc || "why" in doc) return refuse(doc ? "from-code" : "stale", doc ? doc.why : IMAGE_WORDS.stale);
     const it = layerItem(doc, target.part);
     if (!it || it.kind !== "image") return refuse("stale", IMAGE_WORDS.stale);
-    const entries: ObjEntry[] = it.lit.entries.map((e) => ({ key: e.key, from: e.keyFrom, to: e.value.to, value: { from: e.value.from, to: e.value.to, ident: e.value.kind === "ident" ? e.value.name : null, string: e.value.kind === "string" ? e.value : null } }));
+    const entries: ObjEntry[] = it.lit.entries.map((e) => ({ key: e.key, from: e.keyFrom, to: e.value.to, value: { from: e.value.from, to: e.value.to, ident: e.value.kind === "ident" ? e.value.name : null, string: e.value.kind === "string" ? e.value : null, number: e.value.kind === "number" ? e.value.value : null } }));
     return { file, src, form: "layout", el: doc.el!, obj: { open: it.lit.from, close: it.lit.to - 1, entries } };
   }
   if (target.kind === "part") {
@@ -326,6 +333,7 @@ export function stateOf(l: Located): PictureState {
   const alt = get("alt");
   const fit = get("fit");
   const focus = get("focus");
+  const zoom = zoomIn(l);
   return {
     file: l.file,
     form: l.form,
@@ -334,7 +342,33 @@ export function stateOf(l: Located): PictureState {
     alt: typeof alt === "string" ? alt : null,
     fit: fit === "contain" ? "contain" : "cover",
     focus: typeof focus === "string" && focus.trim() ? focus : "50% 50%",
+    zoom: zoom === undefined ? 1 : zoom === null ? 1 : zoom,
+    ...(zoom === null ? { zoomCode: true } : {}),
   };
+}
+
+/** The zoom a picture's file states: a number (clamped as the picture draws it),
+ *  null for code, undefined when it does not say. */
+function zoomIn(l: Located): number | null | undefined {
+  let n: number | null;
+  if (l.form === "element") {
+    const a = attrOf(l.el, "zoom");
+    if (!a) return undefined;
+    n = numberOf(l.src, l.el, "zoom");
+  } else {
+    const e = l.obj!.entries.find((x) => x.key === "zoom");
+    if (!e) return undefined;
+    n = typeof e.value.number === "number" ? e.value.number : null;
+  }
+  return n === null ? null : clampZoom(n);
+}
+
+/** The range a zoom takes. */
+export const ZOOM = { min: LAYER_ITEM_FIELDS.image.zoom.min, max: LAYER_ITEM_FIELDS.image.zoom.max } as const;
+
+/** A zoom as a picture draws it: 1 to 4, two decimals. */
+export function clampZoom(v: number): number {
+  return Math.round(Math.min(ZOOM.max, Math.max(ZOOM.min, Number.isFinite(v) ? v : 1)) * 100) / 100;
 }
 
 /** What the slide's file says about the picture a target names, or why it cannot
@@ -346,12 +380,15 @@ export function pictureAt(ctx: PlanContext, target: PictureTarget): { ok: true; 
 }
 
 /** A change to a picture: what it shows in words ("" marks it decorative), how it
- *  fills its frame, the point a crop keeps (percent of the picture), or the file it
- *  imports (a replacement of another type). */
+ *  fills its frame, the point a crop keeps (percent of the picture), how far it is
+ *  enlarged in its frame (1 to 4), a crop (all of fill, focus and zoom at once, one
+ *  undo step), or the file it imports (a replacement of another type). */
 export type PictureChange =
   | { kind: "alt"; alt: string }
   | { kind: "fit"; fit: "cover" | "contain" }
   | { kind: "focus"; x: number; y: number }
+  | { kind: "zoom"; zoom: number }
+  | { kind: "crop"; x: number; y: number; zoom: number }
   | { kind: "path"; to: string };
 
 /** The most text a description takes by hand. */

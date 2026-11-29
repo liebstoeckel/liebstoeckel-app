@@ -58,7 +58,8 @@ const BAR: ReadonlyArray<{ id: BarGroupId; ids: readonly CommandId[] }> = [
   { id: "part", ids: ["align", "hide", "reset", "part.free", "layer.putBack"] },
   { id: "figure", ids: ["figure"] },
   { id: "block", ids: ["block.up", "block.down", "block.delete"] },
-  { id: "picture", ids: ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"] },
+  // Crop chooses what the frame shows (its drag is the focus): Focus alone is not offered.
+  { id: "picture", ids: ["picture.replace", "picture.crop", "picture.fill", "picture.fit", "picture.description"] },
   { id: "chart", ids: ["chart.data"] },
   // A shape's look, and a text box's, picture's or shape's place in the order.
   { id: "shape", ids: ["layer.fill", "layer.outline", "layer.weight", "layer.corners"] },
@@ -103,7 +104,7 @@ const ARRANGE = sub("menu.arrange", "Arrange", "align-start-vertical", ["arrange
 const MANY_ARRANGE = sub("menu.arrange", "Arrange", "eye-off", ["hide", "reset"]);
 const TEXT: readonly Entry[] = ["bold", "italic", TEXT_MORE, "colour", SIZE, "align"];
 const SHAPE: readonly Entry[] = ["layer.fill", "layer.outline", "layer.weight", "layer.corners"];
-const PICTURE: readonly Entry[] = ["picture.replace", "picture.fill", "picture.fit", "picture.focus", "picture.description"];
+const PICTURE: readonly Entry[] = ["picture.replace", "picture.crop", "picture.fill", "picture.fit", "picture.description"];
 const CLIPBOARD: readonly CommandId[] = ["copy", "cut", "paste", "duplicate"];
 const DELETE: readonly Entry[] = ["item.delete", "block.delete"];
 
@@ -173,6 +174,8 @@ function label(id: CommandId, s: EditState, title: string): string {
       return "Larger";
     case "size":
       return "As the slide sets it";
+    case "picture.crop":
+      return "Crop...";
     case "picture.fill":
       return "Fill the frame";
     case "picture.fit":

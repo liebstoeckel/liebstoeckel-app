@@ -4,6 +4,7 @@ import corpus from "./fixtures/assistant-slides.json";
 import { partChangeOps, planOp, planOps, readListOp, type ListOp, type Op } from "./ops";
 import { MODEL_WORDS, readSlide } from "./read";
 import { emptyTextOps } from "./add-text";
+import { planPictureChange } from "./picture";
 
 const imp = (layout: string) => `import { ${layout} } from "@liebstoeckel/components";\n\n`;
 
@@ -532,5 +533,72 @@ describe("a text the slide does not state, added by hand", () => {
     expect(emptyTextOps("slides/s.tsx", text)).toEqual([]);
     const emptied = text.replace(`kicker="A word above the title"`, `kicker=""`);
     expect(emptyTextOps("slides/s.tsx", emptied)).toEqual([{ op: "remove", path: "kicker" }]);
+  });
+});
+
+describe("a picture's zoom and focus: on a layout's picture, a picture of the layer and an Image", () => {
+  const PHOTO = `import { ImageSlide } from "@liebstoeckel/components";\nimport shop from "../assets/shop.webp";\n\nexport default function S() {\n  return <ImageSlide image={{ src: shop, alt: "The shop" }} caption="Since 1990" />;\n}\n`;
+  const LAYER = `import { BulletsSlide } from "@liebstoeckel/components";\nimport shop from "../assets/shop.webp";\n\nexport default function S() {\n  return <BulletsSlide title="Plan" bullets={["One"]} layer={[{ id: "p1", kind: "image", src: shop, alt: "", x: 100, y: 100, w: 300, h: 300 }]} />;\n}\n`;
+  const MDX = `import shop from "../assets/shop.webp";\n\n<Image src={shop} alt="The shop" width={400} height={400} />\n`;
+  const sized = { kind: "sized", width: 400, height: 400, nth: 0, of: 1 } as const;
+  const applied = (src: string, p: ReturnType<typeof planOp>): string => {
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(src, p.splices);
+    if (!r.ok) throw new Error("splices do not fit");
+    const back = applySplices(r.text, r.inverse);
+    expect(back.ok && back.text).toBe(src);
+    return r.text;
+  };
+
+  test("a layout's picture: set image.zoom and image.focus, a zoom of 1 takes it out", () => {
+    const z = applied(PHOTO, planOp("slides/s.tsx", PHOTO, { op: "set", path: "image.zoom", value: 2.5 }));
+    expect(z).toContain('image={{ src: shop, alt: "The shop", zoom: 2.5 }}');
+    const f = applied(z, planOp("slides/s.tsx", z, { op: "set", path: "image.focus", value: { x: 100, y: 50 } }));
+    expect(f).toContain('image={{ src: shop, alt: "The shop", zoom: 2.5, focus: "100% 50%" }}');
+    const again = applied(f, planOp("slides/s.tsx", f, { op: "set", path: "image.zoom", value: 1.5 }));
+    expect(again).toContain("zoom: 1.5,");
+    expect(applied(again, planOp("slides/s.tsx", again, { op: "set", path: "image.zoom", value: 1 }))).toContain('image={{ src: shop, alt: "The shop", focus: "100% 50%" }}');
+    // A crop: fill, focus and zoom in one change (one undo step), from a picture that fit.
+    const fit = PHOTO.replace('alt: "The shop" }', 'alt: "The shop", fit: "contain" }');
+    const crop = planOp("slides/s.tsx", fit, { op: "set", path: "image.crop", value: { x: 100, y: 50, zoom: 1.5 } });
+    expect(applied(fit, crop)).toContain('image={{ src: shop, alt: "The shop", fit: "cover", focus: "100% 50%", zoom: 1.5 }}');
+  });
+
+  test("a picture of the layer: set zoom and focus on its item", () => {
+    const z = applied(LAYER, planOp("slides/s.tsx", LAYER, { op: "set", path: "layer.p1", value: { zoom: 3, focus: { x: 0, y: 100 } } }));
+    expect(z).toContain('{ id: "p1", kind: "image", src: shop, alt: "", x: 100, y: 100, w: 300, h: 300, zoom: 3, focus: "0% 100%" }');
+    expect(applied(z, planOp("slides/s.tsx", z, { op: "set", path: "layer.p1", value: { zoom: 1 } }))).not.toContain("zoom");
+    // The crop as the bar sends it to a layer picture: one change on its item.
+    const crop = planPictureChange("slides/s.tsx", LAYER, { kind: "part", part: "layer.p1" }, { kind: "crop", x: 25, y: 75, zoom: 2 });
+    expect(applied(LAYER, crop)).toContain('h: 300, focus: "25% 75%", zoom: 2 }');
+  });
+
+  test("an Image: its zoom and focus props", () => {
+    const z = applied(MDX, planPictureChange("slides/s.mdx", MDX, sized, { kind: "zoom", zoom: 2 }));
+    expect(z).toContain('<Image src={shop} alt="The shop" width={400} height={400} zoom={2} />');
+    const f = applied(z, planPictureChange("slides/s.mdx", z, sized, { kind: "focus", x: 100, y: 0 }));
+    expect(f).toContain('zoom={2} focus="100% 0%" />');
+    expect(applied(f, planPictureChange("slides/s.mdx", f, sized, { kind: "zoom", zoom: 1 }))).toContain('height={400} focus="100% 0%" />');
+    expect(applied(MDX, planPictureChange("slides/s.mdx", MDX, sized, { kind: "crop", x: 100, y: 50, zoom: 1.25 }))).toContain('height={400} focus="100% 50%" zoom={1.25} />');
+    // A picture that fit its frame fills it again for the crop.
+    const fit = MDX.replace("height={400}", 'height={400} fit="contain"');
+    expect(applied(fit, planPictureChange("slides/s.mdx", fit, sized, { kind: "crop", x: 0, y: 0, zoom: 2 }))).toContain('height={400} fit="cover" focus="0% 0%" zoom={2} />');
+  });
+
+  test("a zoom out of range, or not a number, is refused on all three", () => {
+    for (const value of [0.5, 4.5, -1, Number.NaN, Infinity, "2", null]) {
+      const layout = planOp("slides/s.tsx", PHOTO, { op: "set", path: "image.zoom", value });
+      expect(layout.ok).toBe(false);
+      // (null takes a layer item's setting out, as for its other settings.)
+      if (value !== null) expect(planOp("slides/s.tsx", LAYER, { op: "set", path: "layer.p1", value: { zoom: value } }).ok).toBe(false);
+      expect(planPictureChange("slides/s.mdx", MDX, sized, { kind: "zoom", zoom: value as number }).ok).toBe(false);
+      expect(planPictureChange("slides/s.mdx", MDX, sized, { kind: "crop", x: 50, y: 50, zoom: value as number }).ok).toBe(false);
+    }
+    const p = planOp("slides/s.tsx", PHOTO, { op: "set", path: "image.zoom", value: 5 });
+    expect(p.ok ? null : p.words).toBe("A zoom goes from 1 (the picture just fills its frame) to 4.");
+    // A zoom set in code is the deck's own: not changed by hand.
+    const code = MDX.replace("height={400}", "height={400} zoom={big ? 2 : 1}");
+    const c = planPictureChange("slides/s.mdx", code, sized, { kind: "crop", x: 50, y: 50, zoom: 2 });
+    expect(c.ok ? null : c.code).toBe("code");
   });
 });
