@@ -95,7 +95,7 @@ describe("every command", () => {
     // The keys a bullet's text takes while typing come right after the list's commands.
     const names = sheet.map((g) => g.group);
     expect(names[names.indexOf("Bullets and figures") + 1]).toBe("While typing in a bullet");
-    expect(sheet.find((g) => g.group === TYPING_KEYS.group)!.entries.flatMap((e) => e.keys)).toEqual(["Enter", "Backspace", "Tab", "Shift+Tab"]);
+    expect(sheet.find((g) => g.group === TYPING_KEYS.group)!.entries.flatMap((e) => e.keys)).toEqual(["Enter", "Backspace", "Delete", "ArrowUp", "ArrowDown", "Tab", "Shift+Tab"]);
   });
 
   test("no two commands that can show at once share a key", () => {
