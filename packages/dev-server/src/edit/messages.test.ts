@@ -72,10 +72,9 @@ describe("drags and files", () => {
   test("a drop and a new place in a list", () => {
     expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "title" }, change: { dx: 8, dy: -16 } })).toEqual({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "title" }, change: { dx: 8, dy: -16 } });
     expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "title" }, change: { dx: 0.5, dy: 0 } })).toBeNull();
-    // A height stopped at the room the layout leaves: only on a resize that sets a height.
-    expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "image" }, change: { dx: 0, dy: 0, h: 400 }, capped: true })).toEqual({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "image" }, change: { dx: 0, dy: 0, h: 400 }, capped: true });
-    expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "image" }, change: { dx: 4, dy: 0 }, capped: true })).not.toHaveProperty("capped");
-    expect(read({ type: "edit-drag", phase: "drop", seq: 1, slide: 0, target: { kind: "part", part: "image" }, change: { dx: 0, dy: 0, h: 400 }, capped: "yes" })).not.toHaveProperty("capped");
+    // A resize's height stopped at the room the layout leaves: said when the gesture ends.
+    expect(read({ type: "edit-drag", phase: "end", capped: true })).toEqual({ type: "edit-drag", phase: "end", capped: true });
+    expect(read({ type: "edit-drag", phase: "end", capped: "yes" })).toEqual({ type: "edit-drag", phase: "end" });
     expect(read({ type: "edit-drag", phase: "order", seq: 1, slide: 0, part: "bullets.2", to: 0 })).toEqual({ type: "edit-drag", phase: "order", seq: 1, slide: 0, part: "bullets.2", to: 0 });
     expect(read({ type: "edit-drag", phase: "order", seq: 1, slide: 0, part: "bullets.2", to: 500 })).toBeNull();
   });

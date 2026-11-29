@@ -1416,7 +1416,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (hChanged) change.h = g.h!;
     const id = ++seq;
     inflightLayout = { seq: id, saved: g.saved, sizeEl: g.scaleSize ? g.sizeEl : null, scaleSize: g.scaleSize, until: Date.now() + 8000 };
-    post({ type: "edit-drag", phase: "drop", seq: id, slide: slideIndex(), target: g.target, change, ...(g.capped ? { capped: true } : {}) });
+    post({ type: "edit-drag", phase: "drop", seq: id, slide: slideIndex(), target: g.target, change });
     draw();
   };
 
@@ -1649,7 +1649,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     gesture = null;
     if (!g) return;
     // Where the part shows now, so the editor's bar comes back beside it.
-    post({ type: "edit-drag", phase: "end", rect: rectOf(boxOf((g.scaleSize ? g.sizeEl : g.moveEl))), vw: vw(), vh: vh() });
+    post({ type: "edit-drag", phase: "end", rect: rectOf(boxOf((g.scaleSize ? g.sizeEl : g.moveEl))), vw: vw(), vh: vh(), ...(!cancel && g.capped ? { capped: true } : {}) });
     swallowUntil = Date.now() + 400;
     if (cancel) {
       showDrop(null);
