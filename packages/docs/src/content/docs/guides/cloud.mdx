@@ -924,7 +924,9 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   slide states (the line above the title, the title, a subtitle, a takeaway) as a field; and
   its lists as rows: the points of a bullets slide, each column's heading and points on a
   two-column slide, the figures and labels of a big-number slide. Type into a row, drag it by
-  its grip to a new place, remove it with its bin, or **Add a bullet** (or **Add a figure**) at the end (a list says
+  its grip to a new place (or, from the keyboard, with the row's up and down arrows beside the
+  grip: the focus moves with the row, so pressing again moves it on), remove it with its bin,
+  or **Add a bullet** (or **Add a figure**) at the end (a list says
   why when it is full or at its least). A text the layout takes that the slide was written
   without has an **Add** button: **Add a kicker**, **Add a subtitle**, **Add a caption**,
   **Add a byline**. It puts the text on the slide with its first words selected, so you type
@@ -932,11 +934,28 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   click opens a chart. Under them are the slide's **Speaker notes**, a field of several lines
   (Enter starts a new line, **Ctrl+Enter** or **Cmd+Enter** or leaving the field saves), and
   **Skip when presenting**, the same switch as in the slide's menu in the list.
-- **A part** (a heading, a bullet, a figure): its text, and its place and size on the slide
-  in pixels of the 1280 x 720 canvas: **X** from the left edge, **Y** from the top edge, **W**
-  and **H**. Type a number and press Enter: `X = 100` puts the part's left edge 100 pixels
-  from the slide's edge. A number past the slide's edge is kept on the slide, and the field
-  says so. **Reset** puts the part back where its layout places it, with its own look.
+- **A part** (a heading, a bullet, a figure): its text; its **Colour** (the deck's colours
+  as swatches, or as the slide sets it), its **Size** (**A-**, the size it shows at in canvas
+  pixels, **A+**, a step each press), its **Alignment** (left, centre, right; the pressed one
+  again goes back to the slide's own), **Bold**, **Italic** and **Hide**; and its place and
+  size on the slide in pixels of the 1280 x 720 canvas: **X** from the left edge, **Y** from
+  the top edge, **W** and **H**. Type a number and press Enter: `X = 100` puts the part's left
+  edge 100 pixels from the slide's edge. A number past the slide's edge is kept on the slide,
+  and the field says so. **Reset** puts the part back where its layout places it, with its own
+  look. A part you moved also has its **Order** among the layout's other parts.
+- **A text box, picture or shape you placed:** its place and size (**X**, **Y**, **W**, **H**;
+  a text box has no height to type, it is as tall as its words; a line's or an arrow's **W**
+  and **H** run left and up below 0). A text box adds its words and the same colour, size,
+  alignment, bold and italic as a part; a rectangle or an ellipse adds its **Fill** and
+  **Outline** from the deck's colours, its **Line weight** and its **Corners** (a line or an
+  arrow has no fill, only a rectangle has corners). Under them is its **Order**, with where it
+  sits now (behind or in front of the layout's text and pictures): **Send to back**, **Send
+  backward**, **Bring forward**, **Bring to front**; and **Delete**.
+- **A picture** (one you placed, or the slide's own): **Replace...**, **Fill** or **Fit** in
+  its frame, its **Focus** as two numbers (the point that stays in view, in percent from the
+  left and from the top; **Show on the slide** puts the cross over the picture to drag
+  instead; it applies when the picture fills its frame), and its **Description**, or **Only
+  decoration** for a picture screen readers should skip.
 - **A chart:** its data as a table, also opened by **Edit data** (first in the toolbar and in the
   right-click menu with a chart selected) or a double click on the chart; for a chart this tab
   cannot change, **Edit data** is off and says to ask the assistant. Type into a cell (a value takes `2,1` as well as `2.1`),
@@ -944,11 +963,12 @@ in its tab. The tab shows what is selected on the slide and follows the selectio
   read the same data (bars, horizontal bars and donut), and the other settings (its size,
   choices such as a direction) are fields. The arrow at the top goes back to the slide.
   Colours always come from the deck's brand: to change one, ask the assistant.
-- **A picture, a text box or shape you placed, several parts:** the tab says that their tools
-  are in the toolbar above the slide, first after **Insert** (a picture's fill, fit and
-  description, a shape's colour, outline and order, Align and distribute for several parts).
+- **Several parts:** the tab says that their tools are in the toolbar above the slide (Align
+  and distribute, a colour or a size for all of them).
 
-A field saves when you press Enter or leave it; **Esc** takes back what you typed. Each save
+The colours, sizes, order and a picture's tools in the tab are the toolbar's own buttons in
+another place: they show the same values, and a change in one shows in the other. Each is one
+step of Undo. A field saves when you press Enter or leave it; **Esc** takes back what you typed. Each save
 is a small change to the slide's source, one step of Undo, which the Code tab shows and the
 assistant reads. Typing in the panel keeps the selection on the slide. **Ctrl+Z** in a field
 takes back your typing first; once the field holds what is saved, it takes back your last
