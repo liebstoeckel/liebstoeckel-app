@@ -255,7 +255,7 @@ export type EditorEditMessage =
   | { type: "edit-place"; spot: { w: number; h: number } };
 
 /** What a placing cursor puts on the slide. */
-export type PlaceKind = "text" | "rect" | "ellipse" | "line" | "arrow" | "picture";
+export type PlaceKind = "text" | "rect" | "ellipse" | "line" | "arrow" | "picture" | "chart";
 
 /** The message that hands the page a clip to write on its next copy (null: nothing for
  *  this selection), with its strings within the clipboard's caps. */

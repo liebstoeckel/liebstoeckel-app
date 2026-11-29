@@ -152,6 +152,9 @@ export interface ComponentRef {
   /** The element's start in the file, and its tag as written. */
   from: number;
   tag: string;
+  /** A chart placed freely on the slide's layer: its item's id (`from` is where the
+   *  item's literal starts). */
+  layer?: string;
 }
 
 export interface FoundComponent extends ComponentRef {

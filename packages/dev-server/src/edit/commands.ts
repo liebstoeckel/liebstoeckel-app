@@ -1030,7 +1030,7 @@ function shapeSetting(id: "layer.fill" | "layer.outline" | "layer.weight" | "lay
   };
 }
 
-const PLACE_NOUN: Record<PlaceKind, string> = { text: "text box", picture: "picture", rect: "rectangle", ellipse: "ellipse", line: "line", arrow: "arrow" };
+const PLACE_NOUN: Record<PlaceKind, string> = { text: "text box", picture: "picture", chart: "chart", rect: "rectangle", ellipse: "ellipse", line: "line", arrow: "arrow" };
 
 /** What the editor says while a new item waits for its place. */
 export function placeWords(kind: PlaceKind): string {
@@ -1044,13 +1044,14 @@ export function newItemSize(kind: PlaceKind): { w: number; h: number } {
   if (kind === "text") return { w: 320, h: 40 };
   if (kind === "line" || kind === "arrow") return { w: 240, h: 0 };
   if (kind === "picture") return { w: 480, h: 320 };
+  if (kind === "chart") return { w: 560, h: 400 };
   return { w: 240, h: 160 };
 }
 
 /** A new item: its top-left corner at `at` (canvas pixels: where the person clicked or
  *  the menu was opened), else in the middle of the slide; `size` as the person drew it
  *  (a line's other end, as how far it is from the first), else its own. */
-export function newItem(kind: "text" | "rect" | "ellipse" | "line" | "arrow", at?: { x: number; y: number }, size?: { w: number; h: number }): Record<string, unknown> {
+export function newItem(kind: "text" | "rect" | "ellipse" | "line" | "arrow" | "chart", at?: { x: number; y: number }, size?: { w: number; h: number }): Record<string, unknown> {
   const own = newItemSize(kind);
   const line = kind === "line" || kind === "arrow";
   const drawn = size && Number.isFinite(size.w) && Number.isFinite(size.h) && (line ? Math.hypot(size.w, size.h) >= 8 : Math.abs(size.w) >= 8);
@@ -1059,6 +1060,8 @@ export function newItem(kind: "text" | "rect" | "ellipse" | "line" | "arrow", at
   const x = at ? Math.round(at.x) : Math.round(640 - w / 2);
   const y = at ? Math.round(at.y) : Math.round(360 - (kind === "text" ? 16 : line ? 0 : h / 2));
   if (kind === "text") return { kind: "text", x, y, w, text: LAYER_NEW_TEXT };
+  // A chart's own fields (which chart, its rows) are the host's to add.
+  if (kind === "chart") return { kind: "chart", x, y, w, h };
   return { kind: "shape", shape: kind, x, y, w, h };
 }
 

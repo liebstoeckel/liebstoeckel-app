@@ -16,7 +16,7 @@ export { blockPathAt, planInsertOp, type InsertOp, type InsertPlanned, type Slid
 export { CLIP_LIMITS, CLIP_MIME, CLIP_WORDS, cleanItem, cleanMarkup, clipCharts, clipFormats, copyClip, copyManyClip, htmlLines, itemText, plainLines, readClip, readClipJson, wordsClip, type Clip, type ClipStrings, type LastCopy } from "./clipboard";
 export { PASTE_WORDS, planDuplicate, planPaste, planPasteTyping, type PastePlanned } from "./paste";
 export { MANY_WORDS, manyPick, nounList, outermost, planMany, manyListBounds, withoutContainers, type ManyChange, type ManyPlanned } from "./many";
-export { CANVAS, KEEP, LAYER_MAX, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, ORDER_LAYER_WORDS, planLayerOp, planLayerPaste, readLayer, seenOrder, textBoxLeft, behindWhy, type LayerDoc, type LayerOrder, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
+export { CANVAS, KEEP, LAYER_MAX, freeChartOps, freeChartViews, LAYER_NEW_TEXT, LAYER_PATH, LAYER_WORDS, cleanLayerItem, deckPicture, itemValue, keepOnCanvas, layerItem, layerNoun, layerView, ORDER_LAYER_WORDS, planLayerOp, planLayerPaste, readLayer, seenOrder, textBoxLeft, behindWhy, type LayerDoc, type LayerOrder, type LayerEntry, type LayerHandles, type LayerKind, type LayerView, type ShapeKind } from "./layer";
 export { FREE_WORDS, freeable, freedOf, freedPart, freeWhy, mirrorPart, type FreeBox, type FreeOp, type UnfreeOp } from "./free";
 export { galleryLayouts, layoutHint, layoutSlideText, layoutSuffix, newSlideTitle, type GalleryLayout } from "./new-slide";
 export { LAYOUT_PATH, MAP_WORDS, changeLayoutWhy, planLayoutChange, slideLayout, type LayoutChangePlanned } from "./map-layout";
@@ -26,3 +26,4 @@ export { plainText } from "@liebstoeckel/components/markup";
 export { ADD_TEXT_WORDS, emptyTextOps, isOptionalText, missingTexts, startWords, type AttrInsertOp, type MissingText } from "./add-text";
 export { NOTES_MAX, NOTES_PATH, NOTES_WORDS, notesLiteral, readNotes, type NotesNode } from "./notes";
 export { deckPlaceholders, placeholderLine, placeholdersOf, placeholderWords, slidePlaceholders, type Placeholder } from "./placeholder";
+export { CHART_SIZE, CHART_WORDS, FREE_CHARTS, chartDefaults, freeChart } from "./layer-chart";

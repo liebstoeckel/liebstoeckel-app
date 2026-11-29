@@ -1760,7 +1760,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   let placing: { kind: string; w: number; h: number } | null = null;
   /** A press while placing, and where the pointer is now (a drag draws the item's size). */
   let placeDraw: { pointer: number; x0: number; y0: number; x: number; y: number } | null = null;
-  const PLACE_KINDS = ["text", "rect", "ellipse", "line", "arrow", "picture"];
+  const PLACE_KINDS = ["text", "rect", "ellipse", "line", "arrow", "picture", "chart"];
   const setPlacing = (next: { kind: string; w: number; h: number } | null) => {
     placing = next;
     placeDraw = null;

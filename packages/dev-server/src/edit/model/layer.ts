@@ -29,7 +29,8 @@ import { entrySplices, insertSplices, quoteNear, removeSplices } from "./ops";
 import { applyRich, changeOf, richWords, type MarkOp, type RichChange, type TextOp } from "./text";
 import { finish, OP_WORDS, refuse, type OpPlanned } from "./result";
 import { CHART_SIZE, CHART_WORDS, chartBinding, chartOfBinding, cleanChartRows, freeChart } from "./layer-chart";
-import { sameShape, type CatalogEntry } from "../components";
+import { COMPONENT_WORDS, deref, fieldOf, sameShape, type CatalogEntry, type ComponentEdit, type Inspected } from "../components";
+import { chartRowsEdit } from "./layer-chart";
 
 export const CANVAS = { w: 1280, h: 720 } as const;
 /** How much of an item stays on the canvas, at least. */
@@ -920,4 +921,48 @@ function orderWhys(doc: LayerDoc, src: string, item: LayerEntry): Record<LayerOr
     out[to] = r === null ? (to === "forward" || to === "front" ? ORDER_LAYER_WORDS.front : ORDER_LAYER_WORDS.back) : "why" in r ? r.why : null;
   }
   return out;
+}
+
+// ---- a chart on the layer in the chart inspector ----
+
+/** The charts placed freely on a slide, as the chart inspector shows them: each one's
+ *  rows as its data table (its place and size are the item's own numbers). Charts whose
+ *  import is no registry chart's are left out: their data is code. */
+export function freeChartViews(file: string, src: string): Inspected[] {
+  const doc = readLayer(file, src);
+  if (!doc || "why" in doc) return [];
+  const out: Inspected[] = [];
+  for (const it of doc.items) {
+    const c = it.kind === "chart" ? freeChart(it.chart?.item) : null;
+    if (!c) continue;
+    const root = c.propsSchema!;
+    const dp = c.dataProp!;
+    const schema = deref(root.properties[dp]!, root);
+    const { field, columns } = fieldOf(schema, root);
+    out.push({
+      ref: { file, from: it.lit.from, tag: `layer.${it.id}`, layer: it.id },
+      item: c,
+      title: root.title ?? c.name,
+      props: [{ name: dp, schema, required: true, field, state: "literal", value: it.value.data, why: field === "nested" ? COMPONENT_WORDS.nested : null, ...(columns ? { columns } : {}) }],
+      line: src.slice(0, it.lit.from).split("\n").length,
+    });
+  }
+  return out;
+}
+
+/** The ops a change in the chart inspector makes to a chart on the layer (`id`), on the
+ *  file as it is now: its rows set again, or another chart of the same rows; or why not. */
+export function freeChartOps(file: string, src: string, id: string, e: ComponentEdit): { ops: Array<{ op: "set"; path: string; value: Record<string, unknown> }>; chart?: string } | { why: string } {
+  const doc = readLayer(file, src);
+  if (!doc || "why" in doc) return { why: doc ? doc.why : LAYER_WORDS.notHere };
+  const it = layerItem(doc, `layer.${id}`);
+  const c = it && it.kind === "chart" ? freeChart(it.chart?.item) : null;
+  if (!it || !c) return { why: COMPONENT_WORDS.stale };
+  const path = `layer.${id}`;
+  if (e.kind === "switch") return { ops: [{ op: "set", path, value: { chart: e.to.name } }], chart: e.to.name };
+  if (e.kind === "set") return { why: COMPONENT_WORDS.invalid };
+  const rows = Array.isArray(it.value.data) ? it.value.data : [];
+  const r = chartRowsEdit(c, rows, e);
+  if ("why" in r) return r;
+  return { ops: [{ op: "set", path, value: { data: r.rows } }] };
 }
