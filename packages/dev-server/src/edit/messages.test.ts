@@ -6,7 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TEXT_TONES } from "@liebstoeckel/components/markup";
-import { readFrameEdit } from "./messages";
+import { clipMessage, readFrameEdit } from "./messages";
+import { CLIP_LIMITS, clipFormats } from "./model";
 import { markCommit, readRequest } from "./editor";
 import type { BarAction } from "./messages";
 import type { EditCommit, EditOp } from "./plan";
@@ -286,5 +287,40 @@ describe("the wider tones and the two marks from the page", () => {
     // A size comes off too ("as the slide sets it"), its steps with it.
     expect(op({ op: "unwrap", mark: "size" })).toEqual({ op: "unwrap", mark: "size" });
     expect(op({ op: "restyle", attr: "style", value: "color:red" })).toBeNull();
+  });
+});
+
+describe("the clipboard: the paste the page forwards, its copies and the words it asks about", () => {
+  const KEY = { type: "edit-key", key: "v", code: "KeyV", ctrl: true, meta: false, alt: false, shift: false, typing: false, unsaved: false };
+  test("a paste forwards the clipboard's three strings, each within its cap, and nothing else", () => {
+    expect(read({ ...KEY, clip: { plain: "Hi", html: "<b>Hi</b>", json: '{"liebstoeckel":1}', files: ["x"] } })).toEqual({ ...KEY, clip: { plain: "Hi", html: "<b>Hi</b>", json: '{"liebstoeckel":1}' } } as never);
+    // A string over its cap (or not a string) is dropped, the rest kept as untrusted text.
+    const big = read({ ...KEY, clip: { plain: "x".repeat(CLIP_LIMITS.plain + 1), html: 4, json: "j".repeat(CLIP_LIMITS.json + 1) } });
+    expect(big).toMatchObject({ clip: { plain: null, html: null, json: null } });
+    expect(read({ ...KEY, clip: "Hi" })).toEqual(KEY as never);
+  });
+  test("the page says it wrote the editor's clip, by its id, in a copy or a cut", () => {
+    expect(read({ type: "edit-copy", id: 4, cut: false })).toEqual({ type: "edit-copy", id: 4, cut: false });
+    expect(read({ type: "edit-copy", id: 4, cut: true, clip: { json: "{}" } })).toEqual({ type: "edit-copy", id: 4, cut: true });
+    for (const bad of [{ id: 0, cut: false }, { id: -1, cut: false }, { id: 1.5, cut: false }, { id: "4", cut: false }, { id: 4 }, { id: 4, cut: "yes" }]) expect(read({ type: "edit-copy", ...bad })).toBeNull();
+  });
+  test("words asked about: a layout's text by how it shows, a range within it", () => {
+    const target = { kind: "rich", original: "Open two depots", nth: 0, of: 1, part: "bullets.0" };
+    expect(read({ type: "edit-text", phase: "words", session: 2, slide: 0, target, a: 5, b: 8 })).toEqual({ type: "edit-text", phase: "words", session: 2, slide: 0, target, a: 5, b: 8 } as never);
+    // Not a layout's text, an empty or reversed range, one past the text, a forged part name.
+    expect(read({ type: "edit-text", phase: "words", session: 2, slide: 0, target: { kind: "literal", original: "Open", nth: 0, of: 1 }, a: 0, b: 2 })).toBeNull();
+    expect(read({ type: "edit-text", phase: "words", session: 2, slide: 0, target, a: 5, b: 5 })).toBeNull();
+    expect(read({ type: "edit-text", phase: "words", session: 2, slide: 0, target, a: 8, b: 5 })).toBeNull();
+    expect(read({ type: "edit-text", phase: "words", session: 2, slide: 0, target, a: 5, b: 16 })).toBeNull();
+    expect(read({ type: "edit-text", phase: "words", session: 2, slide: 0, target: { ...target, part: "<img>" }, a: 0, b: 2 })).toBeNull();
+    expect(read({ type: "edit-text", phase: "words", session: "2", slide: 0, target, a: 0, b: 2 })).toBeNull();
+  });
+  test("the copy answer: the editor's clip as the clipboard's two strings, bound to the part or the words", () => {
+    const clip = { kind: "item", noun: "bullet", value: "Open [two]{tone=accent}" } as const;
+    expect(clipMessage(3, 1, { part: "bullets.0" }, clip)).toEqual({ type: "edit-clip", id: 3, slide: 1, part: "bullets.0", clip: { json: clipFormats(clip).json, plain: "Open two" } });
+    expect(clipMessage(4, 1, { words: { session: 2, a: 5, b: 8 } }, { kind: "text", lines: ["[two]{tone=accent}"] })).toMatchObject({ words: { session: 2, a: 5, b: 8 }, clip: { plain: "two" } });
+    // Nothing to copy, or more than a clipboard takes: the page writes nothing of ours.
+    expect(clipMessage(5, 1, { part: "list" }, null).clip).toBeNull();
+    expect(clipMessage(6, 1, { part: "title" }, { kind: "text", lines: ["x".repeat(CLIP_LIMITS.json)] }).clip).toBeNull();
   });
 });

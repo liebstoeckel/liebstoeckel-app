@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
-import { CLIP_MIME, clipFormats, copyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, type Clip } from "./clipboard";
+import { CLIP_MIME, clipFormats, copyClip, decodeEntities, htmlLines, plainLines, readClip, readClipJson, wordsClip, type Clip } from "./clipboard";
 import { planDuplicate, planPaste, planPasteTyping } from "./paste";
 import { readSlide } from "./read";
 
@@ -279,5 +279,46 @@ describe("layer items", () => {
       } else expect(p.ok).toBe(false);
     }
     expect(readClipJson({ liebstoeckel: 1, kind: "item", noun: "layer", value: { kind: "text", text: "x", constructor: { prototype: 1 }, __proto__: 1 } })).not.toBeNull();
+  });
+});
+
+describe("words copied while typing", () => {
+  const SRC = "Open [**two**]{tone=accent step=1} [depots](https://x.org) *soon*";
+  test("the clip of the selected words keeps their marks, colour, size and link, and round trips", () => {
+    const clip = wordsClip(SRC, 5, 15)!;
+    expect(clip).toEqual({ kind: "text", lines: ["[**two**]{tone=accent step=1} [depots](https://x.org)"] });
+    expect(roundTrip(clip)).toEqual(clip);
+    expect(clipFormats(clip).plain).toBe("two depots");
+    // Read back as the lines a paste while typing puts in, marks and all.
+    expect(readClip({ json: clipFormats(clip).json, plain: "two depots" })).toEqual(clip);
+  });
+  test("a range inside a run, at the edges, or none", () => {
+    expect(wordsClip(SRC, 6, 7)).toEqual({ kind: "text", lines: ["[**w**]{tone=accent step=1}"] });
+    expect(wordsClip(SRC, 16, 20)).toEqual({ kind: "text", lines: ["*soon*"] });
+    expect(wordsClip(SRC, 3, 3)).toBeNull();
+    expect(wordsClip(SRC, 4, 3)).toBeNull();
+    expect(wordsClip(SRC, 0, 99)).toBeNull();
+    expect(wordsClip(SRC, -1, 2)).toBeNull();
+    expect(wordsClip(SRC, 0.5, 2)).toBeNull();
+  });
+  test("characters that would start markup stay text", () => {
+    expect(wordsClip("a \\*b\\* c", 2, 5)).toEqual({ kind: "text", lines: ["\\*b\\*"] });
+  });
+});
+
+describe("a clipboard that kept only the plain text", () => {
+  const bullet: Clip = { kind: "item", noun: "bullet", value: "Open [two]{tone=accent}" };
+  const box: Clip = { kind: "item", noun: "layer", value: { kind: "text", w: 300, text: "Opening in *May*" } };
+  test("the plain text of this tab's last copy is that copy", () => {
+    expect(readClip({ plain: "Open two" }, { clip: bullet })).toEqual(bullet);
+    expect(readClip({ plain: "Opening in May\r\n" }, { clip: box })).toEqual(box);
+    // A slide: its title is what went beside its token.
+    expect(readClip({ plain: "Plan" }, { clip: { kind: "slide", token: "abcdefgh-1234" }, plain: "Plan" })).toEqual({ kind: "slide", token: "abcdefgh-1234" });
+  });
+  test("other words are read as text; our own form on the clipboard still comes first", () => {
+    expect(readClip({ plain: "Open three" }, { clip: bullet })).toEqual({ kind: "text", lines: ["Open three"] });
+    expect(readClip({ plain: "" }, { clip: { kind: "item", noun: "layer", value: { kind: "shape", shape: "rect", w: 10, h: 10 } } })).toBeNull();
+    const other: Clip = { kind: "text", lines: ["Other"] };
+    expect(readClip({ json: clipFormats(other).json, plain: "Open two" }, { clip: bullet })).toEqual(other);
   });
 });

@@ -11,7 +11,7 @@ import { PART_NAME } from "./parts";
 import { LAYER_PATH, type LayerHandles } from "./model/layer";
 import type { PartChange } from "./model";
 import { figureTextOk } from "./figure";
-import { CLIP_LIMITS, LIST_KEYS, cleanMarkup, type ClipStrings, type ListKey, type ListText } from "./model";
+import { CLIP_LIMITS, LIST_KEYS, cleanMarkup, clipFormats, type Clip, type ClipStrings, type ListKey, type ListText } from "./model";
 import { SELECT_MAX } from "./selection";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
@@ -111,6 +111,15 @@ export type FrameEditMessage =
    *  the text is gone, or the selection could not be read. The editor drops the request
    *  and says why, so a mark asked for never silently does nothing. */
   | { type: "edit-text"; phase: "skip"; session: number; for: number; why: SkipReason }
+  /** The person selected the words [a, b) of a layout's text they type in, with nothing
+   *  of their typing unsaved: the editor answers with `edit-clip` for those words (their
+   *  marks as the file has them), which the page writes if they are copied. The target
+   *  only names the text, as a save does; the words are the file's. */
+  | { type: "edit-text"; phase: "words"; session: number; slide: number; target: Extract<EditTarget, { kind: "rich" }>; a: number; b: number }
+  /** The page wrote the editor's clip `id` (its last `edit-clip`) to the clipboard in its
+   *  own copy or cut event: the editor says so, keeps it as its last copy, and for a cut
+   *  takes the part out (as a key of its own would). Only ever what the editor handed it. */
+  | { type: "edit-copy"; id: number; cut: boolean }
   /** A drag or resize started (`start`: the editor's bars let the pointer through) or
    *  ended (`end`, where the part shows now); the person moved or resized the selected
    *  part (`drop`: only numbers); or dragged the selected item of a list within its own
@@ -221,7 +230,23 @@ export type EditorEditMessage =
    *  `mine` writes their text over the other text the notice showed (`theirs`; the page
    *  does it only while the slide still shows that text), `theirs` puts their typing away
    *  and shows the other text. */
-  | { type: "edit-conflict"; session: number; use: "mine" | "theirs"; theirs: string };
+  | { type: "edit-conflict"; session: number; use: "mine" | "theirs"; theirs: string }
+  /** What the page writes to the clipboard in its own copy or cut event (the one place
+   *  every browser lets a page write it on a key): the editor's clip for the part it
+   *  selected (`part` on `slide`) or for the words selected in the text being typed
+   *  (`words`), as the clipboard's two strings. `clip` null: nothing of the editor's to
+   *  write for this (a copy then goes to the editor as a key). The page writes it only
+   *  while it still has that part or those words selected, and says so with
+   *  `edit-copy`. */
+  | { type: "edit-clip"; id: number; slide: number; part?: string; words?: { session: number; a: number; b: number }; clip: { json: string; plain: string } | null };
+
+/** The message that hands the page a clip to write on its next copy (null: nothing for
+ *  this selection), with its strings within the clipboard's caps. */
+export function clipMessage(id: number, slide: number, bound: { part: string } | { words: { session: number; a: number; b: number } }, clip: Clip | null): Extract<EditorEditMessage, { type: "edit-clip" }> {
+  const f = clip ? clipFormats(clip) : null;
+  const fits = !!f && f.json.length <= CLIP_LIMITS.json && f.plain.length <= CLIP_LIMITS.plain;
+  return { type: "edit-clip", id, slide, ...bound, clip: fits ? { json: f.json, plain: f.plain } : null };
+}
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const int = (v: unknown, max = 1e9): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
@@ -554,6 +579,15 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         if (sel === null || (sel && commit.list)) return null;
         return { type: "edit-text", phase: "save", seq, session, slide, commit, ...(sel ? { sel } : {}) };
       }
+      if (d.phase === "words") {
+        const session = int(d.session);
+        const slide = int(d.slide, 10_000);
+        const target = readTarget(d.target);
+        const a = int(d.a, MAX_TEXT);
+        const b = int(d.b, MAX_TEXT);
+        if (session === null || slide === null || !target || target.kind !== "rich" || a === null || b === null || b <= a || b > target.original.length) return null;
+        return { type: "edit-text", phase: "words", session, slide, target, a, b };
+      }
       if (d.phase === "end") {
         const session = int(d.session);
         return session !== null ? { type: "edit-text", phase: "end", session } : null;
@@ -575,6 +609,10 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         return { type: "edit-text", phase: "skip", session, for: at, why: d.why as SkipReason };
       }
       return null;
+    }
+    case "edit-copy": {
+      const id = int(d.id);
+      return id !== null && id > 0 && typeof d.cut === "boolean" ? { type: "edit-copy", id, cut: d.cut } : null;
     }
     case "edit-drag": {
       if (d.phase === "start") return { type: "edit-drag", phase: "start" };

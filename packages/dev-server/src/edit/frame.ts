@@ -189,6 +189,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       true,
     );
   }
+  /** What the editor handed the page to write on a copy or cut (`edit-clip`): its clip
+   *  for the part it selected, and for the words selected in the text being typed. The
+   *  page writes one only while it still has that part or those words selected. */
+  type Held = { id: number; slide: number; json: string; plain: string };
+  let heldPart: (Held & { part: string }) | null = null;
+  let heldWords: (Held & { session: number; a: number; b: number }) | null = null;
+  /** The words the page last asked the editor for a clip of. */
+  let askedWords: { session: number; a: number; b: number; base: string } | null = null;
+  /** A copy or cut key let through for the editor's clip of the selected part, until its
+   *  clipboard event comes (or, if none does, the key goes to the editor after all). */
+  let clipKey: { cut: boolean; key: KeyboardEvent; unsaved: boolean } | null = null;
   /** The editor offers block actions (it said so with Edit mode): select blocks then. */
   let blocksOn = false;
   let seq = 0;
@@ -2624,6 +2635,18 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const s = session;
     const m = s ? measure(s) : null;
     if (m) post(m);
+    if (s) askWords(s);
+  };
+  /** Words selected in a layout's text with nothing of the typing unsaved: the editor is
+   *  asked for its clip of them, so a copy can write them with their marks. */
+  const askWords = (s: Session) => {
+    const r = lastRich;
+    if (s.kind !== "rich" || !s.marks || !r || r.b <= r.a || s.inflight || s.rebuild || s.blocked || changed(s).length > 0) return;
+    const base = s.tracked.map((t) => t.original).join("");
+    const k = askedWords;
+    if (k && k.session === s.id && k.a === r.a && k.b === r.b && k.base === base) return;
+    askedWords = { session: s.id, a: r.a, b: r.b, base };
+    post({ type: "edit-text", phase: "words", session: s.id, slide: slideIndex(), target: { kind: "rich", original: base, nth: s.nth ?? 0, of: s.of ?? 1, ...(s.part ? { part: s.part } : {}) }, a: r.a, b: r.b });
   };
 
   /** The editor asked for the text with where its selection is (it puts a mark on
@@ -2789,6 +2812,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         markPlaceholders();
       } else {
         document.documentElement.removeAttribute("data-lst-edit-on");
+        heldPart = null;
+        heldWords = null;
+        askedWords = null;
+        clipKey = null;
         revealHidden(false);
         markPlaceholders();
         setHover(null);
@@ -2949,6 +2976,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         s.timer = null;
         placeChars(s, { a: theirsOf(s).length, f: theirsOf(s).length }, true);
       }
+    } else if (d.type === "edit-clip") {
+      // The editor's clip for what it selected, written on the next copy if it still is.
+      const c = d as { id?: unknown; slide?: unknown; part?: unknown; words?: unknown; clip?: unknown };
+      const clip = (c.clip ?? null) as { json?: unknown; plain?: unknown } | null;
+      const id = typeof c.id === "number" && Number.isInteger(c.id) && c.id > 0 ? c.id : 0;
+      const slide = typeof c.slide === "number" && Number.isInteger(c.slide) ? c.slide : -1;
+      const held = id && slide >= 0 && clip && typeof clip.json === "string" && typeof clip.plain === "string" && clip.json.length <= 65536 && clip.plain.length <= 65536 ? { id, slide, json: clip.json, plain: clip.plain } : null;
+      const w = (c.words ?? null) as { session?: unknown; a?: unknown; b?: unknown } | null;
+      if (typeof c.part === "string") heldPart = held ? { ...held, part: c.part } : null;
+      else if (w && typeof w.session === "number" && typeof w.a === "number" && typeof w.b === "number") heldWords = held ? { ...held, session: w.session, a: w.a, b: w.b } : null;
     } else if (d.type === "edit-stop") {
       const keep = (d as { keep?: unknown }).keep;
       if (typeof keep === "number" && Number.isInteger(keep) && keep >= 0) return snapshot(keep);
@@ -3351,6 +3388,27 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         } else if (e.key === "Tab") e.preventDefault();
         return;
       }
+      // Ctrl/Cmd+C, X or V with no text being typed: the page's own clipboard events
+      // carry them, the one place every browser lets a page write the clipboard on a key
+      // (and read it), with an editable place focused for that moment, without which
+      // WebKit fires none. A copy or cut writes the editor's clip for the selected part;
+      // with none here the key goes to the editor, which says why.
+      const kn = keys.name(e, mac);
+      if (!s && !e.isComposing && (kn === "Mod+C" || kn === "Mod+X" || kn === "Mod+V")) {
+        if (kn === "Mod+V") catchKey(" ");
+        else if (heldPart && part && !group && heldPart.part === part.name && heldPart.slide === slideIndex()) {
+          catchKey(heldPart.plain);
+          clipKey = { cut: kn === "Mod+X", key: e, unsaved };
+          setTimeout(() => {
+            // No clipboard event came: the editor copies, as for its own key.
+            const k = clipKey;
+            if (!k || k.key !== e) return;
+            clipKey = null;
+            post({ type: "edit-key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, typing: false, unsaved: k.unsaved });
+          }, 0);
+          return;
+        }
+      }
       // A part with text selected, nothing being typed: Enter or a letter starts editing
       // its text, the caret at its end (a letter is typed there, also the ones that
       // follow before the editor answers).
@@ -3433,6 +3491,98 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     },
     true,
   );
+  // A copy or cut in Edit mode. With a part selected and the editor's clip for it here,
+  // that clip is written (its own type beside plain text) and the editor told, which
+  // says so and, for a cut, takes the part out. In a layout's text being typed, words
+  // selected with nothing unsaved are written as the editor's clip of them (their marks
+  // and colours as the file has them), a cut then deletes them as typing does; any other
+  // selection is copied by the browser as it is. Deck code hears none of it.
+  const onClipEvent = (e: ClipboardEvent) => {
+    if (!on) return;
+    e.stopImmediatePropagation();
+    if (!e.isTrusted) return;
+    const cut = e.type === "cut";
+    const dt = e.clipboardData;
+    const s = session;
+    const write = (h: Held) => {
+      if (!dt) return false;
+      try {
+        dt.setData("text/plain", h.plain);
+        dt.setData("application/x-liebstoeckel-edit+json", h.json);
+      } catch {
+        return false;
+      }
+      e.preventDefault();
+      post({ type: "edit-copy", id: h.id, cut });
+      return true;
+    };
+    if (s) {
+      const w = heldWords;
+      const r = lastRich;
+      if (!w || !r || s.kind !== "rich" || !s.marks || w.session !== s.id || w.slide !== slideIndex() || r.a !== w.a || r.b !== w.b || s.inflight || changed(s).length > 0) return;
+      // What is selected is still what the clip says (the slide was not rebuilt under it).
+      const shown = (getSelection()?.toString() ?? "").replace(/\u00a0/g, " ");
+      if (shown !== w.plain.replace(/\u00a0/g, " ")) return;
+      if (write(w) && cut && inSession(document.activeElement)) document.execCommand("delete");
+      return;
+    }
+    // Only for the key let through for it (the browser's own menu copies as it does).
+    const k = clipKey;
+    if (!k) return;
+    clipKey = null;
+    const h = heldPart;
+    const ok = !!h && !!part && h.part === part.name && h.slide === slideIndex() && k.cut === cut && write(h);
+    // Nothing of the editor's could be written: the key goes to it as a key.
+    if (!ok) post({ type: "edit-key", key: k.key.key, code: k.key.code, ctrl: k.key.ctrlKey, meta: k.key.metaKey, alt: k.key.altKey, shift: k.key.shiftKey, typing: false, unsaved: k.unsaved });
+  };
+  window.addEventListener("copy", onClipEvent as EventListener, true);
+  window.addEventListener("cut", onClipEvent as EventListener, true);
+  /** An editable place outside the slide that has the focus only for the moment a copy,
+   *  cut or paste key is pressed with no text being typed (WebKit fires the clipboard's
+   *  events only with an editable focus, so Safari would paste nothing). Its text is
+   *  selected so a copy and a cut have something to act on; what they write is set in
+   *  their event. Deck code never sees it or its events. */
+  let catcher: HTMLTextAreaElement | null = null;
+  let catcherBack: Element | null = null;
+  const catchKey = (fill: string) => {
+    if (!catcher || !catcher.isConnected) {
+      catcher = document.createElement("textarea");
+      catcher.setAttribute("data-lst-clip", "");
+      catcher.setAttribute("aria-hidden", "true");
+      catcher.tabIndex = -1;
+      catcher.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;margin:0;resize:none;overflow:hidden;z-index:-1;";
+      document.documentElement.appendChild(catcher);
+    }
+    const active = document.activeElement;
+    if (active !== catcher) catcherBack = active;
+    catcher.value = (fill || " ").slice(0, 2000);
+    catcher.focus({ preventScroll: true });
+    catcher.select();
+    // Given back once the key's event is done (it comes before this runs).
+    setTimeout(releaseCatcher, 0);
+  };
+  const releaseCatcher = () => {
+    const c = catcher;
+    if (!c) return;
+    c.value = "";
+    if (document.activeElement !== c) return;
+    const back = catcherBack;
+    catcherBack = null;
+    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
+    else c.blur();
+  };
+  for (const type of ["focus", "blur", "focusin", "focusout", "beforeinput", "input", "select"]) {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (!catcher || e.target !== catcher) return;
+        e.stopImmediatePropagation();
+        // Nothing is ever typed into it.
+        if (type === "beforeinput") e.preventDefault();
+      },
+      true,
+    );
+  }
   let fileDragAt = 0;
   const fileDrag = (e: DragEvent) => {
     if (!on || !Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
@@ -3445,7 +3595,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     post({ type: "edit-file", drag: true });
   };
   for (const type of ["dragenter", "dragover", "drop"]) window.addEventListener(type, fileDrag as EventListener, true);
-  for (const type of ["keyup", "keypress", "paste", "cut", "copy", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick"]) window.addEventListener(type, stop, true);
+  for (const type of ["keyup", "keypress", "paste", "wheel", "touchstart", "touchmove", "touchend", "dblclick", "auxclick"]) window.addEventListener(type, stop, true);
   // A right click on the slide opens the editor's menu, not the browser's: what is
   // under the pointer is selected first, as a click selects it (never typed in; in
   // the text being typed it stays as it is), then the page says where the click was

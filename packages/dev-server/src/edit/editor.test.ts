@@ -2,7 +2,7 @@
 // checks answered before (the text check, the block's options, a part's and a chart's
 // options), and planning a request is the planner it names, with the same splices.
 import { describe, expect, test } from "bun:test";
-import { answerHit, partView, pasteCommit, planRequest, readRequest, selectAnswer } from "./editor";
+import { answerHit, partView, pasteCommit, planRequest, readRequest, selectAnswer, wordsOf } from "./editor";
 import { applySplices } from "./splice";
 import { blockOptions } from "./blocks";
 import { layoutOptions } from "./layout";
@@ -118,5 +118,27 @@ describe("paste", () => {
     expect(r).toEqual({ kind: "text", commit: { changes: [{ target: rich("Two", "bullets.1"), now: "Two" }], op: { op: "paste", a: 0, b: 0, lines: ["x y"] } } });
     const dup = planRequest(ctx("slides/01.tsx"), { kind: "duplicate", path: "bullets.1" });
     expect(dup.ok && applySplices(LAYOUT, dup.splices)).toMatchObject({ text: expect.stringContaining(`["One", "Two", "Two", "Three"]} parts={{ "bullets.1": { tone: "accent" }, "bullets.2": { tone: "accent" } }}`) });
+  });
+});
+
+describe("copying words while typing: their clip from the file", () => {
+  const WORDS_SRC = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default () => <BulletsSlide title="Plan" bullets={["Open [**two**]{tone=accent} [depots](https://x.org) soon", "Two"]} layer={[{ id: "t1", kind: "text", x: 10, y: 10, w: 300, text: "A *big* [day]{tone=accent2}" }]} />;\n`;
+  const c = { read: (f: string) => (f === "slides/w.tsx" ? WORDS_SRC : null), slide: { file: "slides/w.tsx", uses: [] as string[] } };
+  const rich = (original: string, part: string) => ({ kind: "rich" as const, original, nth: 0, of: 1, part });
+  test("a layout's text: the selected words with their marks, colour and link, as the file has them", () => {
+    expect(wordsOf(c, rich("Open two depots soon", "bullets.0"), 5, 15)).toEqual({ kind: "text", lines: ["[**two**]{tone=accent} [depots](https://x.org)"] });
+    // Part of a marked word keeps its marks; plain words are plain.
+    expect(wordsOf(c, rich("Open two depots soon", "bullets.0"), 6, 8)).toEqual({ kind: "text", lines: ["[**wo**]{tone=accent}"] });
+    expect(wordsOf(c, rich("Open two depots soon", "bullets.0"), 0, 4)).toEqual({ kind: "text", lines: ["Open"] });
+  });
+  test("a text box of the layer by its id", () => {
+    expect(wordsOf(c, rich("A big day", "layer.t1"), 2, 9)).toEqual({ kind: "text", lines: ["*big* [day]{tone=accent2}"] });
+  });
+  test("a text the file does not show as the page said (typing not saved, someone else's change), or no words: none", () => {
+    expect(wordsOf(c, rich("Open two depots later", "bullets.0"), 5, 8)).toBeNull();
+    expect(wordsOf(c, rich("A big night", "layer.t1"), 2, 5)).toBeNull();
+    expect(wordsOf(c, rich("Open two depots soon", "bullets.0"), 5, 5)).toBeNull();
+    expect(wordsOf(c, rich("Open two depots soon", "bullets.0"), 5, 99)).toBeNull();
+    expect(wordsOf({ ...c, slide: { file: null as unknown as string, uses: [] } }, rich("Two", "bullets.1"), 0, 3)).toBeNull();
   });
 });

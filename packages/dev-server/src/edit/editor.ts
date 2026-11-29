@@ -9,14 +9,14 @@
 import { blockOptions, type BlockAction, type BlockTarget } from "./blocks";
 import { layoutOptions, type LayoutContext, type LayoutOptions, type LayoutTarget } from "./layout";
 import { partNoun, partOptions, type PartFigure } from "./parts";
-import { checkTarget, opRefusal, typedText, WORDS, type EditCommit, type EditOp, type ListKeyResult, type Refusal } from "./plan";
-import { CLIP_WORDS, copyClip, itemText, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type Op, type OpSelection, type PartChange } from "./model";
+import { checkTarget, opRefusal, richOf, typedText, WORDS, type EditCommit, type EditOp, type EditTarget, type ListKeyResult, type PlanContext, type Refusal } from "./plan";
+import { CLIP_WORDS, copyClip, itemText, wordsClip, listState, partChangeOps, planDuplicate, planMany, planPaste, readClipJson, readListOp, readSlide, type Clip, type ListOp, type ListState, type ListText, type ManyChange, type Op, type OpSelection, type PartChange } from "./model";
 import { SELECT_MAX } from "./selection";
-import { partHidden, partZ, stepOf } from "@liebstoeckel/components/markup";
+import { partHidden, partZ, plainText, stepOf } from "@liebstoeckel/components/markup";
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
-import { LAYER_PATH, layerNoun, layerView, readLayer, type LayerView } from "./model/layer";
+import { LAYER_PATH, layerItem, layerNoun, layerView, readLayer, type LayerView } from "./model/layer";
 import { freedOf, freeWhy } from "./model/free";
 import { orderWhy } from "./model/override";
 import type { PartCurrent } from "./commands";
@@ -82,6 +82,30 @@ export function partView(file: string, src: string, name: string): PartView | nu
 function copyOf(file: string, src: string, name: string): { clip: Clip | null; copyWhy?: string } {
   const c = copyClip(file, src, name);
   return "why" in c ? { clip: null, copyWhy: c.why } : { clip: c };
+}
+
+/** What a copy of the words [a, b) the person selected in the text being typed puts on
+ *  the clipboard: those words with their marks, as the slide's file has the text now (a
+ *  layout's text or a text box's words). Null when the file's text does not show as the
+ *  page said (typing not saved yet, someone else's change) or nothing is selected: the
+ *  browser's own copy of the words goes then. The page only names the text; its markup
+ *  is the file's. */
+export function wordsOf(ctx: PlanContext, target: Extract<EditTarget, { kind: "rich" }>, a: number, b: number): Clip | null {
+  let markup: string | null = null;
+  if (typeof target.part === "string" && LAYER_PATH.test(target.part)) {
+    const file = ctx.slide.file;
+    const src = file ? ctx.read(file) : null;
+    const doc = file && src !== null ? readLayer(file, src) : null;
+    const item = doc && !("why" in doc) ? layerItem(doc, target.part) : undefined;
+    if (item && item.kind === "text" && typeof item.value.text === "string") markup = item.value.text;
+  } else {
+    const rich = richOf(ctx, target);
+    if (rich && rich !== "ambiguous") markup = rich.string.value;
+  }
+  if (markup === null) return null;
+  const shown = (t: string) => t.replace(/\u00a0/g, " ");
+  if (shown(plainText(markup)) !== shown(target.original)) return null;
+  return wordsClip(markup, a, b);
 }
 
 /** What the editor makes of a hit: a text that may be typed in, a part or a chart that

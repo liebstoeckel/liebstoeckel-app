@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { SELECT_PART, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { SELECT_PART, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -207,12 +207,30 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let marksTimer: ReturnType<typeof setTimeout> | undefined;
   let followTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The clips handed to the page to write in its own copy and cut events: the selected
+   *  part's (by the slide, the part and the clip, so a change sends it again) and the
+   *  words selected in the text being typed. */
+  let clipSeq = 0;
+  let partOut: { id: number; key: string; clip: Clip | null } | null = null;
+  let wordsOut: { id: number; clip: Clip } | null = null;
   const set = (next: Partial<EditView>) => {
     v = { ...v, ...next, canUndo: undo.length > 0, canRedo: redo.length > 0 };
     v = { ...v, selection: selectionNow() };
+    syncClip();
     for (const l of listeners) l(v);
   };
   const post = (m: EditorEditMessage) => iframe.contentWindow?.postMessage({ source: DEV_EDIT_SHELL, ...m }, location.origin);
+  /** The page writes the selected part's clip on a copy (a key pressed there lets only the
+   *  page's own window write the clipboard in every browser): sent whenever it changes. */
+  function syncClip() {
+    const p = v.on && !v.many && v.layoutPart && selectedPart === v.layoutPart.name ? v.layoutPart : null;
+    if (!p) return;
+    const slide = currentSlide();
+    const key = `${slide}\n${p.name}\n${p.clip ? JSON.stringify(p.clip) : ""}`;
+    if (partOut?.key === key) return;
+    partOut = { id: ++clipSeq, key, clip: p.clip };
+    post(clipMessage(partOut.id, slide, { part: p.name }, p.clip));
+  }
   /** When the page's keys last started a command that changes the source. */
   const keyTimes: number[] = [];
   const mac = isMac();
@@ -318,6 +336,24 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const slide = currentSlide();
     if (m.type === "edit-hit") return onHit(m, slide);
     if (m.type === "edit-text") return onText(m, slide);
+    if (m.type === "edit-copy") {
+      // The page wrote this side's clip in its copy or cut event (a real key there means
+      // the frame has the focus): said and kept as the last copy, a cut takes it out.
+      if (document.activeElement !== iframe) return;
+      if (wordsOut && m.id === wordsOut.id) {
+        lastCopy = wordsOut.clip;
+        return;
+      }
+      if (!partOut || m.id !== partOut.id || !partOut.clip) return;
+      if (m.cut) {
+        const now = Date.now();
+        while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
+        if (keyTimes.length >= KEY_BURST) return;
+        keyTimes.push(now);
+      }
+      copyOrCut(m.cut ? "cut" : "copy", partOut.clip);
+      return;
+    }
     if (m.type === "edit-drag") return onDrag(m, slide);
     if (m.type === "edit-key") {
       // Only while the deck's frame has the focus: a real key in the page means it
@@ -330,7 +366,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
         if (keyTimes.length >= KEY_BURST) return;
         keyTimes.push(now);
-        return pasteClip(readClip(m.clip));
+        return pasteClip(readClip(m.clip, lastCopy ? { clip: lastCopy } : null));
       }
       runKey({ key: m.key, code: m.code, ctrlKey: m.ctrl, metaKey: m.meta, altKey: m.alt, shiftKey: m.shift }, "page", { typing: m.typing, unsaved: m.unsaved });
     } else if (m.type === "edit-box") {
@@ -555,6 +591,17 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** The text being edited: its caret, a save (with this side's mark, when it asked for
    *  the text and its selection), its end, or why it cannot be kept. */
   async function onText(m: Extract<FrameEditMessage, { type: "edit-text" }>, slide: number) {
+    if (m.phase === "words") {
+      // Words selected in the text being typed: their clip, with their marks as the file
+      // has them, for the page to write if they are copied.
+      if (v.session?.id !== m.session || m.slide !== slide || !marks) return;
+      const a = (await ask({ action: "words", slideIndex: slide, target: m.target, a: m.a, b: m.b })) as Answer & { clip?: unknown };
+      const clip = a.ok === true && a.clip && typeof a.clip === "object" ? readClipJson({ ...(a.clip as object), liebstoeckel: 1 }) : null;
+      if (!clip || v.session?.id !== m.session) return;
+      wordsOut = { id: ++clipSeq, clip };
+      post(clipMessage(wordsOut.id, slide, { words: { session: m.session, a: m.a, b: m.b } }, clip));
+      return;
+    }
     if (m.phase === "caret") {
       if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m), ...(m.from !== undefined && m.to !== undefined ? { range: { from: m.from, to: m.to } } : v.session.range ? { range: v.session.range } : {}) } });
       return;
@@ -852,15 +899,16 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   }
 
   /** Copy the selected part to the clipboard, as the file stated it at the last read;
-   *  Cut then takes the item out, as one undo step. */
-  function copyOrCut(what: "copy" | "cut"): string | null {
+   *  Cut then takes the item out, as one undo step. `written`: the page already wrote
+   *  this clip in its own copy or cut event. */
+  function copyOrCut(what: "copy" | "cut", written?: Clip): string | null {
     const p = v.layoutPart;
     const fail = (text: string) => (set({ notice: { text } }), text);
     if (!p || selectedPart !== p.name) return fail(selected ? "Copy and paste of whole parts work on slides made from a layout. Click into a text to copy its words." : CLIP_WORDS.select);
     if (!p.clip) return fail(p.copyWhy ?? CLIP_WORDS.notHere);
-    lastCopy = p.clip;
+    lastCopy = written ?? p.clip;
     // Written at once, while the key that asked for it lets this window write.
-    void writeClip(p.clip);
+    if (!written) void writeClip(p.clip);
     const noun = p.noun.charAt(0).toUpperCase() + p.noun.slice(1);
     if (what === "copy") return (set({ notice: { text: `${noun} copied.` } }), null);
     if (p.layer) {
@@ -902,10 +950,10 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** A paste in the shell itself (outside its fields), in Edit mode. */
   const onPaste = (e: ClipboardEvent) => {
     if (!v.on) return;
-    const t = e.target as HTMLElement | null;
+    const t = clipTarget(e);
     if (t?.closest?.("textarea, input, select, [contenteditable=''], [contenteditable='true']")) return;
     e.preventDefault();
-    pasteClip(readClip(pasteStrings(e.clipboardData)));
+    pasteClip(readClip(pasteStrings(e.clipboardData), lastCopy ? { clip: lastCopy } : null));
   };
 
   window.addEventListener("message", onMessage);
@@ -1048,6 +1096,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       // Words selected in the shell itself: Ctrl/Cmd+C and X copy them, as the browser does.
       const words = typeof getSelection === "function" ? getSelection() : null;
       if (from === "editor" && words && !words.isCollapsed && (e.ctrlKey || e.metaKey) && /^[cx]$/i.test(e.key)) return false;
+      // A paste in the shell outside its fields: its paste event comes in every browser.
+      if (from === "editor" && !field && typeof KeyboardEvent !== "undefined" && e instanceof KeyboardEvent) catchPaste(e, mac);
       const taken = runKey(e, from, { field });
       if (taken) e.preventDefault?.();
       return taken;

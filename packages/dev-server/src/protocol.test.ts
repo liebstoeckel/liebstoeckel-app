@@ -824,6 +824,25 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("words selected while typing: their clip with their marks as the file has them, and nothing written", async () => {
+    const TSX = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default () => <BulletsSlide title="Plan" bullets={["Open [**two**]{tone=accent} depots"]} />;\n`;
+    const files: Record<string, string> = { "slides/02.tsx": TSX };
+    const p = createDevProtocol(
+      { ...memoryBackend(), readSource: (rel) => files[rel] ?? null, writeSource: (rel, text) => void (files[rel] = text), slideFiles: (i) => (i === 0 ? { file: "slides/02.tsx", uses: [] } : null) },
+      { leaseMs: 60_000 },
+    );
+    const target = { kind: "rich", original: "Open two depots", nth: 0, of: 1, part: "bullets.0" };
+    const words = (b: Record<string, unknown>) => p.handleDevRequest(post("/__dev/edit", { action: "words", slideIndex: 0, target, a: 5, b: 15, ...b }));
+    expect(await body(await words({}))).toEqual({ ok: true, clip: { kind: "text", lines: ["[**two**]{tone=accent} depots"] } });
+    // A text the file no longer shows that way: no clip (the browser copies the words).
+    expect(await body(await words({ target: { ...target, original: "Open three depots" } }))).toEqual({ ok: true, clip: null });
+    expect(await body(await words({ target: { kind: "literal", original: "Open", nth: 0, of: 1 } }))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await words({ a: -1 }))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await body(await words({ slideIndex: 4 }))).toMatchObject({ ok: false, code: "invalid" });
+    expect(files["slides/02.tsx"]).toBe(TSX);
+    p.stop();
+  });
+
   test("a big-number figure: part-options shows it as the file states it, part-change types it, undone through the file", async () => {
     const TSX = `import { BigStatSlide } from "@liebstoeckel/components";\n\nexport default () => <BigStatSlide stats={[{ value: 40, label: "more orders" }]} />;\n`;
     const files: Record<string, string> = { "slides/02.tsx": TSX };

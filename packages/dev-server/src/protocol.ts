@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { WORDS, answerHit, applySplices, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, slidePlaceholders, type CatalogEntry, type SlideFiles } from "./edit";
+import { WORDS, answerHit, applySplices, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, readTarget, slidePlaceholders, wordsOf, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -345,6 +345,9 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     // What the slides still hold of their layouts' words (and the texts emptied by
     // typing, which go again once it ends): read only, so also while the agent works.
     if (body.action === "marks") return handMarks(body.slideIndex, readSource, slideFiles);
+    // The words selected in the text being typed, with their marks as the file has them
+    // (what a copy of them writes): read only too.
+    if (body.action === "words") return handWords(body, readSource, slideFiles);
     if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
     if (body.action !== "hit" && body.action !== "ops") return { ok: false, code: "invalid", words: WORDS.invalid };
     if (body.action === "ops" && body.undo !== undefined) {
@@ -391,6 +394,19 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
     writeSource(plan.file, r.text);
     return { ok: true, file: plan.file, inverse: r.inverse, ...shifts, ...extra };
+  }
+
+  /** The clip of the words [a, b) of a layout's text on a slide, from the file on disk;
+   *  `clip` null when the file's text is not the one the page names (yet). */
+  function handWords(body: { slideIndex?: unknown; target?: unknown; a?: unknown; b?: unknown }, read: (file: string) => string | null, files: (i: number) => SlideFiles | null): unknown {
+    const index = typeof body.slideIndex === "number" && Number.isInteger(body.slideIndex) && body.slideIndex >= 0 ? body.slideIndex : -1;
+    const slide = index >= 0 ? files(index) : null;
+    const target = readTarget(body.target);
+    const int = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 4000 ? v : null);
+    const a = int(body.a);
+    const b = int(body.b);
+    if (!slide || !target || target.kind !== "rich" || a === null || b === null) return { ok: false, code: "invalid", words: WORDS.invalid };
+    return { ok: true, clip: wordsOf({ read, slide }, target, a, b) };
   }
 
   /** Per slide (one, or every slide of the deck), the texts that still hold their

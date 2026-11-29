@@ -118,6 +118,26 @@ function copyFrom(doc: SlideDoc, path: string): Clip | { why: string } {
   return { why: CLIP_WORDS.notHere };
 }
 
+/** The words [a, b) of a text (in characters as it shows) with their marks, as a copy
+ *  puts them on the clipboard; null when nothing is selected or the range does not fit. */
+export function wordsClip(markup: string, a: number, b: number): Clip | null {
+  if (typeof markup !== "string" || markup.length > MAX_RICH) return null;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b <= a) return null;
+  const runs = parseRich(markup);
+  const len = runs.reduce((n, r) => n + r.text.length, 0);
+  if (b > len) return null;
+  const out: RichRun[] = [];
+  let at = 0;
+  for (const r of runs) {
+    const from = Math.max(a, at);
+    const to = Math.min(b, at + r.text.length);
+    if (to > from) out.push({ text: r.text.slice(from - at, to - at), marks: r.marks });
+    at += r.text.length;
+  }
+  const line = cleanMarkup(serialiseRich(out));
+  return line ? { kind: "text", lines: [line] } : null;
+}
+
 // ---- reading ----
 
 /** Plain text written as markup: characters that would start a mark are escaped. */
@@ -207,9 +227,21 @@ export function readClipJson(raw: unknown): Clip | null {
   return null;
 }
 
-/** What a paste brought, read: our own form first, then HTML through the allowlist,
- *  then plain text. Null when nothing usable is on it. */
-export function readClip(s: ClipStrings): Clip | null {
+/** This tab's own last copy and the plain text it wrote beside it (a slide's: its
+ *  title), for a clipboard that kept only the plain text. */
+export interface LastCopy {
+  clip: Clip;
+  plain?: string;
+}
+
+/** Line breaks and edge spaces as a clipboard may change them. */
+const samePlain = (s: string) => s.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").trim();
+
+/** What a paste brought, read: our own form first; then, when the clipboard kept only
+ *  the plain text of this tab's last copy (some browsers drop a type of the editor's own,
+ *  or show it only to the window that wrote it), that copy; then HTML through the
+ *  allowlist, then plain text. Null when nothing usable is on it. */
+export function readClip(s: ClipStrings, last?: LastCopy | null): Clip | null {
   if (typeof s.json === "string" && s.json.length > 0 && s.json.length <= CLIP_LIMITS.json) {
     try {
       const c = readClipJson(JSON.parse(s.json));
@@ -217,6 +249,10 @@ export function readClip(s: ClipStrings): Clip | null {
     } catch {
       // Not ours after all: read as text below.
     }
+  }
+  if (last && typeof s.plain === "string" && s.plain.length > 0 && s.plain.length <= CLIP_LIMITS.plain) {
+    const plain = samePlain(last.plain ?? clipFormats(last.clip).plain);
+    if (plain && samePlain(s.plain) === plain) return last.clip;
   }
   if (typeof s.html === "string" && s.html.length > 0 && s.html.length <= CLIP_LIMITS.html) {
     const lines = htmlLines(s.html);
