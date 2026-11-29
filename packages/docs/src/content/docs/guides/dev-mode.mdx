@@ -120,7 +120,8 @@ the E key) turns the slide into an editor: select a part, click its text and typ
 Enter (in a layout's bullet it starts a new bullet, see below), Esc or a click elsewhere saves it, and the change lands in the slide's file as a one- or two-line edit
 that hot reload shows at once. In Edit mode a bar sits above the slide, at one height so the
 slide never moves under it: **Undo**, what is selected, and the tools that selection takes. Select
-words for **B**, *I*, <u>U</u> (Ctrl+U), ~~S~~, a link, a colour from your brand (its tints and
+words for **B**, *I*, <u>U</u> (Ctrl+U), ~~S~~, a link (a web or email address: `liebstoeckel.app`
+gets `https://`, anything else, a `javascript:` address too, is refused with the reason), a colour from your brand (its tints and
 chart colours included), a highlight, and **A-** and **A+** (Ctrl+Shift+comma and Ctrl+Shift+full
 stop, Cmd on a Mac) with the size the words show at between them, in canvas pixels, each press
 one step of 12.5 percent from the text's own size (written as `**bold**`, `*italic*`, `<u>`,
@@ -261,20 +262,23 @@ while your agent holds a batch.
 
 While you type in a layout's bullet, **Enter** cuts it at the caret into two bullets, **Backspace**
 at its start joins it to the bullet before (an empty bullet goes, the caret to the end of the one
-before), **Tab** makes it the `detail` (the second line) of the bullet above and **Shift+Tab** makes
-a `detail` a bullet of its own again. Each is one edit of the array, with what you typed just
-before it, marks kept on their words and the `parts` keys renumbered:
+before), **Delete** at its end joins the next bullet to it, **Tab** makes it the `detail` (the second
+line) of the bullet above and **Shift+Tab** makes a `detail` a bullet of its own again. Each is one
+edit of the array, with what you typed just before it, marks kept on their words and the `parts`
+keys renumbered. **Up** on a bullet's first line and **Down** on its last move the caret to the
+bullet (or `detail`) above or below and change nothing in the file:
 
 ```diff
 -  bullets={["One", "Two"]}
 +  bullets={[{ text: "One", detail: "Two" }]}
 ```
 
-In an MDX list the same **Enter** and **Backspace** work on a bullet of one line: Enter cuts it at
-the caret (a new empty bullet when the caret is at its end, ready to type into), Backspace at its
-start joins it to the bullet before, and an empty bullet goes. A numbered list that counts up
-(`1.`, `2.`, `3.`) is numbered again; one written `1.` throughout stays as it is. Text that moves
-onto a line of its own is escaped where it would start a heading, a list or a quote:
+In an MDX list the same **Enter**, **Backspace**, **Delete**, **Up** and **Down** work on a bullet of
+one line: Enter cuts it at the caret (a new empty bullet when the caret is at its end, ready to type
+into), Backspace at its start joins it to the bullet before, Delete at its end the next one to it,
+and an empty bullet goes. A numbered list that counts up (`1.`, `2.`, `3.`) is numbered again; one
+written `1.` throughout stays as it is. Text that moves onto a line of its own is escaped where it
+would start a heading, a list or a quote:
 
 ```diff
 -- Revenue grew and churn fell
@@ -282,9 +286,23 @@ onto a line of its own is escaped where it would start a heading, a list or a qu
 +- and churn fell
 ```
 
+**Tab** puts an MDX bullet under the one above it, as the last bullet of the list inside that one
+(a new list there, indented to that bullet's text, its marker the same kind: a numbered list
+inside a numbered one starts at `1.`), and **Shift+Tab** brings a bullet of such a list back out
+after the bullet it was under (the bullets after it stay under it, as its own list). The text and
+the caret stay as they are:
+
+```diff
+ - Grow where we already win
+-- Same-day delivery in Vienna
++  - Same-day delivery in Vienna
+ - Two more depots
+```
+
 A bullet over several lines, with a list inside it, or with the caret inside bold, italic, a link
-or a colour, keeps Enter for itself and the sidebar says why; **Tab** nests bullets only on layout
-slides, so in MDX the sidebar says so once. In other MDX text Enter ends the edit.
+or a colour, keeps Enter for itself and the sidebar says why, as Tab does for a bullet over several
+lines. In other MDX text Enter ends the edit. A text takes no line break: **Shift+Enter** says so
+once and the edit goes on.
 
 A selected block of an MDX slide (a heading, a paragraph, a list, a quote) or one bullet of an MDX
 list moves with **Alt+Up** and **Alt+Down** (a bullet among its own list's bullets, a block past

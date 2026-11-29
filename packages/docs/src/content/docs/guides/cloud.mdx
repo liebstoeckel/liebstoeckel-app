@@ -711,18 +711,23 @@ typing: what you type while the slide catches up goes into the new bullet, so yo
 list without touching the mouse. The bullet keys you press meanwhile wait too and work in
 order: Tab and Shift+Tab pressed at once leave the bullet where it was. **Backspace** at the start of a bullet joins it to the one
 before, with the caret where they meet; on an empty bullet it takes the bullet out and puts the
-caret at the end of the one before. **Tab** makes the bullet the second line under the bullet
+caret at the end of the one before. **Delete** at the end of a bullet joins the next bullet to it,
+the caret staying where they meet. **Up** on a bullet's first line and **Down** on its last go on
+to the bullet above or below (a second line counts as a text of its own), so you can walk a list
+by keyboard. **Tab** makes the bullet the second line under the bullet
 above (the smaller line a bullet can have), and **Shift+Tab** in a second line makes it a bullet
 of its own again. Bold, colour and the other marks stay on the words they were on; a colour or
 place you gave a whole bullet stays with the bullet's first half. Each key is one step for
 **Undo**, together with what you typed just before it. Where it cannot be done the line under
 the stage says why: the list is full, the bullet above already has a second line, both bullets
-have one. A text that is not a bullet (a title, a quote) takes no line break: Enter ends it as
-before. Empty bullets show a dashed outline in Edit mode, so you can find them again. On a slide
-written in MDX, **Enter** and **Backspace** work the same in a bullet of one line (a numbered list
-that counts up is numbered again); a bullet over several lines, or the caret inside bold words or
-a link, keeps Enter for itself and the line under the stage says why. Tab nests bullets only on
-the slides the assistant writes.
+have one. A text on a slide takes no line break: in a text that is not a bullet (a title, a quote)
+Enter ends it as before, and **Shift+Enter** says so once and leaves you typing. Empty bullets show
+a dashed outline in Edit mode, so you can find them again. On a slide written in MDX, **Enter**,
+**Backspace**, **Delete**, **Up** and **Down** work the same in a bullet of one line (a numbered
+list that counts up is numbered again). There **Tab** puts a bullet under the one above it, as the
+last bullet of a list inside that one (a numbered list inside a numbered one starts at 1), and
+**Shift+Tab** brings it back out after the bullet it was under. A bullet over several lines, or the
+caret inside bold words or a link, keeps Enter for itself and the line under the stage says why.
 
 ### Copy, cut, paste and duplicate
 
@@ -1106,7 +1111,8 @@ duplicates it, **Ctrl+C** copies it and **Ctrl+V** on another slide in the list 
 right after that one (also from the menu: **Copy slide**, **Paste slide after this one**; a
 slide pastes only in the deck and the tab it was copied in), **Alt+Up** and **Alt+Down** move it, and **Enter** puts the focus on the slide
 on the stage. The focus stays with the slide you acted on (after a delete, with the slide
-that took its place). Each is a
+that took its place), from a key and from the menu alike. Each action, a move by keys or by a
+drag too, says what it did in a message with **Undo**. Each is a
 change to the deck's main file and its list of slides, which the Code tab shows; Duplicate
 also copies the slide's file next to it. A skipped slide stays in the deck, dimmed in the
 list with a crossed-out eye: presenting steps over it, so the audience does not see it.
@@ -1212,8 +1218,10 @@ the slide list, the assistant or the gallery of layouts, which `liebstoeckel dev
 | --- | --- | --- | --- |
 | A new bullet from the caret on | <kbd>Enter</kbd> | <kbd>Enter</kbd> |  |
 | Join with the bullet before (an empty bullet goes) | <kbd>Backspace</kbd> | <kbd>Backspace</kbd> | At the start of a bullet |
-| Make it the second line under the bullet above | <kbd>Tab</kbd> | <kbd>Tab</kbd> |  |
-| Make a second line a bullet of its own | <kbd>Shift+Tab</kbd> | <kbd>⇧Tab</kbd> | In a second line |
+| Join the next bullet to this one | <kbd>Delete</kbd> | <kbd>Delete</kbd> | At the end of a bullet |
+| Go on to the bullet above or below | <kbd>↑</kbd> or <kbd>↓</kbd> | <kbd>↑</kbd> or <kbd>↓</kbd> | On its first or last line |
+| Make it the second line under the bullet above (on an MDX slide: a bullet under it) | <kbd>Tab</kbd> | <kbd>Tab</kbd> |  |
+| Make a second line a bullet of its own (on an MDX slide: bring a bullet back out) | <kbd>Shift+Tab</kbd> | <kbd>⇧Tab</kbd> | In a second line or a bullet under another |
 
 #### Blocks
 

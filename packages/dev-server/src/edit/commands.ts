@@ -1928,8 +1928,10 @@ export const TYPING_KEYS = {
   entries: [
     { id: "typing.split", title: "A new bullet from the caret on", keys: ["Enter"] },
     { id: "typing.join", title: "Join with the bullet before (an empty bullet goes)", keys: ["Backspace"], when: "at the start of a bullet" },
-    { id: "typing.indent", title: "Make it the second line under the bullet above", keys: ["Tab"] },
-    { id: "typing.outdent", title: "Make a second line a bullet of its own", keys: ["Shift+Tab"], when: "in a second line" },
+    { id: "typing.joinNext", title: "Join the next bullet to this one", keys: ["Delete"], when: "at the end of a bullet" },
+    { id: "typing.move", title: "Go on to the bullet above or below", keys: ["ArrowUp", "ArrowDown"], when: "on its first or last line" },
+    { id: "typing.indent", title: "Make it the second line under the bullet above (on an MDX slide: a bullet under it)", keys: ["Tab"] },
+    { id: "typing.outdent", title: "Make a second line a bullet of its own (on an MDX slide: bring a bullet back out)", keys: ["Shift+Tab"], when: "in a second line or a bullet under another" },
   ],
 } as const;
 
