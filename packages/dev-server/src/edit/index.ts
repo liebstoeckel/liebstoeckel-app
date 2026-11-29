@@ -28,3 +28,4 @@ export * from "./model";
 export * from "./page-ops";
 export { answerHit, clipLines, markCommit, partView, pasteCommit, planRequest, readManyChange, readRequest, selectAnswer, type EditRequest, type HitAnswer, type MarkPlan, type PartView, type RequestPlanned } from "./editor";
 export { pasteStrings, writeClip } from "./clip-write";
+export { SAVE_WORDS, SKIP_WORDS, conflictOf, decideTextSave, skipText, type PendingText, type SaveDecision, type TextConflict, type TextSaveInput, type TextSaveOutput } from "./text-save";

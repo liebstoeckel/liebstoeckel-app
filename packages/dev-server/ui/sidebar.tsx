@@ -743,6 +743,18 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
               <q>{v.notice.typed}</q>
             </>
           )}
+          {v.notice?.conflict && (
+            <>
+              {" "}
+              On disk: <q>{v.notice.conflict.theirs}</q>{" "}
+              <button type="button" className="lst-btn" onClick={() => host.conflict("mine")}>
+                Use my text
+              </button>{" "}
+              <button type="button" className="lst-btn" onClick={() => host.conflict("theirs")}>
+                Undo my typing
+              </button>
+            </>
+          )}
         </p>
       </div>
     </section>

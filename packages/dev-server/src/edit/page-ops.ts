@@ -11,7 +11,7 @@ import { mdxPathAt, mdxNodeAround, mdxNodeAt, readMdx } from "./model/read-mdx";
 import { locateStamp } from "./model/mdx-text";
 import { planMdxListKey } from "./model/mdx-blocks";
 import { LAYOUT_WORDS, onlyChild, resizeSized, sizeAfter, sizedParts, type LayoutChange } from "./model/box";
-import { keyFits, planListKey, planOp, planOps, planPasteTyping, stringPath, type ListKey, type Op, type OpOptions, type OpPlanned, type OpSelection } from "./model";
+import { keyFits, planListKey, planOp, planOps, planPasteTyping, stringPath, type ListKey, type Op, type OpOptions, type OpPlanned, type OpSelection, type ReplacedRange } from "./model";
 import { BLOCK_WORDS, type BlockAction, type BlockPlanned, type BlockTarget } from "./blocks";
 import { blockOfSized, findBlock, findSized, layoutPartOf, type LayoutContext, type LayoutPlanned, type LayoutTarget } from "./layout";
 import { MAX_CHANGES, MAX_TEXT, WORDS, listTextOf, literalsOf, opRefusal, pickLiteral, richOf, stampFileOk, typedText, type EditCommit, type EditOp, type ListKeyPress, type PlanContext, type Planned, type Refusal, type RefusalCode } from "./plan";
@@ -71,9 +71,9 @@ function markOps(path: string, original: string, now: string, op: EditOp, at?: E
 
 /** The ops a commit makes on a layout text at `path`: the typed text (checked
  *  against the text the page showed), then its mark. */
-function typedOps(path: string, original: string, now: string, op: EditOp | undefined): Op[] | null {
+function typedOps(path: string, original: string, now: string, op: EditOp | undefined, range?: ReplacedRange): Op[] | null {
   const out: Op[] = [];
-  if (now !== original) out.push({ op: "text", path, value: now, was: original });
+  if (now !== original) out.push({ op: "text", path, value: now, was: original, ...(range ? { range } : {}) });
   if (!op) return out;
   const m = markOps(path, original, now, op);
   return m ? [...out, ...m] : null;
@@ -144,7 +144,7 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
     if (t.kind === "rich" && typeof t.part === "string" && LAYER_PATH.test(t.part)) {
       // A text box of the free layer: its words by its id, one change of its own.
       if (changes.length !== 1 || commit.list) return refuse("invalid");
-      return planLayerText(ctx, t.part, t.original, now, op);
+      return planLayerText(ctx, t.part, t.original, now, op, c.range);
     }
     if (t.kind === "rich") {
       const rich = richOf(ctx, t);
@@ -152,7 +152,7 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
       if (rich) {
         // A layout text is one change of its own: the whole text as it shows.
         if (changes.length !== 1) return refuse("invalid");
-        return planRich(rich, t.original, now, op, commit.list);
+        return planRich(rich, t.original, now, op, commit.list, c.range);
       }
     }
     if (t.kind !== "literal" && t.kind !== "rich") return refuse("invalid");
@@ -182,11 +182,11 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
 
 /** A text box's commit: the typed words (checked against what the page showed), then
  *  its mark; a paste goes in over the selected words, the caret after it. */
-function planLayerText(ctx: PlanContext, path: string, original: string, now: string, op: EditOp | undefined): Planned {
+function planLayerText(ctx: PlanContext, path: string, original: string, now: string, op: EditOp | undefined, range?: ReplacedRange): Planned {
   const file = ctx.slide.file;
   const source = file ? ctx.read(file) : null;
   if (!file || source === null) return refuse("not-on-slide");
-  const typed: Op[] = now !== original ? [{ op: "text", path, value: now, was: original }] : [];
+  const typed: Op[] = now !== original ? [{ op: "text", path, value: now, was: original, ...(range ? { range } : {}) }] : [];
   if (op?.op === "paste") {
     const markup = op.lines.join(" ");
     const plan = planOps(file, source, [...typed, { op: "text", path, from: op.a, to: op.b, markup }]);
@@ -196,7 +196,7 @@ function planLayerText(ctx: PlanContext, path: string, original: string, now: st
     const expect = now.slice(0, op.a) + words + now.slice(op.b);
     return { ok: true, file, splices: plan.splices, list: { done: true, selection: { path, text: { from: at, to: at, expect } } } };
   }
-  const ops = typedOps(path, original, now, op);
+  const ops = typedOps(path, original, now, op, range);
   if (!ops) return refuse("invalid");
   if (ops.length === 0) return { ok: true, file, splices: [] };
   const plan = planOps(file, source, ops);
@@ -205,10 +205,10 @@ function planLayerText(ctx: PlanContext, path: string, original: string, now: st
 }
 
 /** A layout text's commit: its ops, and the list key pressed in it. */
-function planRich(rich: { file: string; source: string; string: RichString }, original: string, now: string, op: EditOp | undefined, press: ListKeyPress | undefined): Planned {
+function planRich(rich: { file: string; source: string; string: RichString }, original: string, now: string, op: EditOp | undefined, press: ListKeyPress | undefined, range?: ReplacedRange): Planned {
   const path = stringPath(rich.string.path);
-  if (op?.op === "paste") return planRichPaste(rich, path, original, now, op, press);
-  const ops = typedOps(path, original, now, op);
+  if (op?.op === "paste") return planRichPaste(rich, path, original, now, op, press, range);
+  const ops = typedOps(path, original, now, op, range);
   if (!ops) return refuse("invalid");
   const plan: OpPlanned = ops.length ? planOps(rich.file, rich.source, ops) : { ok: true, splices: [], selection: null };
   if (!plan.ok) return plan.code === "stale" || plan.code === "unknown" || plan.code === "not-layout" ? refuse("stale") : plan.code === "code" ? refuse("from-code", plan.words) : refuse("invalid");
@@ -223,9 +223,9 @@ function planRich(rich: { file: string; source: string; string: RichString }, or
 /** A paste while typing in a layout text: the typing saved, then the pasted lines on the
  *  text it leaves, as one change; the text is done, and the editor opens what the paste
  *  selects (the caret after the pasted words, or the last new bullet). */
-function planRichPaste(rich: { file: string; source: string; string: RichString }, path: string, original: string, now: string, op: Extract<EditOp, { op: "paste" }>, press: ListKeyPress | undefined): Planned {
+function planRichPaste(rich: { file: string; source: string; string: RichString }, path: string, original: string, now: string, op: Extract<EditOp, { op: "paste" }>, press: ListKeyPress | undefined, range?: ReplacedRange): Planned {
   if (press) return refuse("invalid");
-  const typed = now !== original ? planOps(rich.file, rich.source, [{ op: "text", path, value: now, was: original }]) : ({ ok: true, splices: [], selection: null } as OpPlanned);
+  const typed = now !== original ? planOps(rich.file, rich.source, [{ op: "text", path, value: now, was: original, ...(range ? { range } : {}) }]) : ({ ok: true, splices: [], selection: null } as OpPlanned);
   if (!typed.ok) return typed.code === "stale" || typed.code === "unknown" ? refuse("stale") : typed.code === "code" ? refuse("from-code", typed.words) : refuse("invalid");
   const after = typed.splices.length ? applySplices(rich.source, typed.splices) : { ok: true as const, text: rich.source };
   if (!after.ok) return refuse("stale");

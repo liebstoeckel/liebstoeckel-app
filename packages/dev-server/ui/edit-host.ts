@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { SELECT_PART, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteCommit, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, markCommit, pickPath, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditCommit, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { SELECT_PART, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, clipLines, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -26,7 +26,9 @@ export interface EditView {
    *  server accepted, and the text being edited). */
   selection: Selection | null;
   saving: "saving" | "saved" | null;
-  notice: { text: string; typed?: string } | null;
+  /** `conflict`: the text changed on disk while the person typed; nothing is saved over
+   *  it (`theirs`) until they choose (`conflict()`). */
+  notice: { text: string; typed?: string; conflict?: { theirs: string } } | null;
   canUndo: boolean;
   canRedo: boolean;
   /** A part selected on the slide to drag and resize: a block, or a chart (and
@@ -82,6 +84,9 @@ export interface EditHost {
   undo(): void;
   redo(): void;
   dismiss(): void;
+  /** The person's choice for a text that changed on disk while they typed: their text
+   *  over it, or the text on disk with their typing put away. */
+  conflict(use: "mine" | "theirs"): void;
   /** What is selected now, for the command registry. */
   state(): EditState;
   /** The host's functions the commands call. */
@@ -121,7 +126,7 @@ type Answer = { ok?: unknown; code?: unknown; words?: unknown; marks?: unknown; 
 const MISS: Record<string, string> = {
   code: "This text comes from the slide's code or data. Ask your agent to change it.",
   mixed: "This text cannot be changed by typing across its formatting. Press Esc to put it back as saved, then change one part at a time, or ask your agent.",
-  changed: "This text changed on disk just now. Your text is kept; press Enter to save yours instead.",
+  changed: "This text changed on disk while you typed. Nothing is saved over it until you choose: use your text, or undo your typing. Your text:",
   lost: "The slide changed while you typed, and your text could not stay on it. Here is what you typed:",
 };
 
@@ -257,14 +262,24 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
 
   /** A mark asked for on the text being edited: it goes once the page sent the text and
    *  its selection for this `keep` (its answer to edit-stop with keep). */
-  let pendingMark: { keep: number; action: BarAction } | { keep: number; paste: string[] } | null = null;
+  let pendingMark: PendingText | null = null;
+  /** The text being typed in changed on disk while the person typed (the page keeps
+   *  their text and saves nothing over it until they choose). */
+  let conflict: TextConflict | null = null;
   /** This tab's last copy: what the bar's and the menu's Paste use. */
   let lastCopy: Clip | null = null;
   let keepSeq = 0;
   const format = (action: BarAction) => {
     if (!v.session) return;
-    pendingMark = { keep: ++keepSeq, action };
+    pendingMark = { keep: ++keepSeq, action, ...(v.session.range ? { range: v.session.range } : {}) };
     post({ type: "edit-stop", keep: pendingMark.keep });
+  };
+  const chooseConflict = (use: "mine" | "theirs") => {
+    const k = conflict;
+    if (!k) return;
+    conflict = use === "mine" ? { ...k, mine: true } : null;
+    post({ type: "edit-conflict", session: k.session, use, theirs: k.theirs });
+    set({ notice: null });
   };
   const request = (slideIndex: number, req: EditRequest) => ask({ action: "ops", slideIndex, request: req });
   /** What the slides still hold of their layouts' words, from the files on disk: the
@@ -547,6 +562,11 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (m.phase === "end") {
       if (v.session?.id === m.session) {
         pendingMark = null;
+        // A choice the page can no longer make: the notice keeps the person's text to copy.
+        if (conflict?.session === m.session) {
+          conflict = null;
+          if (v.notice?.conflict) set({ notice: { text: v.notice.text, ...(v.notice.typed ? { typed: v.notice.typed } : {}) } });
+        }
         // The text the page could not follow was put back as it ended: its notice is done.
         set({ session: null, ...(v.notice?.text === MISS.mixed ? { notice: null } : {}) });
       }
@@ -560,38 +580,40 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       return;
     }
     if (m.phase === "miss") {
-      set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}) } });
+      const k = conflictOf(m);
+      if (k && v.session?.id === k.session) conflict = { ...k, ...(conflict?.mine && conflict.theirs === k.theirs ? { mine: true } : {}) };
+      set({ notice: { text: MISS[m.why] ?? "This change could not be saved.", ...(m.text ? { typed: m.text } : {}), ...(k && conflict ? { conflict: { theirs: k.theirs } } : {}) } });
       return;
     }
-    if (v.session?.id !== m.session || m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
-    // A save with the text's selection answers this side's own request for a mark, once.
-    let commit: EditCommit | null = m.commit;
-    let mark = false;
-    let again: BarAction | null = null;
-    if (m.sel && pendingMark && pendingMark.keep === m.sel.for) {
-      const pm = pendingMark;
-      pendingMark = null;
-      if (!marks) return post({ type: "edit-result", seq: m.seq, ok: false, code: "no-marks" });
-      if ("paste" in pm) {
-        // A paste while typing: the typing and the pasted lines at its selection, as one change.
-        commit = pasteCommit({ commit: m.commit, sel: m.sel }, pm.paste);
-        if (!commit) {
-          post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
-          return set({ notice: { text: CLIP_WORDS.notLayout } });
-        }
-      } else {
-        const decided = markCommit({ commit: m.commit, sel: m.sel }, pm.action);
-        commit = decided.commit;
-        mark = decided.mark;
-        if (decided.again) again = pm.action;
-      }
+    if (m.phase === "skip") {
+      const r = skipText(m, pendingMark);
+      pendingMark = r.pending;
+      if (r.words) set({ notice: { text: r.words } });
+      return;
     }
-    if (!commit) return post({ type: "edit-result", seq: m.seq, ok: true, shifts: [] });
-    // A list key only in a text the editor said takes them, within the page's budget.
+    if (m.slide !== slide) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
+    // The editors' shared rules for a save: this side's own request for a mark, once;
+    // nothing over a change on disk until the person chose.
+    const out = decideTextSave({ save: m, allowed: v.session?.id === m.session ? { id: m.session, marks, list: !!listText } : null, pending: pendingMark, conflict });
+    pendingMark = out.pending;
+    conflict = out.conflict;
+    const decided = out.decision;
+    if (decided.kind === "refuse") {
+      post({ type: "edit-result", seq: m.seq, ok: false, code: decided.code });
+      if (decided.words) set({ notice: { text: decided.words } });
+      return;
+    }
+    if (decided.kind === "nothing") {
+      post({ type: "edit-result", seq: m.seq, ok: true, shifts: [] });
+      if (decided.say) set({ notice: { text: decided.say } });
+      return;
+    }
+    const { commit, mark, again } = decided;
+    // A list key within the page's budget.
     if (commit.list) {
       const now = Date.now();
       while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
-      if (!listText || keyTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
+      if (keyTimes.length >= KEY_BURST) return post({ type: "edit-result", seq: m.seq, ok: false, code: "invalid" });
       keyTimes.push(now);
     }
     set({ saving: "saving" });
@@ -608,7 +630,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     post({ type: "edit-result", seq: m.seq, ok: true, shifts, ...(list?.done ? { list: "done" as const } : {}), ...(mark ? { mark: true } : {}) });
     // The mark waits for this typing: the text and its selection are asked for again.
     if (again && v.session?.id === m.session) {
-      pendingMark = { keep: ++keepSeq, action: again };
+      pendingMark = { keep: ++keepSeq, action: again, ...(v.session?.range ? { range: v.session.range } : {}) };
       post({ type: "edit-stop", keep: pendingMark.keep });
     }
     // The selected block around the text grew or moved with it: keep its range true,
@@ -626,7 +648,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         if (list.once) toldOnce.add(w);
         set({ notice: { text: w } });
       } else set({ notice: null });
-    } else set({ notice: list?.done && list.words ? { text: list.words } : null });
+    } else set({ notice: list?.done && list.words ? { text: list.words } : decided.say ? { text: decided.say } : null });
     saved();
     if (sel) {
       if (!sel.at) selectedPart = sel.path;
@@ -1000,6 +1022,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     undo: () => undoOrRedo(false),
     redo: () => undoOrRedo(true),
     dismiss: () => set({ notice: null }),
+    conflict: chooseConflict,
     closeMenu: () => {
       if (!v.menu) return;
       set({ menu: null });

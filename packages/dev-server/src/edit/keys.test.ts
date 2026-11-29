@@ -152,6 +152,16 @@ describe("routeKey: the table per state", () => {
     expect(r).toEqual({ command: "bold", key: "Mod+B", disabled: "Select some words first." });
   });
 
+  test("a mark key typed in the page goes to the page's own selection, even when the editor's report of it says no words", () => {
+    const caret = { ...TYPING, text: barState(true, { marks: noMarks, range: false, whole: false }) };
+    // The page sends its selection with the text; no words there is said then.
+    expect(routeKey(ctrl("b"), { from: "page", mac: false, state: caret, typing: true })).toEqual({ command: "bold", key: "Mod+B" });
+    // Not from the editor's own window, and not in a text that takes no marks.
+    expect(routeKey(ctrl("b"), { from: "editor", mac: false, state: caret })).toMatchObject({ disabled: "Select some words first." });
+    const noMarksText = { ...TYPING, text: barState(false, { marks: noMarks, range: false, whole: false }) };
+    expect(routeKey(ctrl("b"), { from: "page", mac: false, state: noMarksText, typing: true })).toMatchObject({ command: "bold", disabled: expect.any(String) });
+  });
+
   test("Mod+U underlines the selected words, from the page as from the editor, and the page holds it back from the browser", () => {
     const words = { ...TYPING, text: barState(true, { marks: noMarks, range: true, whole: false }) };
     expect(routeKey(ctrl("u"), { from: "editor", mac: false, state: words })).toEqual({ command: "underline", key: "Mod+U" });

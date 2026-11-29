@@ -145,3 +145,66 @@ describe("hostile values", () => {
     }
   });
 });
+
+describe("text with the stretch the person replaced", () => {
+  const typed = (value: string, now: string, range?: { from: number; to: number }) => {
+    const r = applyRich(value, { op: "text", now, ...(range ? { range } : {}) });
+    if (!r.ok) throw new Error(r.why);
+    return r.value;
+  };
+
+  test("all of it retyped over a bold word: no bold remains, whatever letters the texts share", () => {
+    expect(typed("Hire **four** riders", "Hire five riders", { from: 0, to: 16 })).toBe("Hire five riders");
+    // Saved part way, then on from there: the first part already has no bold.
+    expect(typed("Hire **four** riders", "Hire f", { from: 0, to: 16 })).toBe("Hire f");
+    expect(typed("Hire f", "Hire five riders", { from: 6, to: 6 })).toBe("Hire five riders");
+  });
+
+  test("without a range, the old guess from the common start and end", () => {
+    expect(typed("Hire **four** riders", "Hire five riders")).toBe("Hire **five** riders");
+  });
+
+  test("a double-clicked bold word retyped keeps its bold (the first replaced character's marks)", () => {
+    expect(typed("Hire **four** riders", "Hire five riders", { from: 5, to: 9 })).toBe("Hire **five** riders");
+  });
+
+  test("over part of a mark: the typed characters take the first replaced one's marks, the rest of the mark stays", () => {
+    // "ur ri" replaced by "X": starts in the bold word.
+    expect(typed("Hire **four** riders", "Hire foXders", { from: 7, to: 12 })).toBe("Hire **foX**ders");
+    // Starts before it: plain, and the bold word's end goes with the stretch.
+    expect(typed("Hire **four** riders", "HirXur riders", { from: 3, to: 7 })).toBe("HirX**ur** riders");
+  });
+
+  test("across two marks: marks wholly inside the stretch go", () => {
+    // " bold and italic " (from the plain space before "bold") replaced by " new ".
+    expect(typed("A **bold** and *italic* end", "A new end", { from: 1, to: 18 })).toBe("A new end");
+    // Started on the bold word: what is typed is bold, the italic goes.
+    expect(typed("A **bold** and *italic* end", "A new end", { from: 2, to: 17 })).toBe("A **new** end");
+  });
+
+  test("typed at a caret: the marks of the character before it, never a link", () => {
+    expect(typed("Hire **four** riders", "Hire fourth riders", { from: 9, to: 9 })).toBe("Hire **fourth** riders");
+    expect(typed("See [docs](https://a.example) now", "See docs, now", { from: 8, to: 8 })).toBe("See [docs](https://a.example), now");
+  });
+
+  test("a range that does not fit the texts falls back to the guess", () => {
+    // Outside the text, inverted, or the text outside it changed too.
+    for (const range of [{ from: 0, to: 99 }, { from: 9, to: 5 }, { from: 10, to: 16 }, { from: -1, to: 3 }, { from: 1.5, to: 3 }]) {
+      expect(typed("Hire **four** riders", "Hire five riders", range)).toBe("Hire **five** riders");
+    }
+  });
+
+  test("a concurrent change that only adds a mark passes the base check: the range applies to the file's marks now", () => {
+    // The page started from "Hire four riders" (no marks); the file has bold on "riders" by now.
+    const src = BULLETS.replace(`"Same-day delivery in Vienna"`, `"Hire four **riders**"`);
+    const out = plan(src, { op: "text", path: "bullets.0", value: "Hire five **riders**".replace(/\*/g, ""), was: "Hire four riders", range: { from: 5, to: 9 } });
+    expect(out).toContain(`"Hire five **riders**"`);
+  });
+
+  test("the range goes only with the text it was measured on", () => {
+    const src = BULLETS.replace(`"Same-day delivery in Vienna"`, `"Hire **four** riders"`);
+    // Without `was` the range is not used.
+    expect(plan(src, { op: "text", path: "bullets.0", value: "Hire five riders", range: { from: 0, to: 16 } })).toContain(`"Hire **five** riders"`);
+    expect(plan(src, { op: "text", path: "bullets.0", value: "Hire five riders", was: "Hire four riders", range: { from: 0, to: 16 } })).toContain(`"Hire five riders"`);
+  });
+});

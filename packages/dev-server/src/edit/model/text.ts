@@ -21,7 +21,10 @@ import type { TextAt } from "./mdx-text";
  *  highlight over [a, b) of it (`on` false, `href` null and a style set to null take
  *  one off). */
 export type RichChange =
-  | { op: "text"; now: string }
+  /** `range`: the part [from, to) of the text the change started from (UTF-16 units)
+   *  that the person replaced, as the page saw it; used instead of the guess from the
+   *  common start and end when it fits `now`. */
+  | { op: "text"; now: string; range?: ReplacedRange }
   | { op: "mark"; a: number; b: number; mark: Mark; on: boolean }
   | { op: "link"; a: number; b: number; href: string | null }
   | { op: "style"; a: number; b: number; tone?: string | null; size?: string | null; highlight?: string | null }
@@ -35,6 +38,30 @@ export type RichChange =
   | { op: "splice"; a: number; b: number; markup: string };
 
 type Chars = { ch: string; marks: CharMarks }[];
+
+/** A stretch of a text, [from, to) in UTF-16 units. */
+export type ReplacedRange = { from: number; to: number };
+
+/** The replaced stretch a page sent with a typed text, when it fits: whole numbers
+ *  inside the text it started from (`base`), on character boundaries (`units`, each
+ *  character's start), and `now` is the base with only that stretch replaced. Anything
+ *  else is not used (the change falls back to the guess), so a wrong range can only
+ *  pick which marks the same characters keep. */
+export function replacedRange(base: string, now: string, range: unknown, units: readonly number[]): ReplacedRange | null {
+  const r = range && typeof range === "object" ? (range as Record<string, unknown>) : null;
+  if (!r || !Number.isInteger(r.from) || !Number.isInteger(r.to)) return null;
+  const from = r.from as number;
+  const to = r.to as number;
+  if (from < 0 || from > to || to > base.length || !units.includes(from) || !units.includes(to)) return null;
+  const tail = base.length - to;
+  if (now.length < from + tail) return null;
+  const sp = (x: string) => x.replace(/\u00a0/g, " ");
+  if (sp(now.slice(0, from)) !== sp(base.slice(0, from)) || sp(now.slice(now.length - tail)) !== sp(base.slice(to))) return null;
+  // Never between the two halves of a character outside the basic plane.
+  const cut = now.length - tail;
+  if ((from > 0 && /[\udc00-\udfff]/.test(now[from] ?? "")) || (cut > from && cut < now.length && /[\udc00-\udfff]/.test(now[cut]!))) return null;
+  return { from, to };
+}
 
 const charsOf = (runs: readonly RichRun[]): Chars => runs.flatMap((r) => Array.from(r.text, (ch) => ({ ch, marks: r.marks })));
 function runsOf(chars: Chars): RichRun[] {
@@ -102,18 +129,32 @@ export function applyRich(value: string, change: RichChange): { ok: true; value:
   if (change.op === "text") {
     const now = typeof change.now === "string" ? change.now.replace(/\u00a0/g, " ") : null;
     if (now === null || now.length > MAX_RICH || /[\n\r\u2028\u2029]/.test(now)) return { ok: false, why: "invalid" };
-    const after = Array.from(now);
-    const before = chars.map((c) => c.ch);
-    let pre = 0;
-    while (pre < before.length && pre < after.length && before[pre] === after[pre]) pre++;
-    let suf = 0;
-    while (suf < before.length - pre && suf < after.length - pre && before[before.length - 1 - suf] === after[after.length - 1 - suf]) suf++;
-    // Typed characters take the marks of the character before them (after them at
-    // the start), never its link.
-    const inherit = { ...(chars[pre - 1]?.marks ?? chars[pre]?.marks ?? {}) };
-    delete inherit.href;
-    const typed = after.slice(pre, after.length - suf).map((ch) => ({ ch, marks: inherit }));
-    next = [...chars.slice(0, pre), ...typed, ...chars.slice(chars.length - suf)];
+    const range = change.range !== undefined ? replacedRange(plain, now, change.range, units) : null;
+    if (range) {
+      // What the person replaced, as the page saw it: the characters typed over a
+      // selection take the marks of the first one they replace (as a slide editor does),
+      // typed at a caret the marks of the character before it (after it at the start);
+      // never a link. Marks wholly inside the replaced stretch go with it.
+      const ai = units.indexOf(range.from);
+      const bi = units.indexOf(range.to);
+      const inherit = { ...((bi > ai ? chars[ai]?.marks : (chars[ai - 1]?.marks ?? chars[ai]?.marks)) ?? {}) };
+      delete inherit.href;
+      const typed = Array.from(now.slice(range.from, now.length - (plain.length - range.to))).map((ch) => ({ ch, marks: inherit }));
+      next = [...chars.slice(0, ai), ...typed, ...chars.slice(bi)];
+    } else {
+      const after = Array.from(now);
+      const before = chars.map((c) => c.ch);
+      let pre = 0;
+      while (pre < before.length && pre < after.length && before[pre] === after[pre]) pre++;
+      let suf = 0;
+      while (suf < before.length - pre && suf < after.length - pre && before[before.length - 1 - suf] === after[after.length - 1 - suf]) suf++;
+      // Typed characters take the marks of the character before them (after them at
+      // the start), never its link.
+      const inherit = { ...(chars[pre - 1]?.marks ?? chars[pre]?.marks ?? {}) };
+      delete inherit.href;
+      const typed = after.slice(pre, after.length - suf).map((ch) => ({ ch, marks: inherit }));
+      next = [...chars.slice(0, pre), ...typed, ...chars.slice(chars.length - suf)];
+    }
   } else if (change.op === "splice") {
     const ai = units.indexOf(change.a);
     const bi = units.indexOf(change.b);
@@ -226,10 +267,10 @@ export type TextMark = "bold" | "italic" | "strike" | "underline" | "link" | "to
  *  change is refused when the file does not show it any more). `at`: where the text is
  *  written when the page found it by a hint of its own (an MDX text's stamp, a string
  *  of the code by its value), as the editor's boundary resolved it. */
-export type TextOp = { op: "text"; path: string; value: string; was?: string; at?: TextAt } | PasteOp;
+export type TextOp = { op: "text"; path: string; value: string; was?: string; at?: TextAt; range?: ReplacedRange } | PasteOp;
 /** Marked text (the layouts' markup) put over [from, to) of a part's text, in characters
  *  as shown: a paste. Its marks are its own; the text around keeps its marks. */
-export type PasteOp = { op: "text"; path: string; from: number; to: number; markup: string; at?: undefined; was?: undefined };
+export type PasteOp = { op: "text"; path: string; from: number; to: number; markup: string; at?: undefined; was?: undefined; range?: undefined };
 /** A mark over [from, to) of a part's text, in characters as shown: bold, italic,
  *  strike and underline on (true) or off (false); a link's address (null takes it
  *  off); a brand colour, a size or a highlight by name (null takes it off; a size taken
@@ -301,7 +342,9 @@ export function planTextOp(file: string, src: string, op: TextOp | MarkOp): OpPl
   } else if (op.op === "text") {
     if (typeof op.value !== "string") return refuse("invalid", OP_WORDS.invalid);
     if (op.was !== undefined && (typeof op.was !== "string" || !same(plainText(s.value), op.was))) return refuse("stale", TEXT_WORDS.changed);
-    change = { op: "text", now: op.value };
+    // The replaced stretch is in the characters the page started from: only with that
+    // text checked against the file's (the marks come from the file's characters now).
+    change = { op: "text", now: op.value, ...(op.range !== undefined && op.was !== undefined ? { range: op.range } : {}) };
   } else {
     if (op.mark === "link" && op.value !== null && (typeof op.value !== "string" || op.value.length > 2000 || !SAFE_HREF.test(op.value))) return refuse("invalid", TEXT_WORDS.link);
     change = changeOf(op);

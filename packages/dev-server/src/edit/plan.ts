@@ -38,6 +38,11 @@ export type EditTarget =
 export interface TextChange {
   target: EditTarget;
   now: string;
+  /** A layout text's: the stretch [from, to) of `target.original` (UTF-16 units) the
+   *  person replaced since it, as the page saw it. The editor uses it only when `now`
+   *  is that text with only that stretch replaced; otherwise it guesses from the
+   *  common start and end. */
+  range?: { from: number; to: number };
 }
 
 

@@ -102,7 +102,15 @@ export type FrameEditMessage =
   | { type: "edit-text"; phase: "caret"; session: number; box: EditBox; marks: ActiveMarks; range: boolean; whole: boolean; from?: number; to?: number; px?: number; own?: number }
   | { type: "edit-text"; phase: "save"; seq: number; session: number; slide: number; commit: EditCommit; sel?: TextSnapshot }
   | { type: "edit-text"; phase: "end"; session: number }
-  | { type: "edit-text"; phase: "miss"; slide: number; box: EditBox; why: MissReason; text?: string }
+  /** `changed`: another editor changed the text while the person had unsaved typing in
+   *  it. `theirs` is the text the slide shows now (what nothing is written over until the
+   *  person chooses), `text` the person's, `session` the text it is about. */
+  | { type: "edit-text"; phase: "miss"; slide: number; box: EditBox; why: MissReason; text?: string; theirs?: string; session?: number }
+  /** The page cannot answer the editor's request for the text and its selection (`for`,
+   *  the request's `keep`): the text changed elsewhere and the person has not chosen yet,
+   *  the text is gone, or the selection could not be read. The editor drops the request
+   *  and says why, so a mark asked for never silently does nothing. */
+  | { type: "edit-text"; phase: "skip"; session: number; for: number; why: SkipReason }
   /** A drag or resize started (`start`: the editor's bars let the pointer through) or
    *  ended (`end`, where the part shows now); the person moved or resized the selected
    *  part (`drop`: only numbers); or dragged the selected item of a list within its own
@@ -151,6 +159,11 @@ export function canvasBoxOf(b: PartBox): { x: number; y: number; w: number; h: n
 
 export type MissReason = "code" | "mixed" | "changed" | "lost";
 const MISS = new Set<string>(["code", "mixed", "changed", "lost"]);
+/** Why the page did not send the text for a mark: the text changed elsewhere (the
+ *  person chooses first), it could not be kept, its selection could not be read, or the
+ *  save before it was refused. */
+export type SkipReason = "changed" | "lost" | "selection" | "refused";
+const SKIP = new Set<string>(["changed", "lost", "selection", "refused"]);
 
 /** A mark the editor puts on the selection in the text being edited; `step`: one step
  *  larger (1) or smaller (-1), with the text's own size as the page showed it. */
@@ -201,7 +214,12 @@ export type EditorEditMessage =
   /** Stop editing the text (its typing saved first). `keep`: save it now with where its
    *  selection is (a save with `sel.for` = this number) and go on editing: the editor
    *  puts a mark on it. */
-  | { type: "edit-stop"; keep?: number };
+  | { type: "edit-stop"; keep?: number }
+  /** The person chose, for a text another editor changed while they typed (`session`):
+   *  `mine` writes their text over the other text the notice showed (`theirs`; the page
+   *  does it only while the slide still shows that text), `theirs` puts their typing away
+   *  and shows the other text. */
+  | { type: "edit-conflict"; session: number; use: "mine" | "theirs"; theirs: string };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const int = (v: unknown, max = 1e9): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
@@ -368,7 +386,13 @@ export function readCommit(v: unknown, marks = false): EditCommit | null {
     const target = readTarget(ch?.target);
     const now = text(ch?.now);
     if (!target || now === null) return null;
-    changes.push({ target, now });
+    // The stretch the person replaced, a layout text's only: whole and in order; one
+    // that does not fit the texts is left out (the editor then guesses it).
+    const r = target.kind === "rich" ? obj(ch?.range) : null;
+    const from = r ? int(r.from, MAX_TEXT) : null;
+    const to = r ? int(r.to, MAX_TEXT) : null;
+    const range = from !== null && to !== null && from <= to && to <= target.original.length ? { from, to } : null;
+    changes.push({ target, now, ...(range ? { range } : {}) });
   }
   const op = readOp(c.op);
   if (op === null || (op && !marks)) return null;
@@ -537,7 +561,16 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         const box = readBox(d.rect, d.vw, d.vh);
         if (slide === null || !box || typeof d.why !== "string" || !MISS.has(d.why)) return null;
         const t = typeof d.text === "string" ? d.text.slice(0, MAX_TEXT) : undefined;
-        return { type: "edit-text", phase: "miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}) };
+        // The other text, only with the text it is about.
+        const session = int(d.session);
+        const theirs = d.why === "changed" && session !== null ? text(d.theirs) : null;
+        return { type: "edit-text", phase: "miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}), ...(theirs !== null ? { theirs, session: session! } : {}) };
+      }
+      if (d.phase === "skip") {
+        const session = int(d.session);
+        const at = int(d.for);
+        if (session === null || at === null || typeof d.why !== "string" || !SKIP.has(d.why)) return null;
+        return { type: "edit-text", phase: "skip", session, for: at, why: d.why as SkipReason };
       }
       return null;
     }

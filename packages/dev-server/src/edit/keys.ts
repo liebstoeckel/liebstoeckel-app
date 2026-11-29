@@ -89,6 +89,9 @@ export function boundKeys(): string[] {
   return [...new Set(COMMANDS.flatMap((c) => (c.rail || c.pasteKey ? [] : c.keys)))].sort();
 }
 
+/** The marks a key puts on the words selected in the page's text. */
+const SNAPSHOT_MARKS = new Set<string>(["bold", "italic", "strike", "underline"]);
+
 export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
   const s = ctx.state;
   if (!s.on && ctx.from === "page") return "deck";
@@ -109,6 +112,10 @@ export function routeKey(e: KeyLike, ctx: KeyContext): KeyRoute {
     if (ctx.from === "page" && c.editorOnly) continue;
     const w = c.when(s);
     if (w === "hidden") continue;
+    // A mark key pressed in a text that takes marks: the page's own selection decides
+    // (it sends it with the text), since the editor's report of it can lag a key pressed
+    // at once after a double click or a save. No words selected is said then.
+    if (w !== "shown" && ctx.from === "page" && ctx.typing === true && s.text?.marks && SNAPSHOT_MARKS.has(c.id)) return { command: c.id, key: name };
     return w === "shown" ? { command: c.id, key: name } : { command: c.id, key: name, disabled: whyNot(w)! };
   }
   return null;
