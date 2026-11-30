@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { alignBoxes, distributeBoxes, freeSpot, snapBox, snapEdges, type PlacedBox } from "./arrange";
+import { alignBoxes, distributeBoxes, freeSpot, placeOnCanvas, snapBox, snapEdges, type PlacedBox } from "./arrange";
 
 const box = (path: string, x: number, y: number, w: number, h: number): PlacedBox => ({ path, x, y, w, h });
 
@@ -242,5 +242,31 @@ describe("freeSpot", () => {
     expect(clear(s, boxes)).toBe(true);
     // Above the heading, the first free spot reading from the top.
     expect(s.y + size.h).toBeLessThanOrEqual(280);
+  });
+});
+
+describe("placeOnCanvas", () => {
+  const CHART = { w: 560, h: 400 };
+  test("a click keeps the whole item on the slide: moved in just as far as its size needs", () => {
+    // The click from the report: two thirds across, half down.
+    expect(placeOnCanvas({ x: 852, y: 356 }, CHART, null, false)).toEqual({ at: { x: 720, y: 320 } });
+    expect(placeOnCanvas({ x: 100, y: 80 }, CHART, null, false)).toEqual({ at: { x: 100, y: 80 } });
+    expect(placeOnCanvas({ x: -40, y: -10 }, CHART, null, false)).toEqual({ at: { x: 0, y: 0 } });
+    // Larger than the slide: at its top-left corner.
+    expect(placeOnCanvas({ x: 300, y: 300 }, { w: 2000, h: 900 }, null, false)).toEqual({ at: { x: 0, y: 0 } });
+  });
+  test("a drawn box is cut back to the slide's edges; one wholly off it goes as a click", () => {
+    expect(placeOnCanvas({ x: 1000, y: 600 }, CHART, { w: 500, h: 300 }, false)).toEqual({ at: { x: 1000, y: 600 }, size: { w: 280, h: 120 } });
+    expect(placeOnCanvas({ x: -100, y: 100 }, CHART, { w: 300, h: 200 }, false)).toEqual({ at: { x: 0, y: 100 }, size: { w: 200, h: 200 } });
+    expect(placeOnCanvas({ x: 1300, y: 100 }, CHART, { w: 200, h: 200 }, false)).toEqual({ at: { x: 720, y: 100 } });
+  });
+  test("a line keeps both ends on the slide; a clicked one runs right at its own length", () => {
+    expect(placeOnCanvas({ x: 1200, y: 700 }, { w: 240, h: 0 }, { w: 200, h: 100 }, true)).toEqual({ at: { x: 1200, y: 700 }, size: { w: 80, h: 20 } });
+    expect(placeOnCanvas({ x: 100, y: 100 }, { w: 240, h: 0 }, { w: -300, h: -50 }, true)).toEqual({ at: { x: 100, y: 100 }, size: { w: -100, h: -50 } });
+    expect(placeOnCanvas({ x: 1200, y: 719 }, { w: 240, h: 0 }, null, true)).toEqual({ at: { x: 1040, y: 719 } });
+  });
+  test("runs on its own, as the deck's page runs it", () => {
+    const own = new Function(`return (${placeOnCanvas.toString()})`)() as typeof placeOnCanvas;
+    expect(own({ x: 852, y: 356 }, CHART, null, false)).toEqual({ at: { x: 720, y: 320 } });
   });
 });

@@ -266,3 +266,39 @@ export function freeSpot(
   }
   return best ? { x: best.x, y: best.y } : centre;
 }
+
+/**
+ * Where a new item placed with the placing cursor goes, kept whole on the canvas. A
+ * click puts the item's top-left corner at the point, moved in just as far as its own
+ * size needs to fit on the slide; a box drawn past the slide's edges is cut back to
+ * them (one drawn wholly off the slide goes as a click would); a line keeps both ends
+ * on the slide. `drawn`: the size the person drew (a line's: how far its other end
+ * is), null for a click. Self-contained: the deck's page runs it too.
+ */
+export function placeOnCanvas(
+  at: { x: number; y: number },
+  own: { w: number; h: number },
+  drawn: { w: number; h: number } | null,
+  line: boolean,
+  canvas: { w: number; h: number } = { w: 1280, h: 720 },
+): { at: { x: number; y: number }; size?: { w: number; h: number } } {
+  const cw = canvas.w;
+  const ch = canvas.h;
+  const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi)));
+  if (drawn && line) {
+    const x = clamp(at.x, 0, cw);
+    const y = clamp(at.y, 0, ch);
+    return { at: { x, y }, size: { w: clamp(at.x + drawn.w, 0, cw) - x, h: clamp(at.y + drawn.h, 0, ch) - y } };
+  }
+  if (drawn) {
+    const x = clamp(at.x, 0, cw);
+    const y = clamp(at.y, 0, ch);
+    const w = clamp(at.x + drawn.w, 0, cw) - x;
+    const h = clamp(at.y + drawn.h, 0, ch) - y;
+    if (w >= 8 && h >= 8) return { at: { x, y }, size: { w, h } };
+  }
+  // A line placed by a click runs to the right of the point at its own length.
+  const w = Math.min(Math.max(0, own.w), cw);
+  const h = line ? 0 : Math.min(Math.max(0, own.h), ch);
+  return { at: { x: clamp(at.x, 0, cw - w), y: clamp(at.y, 0, ch - h) } };
+}

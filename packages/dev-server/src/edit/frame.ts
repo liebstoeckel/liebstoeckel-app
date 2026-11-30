@@ -36,7 +36,7 @@
 
 import { keyName, pageKeeps } from "./key-name";
 import { pressIntent, wordAt } from "./selection";
-import { freeSpot, snapBox, snapEdges } from "./arrange";
+import { freeSpot, placeOnCanvas, snapBox, snapEdges } from "./arrange";
 import type { ListKey, ListText } from "./model/keys";
 
 export interface EditFrameNames {
@@ -57,6 +57,7 @@ export interface EditFrameKeys {
   snap: typeof snapBox;
   edges: typeof snapEdges;
   spot: typeof freeSpot;
+  inside: typeof placeOnCanvas;
 }
 
 export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
@@ -1830,10 +1831,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     swallowUntil = Date.now() + 400;
     const a = canvasPoint(d.x0, d.y0);
     const b = canvasPoint(d.x, d.y);
+    const own = { w: placing!.w, h: placing!.h };
+    const line = k === "line" || k === "arrow";
     // A click puts it there at its own size; a drag draws it (a line: its two ends).
-    if (Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_START) placeAt(a);
-    else if (k === "line" || k === "arrow") placeAt(a, { w: b.x - a.x, h: b.y - a.y });
-    else placeAt({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, { w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
+    // Either way all of it stays on the slide, as the layer's other moves keep it there.
+    const p =
+      Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_START
+        ? keys.inside(a, own, null, line)
+        : line
+          ? keys.inside(a, own, { w: b.x - a.x, h: b.y - a.y }, true)
+          : keys.inside({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, own, { w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) }, false);
+    placeAt(p.at, p.size);
   };
 
   // ---- a box drawn on empty slide: the parts it touches go to the editor ----
@@ -4295,10 +4303,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
 /** The functions the page shares with the editor (its key router, its click rule, the
  *  word, the snapping its Align shares the geometry of). */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot };
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()} })`;
 }
