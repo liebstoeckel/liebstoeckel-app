@@ -248,9 +248,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       }
     }
   };
-  /** A click the editor found ahead of the slide (its stamps were behind the file):
-   *  asked again once the slide caught up, for a moment. */
-  let staleClick: { caret: { node: Text; offset: number }; range: Chars; until: number } | null = null;
+  /** A click the editor found ahead of the slide (its stamps, or a layout text's words,
+   *  were behind the file): asked again once the slide caught up, for a moment. */
+  let staleClick: { caret: { node: Text; offset: number }; range: Chars; until: number; owner: HTMLElement; rich: boolean } | null = null;
   /** What the editor asked to have selected (after an Undo), held until the slide
    *  shows it: a part, and maybe a stretch of its text. */
   let want: { slide: number; pick: { kind: "part"; part: string } | { kind: "block" | "item"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number }; text: Chars | null; expect: string | null; until: number } | null = null;
@@ -2717,10 +2717,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const s = session;
     if (!s && staleClick && on) {
       const c = staleClick;
-      if (Date.now() > c.until || !c.caret.node.isConnected) staleClick = null;
-      else if (records.some((r) => r.type === "attributes" && r.attributeName === "data-lst-t" && r.target === c.caret.node.parentElement)) {
+      // A layout's text is drawn anew in its element (its words, or its nodes, change);
+      // the node clicked may be gone, the element holds the text then.
+      const node = c.caret.node.isConnected ? c.caret.node : c.rich && c.owner.isConnected ? textsIn(c.owner)[0] : undefined;
+      const redrawn = c.rich
+        ? records.some((r) => r.target === c.caret.node || (c.owner.isConnected && c.owner.contains(r.target)))
+        : records.some((r) => r.type === "attributes" && r.attributeName === "data-lst-t" && r.target === c.caret.node.parentElement);
+      if (Date.now() > c.until || !node) staleClick = null;
+      else if (redrawn) {
         staleClick = null;
-        begin(c.caret, c.range);
+        begin({ node, offset: node === c.caret.node ? Math.min(c.caret.offset, node.length) : 0 }, c.range);
       }
       return;
     }
@@ -3201,7 +3207,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       pendingBegin = null;
       const lt = (d as { list?: unknown }).list;
       if (d.ok === true && on && !session) start(b, d.marks === true, lt === "item" || lt === "detail" || lt === "nested" ? lt : undefined);
-      else if (d.code === "stale" && on && !session) staleClick = { caret: b.caret, range: b.range, until: Date.now() + 3000 };
+      else if (d.code === "stale" && on && !session) staleClick = { caret: b.caret, range: b.range, until: Date.now() + 3000, owner: b.owner, rich: b.kind === "rich" };
     } else if (d.type === "edit-result" && inflightLayout && inflightLayout.seq === d.seq) {
       layoutResult(d as Parameters<typeof layoutResult>[0]);
     } else if (d.type === "edit-result") {

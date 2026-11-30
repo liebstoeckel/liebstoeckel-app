@@ -14,7 +14,7 @@ import { locateStamp, PAGE_WORDS, type Format, type TextAttr, type Wrap } from "
 import { mdxListTextAt } from "./model/mdx-blocks";
 import { readMdx } from "./model/read-mdx";
 import { LAYER_PATH, layerItem, readLayer } from "./model/layer";
-import { findRich, pickRich, type RichString } from "./rich";
+import { findRich, layoutElement, layoutStrings, pickRich, type RichString } from "./rich";
 import type { Splice } from "./splice";
 
 export { escapeMdx, HIGHLIGHTS, MAX_TEXT, SIZES, textAttrOk, TONES, type Format, type Size, type TextAttr, type Tone, type ToneGroup, type Wrap } from "./model/mdx-text";
@@ -190,6 +190,11 @@ export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
       const list = listTextOf(rich.file, rich.source, rich.string);
       return { ok: true, file: rich.file, marks: true, ...(list ? { list } : {}) };
     }
+    // The part the page names holds a text the file writes plainly, with other words
+    // than the page shows: the slide is behind its file (someone's save, maybe from
+    // another session, is still being drawn). The page asks again once it is redrawn;
+    // the text is not one the layout or its data make.
+    if (behindFile(ctx, t)) return refuse("stale");
     // Not a layout's text prop after all: as text the code states plainly, words only.
   }
   if (!matchableText(t.original)) return refuse("from-code");
@@ -202,6 +207,19 @@ export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
 }
 
 const MAX_TEXT_CHECK = 4000;
+
+/** Whether the layout part a page's text sits in (`bullets.2`, `title`) is a text the
+ *  slide's file writes plainly (as a string, or a bullet with its second line). */
+export function behindFile(ctx: PlanContext, t: Extract<EditTarget, { kind: "rich" }>): boolean {
+  const part = t.part;
+  const file = ctx.slide.file;
+  if (typeof part !== "string" || !file || !/\.(tsx|jsx|mdx)$/.test(file)) return false;
+  const source = ctx.read(file);
+  const found = source === null ? null : layoutElement(file, source);
+  if (source === null || !found) return false;
+  // (A big-number slide's part names say `stat` where the prop is `stats`.)
+  return layoutStrings(source, found).some((s) => s.path.replace(/^stats\./, "stat.") === part);
+}
 
 /** Normalise what a browser put into edited text: no-break spaces it added for
  *  spaces the person typed become spaces again (unless the slide had them). */

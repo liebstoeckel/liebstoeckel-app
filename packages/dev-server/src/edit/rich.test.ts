@@ -62,6 +62,20 @@ describe("hostile pages", () => {
 describe("through planCommit", () => {
   const ctx = (src: string): PlanContext => ({ read: (f) => (f === FILE ? src : null), slide: { file: FILE, uses: [] } });
   const rich = (original: string): EditTarget => ({ kind: "rich", original, nth: 0, of: 1 });
+  test("a layout text the page shows older than its file is a slide behind its file, never text the layout or its data make", () => {
+    // Another session saved more words into the bullet; this page still shows the words before.
+    const ahead = BULLETS.replace("Same-day delivery in Vienna", "Same-day delivery in Vienna and Graz");
+    const shown: EditTarget = { kind: "rich", original: "Same-day delivery in Vienna", nth: 0, of: 1, part: "bullets.0" };
+    expect(checkTarget(ctx(ahead), shown)).toMatchObject({ ok: false, refusal: { code: "stale" } });
+    expect(checkTarget(ctx(ahead), { ...shown, original: "Two more depots", part: "bullets.1" })).toMatchObject({ ok: true });
+    expect(checkTarget(ctx(ahead), { ...shown, original: "Leipzig", part: "bullets.1" })).toMatchObject({ ok: false, refusal: { code: "stale" } });
+    // A save of typing from that page: the same, so the page waits for the slide.
+    expect(planCommit(ctx(ahead), { changes: [{ target: shown, now: "Same-day delivery in Vienna!" }] })).toMatchObject({ ok: false, refusal: { code: "stale" } });
+    // A part the file writes as code (or a text no part names) is still the layout's or its data's.
+    const code = ahead.replace(/bullets=\{\[.*\]\}/, "bullets={items}");
+    expect(checkTarget(ctx(code), shown)).toMatchObject({ ok: false, refusal: { code: "from-code" } });
+    expect(checkTarget(ctx(ahead), { ...shown, part: undefined })).toMatchObject({ ok: false, refusal: { code: "from-code" } });
+  });
   test("a layout text takes marks; text the slide's code states takes words only", () => {
     expect(checkTarget(ctx(BULLETS), rich("The plan"))).toEqual({ ok: true, file: FILE, marks: true });
     const custom = `export default () => <div><p>Hello there</p></div>;\n`;

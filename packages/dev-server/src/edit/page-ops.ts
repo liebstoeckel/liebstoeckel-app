@@ -14,7 +14,7 @@ import { LAYOUT_WORDS, onlyChild, resizeSized, sizeAfter, sizedParts, type Layou
 import { keyFits, planListKey, planOp, planOps, planPasteTyping, stringPath, type ListKey, type Op, type OpOptions, type OpPlanned, type OpSelection, type ReplacedRange } from "./model";
 import { BLOCK_WORDS, type BlockAction, type BlockPlanned, type BlockTarget } from "./blocks";
 import { blockOfSized, findBlock, findSized, layoutPartOf, type LayoutContext, type LayoutPlanned, type LayoutTarget } from "./layout";
-import { MAX_CHANGES, MAX_TEXT, WORDS, listTextOf, literalsOf, opRefusal, pickLiteral, richOf, stampFileOk, typedText, type EditCommit, type EditOp, type ListKeyPress, type PlanContext, type Planned, type Refusal, type RefusalCode } from "./plan";
+import { MAX_CHANGES, MAX_TEXT, WORDS, behindFile, listTextOf, literalsOf, opRefusal, pickLiteral, richOf, stampFileOk, typedText, type EditCommit, type EditOp, type ListKeyPress, type PlanContext, type Planned, type Refusal, type RefusalCode } from "./plan";
 import type { RichString } from "./rich";
 import { applySplices, charSplices, orderedSplices, splicesFit, type Splice } from "./splice";
 import { scanElementAt } from "./jsx-scan";
@@ -179,6 +179,9 @@ export function planCommit(ctx: PlanContext, commit: EditCommit): Planned {
         if (changes.length !== 1) return refuse("invalid");
         return planRich(rich, t.original, now, op, commit.list, c.range);
       }
+      // A layout text the file writes plainly, with other words than the page had:
+      // the slide is behind its file, not a text the layout or its data make.
+      if (behindFile(ctx, t)) return refuse("stale");
     }
     if (t.kind !== "literal" && t.kind !== "rich") return refuse("invalid");
     // The list keys are a bullet's only.
