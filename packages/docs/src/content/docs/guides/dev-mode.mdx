@@ -242,7 +242,10 @@ entry of the layout's [`parts`](/reference/components/#parts) prop:
 While the part is selected (and you are not typing in it), the bar sets its colour, size, **B** (bold), **I** (italic)
 and alignment as a whole, **Hide** writes `hidden: true` for it (in Edit mode the part stays on
 the stage, dimmed, so a click selects it and **Show** brings it back; everywhere else the slide
-closes up around it), and **Reset** removes its entry. Each is one step for Undo. Other parts of a
+closes up around it), and **Reset** removes its entry. Each is one step for Undo. A chart slide's
+chart frame has no words, so its bar has no text buttons: its order (once it was moved), **Hide**
+and **Reset**; narrowed by its corner, it scales the chart inside down to fit rather than cutting
+it off. Other parts of a
 hand-written TSX slide move through your agent.
 
 A selected bullet or figure (on a bullets slide, in a two-column slide's columns, on a big-number
@@ -335,7 +338,9 @@ On a slide built from a layout and on an MDX slide, a right click on an empty sp
 then **Text box** or, under **Shape**, **Rectangle**, **Ellipse**, **Line** or **Arrow**, puts a text box, a rectangle, an ellipse, a line or an arrow on the slide's
 [free layer](/reference/components/#free-layer), in front of its content, where you clicked.
 **Insert** in the bar above the slide does the same where you click next: the pointer turns into a
-cross, a click puts the item there and a drag draws its size (a line's two ends); **Enter** puts it
+cross, a click puts the item there (its top left corner at the click, moved in just enough that
+all of it stays on the slide) and a drag draws its size (a line's two ends; a drag past the
+slide's edge stops at the edge); **Enter** puts it
 at the first free spot beside the slide's content, and **Esc** puts the cross away. A
 new text box has its word *Text* selected, so typing replaces it; left without typing, it goes
 again. Click an item to select it:
