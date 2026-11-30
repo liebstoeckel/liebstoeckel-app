@@ -65,8 +65,8 @@ export interface EditView {
   /** Two or more parts of a layout slide selected together (`layoutPart` is null then),
    *  each as its file stated it at the last read. */
   /** `clip`: all of them as one clip (null with `copyWhy` when they do not copy together;
-   *  left out until the server said). */
-  many: { slide: number; names: string[]; parts: Array<Omit<NonNullable<EditView["layoutPart"]>, "box">>; clip?: Clip | null; copyWhy?: string | null } | null;
+   *  left out until the server said, while `loading` asks for it). */
+  many: { slide: number; names: string[]; parts: Array<Omit<NonNullable<EditView["layoutPart"]>, "box">>; clip?: Clip | null; copyWhy?: string | null; loading?: Promise<void> } | null;
   /** A drag is going on the page: the bar lets the pointer through. */
   dragging: boolean;
   /** The context menu, open where the right click was (fractions of the frame). */
@@ -315,6 +315,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   let conflict: TextConflict | null = null;
   /** This tab's last copy: what the bar's and the menu's Paste use. */
   let lastCopy: Clip | null = null;
+  /** A copy still waiting for its clip: a paste goes after it, with what it copied. */
+  let copying: Promise<void> | null = null;
   /** The text box the text being typed in belongs to (its session), if it is one. */
   let sessionBox: { session: number; path: string } | null = null;
   /** A text box this tab just put on the slide (its insert still the step on top of the
@@ -514,14 +516,19 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   }
   /** The clip of the parts selected together, from their file on disk (what a copy of
    *  them writes), or why they do not copy together. */
-  async function manyClip() {
+  function manyClip(): Promise<void> {
     const mn = v.many;
-    if (!mn) return;
-    const a = (await ask({ action: "clip", slideIndex: mn.slide, paths: mn.names })) as Answer & { clip?: unknown; why?: unknown };
-    const now = v.many;
-    if (!now || now.slide !== mn.slide || now.names.join(" ") !== mn.names.join(" ")) return;
-    const clip = a.ok === true && a.clip && typeof a.clip === "object" ? readClipJson({ ...(a.clip as object), liebstoeckel: 1 }) : null;
-    set({ many: { ...now, clip, copyWhy: clip ? null : typeof a.why === "string" ? a.why : CLIP_WORDS.many } });
+    if (!mn) return Promise.resolve();
+    const loading = (async () => {
+      const a = (await ask({ action: "clip", slideIndex: mn.slide, paths: mn.names })) as Answer & { clip?: unknown; why?: unknown };
+      const now = v.many;
+      if (!now || now.slide !== mn.slide || now.names.join(" ") !== mn.names.join(" ")) return;
+      const clip = a.ok === true && a.clip && typeof a.clip === "object" ? readClipJson({ ...(a.clip as object), liebstoeckel: 1 }) : null;
+      set({ many: { slide: now.slide, names: now.names, parts: now.parts, clip, copyWhy: clip ? null : typeof a.why === "string" ? a.why : CLIP_WORDS.many } });
+    })();
+    // Kept with the selection: a copy pressed before the answer waits for it.
+    set({ many: { ...mn, loading } });
+    return loading;
   }
   /** Align and Distribute: each selected part moved by its own amount, as one undo step;
    *  the selection stays. Only parts this shell selected, on the slide shown. */
@@ -1030,6 +1037,17 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const p = v.layoutPart;
     const fail = (text: string) => (set({ notice: { text } }), text);
     const mn = v.many;
+    if (mn && !written && mn.clip === undefined && mn.loading) {
+      // Selected a moment ago, their clip still on its way: the copy goes once it is
+      // here, and a paste before then waits for it.
+      const names = mn.names.join(" ");
+      const done = mn.loading.then(() => {
+        if (v.many && v.many.slide === mn.slide && v.many.names.join(" ") === names && v.many.clip !== undefined) copyOrCut(what);
+      });
+      copying = done;
+      void done.finally(() => copying === done && (copying = null));
+      return null;
+    }
     if (mn) {
       // Several parts: together in one clip, keeping their places (or why not).
       const clip = written ?? mn.clip ?? null;
@@ -1079,6 +1097,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   }
   /** A paste from the page or this window: through the command, on what is selected. */
   function pasteClip(clip: Clip | null) {
+    // The clipboard read for it was the one before that copy.
+    if (copying) return void copying.then(() => pasteClip(lastCopy));
     if (!clip) return set({ notice: { text: CLIP_WORDS.nothing } });
     const s = state();
     if (!commandView("paste", s).shown) return set({ notice: { text: CLIP_WORDS.select } });

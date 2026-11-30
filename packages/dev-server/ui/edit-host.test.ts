@@ -4,6 +4,7 @@
 // frame and the dev server are stand-ins.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { DevTransport } from "../drawer/bridge";
+import { CLIP_WORDS } from "../src/edit";
 import { createEditHost, DEV_EDIT_FRAME, type EditHost } from "./edit-host";
 
 const ORIGIN = "http://dev.local";
@@ -391,6 +392,55 @@ test("an ask to type answered after Esc let go of it opens no session", async ()
   await settle();
   expect(h.view().session).toBeNull();
   expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", seq: 1, ok: false, marks: false });
+  h.destroy();
+});
+
+test("Ctrl+C right after two parts are selected copies both once their clip is in, and a paste pressed meanwhile waits for it", async () => {
+  // Only this test's host answers the page.
+  host.destroy();
+  posted = [];
+  const items = { kind: "items", noun: "layer", values: [{ id: "t1", kind: "text", x: 100, y: 500, w: 300, text: "Opening in May" }, { id: "s1", kind: "shape", shape: "rect", x: 100, y: 560, w: 200, h: 100 }] };
+  // The server's answer for the clip of both comes only when the test says, as on a busy host.
+  let clipNow: (() => void) | null = null;
+  const requests: Array<Record<string, unknown>> = [];
+  const transport = {
+    handEdit: async (body: Record<string, unknown>) => {
+      if (body.action === "clip") {
+        await new Promise<void>((r) => (clipNow = r));
+        return { ok: true, clip: items };
+      }
+      if (body.action === "ops") {
+        requests.push(body);
+        return { ok: true, file: "slides/02.tsx", inverse: [{ from: 1, to: 2, expect: "x", insert: "" }], shifts: [] };
+      }
+      return { ok: true, noun: "the text box", text: true, figure: null, current: { bold: false, italic: false, hidden: false, moved: false } };
+    },
+  } as unknown as DevTransport;
+  const h = createEditHost(iframe, transport, () => 0, {});
+  fromFrame({ type: "edit-ready" });
+  h.setOn(true);
+  const box = { rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 };
+  fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "part", part: "layer.t1" }, ...box });
+  await settle();
+  fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "layer.s1" }, ...box, mods: { shift: true, alt: false, mod: false } });
+  await settle();
+  expect(h.view().many?.names).toEqual(["layer.t1", "layer.s1"]);
+  expect(h.view().notice?.text).toStartWith("Two parts selected.");
+  // Copied before the clip is in: no word that they do not copy together.
+  expect(h.key({ key: "c", ctrlKey: true }, "editor")).toBe(true);
+  await settle();
+  expect(h.view().notice?.text).not.toBe(CLIP_WORDS.many);
+  // A paste right after, with what the clipboard held before the copy.
+  fromFrame({ type: "edit-key", key: "v", code: "KeyV", ctrl: true, meta: false, alt: false, shift: false, typing: false, unsaved: false, clip: { plain: "Thank you" } });
+  await settle();
+  expect(requests).toEqual([]);
+  clipNow!();
+  await settle();
+  // The copy went, and the paste put both on, from this copy.
+  const pasted = requests.map((r) => JSON.stringify(r)).filter((r) => r.includes('"paste"'));
+  expect(pasted).toHaveLength(1);
+  expect(pasted[0]).toContain("Opening in May");
+  expect(pasted[0]).toContain('"shape":"rect"');
   h.destroy();
 });
 
