@@ -238,10 +238,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** The page writes the selected part's clip on a copy (a key pressed there lets only the
    *  page's own window write the clipboard in every browser): sent whenever it changes. */
   function syncClip() {
-    const mn = v.on && v.many && v.many.clip !== undefined ? v.many : null;
+    const mn = v.on && v.many ? v.many : null;
     if (mn) {
-      // Several selected: the clip of all of them, bound to their names.
-      const key = `${mn.slide}\n${mn.names.join(" ")}\n${mn.clip ? JSON.stringify(mn.clip) : ""}`;
+      // Several selected: the clip of all of them, bound to their names. While it is on
+      // its way, none: the page lets go of a clip it kept for the same names before (they
+      // may lie elsewhere now), and a copy goes to this side, which waits for the clip.
+      const key = `${mn.slide}\n${mn.names.join(" ")}\n${mn.clip === undefined ? "?" : mn.clip ? JSON.stringify(mn.clip) : ""}`;
       if (partOut?.key === key) return;
       partOut = { id: ++clipSeq, key, clip: mn.clip ?? null };
       post(clipMessage(partOut.id, mn.slide, { items: mn.names.slice() }, mn.clip ?? null));
@@ -418,14 +420,17 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         lastCopy = wordsOut.clip;
         return;
       }
-      if (!partOut || m.id !== partOut.id || !partOut.clip) return;
+      if (!partOut || (m.id === partOut.id && !partOut.clip)) return;
       if (m.cut) {
         const now = Date.now();
         while (keyTimes.length && now - keyTimes[0]! >= KEY_WINDOW_MS) keyTimes.shift();
         if (keyTimes.length >= KEY_BURST) return;
         keyTimes.push(now);
       }
-      copyOrCut(m.cut ? "cut" : "copy", partOut.clip);
+      // A clip this side sent for an earlier selection: what is selected now is copied
+      // here instead (and written over what the page wrote).
+      if (m.id !== partOut.id) return void copyOrCut(m.cut ? "cut" : "copy");
+      if (partOut.clip) copyOrCut(m.cut ? "cut" : "copy", partOut.clip);
       return;
     }
     if (m.type === "edit-drag") return onDrag(m, slide);

@@ -444,6 +444,53 @@ test("Ctrl+C right after two parts are selected copies both once their clip is i
   h.destroy();
 });
 
+test("the same two parts selected again: the page lets go of their earlier clip, and a copy it wrote from that clip copies them as they are now", async () => {
+  // Only this test's host answers the page.
+  host.destroy();
+  posted = [];
+  const clipOf = (x: number) => ({ kind: "items", noun: "layer", values: [{ id: "t1", kind: "text", x, y: 500, w: 300, text: "Opening in May" }, { id: "s1", kind: "shape", shape: "rect", x, y: 560, w: 200, h: 100 }] });
+  let x = 100;
+  let clipNow: (() => void) | null = null;
+  const transport = {
+    handEdit: async (body: Record<string, unknown>) => {
+      if (body.action === "clip") {
+        // The second time, the answer waits, as on a busy host.
+        if (x !== 100) await new Promise<void>((r) => (clipNow = r));
+        return { ok: true, clip: clipOf(x) };
+      }
+      return { ok: true, noun: "the text box", text: true, figure: null, current: { bold: false, italic: false, hidden: false, moved: false } };
+    },
+  } as unknown as DevTransport;
+  const h = createEditHost(iframe, transport, () => 0, {});
+  fromFrame({ type: "edit-ready" });
+  h.setOn(true);
+  const box = { rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 };
+  const both = async () => {
+    fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "part", part: "layer.t1" }, ...box });
+    await settle();
+    fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "layer.s1" }, ...box, mods: { shift: true, alt: false, mod: false } });
+    await settle();
+  };
+  const clips = () => posted.filter((m) => m.type === "edit-clip" && Array.isArray(m.items));
+  await both();
+  const first = clips().at(-1) as { id: number; clip: { json: string } | null };
+  expect(first.clip?.json).toContain('"x":100');
+  fromFrame({ type: "edit-hit", how: "none", seq: 3, slide: 0, of: "part" });
+  await settle();
+  // Moved since, and selected again: until their clip is in, the page holds none for them.
+  x = 400;
+  await both();
+  expect(clips().at(-1)).toMatchObject({ items: ["layer.t1", "layer.s1"], clip: null });
+  // A copy the page still wrote from the earlier clip: this side copies them as they are.
+  fromFrame({ type: "edit-copy", id: first.id, cut: false });
+  await settle();
+  clipNow!();
+  await settle();
+  expect(h.view().notice?.text).toBe("Two parts copied.");
+  expect((clips().at(-1) as { clip: { json: string } | null }).clip?.json).toContain('"x":400');
+  h.destroy();
+});
+
 test("a block moves with Alt+Down through the dev server, stays selected, and Undo walks it back to its place", async () => {
   const block = { kind: "block", file: "slides/01.mdx", from: 10, to: 16 };
   handler = (b) => {
