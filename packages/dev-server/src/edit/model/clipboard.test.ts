@@ -313,7 +313,7 @@ describe("a clipboard that kept only the plain text", () => {
     expect(readClip({ plain: "Open two" }, { clip: bullet })).toEqual(bullet);
     expect(readClip({ plain: "Opening in May\r\n" }, { clip: box })).toEqual(box);
     // A slide: its title is what went beside its token.
-    expect(readClip({ plain: "Plan" }, { clip: { kind: "slide", token: "abcdefgh-1234" }, plain: "Plan" })).toEqual({ kind: "slide", token: "abcdefgh-1234" });
+    expect(readClip({ plain: "Plan" }, { clip: { kind: "slide", token: "slide-token" }, plain: "Plan" })).toEqual({ kind: "slide", token: "slide-token" });
   });
   test("other words are read as text; our own form on the clipboard still comes first", () => {
     expect(readClip({ plain: "Open three" }, { clip: bullet })).toEqual({ kind: "text", lines: ["Open three"] });
