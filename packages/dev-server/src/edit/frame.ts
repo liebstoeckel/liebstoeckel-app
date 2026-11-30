@@ -2389,6 +2389,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     { key: "Tab", shift: true, code: "\ue000" },
     { key: "ArrowUp", shift: false, code: "\ue001", move: true },
     { key: "ArrowDown", shift: false, code: "\ue002", move: true },
+    { key: "Home", shift: false, code: "\ue003", move: true },
+    { key: "End", shift: false, code: "\ue004", move: true },
   ];
   const KEPT_KEY = /[\n\b\t\x7f\ue000-\ue0ff]/;
   /** The texts that take each list key: a bullet's text (and an MDX item under another
@@ -2468,8 +2470,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const c = caretChars(s);
     const press = c ? LIST_PRESS[seq[k]!]?.(s, c) : undefined;
     if (press && listKey(s, press.key, press.at, rest)) return;
-    // Up or Down inside the text: the caret moves a line, as the key would have.
-    if (seq[k] === "\ue001" || seq[k] === "\ue002") (getSelection() as (Selection & { modify?: (a: string, d: string, g: string) => void }) | null)?.modify?.("move", seq[k] === "\ue001" ? "backward" : "forward", "line");
+    // Up or Down inside the text, Home or End: the caret moves as the key would have.
+    const move = { "\ue001": ["backward", "line"], "\ue002": ["forward", "line"], "\ue003": ["backward", "lineboundary"], "\ue004": ["forward", "lineboundary"] }[seq[k]!];
+    if (move) (getSelection() as (Selection & { modify?: (a: string, d: string, g: string) => void }) | null)?.modify?.("move", move[0]!, move[1]!);
     replay(s, rest);
   };
 

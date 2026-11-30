@@ -180,6 +180,19 @@ describe("Backspace at the start of a list item", () => {
 });
 
 describe("a typed change and a list key from the page are one change", () => {
+  test("Up and Down from the page: the typed words are saved, the caret goes on, nothing else changes", () => {
+    const src = "- One\n- Two\n";
+    const at = src.indexOf("Two");
+    const ctx = { read: (f: string) => (f === FILE ? src : null), slide: { file: FILE, uses: [] } };
+    const still = planCommit(ctx, { changes: [{ target: { kind: "stamp", file: FILE, from: at, to: at + 3, exact: true, original: "Two" }, now: "Two" }], list: { key: "up", at: 0 } });
+    expect(still).toMatchObject({ ok: true, splices: [], list: { done: true, selection: { path: "block.0.item.0", text: { from: 3, to: 3, expect: "One" } } } });
+    const typed = planCommit(ctx, { changes: [{ target: { kind: "stamp", file: FILE, from: at, to: at + 3, exact: true, original: "Two" }, now: "Two more" }], list: { key: "up", at: 0 } });
+    expect(typed.ok && applySplices(src, typed.splices)).toMatchObject({ ok: true, text: "- One\n- Two more\n" });
+    const layout = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default () => <BulletsSlide title="Plan" bullets={["One", "Two"]} />;\n`;
+    const lctx = { read: (f: string) => (f === "slides/b.tsx" ? layout : null), slide: { file: "slides/b.tsx", uses: [] } };
+    expect(planCommit(lctx, { changes: [{ target: { kind: "rich", original: "Two", nth: 0, of: 1 }, now: "Two" }], list: { key: "up", at: 0 } })).toMatchObject({ ok: true, splices: [], list: { done: true, selection: { path: "bullets.0" } } });
+  });
+
   test("the typed words are saved with the key, as one splice", () => {
     const src = "- One\n- Two\n";
     const at = src.indexOf("One");

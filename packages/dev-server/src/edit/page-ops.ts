@@ -109,7 +109,8 @@ function withKey(file: string, source: string, textSplices: Splice[], key: (type
   if (!typed.ok) return refuse("stale");
   const k = key(typed.text);
   if (!k.ok) return { ok: true, file, splices: textSplices, list: { done: false, words: k.words, ...("once" in k && k.once ? { once: true } : {}) } };
-  const after = applySplices(typed.text, k.splices);
+  // (A key that only moves the caret changes nothing: the typed text alone is saved.)
+  const after = k.splices.length ? applySplices(typed.text, k.splices) : typed;
   if (!after.ok) return refuse("invalid");
   const one = minimalSplice(0, source, after.text);
   return { ok: true, file, splices: one ? [one] : [], list: { done: true, selection: k.selection } };
