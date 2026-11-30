@@ -16,7 +16,7 @@ import { BLOCK_WORDS, type BlockAction, type BlockPlanned, type BlockTarget } fr
 import { blockOfSized, findBlock, findSized, layoutPartOf, type LayoutContext, type LayoutPlanned, type LayoutTarget } from "./layout";
 import { MAX_CHANGES, MAX_TEXT, WORDS, listTextOf, literalsOf, opRefusal, pickLiteral, richOf, stampFileOk, typedText, type EditCommit, type EditOp, type ListKeyPress, type PlanContext, type Planned, type Refusal, type RefusalCode } from "./plan";
 import type { RichString } from "./rich";
-import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } from "./splice";
+import { applySplices, charSplices, orderedSplices, splicesFit, type Splice } from "./splice";
 import { scanElementAt } from "./jsx-scan";
 import { LAYER_PATH, layerItem, readLayer } from "./model/layer";
 import { parseRich } from "@liebstoeckel/components/markup";
@@ -112,8 +112,11 @@ function withKey(file: string, source: string, textSplices: Splice[], key: (type
   // (A key that only moves the caret changes nothing: the typed text alone is saved.)
   const after = k.splices.length ? applySplices(typed.text, k.splices) : typed;
   if (!after.ok) return refuse("invalid");
-  const one = minimalSplice(0, source, after.text);
-  return { ok: true, file, splices: one ? [one] : [], list: { done: true, selection: k.selection } };
+  // Only the characters the key changes are written: another editor typing in the same
+  // bullet at the same moment keeps their words inside its text when the live document
+  // merges the two changes (a bullet that becomes the line under the one above keeps its
+  // string, quotes and all, and gets the object written around it).
+  return { ok: true, file, splices: charSplices(source, after.text), list: { done: true, selection: k.selection } };
 }
 
 /** The path of the MDX block or item a stamped text is in. */
@@ -255,8 +258,7 @@ function planRichPaste(rich: { file: string; source: string; string: RichString 
   if (!p.ok) return { ok: false, refusal: opRefusal(p) };
   const done = p.splices.length ? applySplices(after.text, p.splices) : after;
   if (!done.ok) return refuse("invalid");
-  const one = minimalSplice(0, rich.source, done.text);
-  return { ok: true, file: rich.file, splices: one ? [one] : [], list: { done: true, selection: p.selection, ...(p.words ? { words: p.words } : {}) } };
+  return { ok: true, file: rich.file, splices: charSplices(rich.source, done.text), list: { done: true, selection: p.selection, ...(p.words ? { words: p.words } : {}) } };
 }
 
 /** Plan ops on the slide's own file (one change, one undo step). */

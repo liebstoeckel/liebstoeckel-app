@@ -1,6 +1,6 @@
 // The changes between two texts as splices: each place that changed on its own.
 import { describe, expect, test } from "bun:test";
-import { applySplices, diffSplices } from "./splice";
+import { applySplices, charSplices, diffSplices, MAX_SPLICES } from "./splice";
 
 const apply = (a: string, b: string) => {
   const sp = diffSplices(a, b);
@@ -38,5 +38,34 @@ describe("diffSplices", () => {
       const b = Array.from({ length: rnd(40) }, () => words[rnd(words.length)]).join("");
       apply(a, b);
     }
+  });
+});
+
+describe("charSplices", () => {
+  const check = (a: string, b: string) => {
+    const sp = charSplices(a, b);
+    if (a === b) return expect(sp).toEqual([]), sp;
+    const r = applySplices(a, sp);
+    expect(r.ok && r.text).toBe(b);
+    expect(sp.length).toBeLessThanOrEqual(MAX_SPLICES);
+    return sp;
+  };
+  test("a bullet that becomes the line under the one above keeps its string: the object goes around it", () => {
+    const a = `bullets={[\n    "Open the north depot",\n    "Train the team",\n  ]}`;
+    const b = `bullets={[\n    { text: "Open the north depot", detail: "Train the team" },\n  ]}`;
+    const sp = check(a, b);
+    expect(sp.map((s) => [s.expect, s.insert])).toEqual([["", "{ text: "], ["\n   ", " detail:"], ["", " }"]]);
+  });
+  test("random edits always give the text back, in at most as many splices as a change carries", () => {
+    let seed = 11;
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
+    const words = ["alpha", "beta", '"', ", ", "\n    ", "{ text: ", " }", "x", "😀"];
+    for (let k = 0; k < 300; k++) {
+      const a = Array.from({ length: rnd(30) }, () => words[rnd(words.length)]).join("");
+      const b = Array.from({ length: rnd(30) }, () => words[rnd(words.length)]).join("");
+      check(a, b);
+    }
+    check("😀😃", "😃😀");
+    check("x".repeat(2000), "y".repeat(2000));
   });
 });

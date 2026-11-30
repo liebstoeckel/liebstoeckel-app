@@ -83,6 +83,58 @@ export function minimalSplice(offset: number, before: string, after: string): Sp
   return { from: offset + pre, to: offset + before.length - suf, expect: before.slice(pre, before.length - suf), insert: after.slice(pre, after.length - suf) };
 }
 
+/** The changes from `before` to `after` as splices over the characters that change
+ *  only: whatever both texts share in order (runs of two characters or more) stays
+ *  in place. In a live document another editor's concurrent typing is anchored to
+ *  the characters around it; a splice that deletes and rewrites characters it does
+ *  not change (a bullet's string that becomes the second line of the one above,
+ *  quotes and all) would leave that typing outside the rewritten text, in the middle
+ *  of the code. Kept characters keep it where it was typed. Falls back to one splice
+ *  for long stretches or more places than a change may carry. */
+export function charSplices(before: string, after: string): Splice[] {
+  const one = minimalSplice(0, before, after);
+  if (!one) return [];
+  const a = one.expect;
+  const b = one.insert;
+  const n = a.length;
+  const m = b.length;
+  if (n === 0 || m === 0 || n * m > 250_000) return [one];
+  // Longest common subsequence of characters (at most 500 long, so 16 bits hold it).
+  const lcs: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const runs: Array<{ i: number; j: number; len: number }> = [];
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (a[i] === b[j]) {
+      const last = runs[runs.length - 1];
+      if (last && last.i + last.len === i && last.j + last.len === j) last.len++;
+      else runs.push({ i, j, len: 1 });
+      i++;
+      j++;
+    } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i++;
+    else j++;
+  }
+  // A lone shared character (a space, a letter) is no anchor worth a splice of its own;
+  // a run never starts or ends inside a character written as two code units.
+  const low = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+  const high = (c: number) => c >= 0xd800 && c <= 0xdbff;
+  const kept: typeof runs = [];
+  for (const r of runs) {
+    let { i, j, len } = r;
+    if (len > 0 && low(a.charCodeAt(i))) (i++, j++, len--);
+    if (len > 0 && high(a.charCodeAt(i + len - 1))) len--;
+    if (len >= 2) kept.push({ i, j, len });
+  }
+  const out: Splice[] = [];
+  let i = 0;
+  let j = 0;
+  for (const r of [...kept, { i: n, j: m, len: 0 }]) {
+    if (r.i > i || r.j > j) out.push({ from: one.from + i, to: one.from + r.i, expect: a.slice(i, r.i), insert: b.slice(j, r.j) });
+    i = r.i + r.len;
+    j = r.j + r.len;
+  }
+  return out.length > MAX_SPLICES ? [one] : out;
+}
+
 /** The changes from `before` to `after` as splices that each cover only what changed:
  *  the lines that differ, found by a line diff, each trimmed to the characters that
  *  differ. A change to several places of a file (a list item taken out and the
