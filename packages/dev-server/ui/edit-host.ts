@@ -184,6 +184,11 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (undo.length > 200) undo.shift();
     redo.length = 0;
   };
+  /** The page's newest ask to type in a text (its seq): the only one it opens. A double
+   *  click asks twice, and the answers can come back in either order; the older one
+   *  taken as the session would refuse every save of the text the page opened and
+   *  never see its end. 0 once the page was told to let go of what it asked. */
+  let textPick = 0;
   /** Run once the text being edited is saved and let go (or after a moment). */
   let afterEnd: { run: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
   const afterSave = (run: () => void) => {
@@ -195,6 +200,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         run();
       }, 800),
     };
+    textPick = 0;
     post({ type: "edit-stop" });
   };
   /** Undo and redo: typing not saved yet is saved first, then the step goes (a typing
@@ -620,8 +626,11 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (m.how === "open") return;
     const what = m.what;
     if (what.kind === "text") {
+      textPick = m.seq;
       if (m.slide !== slide) return post({ type: "edit-select", seq: m.seq, ok: false, marks: false, code: "stale" });
       const a = await ask({ action: "hit", slideIndex: slide, what });
+      // Asked again since (or let go): the page opens only its newest ask.
+      if (textPick !== m.seq) return post({ type: "edit-select", seq: m.seq, ok: false, marks: false });
       const ok = a.ok === true;
       marks = ok && a.marks === true;
       listText = ok && (a.list === "item" || a.list === "detail" || a.list === "nested") ? a.list : null;
@@ -1157,7 +1166,10 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     undo: () => undoOrRedo(false),
     redo: () => undoOrRedo(true),
     nudge: (dx, dy) => post({ type: "edit-preview", nudge: { dx, dy } }),
-    stopText: () => post({ type: "edit-stop" }),
+    stopText: () => {
+      textPick = 0;
+      post({ type: "edit-stop" });
+    },
     unselect,
     cancelPlace,
     leave: () => setOn(false),
@@ -1194,6 +1206,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (on === v.on) return;
     post({ type: "edit-mode", on, blocks: true, layout: true, ...(on ? { keys: boundKeys() } : {}) });
     if (!on) {
+      textPick = 0;
       selected = null;
       picked = null;
       selectedPart = null;

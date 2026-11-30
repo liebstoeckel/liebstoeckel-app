@@ -318,6 +318,82 @@ test("typing saved at three pauses is one Undo, and one Redo; a mark is a step o
 });
 
 
+test("a double click asks twice to type: the newest ask is the session, whichever answer comes back first", async () => {
+  posted = [];
+  // Only this test's host answers the page.
+  host.destroy();
+  const saves: Array<Record<string, unknown>> = [];
+  // The first ask is answered only after the second one, as on a busy host.
+  let hits = 0;
+  let first: (() => void) | null = null;
+  const transport = {
+    handEdit: async (body: Record<string, unknown>) => {
+      if (body.action === "hit" && (body.what as { kind?: unknown }).kind === "text") {
+        if (hits++ === 0) await new Promise<void>((r) => (first = r));
+        return { ok: true, marks: true };
+      }
+      if (body.action === "ops" && body.request) {
+        saves.push(body);
+        return { ok: true, file: "slides/01.tsx", inverse: [{ from: 1, to: 2, expect: "x", insert: "" }], shifts: [] };
+      }
+      return ok("accent");
+    },
+  } as unknown as DevTransport;
+  const h = createEditHost(iframe, transport, () => 0, {});
+  fromFrame({ type: "edit-ready" });
+  h.setOn(true);
+  const target = { kind: "rich", original: "Open two depots", nth: 0, of: 1 };
+  fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "text", target }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "text", target }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  expect(h.view().session?.id).toBe(2);
+  // The older answer arrives last: the page is told no, and the session stays the newest.
+  first!();
+  await settle();
+  expect(h.view().session?.id).toBe(2);
+  expect(posted.filter((m) => m.type === "edit-select")).toEqual([
+    { source: "liebstoeckel-dev-shell", type: "edit-select", seq: 2, ok: true, marks: true },
+    { source: "liebstoeckel-dev-shell", type: "edit-select", seq: 1, ok: false, marks: false },
+  ]);
+  // What is typed in the text the page opened is saved, and its end lets the text go.
+  fromFrame({ type: "edit-text", phase: "save", seq: 3, session: 2, slide: 0, commit: { changes: [{ target, now: "Open three depots" }] } });
+  await settle();
+  expect(saves).toHaveLength(1);
+  expect(posted).toContainEqual(expect.objectContaining({ type: "edit-result", seq: 3, ok: true }));
+  fromFrame({ type: "edit-text", phase: "end", session: 2 });
+  await settle();
+  expect(h.view().session).toBeNull();
+  h.destroy();
+});
+
+test("an ask to type answered after Esc let go of it opens no session", async () => {
+  posted = [];
+  // Only this test's host answers the page.
+  host.destroy();
+  let answerNow: (() => void) | null = null;
+  const transport = {
+    handEdit: async (body: Record<string, unknown>) => {
+      if (body.action === "hit" && (body.what as { kind?: unknown }).kind === "text") {
+        await new Promise<void>((r) => (answerNow = r));
+        return { ok: true, marks: true };
+      }
+      return ok("accent");
+    },
+  } as unknown as DevTransport;
+  const h = createEditHost(iframe, transport, () => 0, {});
+  fromFrame({ type: "edit-ready" });
+  h.setOn(true);
+  fromFrame({ type: "edit-hit", how: "pick", seq: 1, slide: 0, what: { kind: "text", target: { kind: "rich", original: "Hi", nth: 0, of: 1 } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  h.actions.stopText();
+  answerNow!();
+  await settle();
+  expect(h.view().session).toBeNull();
+  expect(posted).toContainEqual({ source: "liebstoeckel-dev-shell", type: "edit-select", seq: 1, ok: false, marks: false });
+  h.destroy();
+});
+
 test("a block moves with Alt+Down through the dev server, stays selected, and Undo walks it back to its place", async () => {
   const block = { kind: "block", file: "slides/01.mdx", from: 10, to: 16 };
   handler = (b) => {
