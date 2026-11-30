@@ -19,8 +19,10 @@ const FIX = {
   plain: { ...NONE, text: barState(false, null) },
   // A layout part with text, bold on, moved.
   part: { ...NONE, part: { noun: "the heading", text: true, current: { bold: true, italic: false, hidden: false, moved: true, tone: "accent" }, figure: null }, movable: true },
-  // A layout part without text of its own (the chart's frame).
-  frame: { ...NONE, part: { noun: "the chart", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null }, movable: true },
+  // A layout part without text of its own, with texts inside it (a column).
+  frame: { ...NONE, part: { noun: "the left column", text: false, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null }, movable: true },
+  // The card around a chart slide's chart: no words in it at all.
+  chartFrame: { ...NONE, part: { noun: "the chart", text: false, chart: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: null }, movable: true },
   // A big-number figure the file states as text.
   figure: { ...NONE, part: { noun: "figure 1", text: true, current: { bold: false, italic: false, hidden: false, moved: false }, figure: { text: "40%" } }, movable: true },
   // A block built in code.
@@ -869,6 +871,8 @@ describe("kinds of selection and their primary group", () => {
     expect(selectionKind(shape)).toBe("shape");
     expect(selectionKind(textBox)).toBe("textbox");
     expect(selectionKind(FIX.chart)).toBe("chart");
+    expect(selectionKind(FIX.chartFrame)).toBe("chart-frame");
+    expect(selectionKind(FIX.frame)).toBe("text");
     expect(selectionKind(FIX.coded)).toBe("block");
     expect(selectionKind({ ...NONE, many: { items: [item("title", true), item("kicker", true)] } })).toBe("many-text");
     expect(selectionKind({ ...NONE, many: { items: [item("title", true), item("image", false)] } })).toBe("many-mixed");
@@ -881,6 +885,7 @@ describe("kinds of selection and their primary group", () => {
     }
     expect(PRIMARY.chart).toEqual(["chart.data", "item.delete"]);
     expect(PRIMARY["free-chart"]).toEqual(["chart.data", "layer.back", "layer.backward", "layer.forward", "layer.front", "item.delete"]);
+    expect(PRIMARY["chart-frame"]).toEqual(["layer.back", "layer.backward", "layer.forward", "layer.front", "hide"]);
     expect(PRIMARY.none).toEqual(["slide.layout", "slide.new", "paste"]);
     expect(PRIMARY["many-mixed"]).toEqual(["arrange"]);
   });
@@ -915,6 +920,26 @@ describe("kinds of selection and their primary group", () => {
     expect(v.shown).toBe(true);
     expect(v.disabled).toContain("Change layout");
     expect(runCommand("item.delete", FIX.chart, recorder().a)).toEqual({ refused: v.disabled! });
+  });
+
+  test("a chart slide's chart frame: no text tools at all, its order and Hide", () => {
+    // Nothing about words is drawn, not even off: the card holds a chart and nothing else.
+    for (const id of ["bold", "italic", "colour", "highlight", "size.down", "size", "size.up", "align", "link"] as const) expect(view(id, FIX.chartFrame).shown, id).toBe(false);
+    expect(absent("colour", FIX.chartFrame)).toContain("A chart has no words to format");
+    expect(absent("align", FIX.chartFrame)).toContain("A chart has no words to format");
+    // A column still says to click a text inside it.
+    expect(view("colour", FIX.frame).disabled).toContain("click a text inside it");
+    // Copy and Cut: the chart stays with its slide; a key says how to copy it.
+    for (const id of ["copy", "cut"] as const) {
+      expect(view(id, FIX.chartFrame).shown, id).toBe(false);
+      expect(absent(id, FIX.chartFrame)).toContain("copy the whole slide");
+      expect(runCommand(id, FIX.chartFrame, recorder().a)).toEqual({ refused: absent(id, FIX.chartFrame)! });
+    }
+    // Its order among the layout's parts: off until it is moved, with why; then on.
+    const order = (o: string | null) => ({ ...FIX.chartFrame, part: { ...FIX.chartFrame.part!, current: { ...FIX.chartFrame.part!.current, order: o } } });
+    expect(view("layer.backward", order("Only a part moved by hand has an order of its own."))).toMatchObject({ shown: true, disabled: "Only a part moved by hand has an order of its own." });
+    expect(view("layer.backward", order(null))).toMatchObject({ shown: true, disabled: null });
+    expect(view("hide", FIX.chartFrame).shown).toBe(true);
   });
 
   test("a chart on the layer: Edit data, its place in the order and Delete", () => {

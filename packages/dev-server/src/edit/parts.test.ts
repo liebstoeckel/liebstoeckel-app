@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applySplices, type Splice } from "./splice";
 import { LAYOUT_SCHEMA } from "@liebstoeckel/components/markup";
-import { PART_NAME, layoutParts, partName, partNoun, readParts } from "./parts";
+import { PART_NAME, layoutParts, partName, partNoun, partOptions, readParts } from "./parts";
 import { partChangeOps } from "./model";
 import { planSlideOps } from "./page-ops";
 import { editFrame } from "./frame";
@@ -121,6 +121,13 @@ describe("layoutParts", () => {
         containers: sorted(want.containers),
       });
     }
+  });
+  test("the chart slide's chart frame is the one part that frames a chart", () => {
+    for (const layout of Object.keys(LAYOUT_SCHEMA)) expect(layoutParts(layout)!.charts, layout).toEqual(layout === "ChartSlide" ? ["chart"] : []);
+    const src = `import { ChartSlide } from "@liebstoeckel/components";\nexport default () => <ChartSlide title="Phone" aside={<p>Legend</p>}>\n  <svg width={620} height={420} />\n</ChartSlide>;\n`;
+    expect(partOptions("slides/03.tsx", src, "chart")).toMatchObject({ ok: true, text: false, chart: true });
+    expect(partOptions("slides/03.tsx", src, "aside")).toMatchObject({ ok: true, text: false, chart: false });
+    expect(partOptions("slides/03.tsx", src, "title")).toMatchObject({ ok: true, text: true, chart: false });
   });
   test("a name that is no layout has none", () => {
     expect(layoutParts("toString")).toBeNull();

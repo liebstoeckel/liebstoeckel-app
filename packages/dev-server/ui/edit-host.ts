@@ -43,6 +43,8 @@ export interface EditView {
     name: string;
     noun: string;
     text: boolean;
+    /** It frames the layout's chart (a chart slide's card): no text tools. */
+    chart?: true;
     box: EditBox;
     current: { tone?: string; size?: string; align?: string; bold: boolean; italic: boolean; hidden: boolean; moved: boolean };
     /** A big-number slide's figure as the file states it (or why it cannot be typed). */
@@ -891,7 +893,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     const layer = rawLayer && typeof rawLayer === "object" && typeof (rawLayer as { id?: unknown }).id === "string" ? (rawLayer as LayerView) : undefined;
     const rawFree = (a as { free?: unknown }).free;
     const free = rawFree === null || typeof rawFree === "string" ? { free: rawFree } : {};
-    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true, ...(c.z === 1 || c.z === -1 ? { z: c.z } : {}), ...(c.order === null || typeof c.order === "string" ? { order: c.order as string | null } : {}) }, ...(layer ? { layer } : {}), ...free };
+    const layoutPart: EditView["layoutPart"] = { name, noun: typeof a.noun === "string" ? a.noun : "this part", text: a.text === true, ...((a as { chart?: unknown }).chart === true ? { chart: true as const } : {}), box: at, figure, list, clip, copyWhy, current: { tone: c.tone, size: c.size, align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: c.hidden === true, moved: c.moved === true, ...(c.z === 1 || c.z === -1 ? { z: c.z } : {}), ...(c.order === null || typeof c.order === "string" ? { order: c.order as string | null } : {}) }, ...(layer ? { layer } : {}), ...free };
     if (v.part === "moves" && JSON.stringify(layoutPart) === JSON.stringify(v.layoutPart)) return true;
     set({ part: "moves", layoutPart });
     return true;
@@ -1092,7 +1094,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     return {
       on: v.on,
       text: v.session?.bar ?? null,
-      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null, path: v.layoutPart.name, ...(v.layoutPart.free !== undefined ? { free: v.layoutPart.free } : {}) } : null,
+      part: v.layoutPart ? { noun: v.layoutPart.noun, text: v.layoutPart.text, ...(v.layoutPart.chart ? { chart: true } : {}), current: v.layoutPart.current, figure: v.layoutPart.figure, copyWhy: v.layoutPart.clip ? null : (v.layoutPart.copyWhy ?? null), layer: v.layoutPart.layer ?? null, path: v.layoutPart.name, ...(v.layoutPart.free !== undefined ? { free: v.layoutPart.free } : {}) } : null,
       list: v.layoutPart?.list ?? null,
       block: v.part === "block" ? { noun: v.block?.noun ?? "part", options: v.block?.options ?? null, why: v.block?.options ? null : "This part changed since the slide was shown. Click it again in a moment." } : null,
       sized: sized ? { why: null } : null,

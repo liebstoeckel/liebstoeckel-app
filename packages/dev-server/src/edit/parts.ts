@@ -34,6 +34,9 @@ export interface LayoutParts {
   /** Parts that hold other parts or content (a list, a column, the chart): they
    *  move and resize, and their text is styled through its own parts. */
   containers: readonly string[];
+  /** The parts that frame the layout's chart (a slot in the figure's role): no words of
+   *  their own or inside them, so text tools never apply. */
+  charts: readonly string[];
 }
 
 const partsMemo = new Map<string, LayoutParts>();
@@ -46,6 +49,7 @@ export function layoutParts(layout: string): LayoutParts | null {
   if (known) return known;
   const fixed: string[] = [];
   const containers: string[] = [];
+  const charts: string[] = [];
   const box = (k: LayoutValue["kind"]) => k === "picture" || k === "slot" || k === "object" || k === "number";
   for (const f of Object.values(LAYOUT_SCHEMA[layout]!.props)) {
     if (f.kind === "list") {
@@ -56,6 +60,7 @@ export function layoutParts(layout: string): LayoutParts | null {
     } else if (f.part && !fixed.includes(f.part)) {
       fixed.push(f.part);
       if (box(f.kind)) containers.push(f.part);
+      if (f.kind === "slot" && f.role === "figure") charts.push(f.part);
     }
   }
   const indexed: string[] = [];
@@ -64,7 +69,7 @@ export function layoutParts(layout: string): LayoutParts | null {
     indexed.push(l.part, ...l.pieces.map((p) => `${l.part}.${p}`));
     arrays[l.part] = l.path;
   }
-  const out = { fixed, indexed, arrays, containers };
+  const out = { fixed, indexed, arrays, containers, charts };
   partsMemo.set(layout, out);
   return out;
 }
@@ -188,9 +193,9 @@ export function findPart(file: string, src: string, name: unknown): { found: Lay
 export type PartFigure = { text: string } | { why: string };
 
 /** What a part of this slide takes by hand: it moves and resizes, a text part takes
- *  text styles, and a figure of a big-number slide takes its figure typed. Null
+ *  text styles (`chart`: it frames the layout's chart, so none ever apply), and a figure of a big-number slide takes its figure typed. Null
  *  when the slide does not know it. */
-export function partOptions(file: string, src: string, name: unknown): { ok: true; text: boolean; layout: string; current: PartOverride; figure: PartFigure | null } | { ok: false; why: PartRefusal } {
+export function partOptions(file: string, src: string, name: unknown): { ok: true; text: boolean; chart: boolean; layout: string; current: PartOverride; figure: PartFigure | null } | { ok: false; why: PartRefusal } {
   const f = findPart(file, src, name);
   if ("ok" in f) return f;
   let figure: PartFigure | null = null;
@@ -198,5 +203,6 @@ export function partOptions(file: string, src: string, name: unknown): { ok: tru
     const s = statFigure(file, src, name);
     figure = s.ok ? { text: s.text } : { why: FIGURE_WORDS[s.why] };
   }
-  return { ok: true, text: f.info.text, layout: f.found.layout, current: Object.hasOwn(f.current, name as string) ? f.current[name as string]! : {}, figure };
+  const chart = f.info.index === null && (layoutParts(f.found.layout)?.charts.includes(f.info.base) ?? false);
+  return { ok: true, text: f.info.text, chart, layout: f.found.layout, current: Object.hasOwn(f.current, name as string) ? f.current[name as string]! : {}, figure };
 }

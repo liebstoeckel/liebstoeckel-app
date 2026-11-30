@@ -86,7 +86,8 @@ export interface EditState {
   text: BarState | null;
   /** The selected part of a layout slide (a heading, a bullet), in words; `copyWhy`:
    *  why Copy does not take it (nothing: it does). */
-  part: { noun: string; text: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null; path?: string;
+  /** `chart`: the part frames the layout's chart (a chart slide's card): no words, so no text tools. */
+  part: { noun: string; text: boolean; chart?: boolean; current: PartCurrent; figure: PartFigure | null; copyWhy?: string | null; layer?: LayerView | null; path?: string;
     /** Why it cannot be placed freely (null: it can); left out where the host does not tell. */
     free?: string | null } | null;
   /** The selected part's place among the slide's lists (a bullet, a figure, or the
@@ -439,6 +440,7 @@ const NO_WORDS_MANY = "None of the selected parts has words to format.";
 const MIXED_MANY = "Marks, colours and sizes go on words, and some of the selected parts have none (a picture, a shape). Select only parts with words to format them together.";
 const ONE_AT_A_TIME = "Copy, cut and paste take one part at a time: click one part first.";
 const NO_WORDS_PICTURE = "A picture has no words to format.";
+const NO_WORDS_CHART = "A chart has no words to format. Its data is in Properties when the chart itself is selected.";
 
 /** The selected parts with words of their own, when several are selected. */
 const manyText = (s: EditState) => (s.many ? s.many.items.filter((i) => i.text) : []);
@@ -452,6 +454,7 @@ function manyWords(s: EditState): When {
 /** A selected part without words that never takes text styles (a shape, a picture):
  *  why, else null (a part whose words are inside it says to click them instead). */
 function wordless(s: EditState, shape: string): { absent: string } | null {
+  if (s.part?.chart && !s.part.layer) return { absent: NO_WORDS_CHART };
   if (s.part?.layer && !s.part.text) return { absent: s.part.layer.kind === "image" ? NO_WORDS_PICTURE : shape };
   if (s.picture) return { absent: NO_WORDS_PICTURE };
   return null;
@@ -902,6 +905,8 @@ const styledNow = (c: PartCurrent) => c.moved || !!c.tone || !!c.size || !!c.ali
 const LAYER_ITEM = /^layer\.[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 const COPY_LAYOUT = "Copy and paste of whole parts work on slides made from a layout. Click into a text to copy its words.";
 const COPY_NOT = "Only texts, bullets and figures can be copied by hand.";
+/** Copy and Cut on a chart slide's chart frame: the chart stays with its slide. */
+const COPY_CHART_FRAME = "A chart slide's chart stays with its slide: copy the whole slide in the slide list, or put a chart of its own on any slide with Insert > Chart.";
 const PASTE_KEYS = "Nothing copied here yet. To paste from another app, press Ctrl+V (Cmd+V on a Mac).";
 
 /** Why the selection is never copied, cut or pasted onto by hand (left out of the
@@ -1160,6 +1165,7 @@ const CLIPBOARD: readonly Command[] = [
     keyWhen: "with a part selected (while typing: the words selected)",
     when(s) {
       if (s.text) return "hidden";
+      if (s.part?.chart && !s.part.layer && !s.many) return { absent: COPY_CHART_FRAME };
       const why = clipWhy(s);
       if (why) return why;
       return s.part?.copyWhy ? { disabled: s.part.copyWhy } : "shown";
@@ -1176,6 +1182,7 @@ const CLIPBOARD: readonly Command[] = [
     changes: true,
     when(s) {
       if (s.text) return "hidden";
+      if (s.part?.chart && !s.part.layer && !s.many) return { absent: COPY_CHART_FRAME };
       const why = clipWhy(s);
       if (why) return why;
       // Several that copy together leave their lists (or the slide) as Delete takes them.
@@ -1296,7 +1303,7 @@ export const COMMANDS: readonly Command[] = [
     icon: "align-left",
     keys: [],
     changes: true,
-    when: (s) => (s.many ? manyWords(s) : !s.part || (s.part.layer && !s.part.text) ? "hidden" : s.part.text ? "shown" : s.picture ? { absent: NO_WORDS_PICTURE } : { disabled: NO_TEXT_ALIGN }),
+    when: (s) => (s.many ? manyWords(s) : !s.part || (s.part.layer && !s.part.text) ? "hidden" : s.part.text ? "shown" : s.picture ? { absent: NO_WORDS_PICTURE } : s.part.chart ? { absent: NO_WORDS_CHART } : { disabled: NO_TEXT_ALIGN }),
     state: (s) => ({ value: s.many ? common(manyText(s), "align") : (s.part?.current.align ?? null) }),
     options: () => [...ALIGNS.map((x) => ({ value: x.value as string, label: x.label as string })), AS_SET],
     run(s, a, arg) {
@@ -1865,9 +1872,10 @@ export function commandView(id: CommandId, s: EditState): { id: CommandId; title
 // ---- what kind of thing is selected, and the commands that come first for it ----
 
 /** The kinds of selection the toolbar and the menus lay out for: a text part (or words
- *  being typed), a bullet or figure whole, a picture, a shape, a text box, a chart, an
- *  MDX block, several parts (all with words, or a mix), nothing. */
-export type SelectionKind = "none" | "text" | "item" | "picture" | "shape" | "textbox" | "chart" | "free-chart" | "block" | "many-text" | "many-mixed";
+ *  being typed), a bullet or figure whole, a picture, a shape, a text box, a chart, the
+ *  frame around a chart slide's chart, an MDX block, several parts (all with words, or a
+ *  mix), nothing. */
+export type SelectionKind = "none" | "text" | "item" | "picture" | "shape" | "textbox" | "chart" | "free-chart" | "chart-frame" | "block" | "many-text" | "many-mixed";
 
 export function selectionKind(s: EditState): SelectionKind {
   if (s.many && !s.text) return s.many.items.every((i) => i.text) ? "many-text" : "many-mixed";
@@ -1875,6 +1883,7 @@ export function selectionKind(s: EditState): SelectionKind {
   if (layer) return layer.kind === "text" ? "textbox" : layer.kind === "image" ? "picture" : layer.kind === "chart" ? "free-chart" : s.text ? "textbox" : "shape";
   if (s.picture && !s.text) return "picture";
   if (s.sized) return "chart";
+  if (s.part?.chart && !s.text) return "chart-frame";
   if (!s.text && s.part && s.list && s.list.index !== null && !s.list.piece) return "item";
   if (s.text || s.part) return "text";
   if (s.block) return "block";
@@ -1898,6 +1907,9 @@ export const PRIMARY: Readonly<Record<SelectionKind, readonly CommandId[]>> = {
   textbox: [...TEXT_COMMANDS, ...ORDER_COMMANDS],
   chart: ["chart.data", "item.delete"],
   "free-chart": ["chart.data", ...ORDER_COMMANDS, "item.delete"],
+  // The card around a chart slide's chart: where it sits and in which order (its data is
+  // the chart's own, a click on the bars).
+  "chart-frame": [...ORDER_COMMANDS, "hide"],
   block: ["block.up", "block.down", "block.delete"],
   "many-text": [...TEXT_COMMANDS, "arrange"],
   "many-mixed": ["arrange"],

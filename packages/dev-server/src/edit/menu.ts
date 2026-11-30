@@ -119,6 +119,7 @@ const MENUS: Readonly<Record<SelectionKind, { head: readonly Entry[]; tail: read
   textbox: { head: [...TEXT, ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
   chart: { head: ["chart.data"], tail: [ARRANGE, ...DELETE, "ask"] },
   "free-chart": { head: ["chart.data", ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
+  "chart-frame": { head: [ORDER], tail: [ARRANGE, ...DELETE, "ask"] },
   block: { head: [MOVE], tail: [...DELETE, "ask"] },
   "many-text": { head: ["bold", "italic", "colour", SIZE, "align", "arrange"], tail: [MANY_ARRANGE, ...DELETE] },
   "many-mixed": { head: ["arrange"], tail: [MANY_ARRANGE, ...DELETE] },

@@ -28,6 +28,8 @@ export interface PartView {
   name: string;
   noun: string;
   text: boolean;
+  /** It frames the layout's chart (a chart slide's card): no words, so no text tools. */
+  chart?: true;
   current: PartCurrent;
   figure: PartFigure | null;
   list: ListState | null;
@@ -70,6 +72,7 @@ export function partView(file: string, src: string, name: string): PartView | nu
     name,
     noun: partNoun(name),
     text: o.text,
+    ...(o.chart ? { chart: true as const } : {}),
     // Hidden either way (a part kept in its space too): Show takes either off.
     current: { tone: c.tone, size: c.size, ...(stepOf(c.step) ? { step: c.step } : {}), align: c.align, bold: c.bold === true, italic: c.italic === true, hidden: partHidden(c.hidden) !== null, moved: c.x !== undefined || c.y !== undefined || c.w !== undefined || c.h !== undefined, z: partZ(c.z), order: orderWhy(file, src, name) },
     figure: o.figure,
