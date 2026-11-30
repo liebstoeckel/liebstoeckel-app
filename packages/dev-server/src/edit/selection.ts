@@ -111,6 +111,26 @@ export function wordAt(text: string, offset: number): { from: number; to: number
   return { from, to };
 }
 
+/** A place in a text, carried through a change someone else made to that text, so it
+ *  stays next to the same characters: words put in before it move it on by their
+ *  length, words after it leave it, words taken out before it move it back. A place
+ *  inside the words the change replaced goes to the end of what replaced them. (The
+ *  change is read as the one run that differs between the two texts; where that run
+ *  could sit at more than one place, the earliest is taken.)
+ *  Self-contained: the deck's page runs it. */
+export function followChange(before: string, after: string, offset: number): number {
+  const at = Math.max(0, Math.min(offset, before.length));
+  if (before === after) return at;
+  const max = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < max && before.charCodeAt(head) === after.charCodeAt(head)) head++;
+  let tail = 0;
+  while (tail < max - head && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail++;
+  if (at <= head) return at;
+  if (at >= before.length - tail) return at + after.length - before.length;
+  return after.length - tail;
+}
+
 /** What happened to the selection. */
 export type SelectionEvent =
   /** The person pressed on the slide (as the page sees it). */

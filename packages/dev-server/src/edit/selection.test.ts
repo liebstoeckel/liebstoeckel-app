@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { PART_NAME } from "./parts";
 import { LAYER_PATH } from "./model/layer";
-import { LOOSE_TEXT, SELECT_LAYER, SELECT_MAX, SELECT_PART, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
+import { LOOSE_TEXT, SELECT_LAYER, SELECT_MAX, SELECT_PART, followChange, marqueeItems, pickPath, pressIntent, reduceSelection, sameSelection, wordAt, type Selection } from "./selection";
+import * as Y from "yjs";
+import { editFrameSource } from "./frame";
 
 const press = (sel: Selection | null, item: string | null, clicks = 1, text: { value: string; offset: number } | null = { value: "Revenue grew in Q3", offset: 9 }) =>
   reduceSelection(sel, { type: "press", slide: 2, item, text, clicks }).selection;
@@ -196,5 +198,48 @@ describe("wordAt", () => {
     expect(wordAt("up 19% now", 5)).toEqual({ from: 3, to: 5 });
     expect(wordAt("x -- y", 3)).toEqual({ from: 2, to: 4 });
     expect(wordAt("", 0)).toEqual({ from: 0, to: 0 });
+  });
+});
+
+describe("followChange: the caret through another editor's change to its text", () => {
+  test("words put in before the caret move it on; after it, they leave it", () => {
+    // The caret at the end of the person's words, another editor types at the start.
+    expect(followChange("Train the dispatch team XY700", "Bt700 Train the dispatch team XY700", 29)).toBe(35);
+    expect(followChange("Train the dispatch team", "Train the dispatch team soon", 5)).toBe(5);
+    expect(followChange("Train the dispatch team", "Train the new dispatch team", 18)).toBe(22);
+    expect(followChange("Train the dispatch team", "Train the new dispatch team", 6)).toBe(6);
+  });
+  test("words taken out before the caret move it back; a caret inside them goes to where they were", () => {
+    expect(followChange("Bt Train the team", "Train the team", 17)).toBe(14);
+    expect(followChange("Bt Train the team", "Train the team", 1)).toBe(0);
+    expect(followChange("Train the whole team", "Train the new team", 13)).toBe(13);
+    expect(followChange("Train the whole team", "Train the team", 13)).toBe(10);
+  });
+  test("an unchanged text, an empty one, a place past the end", () => {
+    expect(followChange("abc", "abc", 2)).toBe(2);
+    expect(followChange("", "new", 0)).toBe(0);
+    expect(followChange("abc", "", 2)).toBe(0);
+    expect(followChange("abc", "xabc", 9)).toBe(4);
+  });
+  test("the same moment as the live document merges it: A's caret at its end, B's words at the start", () => {
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "Train the dispatch team");
+    const b = new Y.Doc();
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    a.getText("t").insert(23, " XY700");
+    const before = a.getText("t").toString();
+    const caret = before.length;
+    b.getText("t").insert(0, "Bt700 ");
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b, Y.encodeStateVector(a)));
+    const after = a.getText("t").toString();
+    expect(after).toBe("Bt700 Train the dispatch team XY700");
+    const at = followChange(before, after, caret);
+    // Enter there cuts the bullet after the person's words, not before them.
+    expect([after.slice(0, at), after.slice(at)]).toEqual(["Bt700 Train the dispatch team XY700", ""]);
+  });
+  test("runs on its own in the page, and the page gets it", () => {
+    const alone = new Function(`return (${followChange.toString()})`)() as typeof followChange;
+    expect(alone("team XY", "Bt team XY", 7)).toBe(10);
+    expect(editFrameSource({ preview: "p", editor: "e" })).toContain(followChange.toString());
   });
 });

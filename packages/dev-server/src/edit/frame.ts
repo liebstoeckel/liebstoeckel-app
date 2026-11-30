@@ -35,7 +35,7 @@
 // snapping) come in as arguments.
 
 import { keyName, pageKeeps } from "./key-name";
-import { pressIntent, wordAt } from "./selection";
+import { followChange, pressIntent, wordAt } from "./selection";
 import { freeSpot, placeOnCanvas, snapBox, snapEdges } from "./arrange";
 import type { ListKey, ListText } from "./model/keys";
 
@@ -58,6 +58,7 @@ export interface EditFrameKeys {
   edges: typeof snapEdges;
   spot: typeof freeSpot;
   inside: typeof placeOnCanvas;
+  follow: typeof followChange;
 }
 
 export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
@@ -2756,6 +2757,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     /** A text's base was the slide's new text (nothing of the person's waited there);
      *  another editor's text arrived where something of theirs waits. */
     let adopted = false;
+    /** The caret noted for the text moved with another editor's words. */
+    let followed = false;
     let theirs = false;
     let rootMoved = false;
     // Did the slide write into the text being edited (React sets a text node's value
@@ -2783,6 +2786,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // Nothing of the person's is waiting to be saved here: the slide's new text
       // (an undo, someone else's edit) is simply the text now.
       if (!unsaved(s, t) && !s.inflight && t.theirs === undefined) {
+        // The caret and the selected words stay next to the characters they were at:
+        // words the other editor put in before them move them on, so a key that acts
+        // at the caret (Enter, Tab, Backspace, a letter) acts where the person was.
+        const memo = caretMemo;
+        if (memo && memo.anchor.t === t) memo.anchor.offset = keys.follow(t.latest, shown, memo.anchor.offset);
+        if (memo && memo.focus.t === t) memo.focus.offset = keys.follow(t.latest, shown, memo.focus.offset);
+        if (memo && (memo.anchor.t === t || memo.focus.t === t)) followed = true;
         t.original = shown.replace(/\u00a0/g, t.nbsp ? "\u00a0" : " ");
         t.latest = shown;
         adopted = true;
@@ -2821,8 +2831,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         owner.setAttribute("data-lst-editing", "");
       }
     }
+    // Its place in the whole text, for what reads the caret from there (a key while the
+    // page has no selection in the text, a rebuild that finds the text again).
+    const m = caretMemo;
+    if (followed && m) {
+      const a = charsBefore(s.root, m.anchor.t.node, m.anchor.offset);
+      const f = charsBefore(s.root, m.focus.t.node, m.focus.offset);
+      m.chars = a !== null && f !== null ? { a, f } : null;
+    }
     // The caret goes back where the person was typing, also when the text is the same.
-    if (touched || rootMoved) restoreCaret(s);
+    if (touched || rootMoved || followed) restoreCaret(s);
     // Fresh stamps once nothing is in flight: the build's offsets are the truth.
     if (stampsMoved && !s.inflight) {
       for (const t of s.tracked) {
@@ -4309,10 +4327,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
 /** The functions the page shares with the editor (its key router, its click rule, the
  *  word, the snapping its Align shares the geometry of). */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas };
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()} })`;
 }
