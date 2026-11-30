@@ -98,6 +98,12 @@ function overrideOf(parts: Parts | undefined, name: string): PartOverride | null
   return o && typeof o === "object" && !Array.isArray(o) ? (o as PartOverride) : null;
 }
 
+/** Whether part `name` has a width or a height set by hand. */
+export function partSized(parts: Parts | undefined, name: string): boolean {
+  const o = overrideOf(parts, name);
+  return !!o && (num(o.w) !== null || num(o.h) !== null);
+}
+
 /** The look of part `name`: nothing at all when it has no override and no marker
  *  is asked for, so a slide without hand edits renders as it always did. `sizeClass`:
  *  the classes the layout sizes the part's text with, which a `step` multiplies. */

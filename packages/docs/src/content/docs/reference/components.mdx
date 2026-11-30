@@ -193,7 +193,7 @@ remove yourself.
 | Key | Meaning |
 | --- | --- |
 | `x`, `y` | shift the part from the place the layout gives it, in canvas pixels (as `Box` does) |
-| `w`, `h` | its width and height in canvas pixels; a height holds also where the layout would otherwise stretch or shrink the part (a picture filling a column), and a width also where the layout lets the part grow with its row (a `ChartSlide`'s chart frame beside the heading takes no more than `w`; where the row has less room, it keeps to the room) |
+| `w`, `h` | its width and height in canvas pixels; a height holds also where the layout would otherwise stretch or shrink the part (a picture filling a column), and a width also where the layout lets the part grow with its row (a `ChartSlide`'s chart frame beside the heading takes no more than `w`; where the row has less room, it keeps to the room). A `ChartSlide` chart frame with a `w` or an `h` fits its chart: a chart drawn wider (or, with an `h`, taller) than the frame is scaled down to fit, never up, and its own `width` and `height` stay as written |
 | `tone` | a brand colour for its text |
 | `step` | its text one or more steps larger (up to `8`) or smaller (down to `-4`) than the layout makes it, each step 1.125 times the one below, from the size the layout worked out (a heading sized to its length included) |
 | `size` | a fixed size from `Text`'s scale for its text, as older decks write it (with `step`, the step goes from it) |

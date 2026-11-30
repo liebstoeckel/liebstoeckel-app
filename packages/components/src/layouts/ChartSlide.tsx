@@ -1,7 +1,8 @@
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import type { ChartSlidePart, Parts } from "../markup";
-import { editMarks, partAll, partPlace, RichText, richMark } from "./edit";
+import { editMarks, partAll, partPlace, partSized, RichText, richMark } from "./edit";
+import { FitToFrame } from "./fit";
 import { withLayer, type LayerItem, type LayerLooks } from "../layer";
 import { Caption, Kicker, SlideHeading, layoutEase, KICKER_SIZE, KICKER_LOOK, headingLook, ledeLook } from "./primitives";
 
@@ -72,7 +73,9 @@ export function ChartSlide({
         className="flex flex-1 items-center justify-center overflow-hidden rounded-3xl border border-border bg-surface/30 p-6 backdrop-blur-sm"
         {...partPlace(parts, "chart", m)}
       >
-        {children}
+        {/* A frame sized by hand fits its chart to it rather than cutting it off; an
+            unsized frame draws the chart exactly as it always did. */}
+        {partSized(parts, "chart") ? <FitToFrame>{children}</FitToFrame> : children}
       </motion.div>
     </div>
   ), looks, parts);

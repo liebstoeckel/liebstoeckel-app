@@ -300,6 +300,20 @@ describe("parts", () => {
     const chart = render(ChartSlide as ComponentType<never>, { title: "T", parts: { chart: { w: 420 } }, children: createElement("svg", { width: 620, height: 420 }) });
     expect(chart).toMatch(/class="flex flex-1 items-center[^"]*" style="width:420px;max-width:420px/);
   });
+  test("a chart frame sized by hand fits its chart to it; an unsized one draws it as before", () => {
+    const svg = createElement("svg", { width: 620, height: 420 });
+    // Sized: the chart sits in the fitting box (it scales down once the page has measured it).
+    for (const parts of [{ chart: { w: 496 } }, { chart: { h: 300 } }]) {
+      const html = render(ChartSlide as ComponentType<never>, { title: "T", parts, children: svg });
+      expect(html).toMatch(/<div style="flex:none"><div style="display:flex;align-items:center;justify-content:center;width:max-content"><svg width="620" height="420"><\/svg><\/div><\/div><\/div>/);
+    }
+    // Moved only, or not touched: the chart is the frame's own child, as it always was.
+    for (const parts of [undefined, { chart: { x: 40 } }, { title: { w: 300 } }]) {
+      const html = render(ChartSlide as ComponentType<never>, { title: "T", parts, children: svg });
+      expect(html).toContain('backdrop-blur-sm"');
+      expect(html).not.toContain("max-content");
+    }
+  });
   test("values outside the closed sets and inherited keys do nothing", () => {
     const plain = render(TitleSlide as ComponentType<never>, { title: "T" });
     const parts = JSON.parse('{"__proto__": {"x": 5}, "constructor": {"x": 5}}');
