@@ -93,8 +93,12 @@ export type LayerChartCell = string | number | boolean;
  *  `points`), in the row schema of the registry chart that draws it. */
 export type LayerChartRow = Record<string, LayerChartCell | Array<Record<string, LayerChartCell>>>;
 
-/** A chart the deck vendored from the registry, drawn at the item's size. */
-export type LayerChartComponent = ComponentType<{ data: LayerChartRow[]; width: number; height: number }>;
+/** A chart the deck vendored from the registry, drawn at the item's size. Any component
+ *  that takes `data`, `width` and `height` fits (each chart types its own rows). */
+export type LayerChartComponent = ComponentType<{ data?: never; width?: number; height?: number }>;
+
+/** How the layer calls a chart: its checked rows, at the item's size. */
+type DrawnChart = ComponentType<{ data: LayerChartRow[]; width: number; height: number }>;
 
 /** A registry chart of the deck placed freely: the component by the name its import gives
  *  it (`import { BarChart } from "../charts/BarChart"`, then `chart: BarChart`), its rows,
@@ -393,7 +397,7 @@ class ChartGuard extends Component<{ children: ReactNode }, { failed: boolean }>
 }
 
 function ChartItem({ item }: { item: LayerChart }) {
-  const Chart = item.chart;
+  const Chart = item.chart as unknown as DrawnChart;
   const h = item.h ?? Math.round(item.w * 0.7);
   return (
     <ChartGuard>
