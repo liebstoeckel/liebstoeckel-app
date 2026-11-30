@@ -192,22 +192,53 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** Run once the text being edited is saved and let go (or after a moment). */
   let afterEnd: { run: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
   const afterSave = (run: () => void) => {
+    // One asked for before still waits: both run (an Undo pressed twice is two steps).
+    const before = afterEnd?.run;
     if (afterEnd) clearTimeout(afterEnd.timer);
+    const all = before
+      ? () => {
+          before();
+          run();
+        }
+      : run;
     afterEnd = {
-      run,
+      run: all,
       timer: setTimeout(() => {
         afterEnd = null;
-        run();
+        all();
       }, 800),
     };
     textPick = 0;
     post({ type: "edit-stop" });
   };
+  /** Every change to the history (Undo, Redo, a fresh text box taken back) runs here, one
+   *  after the other. A key pressed while one is on its way waits its turn: a Redo pressed
+   *  right after an Undo, before the server's answer to it came back, finds the step the
+   *  Undo put on the redo stack instead of an empty one. */
+  let history: Promise<void> = Promise.resolve();
+  /** History changes queued or running: Undo and Redo keys are taken meanwhile. */
+  let historyBusy = 0;
+  const queueHistory = (run: () => Promise<void>): Promise<void> => {
+    historyBusy++;
+    const next = history
+      .then(run)
+      .catch(() => {})
+      .finally(() => {
+        historyBusy--;
+        set({});
+      });
+    history = next;
+    return next;
+  };
   /** Undo and redo: typing not saved yet is saved first, then the step goes (a typing
    *  session's saves in one text are one step). */
   const undoOrRedo = (fromRedo: boolean) => {
-    if (v.session) afterSave(() => void runUndo(fromRedo));
-    else void runUndo(fromRedo);
+    // The page is asked to save at once, the step goes in its turn.
+    const typed = v.session ? new Promise<void>((done) => afterSave(done)) : null;
+    void queueHistory(async () => {
+      if (typed) await typed;
+      await runUndo(fromRedo);
+    });
   };
   /** The one selection value, from what the page picked and the server accepted. */
   const selectionNow = (): Selection | null => {
@@ -371,7 +402,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** A text box left with no words when typing in it ends goes, as one undo step with
    *  its last typing; one just put on the slide and left as it came (nothing typed) is
    *  taken back with its insert, so Undo has nothing to take back for it. */
-  const dropEmptyBox = async (path: string, session: number, slide: number) => {
+  const dropEmptyBox = (path: string, session: number, slide: number) => queueHistory(() => takeBackBox(path, session, slide));
+  const takeBackBox = async (path: string, session: number, slide: number) => {
     const a = (await ask({ action: "box", slideIndex: slide, path })) as Answer & { left?: unknown };
     if (a.ok !== true || (a.left !== "blank" && a.left !== "start") || !v.on || currentSlide() !== slide) return;
     const top = undo[undo.length - 1];
@@ -379,9 +411,14 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       const f = fresh;
       if (!f || f.path !== path || !top || f.step !== top) return;
       fresh = null;
+      // Off the stack before the file goes back: nothing else takes this step meanwhile.
+      undo.pop();
       const r = await ask({ action: "ops", undo: { file: top.file, splices: top.splices } });
-      if (r.ok !== true) return;
-      if (undo[undo.length - 1] === top) undo.pop();
+      if (r.ok !== true) {
+        undo.push(top);
+        set({});
+        return;
+      }
     } else {
       const r = await request(slide, { kind: "ops", ops: [{ op: "remove", path }] });
       if (r.ok !== true) return;
@@ -1136,8 +1173,10 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       picture: null,
       movable: v.part === "block" || v.part === "moves" || !!v.layoutPart || !!v.many,
       boxes: boxes && boxes.slide === currentSlide() ? boxes.at : null,
-      canUndo: v.canUndo,
-      canRedo: v.canRedo,
+      // While a history change is on its way, Undo and Redo are taken and wait their turn;
+      // one that finds nothing left by then does nothing.
+      canUndo: v.canUndo || historyBusy > 0,
+      canRedo: v.canRedo || historyBusy > 0,
       rail: null,
       // Text boxes and shapes go on the slide by hand; pictures are the agent's here (the
       // deck's folder holds them). The server says why a slide takes none.

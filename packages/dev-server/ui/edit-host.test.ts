@@ -515,6 +515,94 @@ test("a block moves with Alt+Down through the dev server, stays selected, and Un
   expect(posted).toContainEqual(expect.objectContaining({ type: "edit-select", slide: 0, pick: block }));
 });
 
+test("Redo pressed before the Undo's answer came back waits for it and puts the change back", async () => {
+  const block = { kind: "block", file: "slides/01.mdx", from: 10, to: 16 };
+  // The Undo's answer is held back, as on a busy host: the file is written, the shell
+  // has not heard yet.
+  let release: (() => void) | null = null;
+  const undos: Array<{ splices: unknown }> = [];
+  handler = (b) => {
+    if (b.action === "hit") return { ok: true, kind: "block", options: { up: true, down: true, remove: true }, why: null };
+    if (b.action === "ops" && b.request) return { ok: true, file: "slides/01.mdx", inverse: [{ from: 18, to: 24, expect: "moved", insert: "" }], select: { file: "slides/01.mdx", from: 18, to: 24, kind: "block" } };
+    if (b.action === "ops" && b.undo) {
+      undos.push(b.undo as { splices: unknown });
+      const inverse = [{ from: 10, to: 10, expect: "", insert: undos.length === 1 ? "undone" : "redone" }];
+      if (undos.length > 1) return { ok: true, file: "slides/01.mdx", inverse };
+      return new Promise((done) => (release = () => done({ ok: true, file: "slides/01.mdx", inverse })));
+    }
+    return { ok: false };
+  };
+  fromFrame({ type: "edit-hit", how: "pick", seq: 9, slide: 0, what: { ...block, tag: "p" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  pageKey("ArrowDown", { alt: true });
+  await settle();
+  expect(host.view().canUndo).toBe(true);
+  pageKey("z", { ctrl: true });
+  pageKey("Z", { ctrl: true, shift: true });
+  await settle();
+  // Only the Undo is on its way; the Redo is taken, not refused, and says nothing.
+  expect(undos).toHaveLength(1);
+  expect(host.view().notice).toBeNull();
+  release!();
+  await settle();
+  expect(undos).toHaveLength(2);
+  // The Redo sent what the Undo's answer said brings the change back.
+  expect(undos[1]!.splices).toEqual([{ from: 10, to: 10, expect: "", insert: "undone" }]);
+  expect(host.view().canRedo).toBe(false);
+  expect(host.view().canUndo).toBe(true);
+  expect(host.view().notice).toBeNull();
+  // With the queue empty, a Redo with nothing to redo is off again.
+  expect(host.state().canRedo).toBe(false);
+});
+
+test("Ctrl+Z pressed while a fresh text box left as it came is taken back undoes the change before it", async () => {
+  let release: (() => void) | null = null;
+  const undos: Array<{ splices: unknown }> = [];
+  const prev = [{ from: 1, to: 1, expect: "", insert: "before" }];
+  const insert = [{ from: 40, to: 60, expect: "<Text>", insert: "" }];
+  handler = (b) => {
+    if (b.action === "hit") return { ok: true, marks: true };
+    if (b.action === "box") return { ok: true, left: "start" };
+    if (b.action === "ops" && b.request) {
+      const ops = (b.request as { ops: Array<{ op: string }> }).ops;
+      if (ops[0]!.op === "insert") return { ok: true, file: "slides/01.tsx", inverse: insert, selection: { path: "layer.0" } };
+      return { ok: true, file: "slides/01.tsx", inverse: prev };
+    }
+    if (b.action === "ops" && b.undo) {
+      undos.push(b.undo as { splices: unknown });
+      const inverse = [{ from: 1, to: 1, expect: "", insert: "again" }];
+      if (undos.length > 1) return { ok: true, file: "slides/01.tsx", inverse };
+      return new Promise((done) => (release = () => done({ ok: true, file: "slides/01.tsx", inverse })));
+    }
+    return { ok: false };
+  };
+  // A change, then a text box put on the slide.
+  host.actions.edit({ ops: [{ op: "remove", path: "subtitle" }] } as never);
+  await settle();
+  host.actions.edit({ ops: [{ op: "insert", list: "layer", value: { kind: "text" } }] } as never);
+  await settle();
+  // Typing in it starts and ends with nothing typed: the box is taken back.
+  fromFrame({ type: "edit-hit", how: "pick", seq: 20, slide: 0, what: { kind: "text", target: { kind: "rich", original: "Text", nth: 0, of: 1, part: "layer.0" } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  fromFrame({ type: "edit-text", phase: "end", session: 20 });
+  await settle();
+  expect(undos).toHaveLength(1);
+  expect(undos[0]!.splices).toEqual(insert);
+  // The box is back off the file, its answer not in yet: Ctrl+Z waits for it.
+  pageKey("z", { ctrl: true });
+  await settle();
+  expect(undos).toHaveLength(1);
+  release!();
+  await settle();
+  // It took back the change before the box, not the box a second time.
+  expect(undos).toHaveLength(2);
+  expect(undos[1]!.splices).toEqual(prev);
+  expect(host.view().canUndo).toBe(false);
+  // Redo has the change, nothing for the box.
+  expect(host.view().canRedo).toBe(true);
+  expect(host.view().notice).toBeNull();
+});
+
 test("Delete takes the block out and says how it comes back", async () => {
   handler = (b) => (b.action === "hit" ? { ok: true, kind: "block", options: { up: false, down: true, remove: true }, why: null } : { ok: true, file: "slides/01.mdx", inverse: [{ from: 0, to: 0, expect: "", insert: "x" }] });
   fromFrame({ type: "edit-hit", how: "pick", seq: 9, slide: 0, what: { ...{ kind: "item", file: "slides/01.mdx", from: 4, to: 9 }, tag: "li" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
