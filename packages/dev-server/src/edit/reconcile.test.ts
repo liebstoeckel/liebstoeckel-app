@@ -79,6 +79,33 @@ describe("reconcileText", () => {
     expect(d.view).toMatchObject({ base: "Bt Train", mine: "Bt Train X", theirs: null, slide: null });
   });
 
+  test("refused before the slide draws the other editor's change: nothing is decided until it does, then it goes under the typing", () => {
+    // The person's key and the save at Esc reached the editor after the other editor's
+    // change, so the save is refused as behind its file before the slide drew that change.
+    const v = view("Train the dispatch team XY", { mine: "Train the dispatch team XQ", dom: "Train the dispatch team XQ" });
+    const refused = run({ view: v, now: "Train the dispatch team XQ", mode: "rebase", caret: [26] });
+    expect(refused).toMatchObject({ kind: "same", write: null, caret: [26] });
+    expect(refused.view).toMatchObject({ base: "Train the dispatch team XY", mine: "Train the dispatch team XQ", theirs: null, slide: null });
+    // The slide draws it a moment later: the typing goes onto it, the caret after it.
+    const drawn = run({ view: refused.view, now: "Bt Train the dispatch team XY", wrote: true, mode: "rebase", caret: [26] });
+    expect(drawn).toMatchObject({ kind: "rebased", write: "Bt Train the dispatch team XQ", caret: [29] });
+    expect(drawn.view).toMatchObject({ base: "Bt Train the dispatch team XY", mine: "Bt Train the dispatch team XQ", dom: "Bt Train the dispatch team XQ", theirs: null, slide: null });
+  });
+
+  test("held while the node shows a text the page never saw drawn: the next call decides it all the same", () => {
+    // The redraw came in records the page did not act on (they were taken as the
+    // person's input): no write is noted, but the node is not what the page last saw.
+    const v = view("Train XY", { mine: "Train XQ", dom: "Train XQ" });
+    const r = run({ view: v, now: "Bt Train XY", mode: "rebase", caret: [8] });
+    expect(r).toMatchObject({ kind: "rebased", write: "Bt Train XQ", caret: [11] });
+    // A save on its way instead: held with the slide's text noted, and decided by its answer.
+    const h = run({ view: v, now: "Bt Train XY", sent: "Train XQ", inflight: true, caret: [8] });
+    expect(h).toMatchObject({ kind: "held", write: "Train XQ", caret: [8] });
+    expect(h.view.slide).toBe("Bt Train XY");
+    const d = run({ view: h.view, now: "Train XQ", mode: "rebase", caret: [8] });
+    expect(d).toMatchObject({ kind: "rebased", write: "Bt Train XQ", caret: [11] });
+  });
+
   test("unsaved typing and another editor's text: kept apart, nothing saved over it", () => {
     const v = view("Begin here", { mine: "Begin here XY", dom: "Begin here XY" });
     const r = run({ view: v, now: "Start Begin here", wrote: true, caret: [13] });
