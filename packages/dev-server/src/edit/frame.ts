@@ -44,7 +44,7 @@
 
 import { keyName, pageKeeps } from "./key-name";
 import { followChange, pressIntent, wordAt } from "./selection";
-import { entryAfterSave, entryFromStamp, rebaseText, reconcileText, REFUSED_KEY, refusedKeyAction, typedOver, type ReconcileMode, type RefusedKey, type TextView } from "./reconcile";
+import { entryAfterSave, entryFromStamp, openedRange, rebaseText, reconcileText, REFUSED_KEY, refusedKeyAction, typedOver, type ReconcileMode, type RefusedKey, type TextView } from "./reconcile";
 import { freeSpot, placeOnCanvas, snapBox, snapEdges } from "./arrange";
 import type { ListKey, ListText } from "./model/keys";
 
@@ -74,6 +74,7 @@ export interface EditFrameKeys {
   stampEntry: typeof entryFromStamp;
   savedEntry: typeof entryAfterSave;
   refusedKey: typeof refusedKeyAction;
+  opened: typeof openedRange;
   policy: RefusedKey;
 }
 
@@ -288,7 +289,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   /** A click the editor found ahead of the slide (its stamps, or a layout text's words,
    *  were behind the file): asked again once the slide caught up, for a moment. */
-  let staleClick: { caret: { node: Text; offset: number }; range: Chars; until: number; owner: HTMLElement; rich: boolean } | null = null;
+  /** An ask the editor refused because its file had changed (another editor): asked again
+   *  once the slide draws that change, with the place in the text it was taken in. */
+  let staleClick: { caret: { node: Text; offset: number }; range: Chars; shown: string; typed: string; until: number; owner: HTMLElement; rich: boolean } | null = null;
   /** What the editor asked to have selected (after an Undo), held until the slide
    *  shows it: a part, and maybe a stretch of its text. */
   let want: { slide: number; pick: { kind: "part"; part: string } | { kind: "block" | "item"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number }; text: Chars | null; expect: string | null; until: number; was?: string | null } | null = null;
@@ -2405,10 +2408,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     // text is theirs now, and the caret or the selected words follow them.
     settleTexts(session, "decide");
     root.focus({ preventScroll: true });
-    const len = shown.length;
-    const was = b.shown ?? shown;
-    const a = Math.min(keys.follow(was, shown, b.range.a), len);
-    const f = Math.min(keys.follow(was, shown, b.range.f), len);
+    const { a, f } = keys.opened({ range: b.range, shown: b.shown ?? shown }, shown, keys.follow);
     const pa = pointAt(root, a, a < f);
     const pf = pointAt(root, f, false);
     if (pa && pf && (a !== f || pa.node !== b.caret.node || pa.offset !== b.caret.offset)) {
@@ -2578,24 +2578,25 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
   /** Ask the editor whether a text can be changed (it answers edit-select), with where
    *  its caret or selection goes once it can. */
-  const ask = (what: Exclude<ReturnType<typeof editable>, { miss: unknown }>, caret: { node: Text; offset: number }, range: Chars, typed = "") => {
+  const ask = (what: Exclude<ReturnType<typeof editable>, { miss: unknown }>, caret: { node: Text; offset: number }, range: Chars, typed = "", shown?: string) => {
     const id = ++seq;
-    pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, nth: what.nth, of: what.of, caret, range, typed, shown: what.owner.textContent ?? "" };
+    pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, nth: what.nth, of: what.of, caret, range, typed, shown: shown ?? what.owner.textContent ?? "" };
     post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "text", target: what.target }, rect: rectOf(what.owner.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
   };
   const missAt = (el: Element | null, why: string) => {
     const r = el?.getBoundingClientRect();
     if (r) post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(r), vw: vw(), vh: vh(), why });
   };
-  /** Edit the text clicked: the caret where it landed, the word under it, or all of it. */
-  const begin = (hit: { node: Text; offset: number }, how: "caret" | "word" | "all" | Chars = "caret") => {
+  /** Edit the text clicked: the caret where it landed, the word under it, or all of it.
+   *  (Asked again after a refusal: the characters, in the text `shown` they were taken in.) */
+  const begin = (hit: { node: Text; offset: number }, how: "caret" | "word" | "all" | Chars = "caret", again?: { shown: string; typed: string }) => {
     const what = editable(hit.node);
     if ("miss" in what) return missAt(hit.node.parentElement, what.miss);
     const at = charsBefore(what.owner, hit.node, hit.offset) ?? 0;
     const text = what.owner.textContent ?? "";
     const w = how === "word" ? keys.word(text, at) : null;
     const range = typeof how === "object" ? how : how === "all" ? { a: 0, f: text.length } : w ? { a: w.from, f: w.to } : { a: at, f: at };
-    ask(what, hit, range);
+    ask(what, hit, range, again?.typed ?? "", again?.shown);
   };
   /** Edit an object's own text from the keyboard or for the editor: the caret at its
    *  end (with what was typed), or the characters the editor names. */
@@ -2967,7 +2968,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (Date.now() > c.until || !node) staleClick = null;
       else if (redrawn) {
         staleClick = null;
-        begin({ node, offset: node === c.caret.node ? Math.min(c.caret.offset, node.length) : 0 }, c.range);
+        // (Its place is in the text it was asked for, which the slide just drew anew,
+        // maybe with the other editor's words before it: it follows them once it opens.)
+        begin({ node, offset: node === c.caret.node ? Math.min(c.caret.offset, node.length) : 0 }, c.range, { shown: c.shown, typed: c.typed });
       }
       return;
     }
@@ -3444,7 +3447,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       pendingBegin = null;
       const lt = (d as { list?: unknown }).list;
       if (d.ok === true && on && !session) start(b, d.marks === true, lt === "item" || lt === "detail" || lt === "nested" ? lt : undefined);
-      else if (d.code === "stale" && on && !session) staleClick = { caret: b.caret, range: b.range, until: Date.now() + 3000, owner: b.owner, rich: b.kind === "rich" };
+      else if (d.code === "stale" && on && !session) staleClick = { caret: b.caret, range: b.range, shown: b.shown ?? b.owner.textContent ?? "", typed: b.typed, until: Date.now() + 3000, owner: b.owner, rich: b.kind === "rich" };
     } else if (d.type === "edit-result" && inflightLayout && inflightLayout.seq === d.seq) {
       layoutResult(d as Parameters<typeof layoutResult>[0]);
     } else if (d.type === "edit-result") {
@@ -4617,10 +4620,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
 /** The functions the page shares with the editor (its key router, its click rule, the
  *  word, the snapping its Align shares the geometry of). */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange, reconcile: reconcileText, rebase: rebaseText, typed: typedOver, stampEntry: entryFromStamp, savedEntry: entryAfterSave, refusedKey: refusedKeyAction, policy: REFUSED_KEY };
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange, reconcile: reconcileText, rebase: rebaseText, typed: typedOver, stampEntry: entryFromStamp, savedEntry: entryAfterSave, refusedKey: refusedKeyAction, opened: openedRange, policy: REFUSED_KEY };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()}, reconcile: ${reconcileText.toString()}, rebase: ${rebaseText.toString()}, typed: ${typedOver.toString()}, stampEntry: ${entryFromStamp.toString()}, savedEntry: ${entryAfterSave.toString()}, refusedKey: ${refusedKeyAction.toString()}, policy: ${esc(REFUSED_KEY)} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()}, reconcile: ${reconcileText.toString()}, rebase: ${rebaseText.toString()}, typed: ${typedOver.toString()}, stampEntry: ${entryFromStamp.toString()}, savedEntry: ${entryAfterSave.toString()}, refusedKey: ${refusedKeyAction.toString()}, opened: ${openedRange.toString()}, policy: ${esc(REFUSED_KEY)} })`;
 }

@@ -234,3 +234,21 @@ export function refusedKeyAction(policy: RefusedKey, inside: boolean): { press: 
   if (policy === "again") return { press: false, why: "again" };
   return inside ? { press: false, why: "key" } : { press: true, why: null };
 }
+
+/** A text the page asked the editor to open: where the caret or the selected words go,
+ *  in the text the element showed when that place was taken (`shown`). */
+export interface Opening {
+  range: { a: number; f: number };
+  shown: string;
+}
+
+/** Where the caret or the selected words go once the text opens, in the text the element
+ *  shows now: followed from the text the place was taken in, so another editor's words
+ *  drawn meanwhile move it on, whenever they came (before the editor answered, or
+ *  between a refused ask and the ask again once the slide caught up). An ask made again
+ *  keeps the Opening it was first made with; the text it is made again on is not the
+ *  one its place was taken in. */
+export function openedRange(o: Opening, now: string, follow: (before: string, after: string, offset: number) => number): { a: number; f: number } {
+  const len = now.length;
+  return { a: Math.min(follow(o.shown, now, o.range.a), len), f: Math.min(follow(o.shown, now, o.range.f), len) };
+}

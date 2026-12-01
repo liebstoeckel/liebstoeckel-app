@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { entryAfterSave, entryFromStamp, rebaseText, reconcileText, refusedKeyAction, typedOver, type ReconcileInput, type StampEntry, type TextView } from "./reconcile";
+import { entryAfterSave, entryFromStamp, openedRange, rebaseText, reconcileText, refusedKeyAction, typedOver, type ReconcileInput, type StampEntry, type TextView } from "./reconcile";
 import { followChange } from "./selection";
 
 const view = (base: string, extra: Partial<TextView> = {}): TextView => ({ base, mine: base, theirs: null, dom: base, slide: null, drawn: base, nbsp: false, ...extra });
@@ -191,5 +191,44 @@ describe("in the page", () => {
     const r = rec({ view: view("Train XY"), now: "Bt Train XY", wrote: true, mode: "decide", sent: null, inflight: false, caret: [8] }, fol, reb);
     expect(r.caret).toEqual([11]);
     expect(typ(view("a"), "ab", fol).mine).toBe("ab");
+  });
+});
+
+describe("openedRange", () => {
+  // A list key (Tab) was applied: the editor asks the page to open the detail line it made,
+  // the caret at 26, after the person's " XY". Another editor puts "Bt " before the words.
+  const before = "Train the dispatch team XY";
+  const after = "Bt Train the dispatch team XY";
+  const opened = (o: { range: { a: number; f: number }; shown: string }, now: string) => openedRange(o, now, followChange);
+
+  test("the other editor's words drawn before the page asked: the place was taken in their text already", () => {
+    expect(opened({ range: { a: 29, f: 29 }, shown: after }, after)).toEqual({ a: 29, f: 29 });
+  });
+
+  test("drawn between the ask and the editor's answer: the caret follows them", () => {
+    expect(opened({ range: { a: 26, f: 26 }, shown: before }, after)).toEqual({ a: 29, f: 29 });
+  });
+
+  test("the ask refused (the editor's file had their change) and made again once the slide drew it: the caret follows them", () => {
+    // The ask made again keeps the text its place was taken in.
+    const first = { range: { a: 26, f: 26 }, shown: before };
+    expect(opened(first, after)).toEqual({ a: 29, f: 29 });
+    // Taken as if the place were in the text the ask is made again on, the caret would
+    // stay at 26, inside the person's own words ("...teamQ XY" once a letter is typed).
+    expect(opened({ range: first.range, shown: after }, after)).toEqual({ a: 26, f: 26 });
+  });
+
+  test("refused again while the other editor went on typing: followed from the first text to the last", () => {
+    const first = { range: { a: 26, f: 26 }, shown: before };
+    expect(opened(first, "Bt30 Train the dispatch team XY")).toEqual({ a: 31, f: 31 });
+  });
+
+  test("the other editor's words after the place: it stays (a join's caret, their words at the end)", () => {
+    expect(opened({ range: { a: 4, f: 4 }, shown: "LeadTrain the dispatch team XY" }, "LeadTrain the dispatch team XY now")).toEqual({ a: 4, f: 4 });
+  });
+
+  test("selected words move with the text; a place past a shorter text ends at its end", () => {
+    expect(opened({ range: { a: 6, f: 9 }, shown: before }, after)).toEqual({ a: 9, f: 12 });
+    expect(opened({ range: { a: 26, f: 26 }, shown: before }, "Train")).toEqual({ a: 5, f: 5 });
   });
 });
