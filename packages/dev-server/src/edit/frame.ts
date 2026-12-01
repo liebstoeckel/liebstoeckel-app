@@ -12,7 +12,15 @@
 //   rewrote the text node, or replaced it: it is found again by its stamp or its
 //   text), and says so when it cannot;
 // - after a refusal keeps the text and waits for the next keystroke (or, when the
-//   slide was only behind, for the slide to catch up) before trying again;
+//   slide was only behind, for the slide to catch up: the typing then goes on top of
+//   the change, a list key refused with it is pressed again where the caret followed,
+//   and the person is told if it does not catch up in a moment);
+// - decides the slide's text against the person's in one reconcile (reconcile.ts) on
+//   every path that can meet a change from elsewhere, so a redraw that came while a
+//   decision had to wait (a list key or a save on its way, an input method composing)
+//   is decided once it can be, the caret following the other editor's words;
+// - tells the editor whether the text is saved, so it never says so while the page
+//   holds other text;
 // - keeps editing after a mark, colour or size, with the same words selected once
 //   the slide is rebuilt with it (the text is read again from its element, the
 //   selection put back by its characters). A mark is the editor's: asked for it, the
@@ -36,6 +44,7 @@
 
 import { keyName, pageKeeps } from "./key-name";
 import { followChange, pressIntent, wordAt } from "./selection";
+import { entryAfterSave, entryFromStamp, rebaseText, reconcileText, REFUSED_KEY, refusedKeyAction, typedOver, type ReconcileMode, type RefusedKey, type TextView } from "./reconcile";
 import { freeSpot, placeOnCanvas, snapBox, snapEdges } from "./arrange";
 import type { ListKey, ListText } from "./model/keys";
 
@@ -59,6 +68,13 @@ export interface EditFrameKeys {
   spot: typeof freeSpot;
   inside: typeof placeOnCanvas;
   follow: typeof followChange;
+  reconcile: typeof reconcileText;
+  rebase: typeof rebaseText;
+  typed: typeof typedOver;
+  stampEntry: typeof entryFromStamp;
+  savedEntry: typeof entryAfterSave;
+  refusedKey: typeof refusedKeyAction;
+  policy: RefusedKey;
 }
 
 export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
@@ -86,6 +102,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     of?: number;
     /** The slide's text had no-break spaces of its own: keep the ones in it. */
     nbsp?: boolean;
+    /** What the node showed when the page last looked, where it is not the person's text
+     *  (the slide drew while a list key was on its way): the caret's offsets are in it. */
+    dom?: string;
+    /** A text the slide drew here that is not decided yet (it came while a save was on
+     *  its way, or a list key, or an input method composed). */
+    slide?: string | null;
+    /** The slide's last drawn text for the node: what a fresh stamp of it describes. */
+    drawn?: string;
+    /** The stamp of the save on its way, drawn before its answer came: the entry once it does. */
+    next?: Entry | null;
   }
   interface Session {
     id: number;
@@ -99,7 +125,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     tracked: Tracked[];
     marks: boolean;
     timer: ReturnType<typeof setTimeout> | null;
-    inflight: { seq: number; sent: Map<Tracked, string>; endAfter: boolean; list?: boolean; snap?: boolean; span: Span } | null;
+    inflight: { seq: number; sent: Map<Tracked, string>; entries: Map<Tracked, Entry | null>; endAfter: boolean; list?: string; snap?: boolean; span: Span } | null;
     /** What the person replaced since the text the next save starts from (a layout
      *  text's, from the browser's own input ranges). */
     span: Span;
@@ -107,6 +133,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     rebuild: ReturnType<typeof setTimeout> | null;
     /** A refusal or an outside change: wait for the person (or the slide) first. */
     blocked: "refused" | "stale" | "changed" | "broken" | null;
+    /** A save refused as behind its file: what the text says there now (when the editor
+     *  said), the moment the page stops waiting quietly for the slide to show it, and
+     *  whether it was saved again on the caught-up text once already. */
+    stale?: { text: string | null; timer: ReturnType<typeof setTimeout> | null; told: boolean; again: boolean };
+    /** A list key refused because the slide was behind its file (its kept key's code):
+     *  pressed again (or not) once the page caught up. */
+    key?: string | null;
+    /** The caret was inside words another editor replaced while that key waited. */
+    keyInside?: boolean;
+    /** Whether the text is saved, as last said to the editor. */
+    told?: "saved" | "saving" | "held";
     /** Run once the pending text is saved, or the slide showed the last mark (the
      *  editor asked for the text and its selection meanwhile, `queuedKeep`). */
     queued: (() => void) | null;
@@ -221,11 +258,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   let session: Session | null = null;
   /** A text the editor was asked about: where its caret or selection goes, and what
    *  the person typed meanwhile (a letter that started the edit, and those after it). */
-  let pendingBegin: { seq: number; owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal" | "rich"; nth?: number; of?: number; caret: { node: Text; offset: number }; range: Chars; typed: string } | null = null;
+  let pendingBegin: { seq: number; owner: HTMLElement; tracked: Tracked[]; kind: "stamp" | "literal" | "rich"; nth?: number; of?: number; caret: { node: Text; offset: number }; range: Chars; typed: string; shown?: string } | null = null;
   /** A list key went with the text (Enter, Backspace at its start, Tab): what the person
    *  types until the text the editor selects next opens is kept here and typed there
    *  (`\n` another Enter, `\b` a Backspace at its start). */
-  let listWait: { typed: string; until: number } | null = null;
+  let listWait: { typed: string; until: number; leave?: boolean } | null = null;
   /** Shift+Enter was said to take no line break in this page already. */
   let toldBreak = false;
   /** A key held back for the editor (Ctrl/Cmd with a key it binds, a mark most of the
@@ -254,7 +291,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   let staleClick: { caret: { node: Text; offset: number }; range: Chars; until: number; owner: HTMLElement; rich: boolean } | null = null;
   /** What the editor asked to have selected (after an Undo), held until the slide
    *  shows it: a part, and maybe a stretch of its text. */
-  let want: { slide: number; pick: { kind: "part"; part: string } | { kind: "block" | "item"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number }; text: Chars | null; expect: string | null; until: number } | null = null;
+  let want: { slide: number; pick: { kind: "part"; part: string } | { kind: "block" | "item"; file: string; from: number; to: number } | { kind: "sized"; width: number; height: number; nth: number; of: number }; text: Chars | null; expect: string | null; until: number; was?: string | null } | null = null;
   let lastSel: { node: Text; start: number; end: number } | null = null;
   /** In a layout's text: the selection as offsets into the whole of it (it may span
    *  marks), and the text node the caret is in. */
@@ -2122,7 +2159,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const each = s.kind === "rich" ? s.tracked : list;
     for (const t of each) sent.set(t, typed(t));
     const id = ++seq;
-    s.inflight = { seq: id, sent, endAfter, span: s.span, ...(key ? { list: true } : {}), ...(sel ? { snap: true } : {}) };
+    const entries = new Map<Tracked, Entry | null>(s.tracked.map((t) => [t, t.entry]));
+    s.inflight = { seq: id, sent, entries, endAfter, span: s.span, ...(key ? { list: KEY_CODE[key.key as ListKey] ?? "\n" } : {}), ...(sel ? { snap: true } : {}) };
     // What is typed from here on is replaced since the text this save sends.
     const span = s.span;
     s.span = null;
@@ -2135,7 +2173,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         ? [{ target: { kind: "rich", original: base, nth: s.nth ?? 0, of: s.of ?? 1, ...(s.part ? { part: s.part } : {}) }, now: s.tracked.map(typed).join(""), ...(range ? { range } : {}) }]
         : list.map((t) => ({ target: targetOf(t), now: typed(t) }));
     post({ type: "edit-text", phase: "save", seq: id, session: s.id, slide: slideIndex(), commit: { changes, ...(key ? { list: key } : {}) }, ...(sel ? { sel } : {}) });
+    postState(s);
   };
+  /** A list key as the key a wait keeps for it (KEPT's codes): pressed again with that. */
+  const KEY_CODE: Record<ListKey, string> = { split: "\n", join: "\b", joinNext: "\x7f", indent: "\t", outdent: "\ue000", up: "\ue001", down: "\ue002" };
   /** Where a tracked text starts in its layout text, as typed now. */
   const offsetIn = (s: Session, t: Tracked): number => {
     let n = 0;
@@ -2196,6 +2237,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   };
   const end = (s: Session) => {
     shapeBefore = null;
+    stopStale(s);
+    s.key = null;
     for (const t of s.tracked) if (ours.has(t.node)) leftOver.add(t.node);
     if (leftOver.size) sweep();
     if (s.timer) clearTimeout(s.timer);
@@ -2230,12 +2273,20 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       for (const t of s.tracked) if (t.node.data !== t.original) t.node.data = t.original;
       return end(s);
     }
+    // (A key waiting to be pressed again is let go with the text.)
+    s.key = null;
+    s.keyInside = false;
     if (changed(s).length === 0 && !s.inflight) return end(s);
     if (s.blocked === "changed") return postChanged(s);
-    if (s.blocked) {
-      post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "mixed" });
+    // Behind its file: saved and ended once the slide caught up; the line says so if it
+    // does not in a moment.
+    if (s.blocked === "stale") {
+      s.endAfter = true;
+      if (s.stale?.told) missLine(s, "unsaved");
       return;
     }
+    // Each hold says its own reason: typing across formatting, or a refused save.
+    if (s.blocked) return missLine(s, s.blocked === "broken" ? "mixed" : "unsaved");
     commit(s, true);
   };
 
@@ -2340,6 +2391,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const root = b.owner;
     // What was typed after a list key, for the text it opened.
     const waited = listWait?.typed ?? "";
+    const leave = !!listWait?.leave;
     listWait = null;
     if (!root.isConnected) return;
     makeEditable(root);
@@ -2349,10 +2401,14 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const shown = root.textContent ?? "";
     const part = b.kind === "rich" ? partNameOf(root) : undefined;
     session = { id: b.seq, kind: b.kind, nth: b.nth, of: b.of, root, tracked: b.tracked, marks, timer: null, inflight: null, span: null, blocked: null, queued: null, queuedKeep: null, endAfter: false, rebuild: null, single, others, shown, peer: Math.max(0, peersOf(root, b.kind, shown).indexOf(root)), slide: slideIndex(), ...(list ? { list } : {}), ...(part ? { part } : {}) };
+    // The slide drew another editor's words in the text while the editor was asked: the
+    // text is theirs now, and the caret or the selected words follow them.
+    settleTexts(session, "decide");
     root.focus({ preventScroll: true });
     const len = shown.length;
-    const a = Math.min(b.range.a, len);
-    const f = Math.min(b.range.f, len);
+    const was = b.shown ?? shown;
+    const a = Math.min(keys.follow(was, shown, b.range.a), len);
+    const f = Math.min(keys.follow(was, shown, b.range.f), len);
     const pa = pointAt(root, a, a < f);
     const pf = pointAt(root, f, false);
     if (pa && pf && (a !== f || pa.node !== b.caret.node || pa.offset !== b.caret.offset)) {
@@ -2366,6 +2422,13 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     // Letters typed while the editor was asked (one started the edit): typed now, in
     // order, with an Enter or Backspace among them doing what it does in a bullet.
     if (b.typed || waited) replay(session, b.typed + waited);
+    // Esc pressed during the wait: the text ends once what was typed is in it.
+    if (leave && session) {
+      // (Typing a list key among them waits again: that wait ends the text it opens.)
+      const again = listWait as { leave?: boolean } | null;
+      if (again) again.leave = true;
+      else finish(session);
+    }
     report();
   };
 
@@ -2454,6 +2517,15 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const listKey = (s: Session, key: ListKey, at: number, rest = ""): boolean => {
     // Not while another editor's change waits for the person: the key would save over it.
     if (!s.list || s.blocked === "broken" || s.blocked === "changed" || s.kind === "literal") return false;
+    s.keyInside = false;
+    // Behind its file (a save was refused for a change the slide has not shown yet): the
+    // key waits with the text, pressed once the page caught up.
+    if (s.blocked === "stale" && !s.inflight) {
+      s.key = KEY_CODE[key];
+      listWait = { typed: rest, until: Infinity };
+      postState(s);
+      return true;
+    }
     listWait = { typed: rest, until: Date.now() + 6000 };
     const go = () => {
       if (session !== s) return;
@@ -2508,7 +2580,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
    *  its caret or selection goes once it can. */
   const ask = (what: Exclude<ReturnType<typeof editable>, { miss: unknown }>, caret: { node: Text; offset: number }, range: Chars, typed = "") => {
     const id = ++seq;
-    pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, nth: what.nth, of: what.of, caret, range, typed };
+    pendingBegin = { seq: id, owner: what.owner, tracked: what.tracked, kind: what.kind, nth: what.nth, of: what.of, caret, range, typed, shown: what.owner.textContent ?? "" };
     post({ type: "edit-hit", how: "pick", seq: id, slide: slideIndex(), what: { kind: "text", target: what.target }, rect: rectOf(what.owner.getBoundingClientRect()), vw: vw(), vh: vh(), mods });
   };
   const missAt = (el: Element | null, why: string) => {
@@ -2610,6 +2682,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const what = editableRoot(root);
     if ("miss" in what || what.kind !== s.kind || what.tracked.length === 0) return false;
     const memo = caretMemo;
+    // The text as the page showed it, which the caret's characters are in.
+    const before = s.tracked.map((t) => t.dom ?? t.latest).join("");
     if (root !== s.root) {
       s.root.removeAttribute("contenteditable");
       s.root.removeAttribute("data-lst-editing");
@@ -2627,7 +2701,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     s.shown = root.textContent ?? "";
     s.peer = Math.max(0, peersOf(root, s.kind, s.shown).indexOf(root));
     if (s.kind === "rich") s.part = partNameOf(root);
-    if (memo?.chars) placeChars(s, memo.chars, memo.focused);
+    // The caret and the selected words stay next to the characters they were at: another
+    // editor's words put in before them (with the rebuild) move them on.
+    if (memo?.chars) placeChars(s, { a: keys.follow(before, s.shown, memo.chars.a), f: keys.follow(before, s.shown, memo.chars.f) }, memo.focused);
     return true;
   };
   /** Put the caret or selection at these characters of the session's text: kept for
@@ -2682,6 +2758,170 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   const stylesChanged = (r: MutationRecord) => isStyle(r.target) || isStyle(r.target.parentNode) || Array.from(r.addedNodes).some(isStyle);
 
   const unsaved = (s: Session, t: Tracked) => typed(t) !== t.original && s.inflight?.sent.get(t) !== typed(t);
+
+  // ---- the slide's text against the person's: one reconcile on every path ----
+
+  /** A text node as the reconcile takes it (what it keeps, keys.reconcile). */
+  const viewOf = (t: Tracked): TextView => ({ base: t.original, mine: t.latest, theirs: t.theirs ?? null, dom: t.dom ?? t.latest, slide: t.slide ?? null, drawn: t.drawn ?? t.original, nbsp: !!t.nbsp });
+  const setView = (t: Tracked, v: TextView) => {
+    t.original = v.base;
+    t.latest = v.mine;
+    t.theirs = v.theirs ?? undefined;
+    t.dom = v.dom === v.mine ? undefined : v.dom;
+    t.slide = v.slide;
+    t.drawn = v.drawn;
+  };
+  type Settled = { kinds: Set<string>; followed: boolean; inside: boolean; wrote: boolean };
+  /** Text the page itself put into a node (the person's text back over the slide's): its
+   *  record is not the slide drawing. */
+  const ownWrites = new WeakMap<Node, string>();
+  const writeOwn = (node: Text, v: string) => {
+    node.data = v;
+    ownWrites.set(node, v);
+  };
+  /** Decide the slide's text for every text of the session (keys.reconcile), the caret
+   *  and the selected words following the other editor's words. Called from every path
+   *  that can meet a change from elsewhere: the observer's records, a save's answer
+   *  (applied or refused, with a list key or not), the end of a composition, a rebuild.
+   *  It compares each node with what the page keeps, so a redraw that came while a
+   *  decision had to wait is decided here, whichever records carried it. `wrote`: the
+   *  nodes the slide wrote into in the records that brought this call. */
+  const settleTexts = (s: Session, mode: ReconcileMode, wrote?: ReadonlySet<Node>): Settled => {
+    const out: Settled = { kinds: new Set(), followed: false, inside: false, wrote: false };
+    const m = caretMemo;
+    for (const t of s.tracked) {
+      if (!t.node.isConnected) continue;
+      const caret: number[] = [];
+      if (m && m.anchor.t === t) caret.push(m.anchor.offset);
+      if (m && m.focus.t === t) caret.push(m.focus.offset);
+      const r = keys.reconcile({ view: viewOf(t), now: t.node.data, wrote: !!wrote?.has(t.node), mode, sent: s.inflight?.sent.get(t) ?? null, inflight: !!s.inflight, caret }, keys.follow, keys.rebase);
+      setView(t, r.view);
+      if (r.write !== null) {
+        writeOwn(t.node, r.write);
+        out.wrote = true;
+      }
+      let i = 0;
+      for (const end of [m?.anchor, m?.focus]) {
+        if (!end || end.t !== t) continue;
+        if (end.offset !== r.caret[i]) out.followed = true;
+        end.offset = r.caret[i]!;
+        if (r.inside[i]) out.inside = true;
+        i++;
+      }
+      out.kinds.add(r.kind);
+    }
+    // Its place in the whole text, for what reads the caret from there (a key while the
+    // page has no selection in the text, a rebuild that finds the text again).
+    if (m && (out.followed || out.wrote)) {
+      const a = m.anchor.t.node.isConnected ? charsBefore(s.root, m.anchor.t.node, m.anchor.offset) : null;
+      const f = m.focus.t.node.isConnected ? charsBefore(s.root, m.focus.t.node, m.focus.offset) : null;
+      if (a !== null && f !== null) m.chars = { a, f };
+    }
+    // The caret was where a list key waiting to be pressed again acts.
+    if (out.inside && (s.inflight?.list || s.key)) s.keyInside = true;
+    return out;
+  };
+  /** What a decision means for the session: the base moved under what the person
+   *  replaced; another editor's text waits for the person. */
+  const afterSettle = (s: Session, out: Settled) => {
+    if (out.kinds.has("adopt")) s.span = changed(s).length === 0 && !s.inflight ? null : "unknown";
+    if (out.kinds.has("rebased")) s.span = "unknown";
+    if (out.kinds.has("theirs")) {
+      s.blocked = "changed";
+      stopStale(s);
+      // A key waiting to be pressed again is not: it would act on the person's text,
+      // which waits for their choice. The keys typed after it are typed in.
+      if (s.key) {
+        s.key = null;
+        s.keyInside = false;
+        releaseWait(s);
+      }
+      postChanged(s);
+    }
+  };
+  /** What a wait kept after a list key, typed into the session's text (after `first`: the
+   *  key itself, pressed again). Esc pressed during the wait ends the text after it (or
+   *  the text a key pressed again opens). */
+  const releaseWait = (s: Session, first = "") => {
+    const w = listWait;
+    listWait = null;
+    const seq = first + (w?.typed ?? "");
+    if (seq) replay(s, seq);
+    if (!w?.leave) return;
+    const again = listWait as { leave?: boolean } | null;
+    if (again) again.leave = true;
+    else if (session === s) finish(s);
+  };
+  /** How long a save refused as behind its file waits quietly for the slide to catch up
+   *  before the person is told their typing is not saved yet. */
+  const STALE_MS = 3000;
+  const stopStale = (s: Session) => {
+    if (s.stale?.timer) clearTimeout(s.stale.timer);
+    s.stale = undefined;
+  };
+  /** Tell the editor why the text is not saved, with what was typed. */
+  const missLine = (s: Session, why: "unsaved" | "key" | "again" | "mixed") =>
+    post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why, ...(why === "unsaved" ? { text: s.tracked.map((t) => t.latest).join("").slice(0, 4000) } : {}) });
+  /** The slide did not catch up in time: the person is told, never silence. A key waiting
+   *  to be pressed again is let go; what was typed after it goes into the text. */
+  const staleLine = (s: Session) => {
+    if (session !== s || s.blocked !== "stale" || !s.stale) return;
+    s.stale.timer = null;
+    s.stale.told = true;
+    missLine(s, "unsaved");
+    if (s.key) {
+      s.key = null;
+      s.keyInside = false;
+      releaseWait(s);
+    }
+    postState(s);
+  };
+  /** A save was refused as behind its file: once the slide shows the change it was
+   *  refused for (the reconcile took it, or a fresh stamp came, or the slide shows the
+   *  text the editor said the file has), the typing is saved on it and a list key refused
+   *  with it is pressed again (or not, keys.refusedKey) at the caret that followed. */
+  const caughtUp = (s: Session, out: Settled | null, fresh = false) => {
+    const st = s.stale;
+    if (session !== s || s.blocked !== "stale" || !st) return;
+    const moved = fresh || (!!out && (out.kinds.has("adopt") || out.kinds.has("rebased")));
+    const drawn = s.tracked.map((t) => t.drawn ?? t.original).join("").replace(/\u00a0/g, " ");
+    const shows = st.text !== null && drawn === st.text.replace(/\u00a0/g, " ");
+    // (Saved again once on a text the slide showed already, and refused again: the slide
+    // has to move first, or the line says the typing is not saved.)
+    if (!moved && (!shows || st.again)) return;
+    if (st.timer) clearTimeout(st.timer);
+    s.stale = moved ? undefined : { ...st, timer: setTimeout(() => staleLine(s), STALE_MS), again: true };
+    s.blocked = null;
+    const k = s.key ?? null;
+    const inside = !!s.keyInside;
+    s.key = null;
+    s.keyInside = false;
+    if (k) {
+      const act = keys.refusedKey(keys.policy, inside);
+      if (!act.press && act.why) missLine(s, act.why);
+      releaseWait(s, act.press ? k : "");
+    }
+    if (session !== s || s.inflight) return;
+    if (s.endAfter) {
+      s.endAfter = false;
+      return commit(s, true);
+    }
+    if (changed(s).length > 0) schedule(s);
+  };
+  /** Whether the text is saved, for the editor's line: never "saved" while the page holds
+   *  text the file does not have. */
+  const stateOf = (s: Session): "saved" | "saving" | "held" => {
+    const differs = changed(s).length > 0 || s.tracked.some((t) => t.theirs !== undefined) || !!s.key;
+    if (s.blocked && differs) return "held";
+    return differs || s.inflight || s.timer ? "saving" : "saved";
+  };
+  const postState = (s: Session) => {
+    if (session !== s) return;
+    const st = stateOf(s);
+    if (st === s.told) return;
+    s.told = st;
+    post({ type: "edit-text", phase: "state", session: s.id, state: st });
+  };
   const onMutations = (records: MutationRecord[]) => {
     // The tree noted before an input is the slide's only until the slide or the page
     // changes it: the next input notes it again (without one, nothing is put back).
@@ -2731,13 +2971,32 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       }
       return;
     }
-    if (!s || typing || composing) return;
+    // (The browser applying the person's input: its own records.)
+    if (!s || typing) return;
     // Typing the page could not follow changed the text's nodes: that is not the slide
     // drawing it anew. The text stays as typed until Esc puts it back.
     if (s.blocked === "broken" && s.revert) return;
-    // A list key is on its way with this text: the session ends with its answer, and
-    // the slide drawing the changed list meanwhile is not a change to what was typed.
-    if (s.inflight?.list) return;
+    /** The nodes the slide wrote into (React sets a text node's whole value). */
+    const wrote = new Set<Node>();
+    for (const r of records) {
+      if (r.type !== "characterData") continue;
+      // (The page's own write, the node still as it left it.)
+      const own = ownWrites.get(r.target);
+      if (own !== undefined && (r.target as Text).data === own) continue;
+      wrote.add(r.target);
+    }
+    for (const n of wrote) ownWrites.delete(n);
+    // A list key on its way with this text (the session ends with its answer, or goes on
+    // after a refusal), or an input method composing: what the slide drew is decided
+    // then. Only the caret follows the other editor's words now, put back before the
+    // browser's selectionchange could note the place the slide's write left it at (an
+    // input method keeps its own).
+    if (composing || s.inflight?.list) {
+      if (structureChanged(s)) return;
+      const out = settleTexts(s, "keep", wrote);
+      if (!composing && (out.followed || s.tracked.some((t) => wrote.has(t.node)))) restoreCaret(s);
+      return;
+    }
     if (s.kind === "rich" && s.single) adoptOrKeep(s);
     // The slide shows the save sent last: a mark waiting for it goes now. (Not the
     // person's own input, which the browser wrote just before these records.)
@@ -2745,82 +3004,40 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     // The slide was rebuilt with the text's elements changed (a mark the editor saved
     // wraps words in a new element). With nothing of the person's waiting, the text is
     // read again from its element and the caret or the selected words go back to their
-    // characters; with a mark still on its way, its answer does that. The slide moved
-    // on (another slide, a reload) with nothing left to save: done.
+    // characters (followed through the slide's change); with a save still on its way,
+    // its answer does that. The slide moved on (another slide, a reload) with nothing
+    // left to save: done.
     if (structureChanged(s) && !s.tracked.some((t) => unsaved(s, t))) {
       if (s.inflight) return;
       if (!rederive(s)) end(s);
+      else caughtUp(s, null, true);
+      if (session === s) postState(s);
       return;
     }
     let stampsMoved = false;
     for (const r of records) if (r.type === "attributes" && r.attributeName === "data-lst-t") stampsMoved = true;
-    /** A text's base was the slide's new text (nothing of the person's waited there);
-     *  another editor's text arrived where something of theirs waits. */
-    let adopted = false;
-    /** The caret noted for the text moved with another editor's words. */
-    let followed = false;
-    let theirs = false;
     let rootMoved = false;
     // Did the slide write into the text being edited (React sets a text node's value
     // to the saved text, the same text the page already shows)?
     const touched = records.some((r) => r.type !== "attributes" && (s.root.contains(r.target) || s.tracked.some((t) => t.node === r.target)));
     for (const t of s.tracked) {
-      if (!t.node.isConnected) {
-        if (!relocate(s, t)) {
-          if (!unsaved(s, t)) continue;
-          // The text is gone from the page: say what it was, so it is not lost.
-          post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "lost", text: t.latest.slice(0, 4000) });
-          s.blocked = "broken";
-          continue;
-        }
-        rootMoved = true;
-      }
-      const shown = t.node.data;
-      if (sameText(t, shown, t.latest)) {
-        // The saved text came back with plain spaces where the browser keeps no-break
-        // ones to show what was typed (two spaces in a row while a word is typed in):
-        // the page keeps showing the person's, or the next key can swallow a space.
-        if (shown !== t.latest) t.node.data = t.latest;
+      if (t.node.isConnected) continue;
+      if (!relocate(s, t)) {
+        if (!unsaved(s, t)) continue;
+        // The text is gone from the page: say what it was, so it is not lost.
+        post({ type: "edit-text", phase: "miss", slide: slideIndex(), rect: rectOf(s.root.getBoundingClientRect()), vw: vw(), vh: vh(), why: "lost", text: t.latest.slice(0, 4000) });
+        s.blocked = "broken";
+        stopStale(s);
         continue;
       }
-      // Nothing of the person's is waiting to be saved here: the slide's new text
-      // (an undo, someone else's edit) is simply the text now.
-      if (!unsaved(s, t) && !s.inflight && t.theirs === undefined) {
-        // The caret and the selected words stay next to the characters they were at:
-        // words the other editor put in before them move them on, so a key that acts
-        // at the caret (Enter, Tab, Backspace, a letter) acts where the person was.
-        const memo = caretMemo;
-        if (memo && memo.anchor.t === t) memo.anchor.offset = keys.follow(t.latest, shown, memo.anchor.offset);
-        if (memo && memo.focus.t === t) memo.focus.offset = keys.follow(t.latest, shown, memo.focus.offset);
-        if (memo && (memo.anchor.t === t || memo.focus.t === t)) followed = true;
-        t.original = shown.replace(/\u00a0/g, t.nbsp ? "\u00a0" : " ");
-        t.latest = shown;
-        adopted = true;
-        continue;
-      }
-      // The slide wrote this text. Our own saved text arriving late, or older: put
-      // the person's text back. Someone else's: kept apart as theirs, and nothing is
-      // saved over it until the person chooses (the base stays the text they typed
-      // over, so no save can pass for one made on theirs).
-      const sentNow = s.inflight?.sent.get(t);
-      const ours = (t.theirs === undefined && sameText(t, shown, t.original)) || (sentNow !== undefined && sameText(t, shown, sentNow));
-      // (Their text drawn again is not news.)
-      const known = t.theirs !== undefined && sameText(t, shown, t.theirs);
-      if (!ours && !known) {
-        t.theirs = shown.replace(/\u00a0/g, t.nbsp ? "\u00a0" : " ");
-        theirs = true;
-      }
-      t.node.data = t.latest;
+      // The node found again is the slide's: what it shows is decided as a write.
+      wrote.add(t.node);
+      rootMoved = true;
     }
-    if (adopted) {
-      // The text the next save starts from moved under what the person replaced: with
-      // nothing left unsaved there is nothing replaced, else it is not known any more.
-      s.span = changed(s).length === 0 && !s.inflight ? null : "unknown";
-    }
-    if (theirs) {
-      s.blocked = "changed";
-      postChanged(s);
-    }
+    // A save refused as behind its file waits for the slide: a change that leaves the
+    // person's typing alone goes under it.
+    const out = settleTexts(s, s.blocked === "stale" ? "rebase" : "decide", wrote);
+    afterSettle(s, out);
     if (rootMoved) {
       const owner = s.kind === "rich" ? (s.tracked[0] ? richRootOf(s.tracked[0].node) : null) : (s.tracked[0]?.owner.closest("[data-lst-t]") ?? s.tracked[0]?.owner);
       if (owner instanceof HTMLElement && owner !== s.root) {
@@ -2831,28 +3048,23 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         owner.setAttribute("data-lst-editing", "");
       }
     }
-    // Its place in the whole text, for what reads the caret from there (a key while the
-    // page has no selection in the text, a rebuild that finds the text again).
-    const m = caretMemo;
-    if (followed && m) {
-      const a = charsBefore(s.root, m.anchor.t.node, m.anchor.offset);
-      const f = charsBefore(s.root, m.focus.t.node, m.focus.offset);
-      m.chars = a !== null && f !== null ? { a, f } : null;
-    }
     // The caret goes back where the person was typing, also when the text is the same.
-    if (touched || rootMoved || followed) restoreCaret(s);
-    // Fresh stamps once nothing is in flight: the build's offsets are the truth.
-    if (stampsMoved && !s.inflight) {
+    if (touched || rootMoved || out.followed || out.wrote) restoreCaret(s);
+    // Fresh stamps: the build's offsets are the truth for the text they stamp (also while
+    // a save is on its way: they hold every other editor's change before it).
+    let fresh = false;
+    if (stampsMoved) {
       for (const t of s.tracked) {
         const st = t.node.isConnected ? stampOf(t.node) : null;
-        if (st && typed(t) === t.original) t.entry = st.entry;
-        else if (st && st.entry.from === t.entry?.from) t.entry = { ...st.entry, to: st.entry.from + t.original.length };
-      }
-      if (s.blocked === "stale") {
-        s.blocked = null;
-        schedule(s);
+        if (!st) continue;
+        const e = keys.stampEntry({ entry: t.entry, next: t.next ?? null }, st.entry, t.drawn ?? t.original, t.original, s.inflight?.sent.get(t) ?? null, !!t.nbsp);
+        if (e.entry !== t.entry) fresh = true;
+        t.entry = e.entry;
+        t.next = e.next;
       }
     }
+    caughtUp(s, out, fresh && !s.inflight);
+    postState(s);
   };
   /** A layout text typed in through a node of the page's own (it was empty): once the
    *  slide draws its own node there, the typing moves onto it. A text the slide emptied
@@ -3085,6 +3297,16 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
   /** Select what the editor asked for once the slide shows it: the part as a click
    *  would (so the editor checks it again), then its text with those characters. */
+  /** The element an editor's selection names, as the slide shows it now. */
+  const wantEl = (p: NonNullable<typeof want>["pick"]): Element | null => {
+    if (p.kind === "part") return partNamed(p.part);
+    if (p.kind === "sized") {
+      const all = sizedLike(p.width, p.height);
+      return all.length === p.of ? (all[p.nth] ?? null) : null;
+    }
+    const attr = p.kind === "item" ? "data-lst-i" : "data-lst-b";
+    return deckRoot()?.querySelector(`[${attr}="${CSS.escape(`${p.file}#${p.from}-${p.to}`)}"]`) ?? null;
+  };
   const tryWant = () => {
     const w = want;
     if (!w || !on) return;
@@ -3094,20 +3316,17 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     }
     if (slideIndex() !== w.slide || gesture || inflightLayout) return;
     const p = w.pick;
-    let el: Element | null = null;
-    if (p.kind === "part") el = partNamed(p.part);
-    else if (p.kind === "sized") {
-      const all = sizedLike(p.width, p.height);
-      el = all.length === p.of ? (all[p.nth] ?? null) : null;
-    } else {
-      const attr = p.kind === "item" ? "data-lst-i" : "data-lst-b";
-      el = deckRoot()?.querySelector(`[${attr}="${CSS.escape(`${p.file}#${p.from}-${p.to}`)}"]`) ?? null;
-    }
+    const el = wantEl(p);
     if (!el) return;
     // A new item: the part of that name shows the text it starts with once the slide
-    // is rebuilt; until then it is still the one that had the name before.
+    // is rebuilt; until then it is still the one that had the name before. Rebuilt with
+    // another editor's words in it already (they typed there at the same moment), it
+    // is the one too, and the caret follows their words.
     // (Its own text: an MDX item with a list inside it shows that list's words too.)
-    if (w.expect !== null && ((w.text ? textRootIn(el) : null) ?? el).textContent!.trim() !== w.expect.trim() && (el.textContent ?? "").trim() !== w.expect.trim()) return;
+    const shown = ((w.text ? textRootIn(el) : null) ?? el).textContent ?? "";
+    const expected = w.expect === null || shown.trim() === w.expect.trim() || (el.textContent ?? "").trim() === w.expect.trim();
+    if (!expected && shown === w.was) return;
+    if (!expected && w.text && w.expect !== null) w.text = { a: keys.follow(w.expect, shown, w.text.a), f: keys.follow(w.expect, shown, w.text.f) };
     if (p.kind === "part") {
       if (part?.el !== el) selectPart(el as HTMLElement);
     } else if (p.kind === "sized") {
@@ -3238,8 +3457,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       s.inflight = null;
       if (done.list || done.snap) {
         // The list key (or the editor's paste) went with the text: done, the editor opens
-        // what comes next (the keys typed meanwhile go there); else what was typed after a
-        // list key is let go, and the editor says why.
+        // what comes next (the keys typed meanwhile go there).
         if (d.ok === true && (d as { list?: unknown }).list === "done") {
           for (const [t, v] of done.sent) t.original = v;
           if (done.snap) {
@@ -3247,31 +3465,28 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
             if (markWait) clearTimeout(markWait.timer);
             markWait = null;
           }
+          stopStale(s);
           return end(s);
         }
-        if (done.list) listWait = null;
       }
+      /** The keys typed after a list key the slide did not take: typed into the text. */
+      let rest = false;
       if (d.ok === true) {
         for (const [t, v] of done.sent) t.original = v;
         // (What was typed since is replaced since the text saved now: s.span.)
         // The saved change moved what comes after it in the file, and the end of the
-        // texts it changed.
-        const shifts = Array.isArray(d.shifts) ? (d.shifts as unknown[]).filter((x): x is number[] => Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === "number")) : [];
+        // texts it changed: moved from the entry it was planned on onto the entry now
+        // (a fresh stamp may have come meanwhile), or the saved text's own stamp.
+        const shifts = Array.isArray(d.shifts) ? (d.shifts as unknown[]).filter((x): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === "number")) : [];
         for (const t of s.tracked) {
-          if (!t.entry) continue;
-          let { from, to } = t.entry;
-          for (const [sf, st, len] of shifts) {
-            const delta = len! - (st! - sf!);
-            if (done.sent.has(t) && sf! >= t.entry.from && st! <= t.entry.to) to += delta;
-            else if (t.entry.from >= st!) {
-              from += delta;
-              to += delta;
-            }
-          }
-          t.entry = { ...t.entry, from, to };
+          if (t.entry) t.entry = keys.savedEntry(t.entry, done.entries.get(t) ?? t.entry, shifts, done.sent.has(t), done.sent.has(t) ? (t.next ?? null) : null, t.original);
+          t.next = null;
         }
         // Another editor's change seen meanwhile still waits for the person.
         if (s.blocked !== "changed") s.blocked = null;
+        stopStale(s);
+        // A list key the slide did not take (the editor says why): the keys typed after it go in.
+        if (done.list) rest = true;
         // A mark drawn before its answer came: the text is read again now; else the
         // next mark (or a click's selection asked for one) waits until the slide shows
         // this save (or a moment has passed).
@@ -3280,36 +3495,77 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         if (structureChanged(s) && !s.tracked.some((t) => unsaved(s, t))) {
           if (!rederive(s)) return end(s);
           if (done.snap) releaseTyping();
-        } else if (marked || wrote) {
-          if (s.rebuild) clearTimeout(s.rebuild);
-          s.rebuild = setTimeout(() => settle(s), REBUILD_MS);
-          if (!marked && done.snap) releaseTyping();
+        } else {
+          // What the slide drew while the save was on its way is decided now.
+          if (!composing) {
+            const out = settleTexts(s, "decide");
+            afterSettle(s, out);
+            if (out.wrote || out.followed) restoreCaret(s);
+          }
+          if (marked || wrote) {
+            if (s.rebuild) clearTimeout(s.rebuild);
+            s.rebuild = setTimeout(() => settle(s), REBUILD_MS);
+            if (!marked && done.snap) releaseTyping();
+          }
+          // The editor put no mark on the text it asked for: what was typed meanwhile goes in now.
+          else if (done.snap) releaseTyping();
         }
-        // The editor put no mark on the text it asked for: what was typed meanwhile goes in now.
-        else if (done.snap) releaseTyping();
+        if (session !== s) return;
+        if (rest) releaseWait(s);
+        if (session !== s) return;
         const q = s.queued;
         s.queued = null;
         s.queuedKeep = null;
         if (done.endAfter || s.endAfter) {
           s.endAfter = false;
-          if (changed(s).length === 0) return end(s);
+          if (changed(s).length === 0 && !s.inflight) return end(s);
           return commit(s, true);
         }
         if (q) return q();
-        if (changed(s).length > 0) schedule(s);
+        if (changed(s).length > 0 && !s.inflight) schedule(s);
       } else {
         // The text sent is not the base now: what it replaced is still to be saved.
         s.span = joinSpan(done.span, s.span);
+        const stale = d.code === "stale";
         // A refusal never hides another editor's change that waits for the person.
-        if (s.blocked !== "changed") s.blocked = d.code === "stale" ? "stale" : "refused";
+        if (s.blocked !== "changed") s.blocked = stale ? "stale" : "refused";
+        // Behind its file: the page waits for the slide to show the change (what the text
+        // says in the file now, when the editor said), quietly for a moment, then says so.
+        if (s.blocked === "stale") {
+          const was = s.stale;
+          s.stale = { text: typeof (d as { text?: unknown }).text === "string" ? (d as { text: string }).text : null, timer: was?.timer ?? setTimeout(() => staleLine(s), STALE_MS), told: was?.told ?? false, again: was?.again ?? false };
+        } else stopStale(s);
         // A mark asked for after this save is answered: the text was not saved.
         if (s.queued && s.queuedKeep !== null) skip(s, s.queuedKeep, "refused");
         s.queued = null;
         s.queuedKeep = null;
-        s.endAfter = false;
-        listWait = null;
+        // Esc pressed meanwhile still ends the edit once the slide caught up and the text is saved.
+        s.endAfter = s.blocked === "stale" ? s.endAfter || done.endAfter : false;
+        if (done.list) {
+          // The key waits for the slide to catch up, with the keys typed after it; refused
+          // for another reason (the editor says why), it is let go and they are typed in.
+          if (s.blocked === "stale") {
+            s.key = done.list;
+            if (listWait) listWait.until = Infinity;
+            else listWait = { typed: "", until: Infinity };
+          } else rest = true;
+        }
         if (done.snap) releaseTyping();
+        if (structureChanged(s) && !s.tracked.some((t) => unsaved(s, t))) {
+          // The slide rebuilt the text meanwhile (another editor's mark): read again.
+          if (!rederive(s)) return end(s);
+          caughtUp(s, null, true);
+        } else if (!composing) {
+          // What the slide drew meanwhile is decided now: the change the save was refused
+          // for, when the slide shows it already, goes under the person's typing.
+          const out = settleTexts(s, s.blocked === "stale" ? "rebase" : "decide");
+          afterSettle(s, out);
+          if (out.wrote || out.followed) restoreCaret(s);
+          caughtUp(s, out);
+        }
+        if (session === s && rest) releaseWait(s);
       }
+      postState(s);
     } else if (d.type === "edit-conflict") {
       // The person chose, for a text another editor changed while they typed: their text
       // over the other one (only while the slide shows the text the notice showed), or the
@@ -3328,19 +3584,26 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         s.blocked = null;
         commit(s);
       } else if (c.use === "theirs") {
+        // The caret stays next to the characters it was at, in the other text.
+        const was = s.tracked.map((t) => t.latest).join("");
+        const to = theirsOf(s);
+        const at = caretMemo?.chars;
         for (const t of s.tracked) {
           const v = t.theirs ?? t.original;
           t.original = v;
           t.latest = v;
-          if (t.node.data !== v) t.node.data = v;
+          t.dom = undefined;
+          t.slide = null;
+          if (t.node.data !== v) writeOwn(t.node, v);
           t.theirs = undefined;
         }
         s.span = null;
         s.blocked = null;
         if (s.timer) clearTimeout(s.timer);
         s.timer = null;
-        placeChars(s, { a: theirsOf(s).length, f: theirsOf(s).length }, true);
+        placeChars(s, at ? { a: keys.follow(was, to, at.a), f: keys.follow(was, to, at.f) } : { a: to.length, f: to.length }, true);
       }
+      postState(s);
     } else if (d.type === "edit-clip") {
       // The editor's clip for what it selected, written on the next copy if it still is.
       const c = d as { id?: unknown; slide?: unknown; part?: unknown; words?: unknown; clip?: unknown };
@@ -3433,7 +3696,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       if (!p) return;
       const text = t && n(t.from) && n(t.to) && (t.from as number) <= (t.to as number) ? { a: t.from as number, f: t.to as number } : null;
       const ex = (d as { expect?: unknown }).expect;
-      want = { slide: w.slide as number, pick: p, text, expect: typeof ex === "string" && ex.length <= 2000 ? ex : null, until: Date.now() + 6000 };
+      // What the named element shows before the slide is rebuilt (none: it is new).
+      const now = wantEl(p);
+      want = { slide: w.slide as number, pick: p, text, expect: typeof ex === "string" && ex.length <= 2000 ? ex : null, until: Date.now() + 6000, was: now ? (((text ? textRootIn(now) : null) ?? now).textContent ?? "") : null };
       tryWant();
     }
   });
@@ -3543,7 +3808,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         const len = t.latest.length;
         if (i < at + len || k === s.tracked.length - 1) {
           t.node.insertData(i - at, " ");
-          t.latest = t.node.data;
+          readNode(t, t.node.data);
           break;
         }
         at += len;
@@ -3570,6 +3835,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       e.stopImmediatePropagation();
       if (inSession(e.target)) {
         typing = true;
+        // An input cancelled after this (by the page itself, or the browser) brings no
+        // input event: the records after this task are the slide's again.
+        setTimeout(() => {
+          typing = false;
+        }, 0);
         noteRange(session!, e as InputEvent);
         // (The tree noted when a composition started is kept until it ends: some
         // browsers end it before its last input.)
@@ -3595,12 +3865,20 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       markInput();
       const s = session;
       if (!s || !inSession(e.target)) return;
-      // What the input method left in the text is read now (its own inputs were not).
+      // What the input method left in the text is read now (its own inputs were not), as
+      // the person's change to what the node showed; what the slide drew meanwhile is
+      // decided now.
       const ok = readTyped(s);
       composeShape = false;
       if (!ok) return unfollowed(s);
+      const out = settleTexts(s, s.blocked === "stale" ? "rebase" : "decide");
+      afterSettle(s, out);
+      if (out.wrote || out.followed) restoreCaret(s);
+      caughtUp(s, out);
+      if (session !== s) return;
       remember(s);
       schedule(s);
+      postState(s);
     },
     true,
   );
@@ -3608,6 +3886,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
   /** Read what the page shows into the session. A root that held one text node
    *  keeps one: the browser may replace or remove it while the person types (a
    *  line break element after deleting everything, a new node after retyping). */
+  /** The person's input in a node: their text now (keys.typed: over a slide's text the
+   *  page had not decided yet, as their change to it). */
+  const readNode = (t: Tracked, now: string) => setView(t, keys.typed(viewOf(t), now, keys.follow));
   const readTyped = (s: Session): boolean => {
     if (s.single) {
       const t = s.tracked[0]!;
@@ -3621,7 +3902,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         t.node.data = now;
         placeCaret(t.node, Math.min(caret, now.length));
       }
-      t.latest = now;
+      readNode(t, now);
       return true;
     }
     // Several text nodes (prose with marks). Typing into text that is not the source's
@@ -3632,7 +3913,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     const walker = document.createTreeWalker(s.root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n && same; n = walker.nextNode()) if (!known.has(n) && (n as Text).data.length > 0) same = false;
     if (same) {
-      for (const t of s.tracked) t.latest = t.node.data;
+      for (const t of s.tracked) readNode(t, t.node.data);
       return true;
     }
     // The browser removed a node or made a new one (typing over a selection that
@@ -3705,7 +3986,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       const tail = keep(Math.max(from, cutTo), from + v.length);
       const next = head + (i === home ? put : "") + tail;
       if (t.node.data !== next) t.node.data = next;
-      t.latest = next;
+      readNode(t, next);
     });
     if (ca !== null && cf !== null) {
       const pa = pointAt(s.root, ca, ca > cf);
@@ -3741,10 +4022,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       keepSpaces(s);
       noteChanged(s);
       // Typing on goes on saving after a refusal, never over another editor's change
-      // that waits for the person.
-      if (s.blocked && s.blocked !== "changed") s.blocked = null;
+      // that waits for the person, nor before the slide caught up with the change a save
+      // was refused for (the reconcile saves it then).
+      if (s.blocked === "refused" || (s.blocked === "broken" && !s.revert)) s.blocked = null;
       remember(s);
       if (!composing) schedule(s);
+      postState(s);
       report();
     },
     true,
@@ -3752,8 +4035,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
   document.addEventListener("selectionchange", () => {
     if (!session) return;
-    // Not while the slide is being written (the observer puts the caret back first).
-    if (!typing) remember(session);
+    // Not while the slide is being written (the observer puts the caret back first), nor
+    // while an input method composes (the slide may write under it; its end notes it).
+    if (!typing && !composing) remember(session);
     report();
   });
 
@@ -3782,6 +4066,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       // After a list key, until the text it selects opens: what is typed is kept for it.
       if (listWait && Date.now() > listWait.until) listWait = null;
       if (listWait && !e.isComposing) {
+        // Esc with keys kept, or a key waiting to be pressed again: they go in first.
+        if (e.key === "Escape" && (listWait.typed || session?.key)) {
+          e.preventDefault();
+          listWait.leave = true;
+          return;
+        }
         if (e.key === "Escape") listWait = null;
         else if (keepKey(listWait, e)) return;
       }
@@ -3823,7 +4113,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         }
         if (!e.isComposing && (e.key === "Enter" || e.key === "Escape")) {
           e.preventDefault();
-          if (s.blocked === "refused" || s.blocked === "stale") s.blocked = null;
+          if (s.blocked === "refused") s.blocked = null;
           finish(s);
         } else if (e.key === "Tab") e.preventDefault();
         return;
@@ -4327,10 +4617,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
 /** The functions the page shares with the editor (its key router, its click rule, the
  *  word, the snapping its Align shares the geometry of). */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange };
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange, reconcile: reconcileText, rebase: rebaseText, typed: typedOver, stampEntry: entryFromStamp, savedEntry: entryAfterSave, refusedKey: refusedKeyAction, policy: REFUSED_KEY };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()}, reconcile: ${reconcileText.toString()}, rebase: ${rebaseText.toString()}, typed: ${typedOver.toString()}, stampEntry: ${entryFromStamp.toString()}, savedEntry: ${entryAfterSave.toString()}, refusedKey: ${refusedKeyAction.toString()}, policy: ${esc(REFUSED_KEY)} })`;
 }

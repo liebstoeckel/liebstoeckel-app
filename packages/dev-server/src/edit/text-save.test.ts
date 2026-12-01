@@ -1,8 +1,8 @@
 // The editors' shared rules for a save from the text being typed in.
 import { describe, expect, test } from "bun:test";
 import { readFrameEdit, type FrameEditMessage } from "./messages";
-import { SAVE_WORDS, conflictOf, decideTextSave, skipText, type PendingText } from "./text-save";
-import type { EditCommit } from "./plan";
+import { SAVE_WORDS, conflictOf, decideTextSave, skipText, staleText, type PendingText } from "./text-save";
+import type { EditCommit, PlanContext } from "./plan";
 
 type Save = Extract<FrameEditMessage, { type: "edit-text"; phase: "save" }>;
 const rich = (original: string, now: string): EditCommit => ({ changes: [{ target: { kind: "rich", original, nth: 0, of: 1, part: "bullets.0" }, now }] });
@@ -108,5 +108,21 @@ describe("the replaced stretch on the wire", () => {
 
   test("only a layout text's: a literal's range is dropped", () => {
     expect(rangeOf(msg({ from: 0, to: 16 }, "literal"))).toBeNull();
+  });
+});
+
+describe("a save refused as behind its file", () => {
+  const FILE = "slides/02.tsx";
+  const src = `import { BulletsSlide } from "@liebstoeckel/components";\n\nexport default function S() {\n  return <BulletsSlide title="Plan" bullets={["Bt **Train** the team", { text: "Two", detail: "Line" }]} />;\n}\n`;
+  const ctx: PlanContext = { read: (f) => (f === FILE ? src : null), slide: { file: FILE, uses: [] } };
+  test("the text its part has in the file now, as the slide shows it", () => {
+    expect(staleText(ctx, rich("Train the team", "Train the team X"))).toBe("Bt Train the team");
+    const detail: EditCommit = { changes: [{ target: { kind: "rich", original: "Lin", nth: 0, of: 1, part: "bullets.1.detail" }, now: "Line" }] };
+    expect(staleText(ctx, detail)).toBe("Line");
+  });
+  test("nothing for a text it cannot name (no part, an MDX text, a part the file lacks)", () => {
+    expect(staleText(ctx, { changes: [{ target: { kind: "rich", original: "a", nth: 0, of: 1 }, now: "b" }] })).toBeUndefined();
+    expect(staleText(ctx, { changes: [{ target: { kind: "stamp", file: FILE, from: 0, to: 1, exact: true, original: "a" }, now: "b" }] })).toBeUndefined();
+    expect(staleText(ctx, { changes: [{ target: { kind: "rich", original: "a", nth: 0, of: 1, part: "bullets.7" }, now: "b" }] })).toBeUndefined();
   });
 });

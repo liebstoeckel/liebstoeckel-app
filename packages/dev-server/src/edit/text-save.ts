@@ -14,7 +14,9 @@
 
 import { markCommit, pasteCommit } from "./editor";
 import type { BarAction, FrameEditMessage, SkipReason } from "./messages";
-import { typedText, type EditCommit, type RefusalCode } from "./plan";
+import { typedText, type EditCommit, type PlanContext, type RefusalCode } from "./plan";
+import { layoutElement, layoutStrings } from "./rich";
+import { plainText } from "@liebstoeckel/components/markup";
 
 /** A mark or a paste the editor asked the page to send the text for (`keep`), and where
  *  the editor knew the selection was when it asked (characters as shown). */
@@ -145,4 +147,20 @@ export function skipText(m: Extract<FrameEditMessage, { type: "edit-text"; phase
  *  conflict to keep (null for any other notice). */
 export function conflictOf(m: Extract<FrameEditMessage, { type: "edit-text"; phase: "miss" }>): TextConflict | null {
   return m.why === "changed" && m.session !== undefined && m.theirs !== undefined ? { session: m.session, theirs: m.theirs, typed: m.text ?? "" } : null;
+}
+
+/** The words a layout text has in the file now, as the slide shows them, for a save of it
+ *  the editor refused as behind its file (`stale`): the page then knows when the slide
+ *  caught up with the change it was refused for. Only a layout text named by its part
+ *  (an MDX text's stamp moves with the file; the page waits for a fresh one). */
+export function staleText(ctx: PlanContext, commit: EditCommit): string | undefined {
+  const t = commit.changes[0]?.target;
+  const file = ctx.slide.file;
+  if (commit.changes.length !== 1 || t?.kind !== "rich" || typeof t.part !== "string" || !file || !/\.(tsx|jsx|mdx)$/.test(file)) return undefined;
+  const source = ctx.read(file);
+  const found = source === null ? null : layoutElement(file, source);
+  if (source === null || !found) return undefined;
+  // (A big-number slide's part names say `stat` where the prop is `stats`.)
+  const s = layoutStrings(source, found).find((x) => x.path.replace(/^stats\./, "stat.") === t.part);
+  return s ? plainText(s.value) : undefined;
 }

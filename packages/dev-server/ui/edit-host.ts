@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { BREAK_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -135,6 +135,9 @@ const MISS: Record<string, string> = {
   changed: "This text changed on disk while you typed. Nothing is saved over it until you choose: use your text, or undo your typing. Your text:",
   lost: "The slide changed while you typed, and your text could not stay on it. Here is what you typed:",
   break: BREAK_WORDS,
+  unsaved: HELD_WORDS.unsaved,
+  key: HELD_WORDS.key,
+  again: HELD_WORDS.again,
 };
 
 /** A list key's answer from the dev server: applied, with what to select next, or not,
@@ -758,6 +761,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       post(clipMessage(wordsOut.id, slide, { words: { session: m.session, a: m.a, b: m.b } }, clip));
       return;
     }
+    // (Whether the text is saved: the drawer has no save line to show it in.)
+    if (m.phase === "state") return;
     if (m.phase === "caret") {
       if (v.session?.id === m.session) set({ session: { id: m.session, box: m.box, bar: barState(marks, m), ...(m.from !== undefined && m.to !== undefined ? { range: { from: m.from, to: m.to } } : v.session.range ? { range: v.session.range } : {}) } });
       return;

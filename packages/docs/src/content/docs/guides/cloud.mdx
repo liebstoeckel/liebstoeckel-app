@@ -670,6 +670,16 @@ text** writes yours over the text it shows, **Undo my typing** puts yours away a
 and **Copy** copies yours. Until you choose, keys that would save (Enter, a pause, Tab in a
 bullet) save nothing, and the line stays.
 
+When your save and their change cross (you pressed a key just as their change was saved, before
+the slide showed it), your typing waits for the slide to catch up, then is saved on top of their
+words when it does not touch them; the caret moves with their words, so it stays where you were.
+A key you pressed in a bullet meanwhile (Enter, Tab, Shift+Tab, Backspace at its start) is
+pressed again there, and what you typed after it follows it. If their change replaced the words
+your caret was in, the key does nothing and the line under the stage says so. While the stage
+holds typing that is not saved, the header says **Typing not saved yet** instead of **All edits
+saved**; if the slide has not caught up after a few seconds, the line under the stage says your
+typing is not saved yet and shows it, so you can copy it.
+
 Slides the assistant writes and slides written in MDX take every mark on every
 visible text; on the assistant's
 slides the marks land in the slide's own text, so `title="**Eighteen** owners"` is what a bold

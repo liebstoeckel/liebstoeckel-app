@@ -133,7 +133,10 @@ text until you leave it is one step, however many saves it took: Undo takes all 
 the words not saved yet included. A mark or a list key in between starts a new step. When the
 text you type in changes on disk before your typing is saved (your agent, your editor), nothing
 is saved over it: the sidebar shows your text and the text on disk, with **Use my text** and
-**Undo my typing**, and keys that would save wait for your choice.
+**Undo my typing**, and keys that would save wait for your choice. A save that crosses a change on
+disk waits for the slide to show that change, then goes on top of it (a key you pressed in a
+bullet meanwhile is pressed again where your caret moved to); if the slide does not catch up
+after a few seconds, the sidebar says your typing is not saved yet and shows it.
 
 ### Selecting and editing
 

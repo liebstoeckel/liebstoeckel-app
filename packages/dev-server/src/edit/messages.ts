@@ -111,6 +111,12 @@ export type FrameEditMessage =
    *  the text is gone, or the selection could not be read. The editor drops the request
    *  and says why, so a mark asked for never silently does nothing. */
   | { type: "edit-text"; phase: "skip"; session: number; for: number; why: SkipReason }
+  /** Whether the text being typed in is saved: all of it (`saved`), typing on its way
+   *  (`saving`), or typing the page holds that is not saved and waits (`held`: the slide
+   *  is catching up with a change from elsewhere, another editor's change waits for the
+   *  person's choice, or the save was refused). Said when it changes, so the editor never
+   *  shows everything saved while the page holds other text. */
+  | { type: "edit-text"; phase: "state"; session: number; state: TextSaveState }
   /** The person selected the words [a, b) of a layout's text they type in, with nothing
    *  of their typing unsaved: the editor answers with `edit-clip` for those words (their
    *  marks as the file has them), which the page writes if they are copied. The target
@@ -176,8 +182,22 @@ export function canvasBoxOf(b: PartBox): { x: number; y: number; w: number; h: n
   return { x: b.x, y: b.y, w: b.w, h: b.h, ...(b.px ? { px: b.px } : {}), ...(b.own ? { own: b.own } : {}), ...(b.words ? { words: b.words } : {}) };
 }
 
-export type MissReason = "code" | "mixed" | "changed" | "lost" | "break";
-const MISS = new Set<string>(["code", "mixed", "changed", "lost", "break"]);
+/** `unsaved`: the person's typing is held and not saved (the slide did not catch up with a
+ *  change from elsewhere in time, or the save was refused), with what they typed. `key`:
+ *  a list key refused because another editor's change arrived first was not pressed
+ *  again, the caret having been inside words that change replaced; `again`: such a key
+ *  is never pressed again, the person presses it once more. */
+export type MissReason = "code" | "mixed" | "changed" | "lost" | "break" | "unsaved" | "key" | "again";
+const MISS = new Set<string>(["code", "mixed", "changed", "lost", "break", "unsaved", "key", "again"]);
+/** What the hosts say for the page's held typing and a refused list key. */
+export const HELD_WORDS = {
+  unsaved: "Your typing here is not saved yet: the slide has not caught up with a change from elsewhere. It is saved once it has. Here is what you typed:",
+  key: "Someone else changed the words where you pressed the key, so it did nothing. Press it again where you want it.",
+  again: "The slide changed just as you pressed the key, so it did nothing. Press it again.",
+} as const;
+/** Whether the text being typed in is saved (`edit-text` `state`). */
+export type TextSaveState = "saved" | "saving" | "held";
+const STATES = new Set<string>(["saved", "saving", "held"]);
 /** What the hosts say when Shift+Enter is pressed in a text (`break`): a text on a slide
  *  takes no line break, and the edit goes on. */
 export const BREAK_WORDS = "A text on a slide takes no line break. Enter finishes the text; in a list it starts a new bullet.";
@@ -224,8 +244,10 @@ export type EditorEditMessage =
    *  file, `list` "done": the list key sent with it was applied and the text is done
    *  (the editor selects what comes next), `mark`: it carried the editor's mark, so the
    *  slide is rebuilt with it. A drag: the part to select again (a block by its new
-   *  range, a sized part by its new size). */
-  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]>; list?: "done"; mark?: boolean; select?: { file: string; from: number; to: number }; size?: { width: number; height: number } }
+   *  range, a sized part by its new size). A save refused as behind its file (`stale`):
+   *  `text`, what the text says in the file now (as the slide shows it), when the editor
+   *  can say, so the page knows when the slide caught up. */
+  | { type: "edit-result"; seq: number; ok: boolean; code?: RefusalCode; shifts?: Array<[number, number, number]>; list?: "done"; mark?: boolean; select?: { file: string; from: number; to: number }; size?: { width: number; height: number }; text?: string }
   /** Show a change at once while it is made: a nudge of the selected part (arrow keys
    *  pressed outside the page). */
   | { type: "edit-preview"; nudge: { dx: number; dy: number } }
@@ -621,6 +643,11 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
         const session = int(d.session);
         const theirs = d.why === "changed" && session !== null ? text(d.theirs) : null;
         return { type: "edit-text", phase: "miss", slide, box, why: d.why as MissReason, ...(t ? { text: t } : {}), ...(theirs !== null ? { theirs, session: session! } : {}) };
+      }
+      if (d.phase === "state") {
+        const session = int(d.session);
+        if (session === null || typeof d.state !== "string" || !STATES.has(d.state)) return null;
+        return { type: "edit-text", phase: "state", session, state: d.state as TextSaveState };
       }
       if (d.phase === "skip") {
         const session = int(d.session);

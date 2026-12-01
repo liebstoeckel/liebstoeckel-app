@@ -57,6 +57,13 @@ describe("text", () => {
     expect(read({ type: "edit-text", phase: "end", session: 4 })).toEqual({ type: "edit-text", phase: "end", session: 4 });
     expect(read({ type: "edit-text", phase: "miss", slide: 0, ...RECT, why: "lost", text: "typed" })).toMatchObject({ phase: "miss", why: "lost", text: "typed" });
     expect(read({ type: "edit-text", phase: "miss", slide: 0, ...RECT, why: "because" })).toBeNull();
+    for (const why of ["unsaved", "key", "again"]) expect(read({ type: "edit-text", phase: "miss", slide: 0, ...RECT, why, text: "typed" })).toMatchObject({ phase: "miss", why });
+  });
+  test("whether the text is saved: one of three words", () => {
+    expect(read({ type: "edit-text", phase: "state", session: 4, state: "held" })).toEqual({ type: "edit-text", phase: "state", session: 4, state: "held" });
+    expect(read({ type: "edit-text", phase: "state", session: 4, state: "saving" })).toMatchObject({ state: "saving" });
+    expect(read({ type: "edit-text", phase: "state", session: 4, state: "lost" })).toBeNull();
+    expect(read({ type: "edit-text", phase: "state", state: "saved" })).toBeNull();
   });
   test("a save with the selection for the editor's mark: whole, in order, within the text", () => {
     const base = { type: "edit-text", phase: "save", seq: 7, session: 4, slide: 0, commit: { changes: [{ target, now: "Hello world" }] } };
