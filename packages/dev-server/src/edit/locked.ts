@@ -29,26 +29,33 @@ export interface LastLocks {
   locks: ReadonlyArray<{ i: number; why: LockKey }>;
 }
 
+/** The lock the host last told the page for a target (or, for a text inside a layout
+ *  part, for that part): what the hover shows for it. Null when it named none. */
+export function toldLock(what: HitWhat, last: LastLocks): LockKey | null {
+  const find = (ok: (t: HitWhat) => boolean): LockKey | null => {
+    for (const l of last.locks) {
+      const t = last.targets[l.i];
+      if (t && ok(t)) return l.why;
+    }
+    return null;
+  };
+  const key = JSON.stringify(what);
+  const same = find((t) => JSON.stringify(t) === key);
+  if (same) return same;
+  const part = what.kind === "text" && what.target.kind === "rich" ? what.target.part : undefined;
+  return part ? find((t) => t.kind === "part" && t.part === part) : null;
+}
+
 /** The reason for a refused click, as the hover gave it: the lock the host last told the
- *  page for the same target (or, for a text inside a layout part, for that part), so the
- *  click and the hover say one thing; else the lock the refusal's code stands for. */
+ *  page for the same target, so the click and the hover say one thing; else the lock the
+ *  refusal's code stands for. A click refused as `stale` (the slide behind its file, or
+ *  a chart found nowhere at the size it shows, which is how a chart drawn in code
+ *  answers) says only what the hover said: a part the survey named locked keeps its
+ *  reason, a slide really behind its file stays quiet until the page asks again. */
 export function clickLock(what: HitWhat, code: RefusalCode, last: LastLocks | null = null): LockKey | null {
+  const told = last ? toldLock(what, last) : null;
+  if (told) return told;
   if (code === "stale") return null;
-  if (last) {
-    const find = (ok: (t: HitWhat) => boolean): LockKey | null => {
-      for (const l of last.locks) {
-        const t = last.targets[l.i];
-        if (t && ok(t)) return l.why;
-      }
-      return null;
-    };
-    const key = JSON.stringify(what);
-    const same = find((t) => JSON.stringify(t) === key);
-    if (same) return same;
-    const part = what.kind === "text" && what.target.kind === "rich" ? what.target.part : undefined;
-    const around = part ? find((t) => t.kind === "part" && t.part === part) : null;
-    if (around) return around;
-  }
   return lockForRefusal(what, code);
 }
 
@@ -101,9 +108,11 @@ export type LockedHost = { kind: "dashboard"; role: "edit" | "view"; assistantOf
 export type LockedStep = { kind: "ask"; label: "Ask the assistant"; off: string | null } | { kind: "note"; label: "Note it for your agent" };
 
 /** The next step a refusal offers (null: none, as for a slide behind its file, which
- *  the page asks about again once it caught up, or a person who may only view). */
-export function lockedStep(host: LockedHost, code: RefusalCode | null = null): LockedStep | null {
-  if (code === "stale") return null;
+ *  the page asks about again once it caught up, or a person who may only view). `why`:
+ *  the click's lock (clickLock); a `stale` refusal with one is a locked part the hover
+ *  named, and leads on like any other. */
+export function lockedStep(host: LockedHost, code: RefusalCode | null = null, why: LockKey | null = null): LockedStep | null {
+  if (code === "stale" && !why) return null;
   if (host.kind === "dev") return { kind: "note", label: "Note it for your agent" };
   if (host.role !== "edit") return null;
   return { kind: "ask", label: "Ask the assistant", off: host.assistantOff };

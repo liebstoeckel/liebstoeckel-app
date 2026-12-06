@@ -329,9 +329,14 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   };
   const words = (a: Answer) => (typeof a.words === "string" ? a.words : "This change could not be saved.");
   /** A refused click's notice: the dev server's words, and for a locked part what a note
-   *  for the agent needs (the reason by its key, from the refusal's code). */
-  const refusedNotice = (a: Answer, what: HitWhat, slide: number, box: EditBox | undefined): NonNullable<EditView["notice"]> => {
+   *  for the agent needs (the reason by its key, from the refusal's code). Null for a
+   *  click refused as stale that the hover named nothing on: the slide is behind its
+   *  file, and the page asks again once it caught up. A chart drawn in code is refused
+   *  as stale too (found nowhere at the size it shows); the hover named it locked, so
+   *  its click gives that reason and the note. */
+  const refusedNotice = (a: Answer, what: HitWhat, slide: number, box: EditBox | undefined): EditView["notice"] => {
     const why = isRefusalCode(a.code) ? clickLock(what, a.code, lastLocks?.slide === slide ? lastLocks : null) : null;
+    if (a.code === "stale" && !why) return null;
     // A locked part: the reason the hover gave, from the same table.
     return { text: why ? LOCK_WORDS[why] : words(a), ...(why && box ? { note: { slide, box, why } } : {}) };
   };
@@ -741,7 +746,10 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         const tp = what.target.kind === "rich" && typeof what.target.part === "string" && /^layer\./.test(what.target.part) ? what.target.part : null;
         sessionBox = tp ? { session: m.seq, path: tp } : null;
         set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
-      } else if (a.code !== "stale") set({ notice: refusedNotice(a, what, slide, m.box) });
+      } else {
+        const notice = refusedNotice(a, what, slide, m.box);
+        if (notice) set({ notice });
+      }
       return;
     }
     if (what.kind === "part") {
@@ -788,7 +796,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     };
     if (m.slide !== slide) return deny(null);
     const a = (await ask({ action: "hit", slideIndex: slide, what })) as Answer & { options?: { move?: unknown; resize?: unknown } };
-    if (a.ok !== true) return deny(a.code === "stale" ? null : refusedNotice(a, what, slide, m.box));
+    if (a.ok !== true) return deny(refusedNotice(a, what, slide, m.box));
     const move = a.options?.move === true;
     const resize = a.options?.resize === true;
     post({ type: "edit-select", seq: m.seq, ok: move || resize, move, resize });
@@ -990,7 +998,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         selectedPart = null;
         post({ type: "edit-select", pick: null });
       }
-      set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: refusedNotice(a, { kind: "part", part: name }, slide, box) } : {}) });
+      // Following a change on disk, a slide half rewritten says nothing yet.
+      const notice = follow && a.code === "stale" ? null : refusedNotice(a, { kind: "part", part: name }, slide, box);
+      set({ layoutPart: null, part: null, ...(notice ? { notice } : {}) });
       return false;
     }
     const c = a.current ?? {};

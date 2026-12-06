@@ -116,5 +116,22 @@ test("a refused click gives the reason the hover gave for the same part", () => 
   // Nothing said for it: the refusal's own reason.
   expect(clickLock(part, "from-code", last)).toBe("partInCode");
   expect(clickLock(rich, "from-code", null)).toBe("code");
+});
+
+test("a click refused as stale on a part the hover named locked gives that reason; a slide behind its file stays quiet", () => {
+  // A chart drawn in code: found nowhere in the file at the size it shows, so the editor
+  // refuses its click as stale, and the survey named it locked for that.
+  const chart = { kind: "sized", width: 600, height: 400, nth: 0, of: 1 } as HitWhat;
+  const last = { targets: [part, chart], locks: [{ i: 1, why: "chartInCode" as const }] };
+  expect(clickLock(chart, "stale", last)).toBe("chartInCode");
+  expect(lockedStep({ kind: "dashboard", role: "edit", assistantOff: null }, "stale", "chartInCode")).toEqual({ kind: "ask", label: "Ask the assistant", off: null });
+  expect(lockedStep({ kind: "dev" }, "stale", "chartInCode")).toEqual({ kind: "note", label: "Note it for your agent" });
+  // A text inside a part the hover named locked: the part's reason.
+  const rich = { kind: "text", target: { kind: "rich", original: "Two depots", nth: 0, of: 1, part: "bullets.0" } } as HitWhat;
+  expect(clickLock(rich, "stale", { targets: [{ kind: "part", part: "bullets.0" }], locks: [{ i: 0, why: "partInCode" }] })).toBe("partInCode");
+  // Nothing told for it (or nothing told at all): the slide is behind its file, nothing to say.
+  expect(clickLock(chart, "stale", { targets: [chart], locks: [] })).toBeNull();
+  expect(clickLock(chart, "stale", null)).toBeNull();
   expect(clickLock(text, "stale", last)).toBeNull();
+  expect(clickLock(part, "stale", last)).toBeNull();
 });
