@@ -592,6 +592,50 @@ function SlideList({
   return <ol className="lst-slides">{rows}</ol>;
 }
 
+/** The note just pinned to a locked part, open for the author: the reason is its first
+ *  line already; what they add goes under it, in the same annotation. */
+function NoteForm({ host, noted }: { host: EditHost; noted: NonNullable<EditView["noted"]> }) {
+  const [text, setText] = useState(noted.text);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <form
+      className="lst-insert-form"
+      data-testid="lock-note"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void host.noteMore(text, true);
+      }}
+    >
+      <span className="lst-hint">Noted for your agent on slide {noted.slide + 1}, with the reason. Add what you want it to do:</span>
+      <textarea
+        ref={ref}
+        className="lst-input"
+        rows={3}
+        value={text}
+        placeholder="Make the heading shorter, or move this part to the left"
+        aria-label="What your agent should do with this part"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") host.closeNote();
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void host.noteMore(text, true);
+          }
+        }}
+      />
+      <span className="lst-row">
+        <button type="button" className="lst-btn" onClick={() => host.closeNote()}>
+          Close
+        </button>
+        <button type="submit" className="lst-btn" data-primary="true" disabled={!text.trim() || noted.saving}>
+          Save
+        </button>
+      </span>
+    </form>
+  );
+}
+
 function InsertForm({ after, onCancel, onAdd }: { after: number; onCancel: () => void; onAdd: (after: number, description: string) => Promise<void> }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -755,7 +799,16 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
               </button>
             </>
           )}
+          {v.notice?.note && (
+            <>
+              {" "}
+              <button type="button" className="lst-btn" title="Pin a note to this part, with the reason, for your agent to pick up on Send" onClick={() => void host.noteIt()}>
+                <Icon d={ICONS.comment} /> Note it for your agent
+              </button>
+            </>
+          )}
         </p>
+        {v.noted && <NoteForm key={v.noted.id} host={host} noted={v.noted} />}
       </div>
     </section>
   );

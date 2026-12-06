@@ -54,6 +54,9 @@ export interface AnnotationEntry {
 export interface DevTransport {
   getState(): Promise<{ annotations: Record<string, AnnotationEntry>; agentPolling: boolean; agentBusy?: boolean; slides?: Array<string | null> | null }>;
   saveAnnotation(input: {
+    /** Write over this entry (an open one the shell keeps, such as a note it opened for
+     *  the author); left out, a new entry. */
+    id?: string;
     slideIndex: number;
     comments: CommentDraft[];
     strokes: StrokeDraft[];

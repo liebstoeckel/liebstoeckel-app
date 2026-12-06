@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type DevBackend, cleanDeckMessage, createDevProtocol } from "./protocol";
 import type { RestoreResult } from "./snapshot";
 import { type AnnotationStore, emptyStore } from "./store";
+import { lockNote, lockReason } from "./edit/locked";
 
 // The /__dev protocol over an in-memory backend: no filesystem, no Bun.serve.
 // Proves the handler is host-independent and pins the lifecycle the drawer
@@ -269,6 +270,30 @@ describe("lifecycle", () => {
     expect(res!.status).toBe(409);
     expect((await body<{ batchId: string }>(res)).batchId).toBe(dispatched.batchId);
     expect(backend.store.entries[saved.entry.id]!.status).toBe("dispatched");
+    p.stop();
+  });
+});
+
+describe("a note for the agent on a locked part", () => {
+  test("pinned once, written over with the author's words, and handed to the agent on Send with the reason first", async () => {
+    const backend = memoryBackend();
+    const p = createDevProtocol(backend, { leaseMs: 60_000 });
+    const note = lockNote(2, { x: 0.1, y: 0.2, w: 0.3, h: 0.1 }, "partInCode");
+    const first = await body<{ entry: { id: string } }>(await p.handleDevRequest(post("/__dev/annotations", note)));
+    const id = first.entry.id;
+    // The author adds what they want: the same entry, not a second one.
+    await p.handleDevRequest(post("/__dev/annotations", { id, ...lockNote(2, { x: 0.1, y: 0.2, w: 0.3, h: 0.1 }, "partInCode", "Make it two lines.") }));
+    expect(Object.keys(backend.store.entries)).toEqual([id]);
+    const entry = backend.store.entries[id]!;
+    expect(entry.slide).toEqual({ index: 2, sourceFile: "slides/03.mdx" });
+    expect(entry.space).toBe("stage");
+    expect(entry.strokes).toHaveLength(1);
+    await p.handleDevRequest(post("/__dev/dispatch", {}));
+    const event = await body<{ annotations: Array<{ id: string; comments: Array<{ x: number; y: number; text: string }>; space?: string }> }>(await p.handleDevRequest(get("/__dev/poll?token=tok&timeout=1000")));
+    const got = event.annotations.find((a) => a.id === id)!;
+    expect(got.comments[0]!.text.split("\n")).toEqual([lockReason("partInCode"), "Make it two lines."]);
+    expect(got.comments[0]!.x).toBe(0.1);
+    expect(got.comments[0]!.y).toBe(0.2);
     p.stop();
   });
 });

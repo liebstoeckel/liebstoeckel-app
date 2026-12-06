@@ -388,6 +388,13 @@
   font-size: var(--lst-text-sm);
 }
 
+textarea.lst-input {
+  height: auto;
+  padding: 0.375rem 0.5rem;
+  resize: vertical;
+  line-height: 1.4;
+}
+
 .lst-input::placeholder {
   color: var(--lst-fg-muted);
 }

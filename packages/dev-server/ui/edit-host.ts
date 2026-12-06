@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, isLockKey, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, isLockKey, isRefusalCode, lockForRefusal, lockNote, stageBoxOf, type HitWhat, type LockKey, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -28,7 +28,10 @@ export interface EditView {
   saving: "saving" | "saved" | null;
   /** `conflict`: the text changed on disk while the person typed; nothing is saved over
    *  it (`theirs`) until they choose (`conflict()`). */
-  notice: { text: string; typed?: string; conflict?: { theirs: string } } | null;
+  notice: { text: string; typed?: string; conflict?: { theirs: string }; note?: LockedNote } | null;
+  /** A note for the author's agent just pinned to a locked part, open for the author to
+   *  add what they want (`saving` while that goes to the dev server). */
+  noted: { id: string; why: LockKey; slide: number; box: EditBox; text: string; saving?: boolean } | null;
   canUndo: boolean;
   canRedo: boolean;
   /** A part selected on the slide to drag and resize: a block, or a chart (and
@@ -88,6 +91,14 @@ export interface EditHost {
   undo(): void;
   redo(): void;
   dismiss(): void;
+  /** "Note it for your agent" beside a locked part's reason: pin an annotation to the
+   *  part, the reason as its first line, and open it (`noted`) for the author's words. */
+  noteIt(): Promise<void>;
+  /** The author's words under the open note's reason, saved to the same annotation
+   *  (`done`: and the note closes). */
+  noteMore(text: string, done?: boolean): Promise<void>;
+  /** Close the open note as it is. */
+  closeNote(): void;
   /** The person's choice for a text that changed on disk while they typed: their text
    *  over it, or the text on disk with their typing put away. */
   conflict(use: "mine" | "theirs"): void;
@@ -104,6 +115,15 @@ export interface EditHost {
    *  (a command ran or was off), so the shell's other key handling leaves it. */
   key(e: KeyLike & { preventDefault?: () => void }, from?: KeyFrom, field?: boolean): boolean;
   destroy(): void;
+}
+
+/** A locked part a click was refused on, as the shell keeps it for a note: its slide,
+ *  its box as the page reported it (fractions of the frame), and why, as a closed key
+ *  worked out here from the refusal (never words the page sent). */
+export interface LockedNote {
+  slide: number;
+  box: EditBox;
+  why: LockKey;
 }
 
 /** What was selected, as the page can select it again: a part, and maybe a stretch
@@ -157,7 +177,7 @@ function pickOf(sel: OpSelection, file: unknown): Pick {
 
 export function createEditHost(iframe: HTMLIFrameElement, transport: DevTransport, currentSlide: () => number, opts: EditHostOptions = {}): EditHost {
   const listeners = new Set<(v: EditView) => void>();
-  let v: EditView = { on: false, ready: false, session: null, selection: null, saving: null, notice: null, canUndo: false, canRedo: false, part: null, block: null, layoutPart: null, heading: null, many: null, dragging: false, menu: null, sheet: false };
+  let v: EditView = { on: false, ready: false, session: null, selection: null, saving: null, notice: null, noted: null, canUndo: false, canRedo: false, part: null, block: null, layoutPart: null, heading: null, many: null, dragging: false, menu: null, sheet: false };
   /** The layout part the page selected: the only one a drag or the bar may change. */
   let selectedPart: string | null = null;
   /** Where the page last said the selected parts are on the canvas, by path. */
@@ -308,6 +328,12 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     }
   };
   const words = (a: Answer) => (typeof a.words === "string" ? a.words : "This change could not be saved.");
+  /** A refused click's notice: the dev server's words, and for a locked part what a note
+   *  for the agent needs (the reason by its key, from the refusal's code). */
+  const refusedNotice = (a: Answer, what: HitWhat, slide: number, box: EditBox | undefined): NonNullable<EditView["notice"]> => {
+    const why = box && isRefusalCode(a.code) ? lockForRefusal(what, a.code) : null;
+    return { text: words(a), ...(why && box ? { note: { slide, box, why } } : {}) };
+  };
 
   const runUndo = async (fromRedo: boolean) => {
     const stack = fromRedo ? redo : undo;
@@ -710,7 +736,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         const tp = what.target.kind === "rich" && typeof what.target.part === "string" && /^layer\./.test(what.target.part) ? what.target.part : null;
         sessionBox = tp ? { session: m.seq, path: tp } : null;
         set({ session: { id: m.seq, box: m.box, bar: barState(marks, null) }, notice: null });
-      } else if (a.code !== "stale") set({ notice: { text: words(a) } });
+      } else if (a.code !== "stale") set({ notice: refusedNotice(a, what, slide, m.box) });
       return;
     }
     if (what.kind === "part") {
@@ -751,13 +777,13 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     selected = null;
     picked = null;
     selectedPart = null;
-    const deny = (text: string | null) => {
+    const deny = (notice: EditView["notice"]) => {
       post({ type: "edit-select", seq: m.seq, ok: false, move: false, resize: false });
-      set({ part: null, ...(text ? { notice: { text } } : {}) });
+      set({ part: null, ...(notice ? { notice } : {}) });
     };
     if (m.slide !== slide) return deny(null);
     const a = (await ask({ action: "hit", slideIndex: slide, what })) as Answer & { options?: { move?: unknown; resize?: unknown } };
-    if (a.ok !== true) return deny(a.code === "stale" ? null : words(a));
+    if (a.ok !== true) return deny(a.code === "stale" ? null : refusedNotice(a, what, slide, m.box));
     const move = a.options?.move === true;
     const resize = a.options?.resize === true;
     post({ type: "edit-select", seq: m.seq, ok: move || resize, move, resize });
@@ -959,7 +985,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
         selectedPart = null;
         post({ type: "edit-select", pick: null });
       }
-      set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: { text: words(a) } } : {}) });
+      set({ layoutPart: null, part: null, ...(a.code !== "stale" ? { notice: refusedNotice(a, { kind: "part", part: name }, slide, box) } : {}) });
       return false;
     }
     const c = a.current ?? {};
@@ -1317,6 +1343,32 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     undo: () => undoOrRedo(false),
     redo: () => undoOrRedo(true),
     dismiss: () => set({ notice: null }),
+    async noteIt() {
+      const n = v.notice?.note;
+      if (!n || !transport.saveAnnotation) return;
+      // The page's box is in fractions of the frame; the note is pinned in the slide's
+      // own space, worked out here from the frame's size.
+      const box = stageBoxOf(n.box, iframe.clientWidth, iframe.clientHeight);
+      if (!box) return set({ notice: { text: "This part is not on the slide where a note can be pinned. Annotate it with Comment instead." } });
+      try {
+        const entry = await transport.saveAnnotation(lockNote(n.slide, box, n.why));
+        set({ notice: null, noted: { id: entry.id, why: n.why, slide: n.slide, box, text: "" } });
+      } catch (err) {
+        set({ notice: { text: `The note could not be saved: ${err instanceof Error ? err.message : String(err)}` } });
+      }
+    },
+    async noteMore(text, done = false) {
+      const o = v.noted;
+      if (!o) return;
+      set({ noted: { ...o, text, saving: true } });
+      try {
+        await transport.saveAnnotation({ id: o.id, ...lockNote(o.slide, o.box, o.why, text) });
+        if (v.noted?.id === o.id) set({ noted: done ? null : { ...o, text } });
+      } catch (err) {
+        if (v.noted?.id === o.id) set({ noted: { ...o, text }, notice: { text: `The note could not be saved: ${err instanceof Error ? err.message : String(err)}` } });
+      }
+    },
+    closeNote: () => set({ noted: null }),
     conflict: chooseConflict,
     closeMenu: () => {
       if (!v.menu) return;
