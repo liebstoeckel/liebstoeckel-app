@@ -201,12 +201,24 @@ export function checkTarget(ctx: PlanContext, t: EditTarget): Allowed {
   const lits = literalsOf(ctx, t.original);
   if (!lits) return refuse("from-code");
   const lit = pickLiteral(lits.found, t);
-  if (lit === "none") return refuse("from-code");
+  // Written plainly in a file the slide imports (its data, a shared module): that
+  // file is not the slide's to change by hand.
+  if (lit === "none") return refuse(inUsedFile(ctx, t.original) ? "not-on-slide" : "from-code");
   if (lit === "ambiguous") return refuse("ambiguous");
   return { ok: true, file: lits.file, marks: false };
 }
 
 const MAX_TEXT_CHECK = 4000;
+
+/** Whether a source file the slide imports states `original` as a plain string. */
+function inUsedFile(ctx: PlanContext, original: string): boolean {
+  for (const file of ctx.slide.uses.slice(0, 50)) {
+    if (!SOURCE_FILE.test(file) || file.endsWith(".mdx")) continue;
+    const src = ctx.read(file);
+    if (src !== null && src.length <= 500_000 && findLiterals(src, original).length > 0) return true;
+  }
+  return false;
+}
 
 /** Whether the layout part a page's text sits in (`bullets.2`, `title`) is a text the
  *  slide's file writes plainly (as a string, or a bullet with its second line). */

@@ -1,5 +1,5 @@
 import catalogJson from "@liebstoeckel/registry/catalog.json";
-import { LAYER_PATH, PART_NAME, SELECT_MAX, WORDS, answerHit, applySplices, copyManyClip, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, readTarget, slidePlaceholders, textBoxLeft, wordsOf, type CatalogEntry, type SlideFiles } from "./edit";
+import { LAYER_PATH, PART_NAME, SELECT_MAX, WORDS, answerHit, applySplices, copyManyClip, emptyTextOps, isSplice, planRequest, readHitWhat, readRequest, readTarget, slideLocks, slidePlaceholders, SURVEY_MAX, textBoxLeft, wordsOf, type CatalogEntry, type SlideFiles } from "./edit";
 import { type PendingEvent, acknowledge, claim, nextLeaseExpiry, selectAvailable } from "./lanes";
 import { type ApplyEventShape, instructionsForEvent } from "./instructions";
 import { validateReply } from "./reply";
@@ -339,7 +339,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
    *  step the shell keeps. Written only where every splice still finds its text, and
    *  refused while the agent holds a batch (its edits would land on half-applied
    *  work, and its revert snapshot would not know them). */
-  function handEdit(body: { action?: unknown; slideIndex?: unknown; what?: unknown; request?: unknown; undo?: unknown }): unknown {
+  function handEdit(body: { action?: unknown; slideIndex?: unknown; what?: unknown; request?: unknown; undo?: unknown; targets?: unknown }): unknown {
     const { readSource, writeSource, slideFiles } = backend;
     if (!readSource || !writeSource || !slideFiles) return { ok: false, code: "invalid", words: "Editing by hand is not available here." };
     // What the slides still hold of their layouts' words (and the texts emptied by
@@ -351,6 +351,9 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     // Several selected parts as one clip (what a copy of them writes), and what is left in
     // a text box once typing in it ended: read only too.
     if (body.action === "clip" || body.action === "box") return handRead(body, readSource, slideFiles);
+    // Which of the parts the page shows cannot be changed by hand, and why (as keys), for
+    // its hover: read only too.
+    if (body.action === "locks") return handLocks(body, readSource, slideFiles);
     if (agentBusy()) return { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
     if (body.action !== "hit" && body.action !== "ops") return { ok: false, code: "invalid", words: WORDS.invalid };
     if (body.action === "ops" && body.undo !== undefined) {
@@ -397,6 +400,16 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
     if (!r.ok) return { ok: false, code: "stale", words: WORDS.stale };
     writeSource(plan.file, r.text);
     return { ok: true, file: plan.file, inverse: r.inverse, ...shifts, ...extra };
+  }
+
+  /** The locked parts among those the page named on a slide (each checked as a hit is),
+   *  by their place in its list, from the files on disk. */
+  function handLocks(body: { slideIndex?: unknown; targets?: unknown }, read: (file: string) => string | null, files: (i: number) => SlideFiles | null): unknown {
+    const index = typeof body.slideIndex === "number" && Number.isInteger(body.slideIndex) && body.slideIndex >= 0 ? body.slideIndex : -1;
+    const slide = index >= 0 ? files(index) : null;
+    if (!slide) return { ok: false, code: "not-on-slide", words: WORDS["not-on-slide"] };
+    if (!Array.isArray(body.targets) || body.targets.length > SURVEY_MAX) return { ok: false, code: "invalid", words: WORDS.invalid };
+    return { ok: true, locks: slideLocks({ read, slide, catalog: CATALOG }, body.targets.map(readHitWhat)) };
   }
 
   /** The clip of several parts of a slide (`clip`, null with `why` when they do not copy

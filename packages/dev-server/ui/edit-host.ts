@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, isLockKey, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -451,6 +451,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (!v.on) return;
     const slide = currentSlide();
     if (m.type === "edit-hit") return onHit(m, slide);
+    if (m.type === "edit-survey") return onSurvey(m);
     if (m.type === "edit-text") return onText(m, slide);
     if (m.type === "edit-copy") {
       // The page wrote this side's clip in its copy or cut event (a real key there means
@@ -627,6 +628,17 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     await selectItems(sel, slide, sel.length >= 2 ? await partViews(sel, slide) : []);
     set({ notice: told ? { text: told } : null });
     return null;
+  }
+
+  /** The page's survey of the slide it shows: which of its parts cannot be changed by
+   *  hand and why, asked of the dev server (only the newest survey is answered). */
+  let surveyAsked = 0;
+  async function onSurvey(m: Extract<FrameEditMessage, { type: "edit-survey" }>) {
+    const asked = ++surveyAsked;
+    const a = (await ask({ action: "locks", slideIndex: m.slide, targets: m.targets })) as Answer & { locks?: unknown };
+    if (asked !== surveyAsked || !v.on || a.ok !== true || !Array.isArray(a.locks)) return;
+    const locks = (a.locks as Array<{ i?: unknown; why?: unknown }>).flatMap((l) => (l && typeof l.i === "number" && Number.isInteger(l.i) && l.i >= 0 && isLockKey(l.why) ? [{ i: l.i, why: l.why }] : []));
+    post({ type: "edit-locks", slide: m.slide, seq: m.seq, locks });
   }
 
   /** What a click on the slide picked, asked of the dev server. */

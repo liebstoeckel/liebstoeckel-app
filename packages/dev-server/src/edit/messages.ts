@@ -13,6 +13,7 @@ import type { PartChange } from "./model";
 import { figureTextOk } from "./figure";
 import { CLIP_LIMITS, LIST_KEYS, cleanMarkup, clipFormats, type Clip, type ClipStrings, type ListKey, type ListText } from "./model";
 import { SELECT_MAX } from "./selection";
+import { SURVEY_MAX, type LockKey } from "./lock-words";
 
 /** A box in the page's viewport, as fractions of it (clamped). */
 export interface EditBox {
@@ -158,7 +159,12 @@ export type FrameEditMessage =
    *  It never selects anything. `parts`: where the selected parts of a layout (one, or
    *  all of a group) show on the canvas, in canvas pixels, which Align and Distribute
    *  compute their moves from (the editor takes them only for the parts it selected). */
-  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null; parts?: PartBox[] };
+  | { type: "edit-box"; slide: number; box: EditBox; heading: EditBox | null; parts?: PartBox[] }
+  /** The parts slide `slide` shows, each named as a click on it would name it, once per
+   *  render of the slide in Edit mode (at most SURVEY_MAX): the editor answers with
+   *  `edit-locks` for this `seq`, so the page knows what is locked while the pointer
+   *  moves without asking. A part named in a shape the editor does not read is null. */
+  | { type: "edit-survey"; seq: number; slide: number; targets: Array<HitWhat | null> };
 
 /** Where a selected part shows on the canvas, in canvas pixels (whole or not). */
 export interface PartBox {
@@ -255,6 +261,11 @@ export type EditorEditMessage =
    *  and the words; none: it holds none now): the page dims them in Edit mode while
    *  they still say exactly that, and never outside it. One message per slide. */
   | { type: "edit-marks"; slide: number; placeholders: ReadonlyArray<{ part: string; text: string }> }
+  /** The answer to the page's `edit-survey` (its seq and slide): the parts of it that
+   *  cannot be changed by hand, by their place in the survey, and why, as a closed key
+   *  whose words the page takes from its own table. A part not named here is not locked
+   *  (or not known to be). */
+  | { type: "edit-locks"; slide: number; seq: number; locks: ReadonlyArray<{ i: number; why: LockKey }> }
   /** Stop editing the text (its typing saved first). `keep`: save it now with where its
    *  selection is (a save with `sel.for` = this number) and go on editing: the editor
    *  puts a mark on it. */
@@ -710,6 +721,12 @@ export function readFrameEdit(data: unknown, source: string): FrameEditMessage |
       const name = typeof d.name === "string" ? d.name.replace(/[\u0000-\u001f/\\]/g, "").slice(0, 120) : "";
       const mime = typeof d.mime === "string" && /^image\/[a-z0-9.+-]{1,40}$/.test(d.mime) ? d.mime : "";
       return { type: "edit-file", name: name || "pasted picture", mime, data };
+    }
+    case "edit-survey": {
+      const seq = int(d.seq);
+      const slide = int(d.slide, 10_000);
+      if (seq === null || slide === null || !Array.isArray(d.targets) || d.targets.length > SURVEY_MAX) return null;
+      return { type: "edit-survey", seq, slide, targets: d.targets.map(readHitWhat) };
     }
     case "edit-box": {
       const slide = int(d.slide, 10_000);

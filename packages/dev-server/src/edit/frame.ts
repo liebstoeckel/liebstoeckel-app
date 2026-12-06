@@ -47,6 +47,7 @@ import { followChange, pressIntent, wordAt } from "./selection";
 import { entryAfterSave, entryFromStamp, openedRange, rebaseText, reconcileText, REFUSED_KEY, refusedKeyAction, typedOver, type ReconcileMode, type RefusedKey, type TextView } from "./reconcile";
 import { freeSpot, placeOnCanvas, snapBox, snapEdges } from "./arrange";
 import type { ListKey, ListText } from "./model/keys";
+import { LOCK_WORDS, SURVEY_MAX } from "./lock-words";
 
 export interface EditFrameNames {
   /** `source` of messages from the page to its parent. */
@@ -76,6 +77,10 @@ export interface EditFrameKeys {
   refusedKey: typeof refusedKeyAction;
   opened: typeof openedRange;
   policy: RefusedKey;
+  /** Why a part is locked, by the editor's key: the words the page shows for it. */
+  locks: Readonly<Record<string, string>>;
+  /** The most parts one survey of the slide names. */
+  surveyMax: number;
 }
 
 export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
@@ -356,6 +361,8 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     "[data-lst-edit-on] [data-deck-root]{cursor:default}" +
     "[data-lst-block]{outline:1px solid rgba(200,169,106,.55)!important;outline-offset:7px!important}" +
     "svg[data-lst-edit-hover],img[data-lst-edit-hover]{cursor:pointer!important}" +
+    // A part the editor said cannot be changed by hand: grey, with the lock beside it.
+    "[data-lst-edit-on] [data-lst-edit-hover=locked]{outline-color:rgba(150,150,150,.95)!important;cursor:default!important}" +
     // A part hidden by hand shows in Edit mode only, dimmed, so it can be selected and shown again.
     "[data-lst-edit-on] [data-lst-hidden]{opacity:.35!important;outline:1.5px dashed rgba(200,169,106,.9)!important;outline-offset:4px!important}" +
     // A part kept in its space without the text box it became (its item went): the same.
@@ -438,11 +445,78 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     }
     return false;
   };
+  /** The parts of the slide the editor said cannot be changed by hand (its answer to
+   *  the page's last survey), and why, as the editor's key. */
+  let locked = new Map<Element, string>();
+  // The lock and its reason, for the hovered locked part: a layer of the page's own over
+  // the slide, outside the deck's root and never taking a pointer, with the lock outside
+  // the part's top-right corner (beyond its outline) so it never covers what is in it.
+  const lockLayer = document.createElement("div");
+  lockLayer.setAttribute("data-lst-locks", "");
+  lockLayer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;contain:strict";
+  const lockIcon = document.createElement("div");
+  lockIcon.setAttribute("data-lst-lock", "");
+  lockIcon.style.cssText = "position:absolute;width:20px;height:20px;border-radius:50%;background:#6e6e6e;box-shadow:0 1px 3px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center";
+  {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    for (const [k, v] of [["width", "12"], ["height", "12"], ["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "#fff"], ["stroke-width", "2.5"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) svg.setAttribute(k!, v!);
+    const body = document.createElementNS(NS, "rect");
+    for (const [k, v] of [["x", "5"], ["y", "11"], ["width", "14"], ["height", "10"], ["rx", "2"]]) body.setAttribute(k!, v!);
+    const shackle = document.createElementNS(NS, "path");
+    shackle.setAttribute("d", "M8 11V7a4 4 0 0 1 8 0v4");
+    svg.append(body, shackle);
+    lockIcon.appendChild(svg);
+  }
+  const lockWhy = document.createElement("div");
+  lockWhy.setAttribute("data-lst-lock-why", "");
+  lockWhy.setAttribute("role", "tooltip");
+  lockWhy.style.cssText = "position:absolute;max-width:300px;padding:5px 9px;border-radius:6px;background:rgba(28,28,28,.95);color:#f2f2f2;font:500 12px/1.35 system-ui,-apple-system,'Segoe UI',sans-serif;letter-spacing:0;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:normal";
+  lockLayer.append(lockIcon, lockWhy);
+  /** Show the lock and its reason beside a locked part (null: none). */
+  const showLock = (el: Element | null, why: string | null) => {
+    const words = why && Object.prototype.hasOwnProperty.call(keys.locks, why) ? keys.locks[why] : null;
+    if (!el || !words || !on || !el.isConnected) {
+      if (lockLayer.isConnected) lockLayer.remove();
+      return;
+    }
+    if (!lockLayer.isConnected) document.documentElement.appendChild(lockLayer);
+    lockWhy.textContent = words;
+    const r = boxOf(el);
+    const size = 20;
+    // The outline is 2px wide, 3px off the part: the lock starts beyond it.
+    const gap = 7;
+    const x = Math.min(Math.max(2, r.right + gap - size / 2), vw() - size - 2);
+    let y = r.top - gap - size;
+    // At the top edge of the window: below the part's corner instead, still outside it.
+    const below = y < 2;
+    if (below) y = Math.min(r.bottom + gap, vh() - size - 2);
+    lockIcon.style.left = `${x}px`;
+    lockIcon.style.top = `${y}px`;
+    // The reason on the lock's left, on its line, inside the window.
+    const tw = lockWhy.offsetWidth;
+    const th = lockWhy.offsetHeight;
+    lockWhy.style.left = `${Math.max(2, x - 6 - tw)}px`;
+    lockWhy.style.top = `${Math.max(2, Math.min(below ? y : y + size - th, vh() - th - 2))}px`;
+  };
+  let hoveredText = false;
   const setHover = (el: Element | null, text = false) => {
-    if (hovered === el && (!el || (el.getAttribute("data-lst-edit-hover") === "text") === text)) return;
+    const why = el && on ? (locked.get(el) ?? null) : null;
+    const look = why ? "locked" : text ? "text" : "";
+    if (hovered === el && (!el || el.getAttribute("data-lst-edit-hover") === look)) return;
     hovered?.removeAttribute("data-lst-edit-hover");
     hovered = el;
-    hovered?.setAttribute("data-lst-edit-hover", text ? "text" : "");
+    hoveredText = text;
+    hovered?.setAttribute("data-lst-edit-hover", look);
+    showLock(el, why);
+  };
+  /** The hovered part again, with what the editor says of it now. */
+  const refreshHover = () => {
+    const el = hovered;
+    if (!el) return showLock(null, null);
+    hovered = null;
+    el.removeAttribute("data-lst-edit-hover");
+    setHover(el.isConnected ? el : null, hoveredText);
   };
 
   // ---- finding the text under a point ----
@@ -2934,6 +3008,11 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (brand && (brand !== brandSeen || toldTones === "{}" || brand.getAttribute("data-brand") !== brandNamed || records.some(stylesChanged))) announce();
     if (on) revealHidden(true);
     if (on || placeholders.size) markPlaceholders();
+    // The slide drew anew: what is locked on it is asked again (once it rests).
+    if (on) {
+      const root = deckRoot();
+      if (root && records.some((r) => root.contains(r.target))) scheduleSurvey();
+    }
     // React may reuse an element for the moved block's new place (list items): look
     // for the wanted range on every change, not only once the old one is gone.
     if (on && wantBlock) trySelectBlock();
@@ -3103,6 +3182,111 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
     if (s?.rebuild) requestAnimationFrame(() => setTimeout(() => s.rebuild && settle(s), 0));
   });
   const observe = () => observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-lst-t", "data-lst-b", "data-lst-i", "data-lst-hidden", "data-lst-kept", "hidden", "data-text-step", "data-brand"] });
+
+  // ---- what cannot be changed by hand: one survey of the slide per render ----
+  //
+  // In Edit mode, once the slide rests after a render, the page names the parts it shows
+  // to the editor, each as a click on it would name it (the chart, the layout's part, the
+  // MDX block, the text, as hover finds them), and the editor answers with the locked ones
+  // by their place in the list and a key for why. The pointer moving over the slide only
+  // looks them up here. A part the editor has not answered for is hovered as before.
+
+  /** The last survey: its seq, slide and parts (in its order), its targets as sent, and
+   *  the editor's answer by place. */
+  let survey: { seq: number; slide: number; els: Element[]; keys: string[]; sent: string; locks: Map<number, string> } | null = null;
+  let surveySeq = 0;
+  let surveyTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleSurvey = () => {
+    if (!on) return;
+    if (surveyTimer) clearTimeout(surveyTimer);
+    surveyTimer = setTimeout(sendSurvey, 150);
+  };
+  /** The elements of the survey with the editor's keys, for hover. */
+  const applyLocks = () => {
+    const next = new Map<Element, string>();
+    const s = survey;
+    if (s && on && s.slide === slideIndex()) for (const [i, why] of s.locks) if (s.els[i]) next.set(s.els[i]!, why);
+    locked = next;
+    refreshHover();
+  };
+  const clearLocks = () => {
+    if (surveyTimer) clearTimeout(surveyTimer);
+    surveyTimer = null;
+    survey = null;
+    locked = new Map();
+    showLock(null, null);
+  };
+  /** The parts of the slide as a click names them, in a fixed order: charts, the
+   *  layout's parts, MDX blocks, then the texts no part or block holds. */
+  const surveyParts = (root: Element): { els: Element[]; targets: unknown[] } => {
+    const els: Element[] = [];
+    const targets: unknown[] = [];
+    const max = keys.surveyMax;
+    const add = (el: Element, what: unknown) => {
+      if (els.length >= max || els.includes(el)) return;
+      els.push(el);
+      targets.push(what);
+    };
+    if (layoutOn) {
+      for (const el of Array.from(root.querySelectorAll("svg[width][height], img[width][height]"))) {
+        if (el.parentElement?.closest("svg") || el.closest("[data-lst-layer]")) continue;
+        const t = sizedTarget(el);
+        if (t) add(el, t);
+      }
+      for (const el of Array.from(root.querySelectorAll("[data-lst-part]"))) {
+        if (partAround(el) === el) add(el, { kind: "part", part: el.getAttribute("data-lst-part") });
+      }
+    }
+    if (blocksOn || layoutOn) {
+      for (const el of Array.from(root.querySelectorAll("[data-lst-b],[data-lst-i]"))) {
+        const b = blockOf(el);
+        if (b) add(el, { ...b.target, tag: tagOf(b) });
+      }
+    }
+    // Texts hover finds as texts: outside a block and a part (those are hovered whole).
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    for (let n = walker.nextNode() as Text | null; n && els.length < max && seen < 4000; n = walker.nextNode() as Text | null, seen++) {
+      const p = n.parentElement;
+      if (!p || !/[^ \t\n\r]/.test(n.data) || inCode(p) || p.closest("[hidden]") || richRootOf(n)) continue;
+      if ((blocksOn || layoutOn) && blockAround(p)) continue;
+      if (layoutOn && partAround(p)) continue;
+      const w = editable(n);
+      if ("owner" in w) add(w.owner, { kind: "text", target: w.target });
+    }
+    return { els, targets };
+  };
+  const sendSurvey = () => {
+    surveyTimer = null;
+    const root = deckRoot();
+    if (!on || !root) return;
+    // While a text is typed in, its words change with each key: asked once it rests.
+    if (session) {
+      surveyTimer = setTimeout(sendSurvey, 400);
+      return;
+    }
+    const slide = slideIndex();
+    const { els, targets } = surveyParts(root);
+    const named = targets.map((t) => JSON.stringify(t));
+    const sent = JSON.stringify([slide, named]);
+    const s = survey;
+    if (s && s.sent === sent) {
+      // The same parts drawn anew: the answer holds for the new elements.
+      s.els = els;
+      return applyLocks();
+    }
+    // Until the editor answers, a part named as before keeps what it said of it.
+    const was = new Map<string, string>();
+    if (s && s.slide === slide) for (const [i, why] of s.locks) if (s.keys[i]) was.set(s.keys[i]!, why);
+    const locks = new Map<number, string>();
+    named.forEach((k, i) => {
+      const why = was.get(k);
+      if (why) locks.set(i, why);
+    });
+    survey = { seq: ++surveySeq, slide, els, keys: named, sent, locks };
+    applyLocks();
+    post({ type: "edit-survey", seq: survey.seq, slide, targets });
+  };
 
   // ---- the selection, for the editor's bar ----
 
@@ -3396,6 +3580,9 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         document.documentElement.setAttribute("data-lst-edit-on", "");
         revealHidden(true);
         markPlaceholders();
+        // Asked anew: an editor that was off did not keep the last survey.
+        clearLocks();
+        scheduleSurvey();
       } else {
         document.documentElement.removeAttribute("data-lst-edit-on");
         heldPart = null;
@@ -3405,6 +3592,7 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         clipKey = null;
         revealHidden(false);
         markPlaceholders();
+        clearLocks();
         setHover(null);
         pendingBegin = null;
         listWait = null;
@@ -3414,6 +3602,18 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
         selectPart(null, false);
         if (session) finish(session);
       }
+    } else if (d.type === "edit-locks") {
+      // The editor's answer to the last survey (an older one's is dropped).
+      const m = d as { slide?: unknown; seq?: unknown; locks?: unknown };
+      const s = survey;
+      if (!on || !s || m.seq !== s.seq || m.slide !== s.slide || !Array.isArray(m.locks)) return;
+      const next = new Map<number, string>();
+      for (const l of m.locks.slice(0, keys.surveyMax)) {
+        const o = (l && typeof l === "object" ? l : {}) as { i?: unknown; why?: unknown };
+        if (typeof o.i === "number" && Number.isInteger(o.i) && o.i >= 0 && o.i < s.els.length && typeof o.why === "string" && Object.prototype.hasOwnProperty.call(keys.locks, o.why)) next.set(o.i, o.why);
+      }
+      s.locks = next;
+      applyLocks();
     } else if (d.type === "edit-marks") {
       const m = d as { slide?: unknown; placeholders?: unknown };
       const list = Array.isArray(m.placeholders) ? m.placeholders.slice(0, 200).filter((p): p is { part: string; text: string } => !!p && typeof p === "object" && typeof (p as { part?: unknown }).part === "string" && typeof (p as { text?: unknown }).text === "string" && (p as { text: string }).text.length <= 2000) : [];
@@ -4620,10 +4820,10 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
 
 /** The functions the page shares with the editor (its key router, its click rule, the
  *  word, the snapping its Align shares the geometry of). */
-export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange, reconcile: reconcileText, rebase: rebaseText, typed: typedOver, stampEntry: entryFromStamp, savedEntry: entryAfterSave, refusedKey: refusedKeyAction, opened: openedRange, policy: REFUSED_KEY };
+export const EDIT_FRAME_KEYS: EditFrameKeys = { name: keyName, keeps: pageKeeps, press: pressIntent, word: wordAt, snap: snapBox, edges: snapEdges, spot: freeSpot, inside: placeOnCanvas, follow: followChange, reconcile: reconcileText, rebase: rebaseText, typed: typedOver, stampEntry: entryFromStamp, savedEntry: entryAfterSave, refusedKey: refusedKeyAction, opened: openedRange, policy: REFUSED_KEY, locks: LOCK_WORDS, surveyMax: SURVEY_MAX };
 
 /** The edit code, ready to inline into a page (`<` escaped so it cannot end a script). */
 export function editFrameSource(names: EditFrameNames): string {
   const esc = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()}, reconcile: ${reconcileText.toString()}, rebase: ${rebaseText.toString()}, typed: ${typedOver.toString()}, stampEntry: ${entryFromStamp.toString()}, savedEntry: ${entryAfterSave.toString()}, refusedKey: ${refusedKeyAction.toString()}, opened: ${openedRange.toString()}, policy: ${esc(REFUSED_KEY)} })`;
+  return `(${editFrame.toString()})(${esc(names)}, { name: ${keyName.toString()}, keeps: ${pageKeeps.toString()}, press: ${pressIntent.toString()}, word: ${wordAt.toString()}, snap: ${snapBox.toString()}, edges: ${snapEdges.toString()}, spot: ${freeSpot.toString()}, inside: ${placeOnCanvas.toString()}, follow: ${followChange.toString()}, reconcile: ${reconcileText.toString()}, rebase: ${rebaseText.toString()}, typed: ${typedOver.toString()}, stampEntry: ${entryFromStamp.toString()}, savedEntry: ${entryAfterSave.toString()}, refusedKey: ${refusedKeyAction.toString()}, opened: ${openedRange.toString()}, policy: ${esc(REFUSED_KEY)}, locks: ${esc(LOCK_WORDS)}, surveyMax: ${esc(SURVEY_MAX)} })`;
 }

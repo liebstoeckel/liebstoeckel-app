@@ -121,7 +121,7 @@ export type HitAnswer =
   | { kind: HitWhat["kind"]; ok: false; refusal: Refusal };
 
 const BLOCK_STALE = "This part changed since the slide was shown. Click it again in a moment.";
-const BLOCK_CODE = "This part is built in code. Ask the assistant to move or remove it.";
+export const BLOCK_CODE = "This part is built in code. Ask the assistant to move or remove it.";
 
 /** Answer what a click on the slide picked, from the slide's files alone. */
 export function answerHit(ctx: LayoutContext, what: HitWhat): HitAnswer {
