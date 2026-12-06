@@ -264,8 +264,10 @@ export type EditorEditMessage =
   /** The answer to the page's `edit-survey` (its seq and slide): the parts of it that
    *  cannot be changed by hand, by their place in the survey, and why, as a closed key
    *  whose words the page takes from its own table. A part not named here is not locked
-   *  (or not known to be). */
-  | { type: "edit-locks"; slide: number; seq: number; locks: ReadonlyArray<{ i: number; why: LockKey }> }
+   *  (or not known to be). `keep`: parts the editor cannot judge now (it answers again
+   *  after a change of the files, and the slide may be behind them): the page keeps what
+   *  it had for those. */
+  | { type: "edit-locks"; slide: number; seq: number; locks: ReadonlyArray<{ i: number; why: LockKey }>; keep?: readonly number[] }
   /** Stop editing the text (its typing saved first). `keep`: save it now with where its
    *  selection is (a save with `sel.for` = this number) and go on editing: the editor
    *  puts a mark on it. */

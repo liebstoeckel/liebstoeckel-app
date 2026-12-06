@@ -3604,10 +3604,12 @@ export function editFrame(cfg: EditFrameNames, keys: EditFrameKeys): void {
       }
     } else if (d.type === "edit-locks") {
       // The editor's answer to the last survey (an older one's is dropped).
-      const m = d as { slide?: unknown; seq?: unknown; locks?: unknown };
+      const m = d as { slide?: unknown; seq?: unknown; locks?: unknown; keep?: unknown };
       const s = survey;
       if (!on || !s || m.seq !== s.seq || m.slide !== s.slide || !Array.isArray(m.locks)) return;
       const next = new Map<number, string>();
+      // Parts the editor could not judge this time: as they were.
+      if (Array.isArray(m.keep)) for (const i of m.keep.slice(0, keys.surveyMax)) if (typeof i === "number" && s.locks.has(i)) next.set(i, s.locks.get(i)!);
       for (const l of m.locks.slice(0, keys.surveyMax)) {
         const o = (l && typeof l === "object" ? l : {}) as { i?: unknown; why?: unknown };
         if (typeof o.i === "number" && Number.isInteger(o.i) && o.i >= 0 && o.i < s.els.length && typeof o.why === "string" && Object.prototype.hasOwnProperty.call(keys.locks, o.why)) next.set(o.i, o.why);

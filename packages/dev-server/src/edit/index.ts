@@ -26,7 +26,7 @@ export * from "./figure";
 export * from "./image";
 export * from "./model";
 export * from "./page-ops";
-export { LOCK_KEYS, LOCK_WORDS, SURVEY_MAX, isLockKey, lockOf, slideLocks, type LockKey, type SlideLock } from "./locks";
+export { LOCK_KEYS, LOCK_WORDS, SURVEY_MAX, isLockKey, lockOf, locksMessage, slideLocks, type LockKey, type SlideLock, type Survey } from "./locks";
 export { answerHit, clipLines, markCommit, partView, pasteCommit, planRequest, readManyChange, readRequest, selectAnswer, wordsOf, type EditRequest, type HitAnswer, type MarkPlan, type PartView, type RequestPlanned } from "./editor";
 export { catchPaste, clipTarget, pasteStrings, writeClip } from "./clip-write";
 export { SAVE_WORDS, SKIP_WORDS, conflictOf, decideTextSave, skipText, staleText, type PendingText, type SaveDecision, type TextConflict, type TextSaveInput, type TextSaveOutput } from "./text-save";

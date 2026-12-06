@@ -339,7 +339,7 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
    *  step the shell keeps. Written only where every splice still finds its text, and
    *  refused while the agent holds a batch (its edits would land on half-applied
    *  work, and its revert snapshot would not know them). */
-  function handEdit(body: { action?: unknown; slideIndex?: unknown; what?: unknown; request?: unknown; undo?: unknown; targets?: unknown }): unknown {
+  function handEdit(body: { action?: unknown; slideIndex?: unknown; what?: unknown; request?: unknown; undo?: unknown; targets?: unknown; again?: unknown }): unknown {
     const { readSource, writeSource, slideFiles } = backend;
     if (!readSource || !writeSource || !slideFiles) return { ok: false, code: "invalid", words: "Editing by hand is not available here." };
     // What the slides still hold of their layouts' words (and the texts emptied by
@@ -403,13 +403,14 @@ export function createDevProtocol(backend: DevBackend, opts: DevProtocolOptions 
   }
 
   /** The locked parts among those the page named on a slide (each checked as a hit is),
-   *  by their place in its list, from the files on disk. */
-  function handLocks(body: { slideIndex?: unknown; targets?: unknown }, read: (file: string) => string | null, files: (i: number) => SlideFiles | null): unknown {
+   *  by their place in its list, from the files on disk (`again`: after a change of the
+   *  files, with the parts the page keeps as they were). */
+  function handLocks(body: { slideIndex?: unknown; targets?: unknown; again?: unknown }, read: (file: string) => string | null, files: (i: number) => SlideFiles | null): unknown {
     const index = typeof body.slideIndex === "number" && Number.isInteger(body.slideIndex) && body.slideIndex >= 0 ? body.slideIndex : -1;
     const slide = index >= 0 ? files(index) : null;
     if (!slide) return { ok: false, code: "not-on-slide", words: WORDS["not-on-slide"] };
     if (!Array.isArray(body.targets) || body.targets.length > SURVEY_MAX) return { ok: false, code: "invalid", words: WORDS.invalid };
-    return { ok: true, locks: slideLocks({ read, slide, catalog: CATALOG }, body.targets.map(readHitWhat)) };
+    return { ok: true, ...slideLocks({ read, slide, catalog: CATALOG }, body.targets.map(readHitWhat), body.again === true) };
   }
 
   /** The clip of several parts of a slide (`clip`, null with `why` when they do not copy

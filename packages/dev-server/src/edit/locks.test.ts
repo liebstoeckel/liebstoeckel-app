@@ -3,7 +3,7 @@
 // words are the words that click gives.
 import { describe, expect, test } from "bun:test";
 import { answerHit, BLOCK_CODE } from "./editor";
-import { LOCK_KEYS, LOCK_WORDS, SURVEY_MAX, isLockKey, lockOf, slideLocks } from "./locks";
+import { LOCK_KEYS, LOCK_WORDS, SURVEY_MAX, isLockKey, lockOf, locksMessage, slideLocks } from "./locks";
 import { readFrameEdit, type HitWhat } from "./messages";
 import { PAGE_WORDS } from "./model/mdx-text";
 import { LAYOUT_WORDS } from "./model/box";
@@ -105,14 +105,24 @@ describe("what is not locked", () => {
 describe("slideLocks", () => {
   test("the locked ones by their place in the page's list; nulls left alone", () => {
     const c = ctx("slides/code.tsx");
-    expect(slideLocks(c, [text("Plain words"), null, text("Total 3"), text("Q1")])).toEqual([
-      { i: 2, why: "code" },
-      { i: 3, why: "shared" },
-    ]);
+    expect(slideLocks(c, [text("Plain words"), null, text("Total 3"), text("Q1")])).toEqual({
+      locks: [
+        { i: 2, why: "code" },
+        { i: 3, why: "shared" },
+      ],
+      keep: [],
+    });
   });
   test("at most a survey's worth", () => {
     const many = Array.from({ length: SURVEY_MAX + 5 }, () => text("Total 3"));
-    expect(slideLocks(ctx("slides/code.tsx"), many)).toHaveLength(SURVEY_MAX);
+    expect(slideLocks(ctx("slides/code.tsx"), many).locks).toHaveLength(SURVEY_MAX);
+  });
+  test("answered again after a change of the files: a chart it cannot find is kept as the page had it", () => {
+    const chart: HitWhat = { kind: "sized", width: 600, height: 400, nth: 0, of: 1 };
+    const survey = { seq: 7, slide: 2, targets: [chart, null] };
+    expect(locksMessage(ctx("slides/chart.tsx"), survey)).toEqual({ type: "edit-locks", slide: 2, seq: 7, locks: [{ i: 0, why: "chartInCode" }] });
+    expect(locksMessage(ctx("slides/chart.tsx"), survey, true)).toEqual({ type: "edit-locks", slide: 2, seq: 7, locks: [], keep: [0] });
+    expect(locksMessage(null, survey)).toEqual({ type: "edit-locks", slide: 2, seq: 7, locks: [] });
   });
 });
 

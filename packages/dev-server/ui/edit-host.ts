@@ -633,12 +633,18 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** The page's survey of the slide it shows: which of its parts cannot be changed by
    *  hand and why, asked of the dev server (only the newest survey is answered). */
   let surveyAsked = 0;
-  async function onSurvey(m: Extract<FrameEditMessage, { type: "edit-survey" }>) {
+  /** The page's last survey, answered again when the files change (a change in code can
+   *  leave the slide's elements as they were, so the page would not ask again). */
+  let lastSurvey: Extract<FrameEditMessage, { type: "edit-survey" }> | null = null;
+  let surveyTimer: ReturnType<typeof setTimeout> | undefined;
+  async function onSurvey(m: Extract<FrameEditMessage, { type: "edit-survey" }>, again = false) {
+    lastSurvey = m;
     const asked = ++surveyAsked;
-    const a = (await ask({ action: "locks", slideIndex: m.slide, targets: m.targets })) as Answer & { locks?: unknown };
+    const a = (await ask({ action: "locks", slideIndex: m.slide, targets: m.targets, ...(again ? { again: true } : {}) })) as Answer & { locks?: unknown; keep?: unknown };
     if (asked !== surveyAsked || !v.on || a.ok !== true || !Array.isArray(a.locks)) return;
     const locks = (a.locks as Array<{ i?: unknown; why?: unknown }>).flatMap((l) => (l && typeof l.i === "number" && Number.isInteger(l.i) && l.i >= 0 && isLockKey(l.why) ? [{ i: l.i, why: l.why }] : []));
-    post({ type: "edit-locks", slide: m.slide, seq: m.seq, locks });
+    const keep = Array.isArray(a.keep) ? (a.keep as unknown[]).filter((i): i is number => typeof i === "number" && Number.isInteger(i) && i >= 0) : [];
+    post({ type: "edit-locks", slide: m.slide, seq: m.seq, locks, ...(keep.length ? { keep } : {}) });
   }
 
   /** What a click on the slide picked, asked of the dev server. */
@@ -977,6 +983,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   function filesChanged() {
     clearTimeout(marksTimer);
     marksTimer = setTimeout(() => void refreshMarks(), 200);
+    clearTimeout(surveyTimer);
+    surveyTimer = setTimeout(() => v.on && lastSurvey && void onSurvey(lastSurvey, true), 200);
     if (v.many) {
       clearTimeout(followTimer);
       followTimer = setTimeout(() => {
@@ -1355,6 +1363,7 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       clearTimeout(savedTimer);
       clearTimeout(followTimer);
       clearTimeout(marksTimer);
+      clearTimeout(surveyTimer);
     },
   };
 }
