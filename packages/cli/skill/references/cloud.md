@@ -83,7 +83,7 @@ on stdout, and nothing was changed (no folder, no live source turned on, no sign
 | `not_logged_in` | The user signs in, never you. Show the hint's command (`liebstoeckel login --api <server>`) for them to run in their terminal; it opens a page in their browser. Then attach again. |
 | `server_mismatch` | The deck is on another server than the one signed in to; the sign-in is never sent elsewhere. Same fix: the user runs the hint's `liebstoeckel login --api <origin>`. |
 | `insecure_server` | The link or `package.json` names a server that is not https. Ask the user for the right link. |
-| `not_found` | No such deck in that workspace. Ask the user which team it is in, then add `--org <slug>` (`liebstoeckel orgs --json` lists theirs). |
+| `not_found` | None of the user's workspaces holds that deck (or, with `--org`, that one does not). Check the id with the user; if they are signed in with another account than the deck's team uses, they sign in again. `liebstoeckel orgs --json` lists their workspaces. |
 | `deck_mismatch` | The `--dir` folder, or the folder's `package.json` vs `.liebstoeckel/sync.json`, names another deck. Show the user the error and the hint; do not delete or edit either file without their go. |
 | `conflict` | Continuing pulled the workspace's edits and some files conflict (`conflicts` lists them). Resolve the conflict markers with the user, then attach again. |
 | `no_live_source` | The deck has no live source yet and the user may not turn it on. Tell them to ask the deck's owner. |
@@ -106,8 +106,8 @@ clone, `attach` from the repository root finds the deck folder, and `pull` /
 conflict markers, nothing is lost).
 
 - Leave the field alone unless the user asks. Never point `server` somewhere else.
-- The field names no workspace: for a deck in a team that is not the user's default, pass
-  `--org <slug>`.
+- The field names no workspace: the CLI finds the deck among the user's workspaces by its
+  id and remembers which in `sync.json`. `--org <slug>` (also on `dev --live`) names it outright.
 - The user's own GitHub or GitLab repository is theirs: liebstoeckel never syncs with it.
   Committing and pushing the folder stays a normal Git decision for the user.
 

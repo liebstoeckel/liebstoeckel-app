@@ -12,9 +12,13 @@ import {
   checkFieldServer,
   checkpointsBetween,
   deckFieldFor,
+  deckNotFound,
   fetchFiles,
+  findDeckOrg,
+  linkedAccess,
   filesWithMarkers,
   linkedState,
+  orgPinned,
   planPull,
   readDeckField,
   resolveDeckLink,
@@ -439,5 +443,116 @@ describe("a server named by package.json never gets another server's sign-in", (
   test("plain http to another machine is refused even when signed in there", () => {
     const e = refusal(() => checkFieldServer("http://app.example", "http://app.example"));
     expect(e.code).toBe("insecure_server");
+  });
+});
+
+describe("a deck in any of the user's workspaces is found by its id", () => {
+  /** A control plane with a personal workspace (the default) and two teams; the deck
+   *  `deck1` is in `team-b` only, `deck2` in `me` without a live source. */
+  function controlPlane() {
+    const asked: Array<{ path: string; org: string | null }> = [];
+    const srv = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        const org = req.headers.get("x-org-slug");
+        asked.push({ path, org });
+        if (path === "/api/v1/orgs") {
+          return Response.json({
+            active: { slug: "me", name: "Me", role: "owner", personal: true, plan: "free" },
+            orgs: [{ slug: "me", name: "Me", personal: true }, { slug: "team-a", name: "A", personal: false }, { slug: "team-b", name: "B", personal: false }],
+          });
+        }
+        const where = (org ?? "me");
+        if (path === "/api/v1/decks/deck1") return where === "team-b" ? Response.json({ deck: { id: "deck1", title: "T" } }) : Response.json({ error: "not found" }, { status: 404 });
+        if (path === "/api/v1/decks/deck1/source") {
+          return where === "team-b"
+            ? Response.json({ url: "http://sync/d/deck1", wsUrl: "ws://sync/d/deck1", grant: "g", role: "edit", expiresAt: Date.now() + 60_000 })
+            : Response.json({ error: "not found" }, { status: 404 });
+        }
+        if (path === "/api/v1/decks/deck2/source") {
+          return Response.json({ error: where === "me" ? "this deck has no live source" : "not found" }, { status: 404 });
+        }
+        return Response.json({ error: "not found" }, { status: 404 });
+      },
+    });
+    const cloud = { api: `http://127.0.0.1:${srv.port}`, token: "tok" };
+    return { srv, cloud, asked };
+  }
+
+  test("a fresh clone (no --org, no sync state) finds the deck in a team that is not the default", async () => {
+    const { srv, cloud, asked } = controlPlane();
+    try {
+      const { cloud: found, access } = await linkedAccess(cloud, "deck1", false);
+      expect(found.org).toBe("team-b");
+      expect(access.url).toBe("http://sync/d/deck1");
+      // The default workspace was asked once, and not asked again during the search.
+      expect(asked.filter((a) => a.path === "/api/v1/decks/deck1").map((a) => a.org).sort()).toEqual(["team-a", "team-b"]);
+      // Kept for the next run, so it asks that workspace first.
+      const link = { deckId: "deck1", from: "package.json" as const, field: { deck: "deck1" }, state: null };
+      expect(linkedState(link, found).org).toBe("team-b");
+      const state: SyncState = { deckId: "deck1", api: cloud.api, base: "c1", committed: null };
+      expect(linkedState({ ...link, state }, found)).toEqual({ ...state, org: "team-b" });
+    } finally {
+      srv.stop(true);
+    }
+  });
+
+  test("the account's default workspace (orgs use) is searched past too", async () => {
+    const { srv, cloud } = controlPlane();
+    try {
+      expect((await linkedAccess({ ...cloud, org: "team-a" }, "deck1", false)).cloud.org).toBe("team-b");
+      expect(await findDeckOrg({ ...cloud, org: "team-a" }, "deck1", "team-a")).toBe("team-b");
+    } finally {
+      srv.stop(true);
+    }
+  });
+
+  test("a workspace fixed by --org or the sync state is not searched past, and the refusal names the deck and --org", async () => {
+    const { srv, cloud, asked } = controlPlane();
+    try {
+      const err = await linkedAccess({ ...cloud, org: "team-a" }, "deck1", true).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CliError);
+      expect((err as CliError).code).toBe("not_found");
+      expect((err as CliError).message).toBe("no deck deck1 in the workspace team-a");
+      expect((err as CliError).hint).toContain("--org <slug>");
+      expect(asked.some((a) => a.path === "/api/v1/orgs")).toBe(false);
+    } finally {
+      srv.stop(true);
+    }
+  });
+
+  test("a deck in none of the workspaces: the refusal says so, with the deck id and --org", async () => {
+    const { srv, cloud } = controlPlane();
+    try {
+      const err = (await linkedAccess(cloud, "nope", false).catch((e: unknown) => e)) as CliError;
+      expect(err.message).toBe("no deck nope in any of your workspaces");
+      expect(err.hint).toContain("--org <slug>");
+      expect(err.details).toEqual({ deckId: "nope" });
+    } finally {
+      srv.stop(true);
+    }
+  });
+
+  test("a deck the workspace holds without a live source answers as before, with no search", async () => {
+    const { srv, cloud, asked } = controlPlane();
+    try {
+      const err = await linkedAccess(cloud, "deck2", false).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SyncError);
+      expect((err as SyncError).message).toBe("this deck has no live source");
+      expect(asked.some((a) => a.path === "/api/v1/orgs")).toBe(false);
+    } finally {
+      srv.stop(true);
+    }
+  });
+
+  test("the workspace is fixed by --org or a recorded one, never by the account default", () => {
+    const link = { deckId: "d", from: "package.json" as const, field: { deck: "d" }, state: null };
+    const state: SyncState = { deckId: "d", api: "https://app.example", base: null, committed: null };
+    expect(orgPinned({}, link)).toBe(false);
+    expect(orgPinned({ org: "t" }, link)).toBe(true);
+    expect(orgPinned({}, { ...link, state })).toBe(false);
+    expect(orgPinned({}, { ...link, state: { ...state, org: "t" } })).toBe(true);
+    expect(deckNotFound("d", "t").message).toBe("no deck d in the workspace t");
   });
 });

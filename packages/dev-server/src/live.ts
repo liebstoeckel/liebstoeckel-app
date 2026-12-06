@@ -27,6 +27,9 @@ async function gitUserName(dir: string): Promise<string | null> {
 export interface LiveOptions {
   /** Who runs this session, as the CLI detected it (a person when not given). */
   runner?: FolderRunner;
+  /** The deck's workspace (`--org`). Without it: the one this machine's sync state
+   *  recorded, else the one of the user's workspaces that holds the deck. */
+  org?: string;
 }
 
 /** The folder's name as others see it: its own name only, never the path. */
@@ -47,6 +50,7 @@ export async function startLive(deckDir: string, log: (line: string) => void, op
     const hint = (err as { hint?: string }).hint;
     return new LiveStartError(`${err instanceof Error ? err.message : String(err)}${hint ? `; ${hint}` : ""}`);
   };
+  const orgArgs = opts.org ? { org: opts.org } : {};
   let link: ReturnType<typeof src.resolveDeckLink>;
   let cloud: Awaited<ReturnType<typeof src.linkedCloud>>;
   try {
@@ -54,15 +58,21 @@ export async function startLive(deckDir: string, log: (line: string) => void, op
     if (!link) {
       throw new LiveStartError('this folder is not linked to a cloud deck; run `liebstoeckel push --source` first, or name the deck in package.json: "liebstoeckel": { "deck": "<deck id>" }');
     }
-    cloud = await src.linkedCloud({}, link);
+    cloud = await src.linkedCloud(orgArgs, link);
   } catch (err) {
     throw err instanceof LiveStartError ? err : startError(err);
   }
   if (!cloud) throw new LiveStartError("not logged in; run `liebstoeckel login`");
+  // The deck's workspace: --org, else the sync state's, else found by the deck's id.
+  let access: Awaited<ReturnType<typeof src.sourceAccess>>;
+  try {
+    ({ cloud, access } = await src.linkedAccess(cloud, link.deckId, src.orgPinned(orgArgs, link)));
+  } catch (err) {
+    throw startError(err);
+  }
   // A folder only the field links (a fresh clone) starts with no checkpoint: the
   // first pull merges from the start and keeps both sides.
   const state = src.linkedState(link, cloud);
-  let access = await src.sourceAccess(cloud, state.deckId, false);
   if (src.addMissingDeckField(deckDir, link, cloud, access.role) === "written") {
     log(`package.json now names the deck (${link.deckId}); commit it to link every clone of this folder`);
   }

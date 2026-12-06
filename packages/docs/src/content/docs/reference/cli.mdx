@@ -488,6 +488,7 @@ liebstoeckel dev poll --reply <batchId> done --data '{"applied":["<id>"],"files"
 | `--port N` | port (default: 3000) |
 | `--host <addr>` | bind hostname (default `127.0.0.1`) |
 | `--live` | mirror the folder with its cloud deck's live sources while the server runs (coming soon, see [`pull` and `sync`](#pull-and-sync)). The deck is the one the folder's `package.json` names, else the one `push --source` linked on this machine |
+| `--org <slug>` | with `--live`: the workspace the deck is in (default: the one that holds it, among yours) |
 | `--json` | machine-readable startup info: `{ ok, url, port, pluginProblems? }`, or the error object (`not_a_deck`, `port_in_use`, `live_failed`, …) |
 
 ### `dev poll`
@@ -1209,8 +1210,11 @@ they are.
   `pull` (or `dev --live`) merges from the start: files that are the same on both sides stay,
   files only one side has are kept, and files that differ get conflict markers. Nothing is
   lost on either side.
-- **The workspace.** The field does not name a workspace. If the deck is in a team that is
-  not your default (`orgs use`), pass `--org <slug>`.
+- **The workspace.** The field does not name a workspace: deck ids are unique, so when the
+  deck is not in your default (`orgs use`), `push`, `pull`, `sync`, `dev --live` and
+  `attach` find it in the other workspaces you belong to, and this machine remembers which
+  in `.liebstoeckel/sync.json`. `--org <slug>` names it outright. A deck none of your
+  workspaces holds fails with `not_found`, naming the deck id.
 
 ### `attach`
 
@@ -1268,8 +1272,8 @@ agent's run (JSON mode, or no terminal) fails with `not_logged_in` instead, and 
 the `login` command for a person to run. A deck on another server than the one you are
 signed in to stops with `server_mismatch` before anything is sent; `attach` never signs in
 again by itself. Run `liebstoeckel login --api <origin>` (the hint has it), then attach
-again. A deck the workspace does not have fails with `not_found`, and the hint names
-`--org <slug>`.
+again. A deck none of your workspaces holds fails with `not_found`, naming the deck id;
+with `--org`, only that workspace is asked.
 
 | Flag | Meaning |
 | --- | --- |
@@ -1277,7 +1281,7 @@ again. A deck the workspace does not have fails with `not_found`, and the hint n
 | `--dir <folder>` | the folder that has the deck (default: found from here) |
 | `--into <path>` | clone into this folder (missing or empty) |
 | `--port N` | port for the dev server (default: 3000) |
-| `--org <slug>` | the workspace the deck is in (default: the one set by `orgs use`, else personal) |
+| `--org <slug>` | the workspace the deck is in (default: the one that holds it, among yours) |
 | `--api <url>` | the control plane; must be the one you are signed in to |
 | `--json` | machine-readable output (default when piped) |
 

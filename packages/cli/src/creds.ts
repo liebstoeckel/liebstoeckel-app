@@ -29,3 +29,12 @@ export async function saveCreds(c: Creds): Promise<void> {
   // Best-effort lock-down of the token file.
   await Bun.$`chmod 600 ${CONFIG_FILE}`.quiet().catch(() => {});
 }
+
+/** Uniform cloud org-targeting: an explicit `--org <slug>` wins, else
+ *  the given default (a recorded workspace, else the stored `creds.org`), else
+ *  undefined (= the personal workspace, the server's no-`x-org-slug` default).
+ *  Here beside the credentials so the dev server's live mirror shares it without
+ *  loading the cloud commands. */
+export function resolveOrg(args: { org?: string }, defaultOrg?: string): string | undefined {
+  return args.org ?? defaultOrg;
+}

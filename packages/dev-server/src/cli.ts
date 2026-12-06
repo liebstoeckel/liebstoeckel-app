@@ -147,6 +147,7 @@ export const devCommand = defineCommand({
     host: { type: "string", description: "bind hostname (default 127.0.0.1; 0.0.0.0 to expose)" },
     json: { type: "boolean", description: "print startup info as JSON" },
     live: { type: "boolean", description: "mirror this folder with the cloud deck's live sources (the deck named in package.json, or linked by `push --source`), coming soon" },
+    org: { type: "string", description: "with --live: the deck's workspace (default: the one it is found in)", valueHint: "slug" },
   },
   subCommands: {
     poll: devPollCommand,
@@ -182,7 +183,7 @@ export const devCommand = defineCommand({
     if (args.live) {
       const { startLive } = await import("./live.ts");
       try {
-        live = await startLive(deckDir, (line) => console.error(`⇄ ${line}`), { runner: await liveRunner() });
+        live = await startLive(deckDir, (line) => console.error(`⇄ ${line}`), { runner: await liveRunner(), ...(args.org ? { org: args.org } : {}) });
       } catch (err) {
         startupFail("live_failed", err instanceof Error ? err.message : String(err));
       }

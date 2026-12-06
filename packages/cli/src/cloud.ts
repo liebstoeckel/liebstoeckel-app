@@ -7,7 +7,7 @@ import { defineCommand } from "citty";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { bunBin } from "./bun";
-import { loadCreds, saveCreds } from "./creds";
+import { loadCreds, resolveOrg, saveCreds } from "./creds";
 import { CliError, bodyExcerpt, reporting, termsFailure, usageError, wantsJson } from "./output";
 import type { DeckFieldWrite, DeckFrom } from "./source";
 
@@ -45,12 +45,7 @@ export async function httpFailure(res: Response, what: string, forbidden?: strin
   return new CliError(`${what}: ${res.status} ${await bodyExcerpt(res)}`.trim(), { code: "request_failed" });
 }
 
-/** Uniform cloud org-targeting: an explicit `--org <slug>` wins, else
- *  the stored default (`creds.org`), else undefined (= the personal workspace,
- *  the server's no-`x-org-slug` default). */
-export function resolveOrg(args: { org?: string }, defaultOrg?: string): string | undefined {
-  return args.org ?? defaultOrg;
-}
+export { resolveOrg } from "./creds";
 
 
 /** Default `push` target when no path is given: the single built `.html` in
@@ -193,7 +188,6 @@ async function runPush(args: {
   api?: string;
 }, json: boolean): Promise<void> {
   const creds = await loadCreds();
-  const org = resolveOrg(args, creds?.org);
   // With no path, push the built deck in ./dist, matching `liebstoeckel build`.
   const file = args.deck ?? defaultDeckHtml();
   if (!file) {
@@ -217,6 +211,8 @@ async function runPush(args: {
   if (creds && !args.api && link?.field?.server) src.checkFieldServer(link.field.server, creds.api);
   const api = (args.api ?? link?.state?.api ?? creds?.api ?? "").replace(/\/+$/, "");
   if (!creds || !api) notLoggedIn();
+  // The workspace: --org, else the one this machine's sync state recorded, else the default.
+  let org = resolveOrg(args, link?.state?.org ?? creds.org);
 
   // With --source, refuse sources holding credentials before anything is uploaded.
   if (args.source) src.checkSecrets(src.readLocalTree(deckDir));
@@ -247,7 +243,17 @@ async function runPush(args: {
   const folder = args.folder?.trim() || undefined;
   if (folder) headers["x-deck-folder"] = encodeURIComponent(folder);
 
-  const res = await fetch(`${api}/api/v1/decks`, { method: "POST", headers, body: html });
+  let res = await fetch(`${api}/api/v1/decks`, { method: "POST", headers, body: html });
+  if (res.status === 404 && link) {
+    // A linked deck this workspace cannot see (nothing was written): unless the
+    // workspace is fixed, find the one that holds it by the deck's id, and push there.
+    await res.body?.cancel();
+    const found = src.orgPinned(args, link) ? null : await src.findDeckOrg({ api, token: creds.token, ...(org ? { org } : {}) }, link.deckId, org);
+    if (!found) throw src.deckNotFound(link.deckId, src.orgPinned(args, link) ? (org ?? null) : null);
+    org = found;
+    headers["x-org-slug"] = org;
+    res = await fetch(`${api}/api/v1/decks`, { method: "POST", headers, body: html });
+  }
   if (!res.ok) {
     throw await httpFailure(res, "upload failed", `you're not a member of org "${org}"; run \`liebstoeckel orgs\` to see your teams`);
   }
@@ -318,7 +324,7 @@ async function pushSource(
   const previous = src.readSyncState(deckDir);
   const state =
     previous && previous.deckId === deckId
-      ? previous
+      ? previous.org || !cloud.org ? previous : { ...previous, org: cloud.org }
       : { deckId, api: cloud.api, org: cloud.org, base: null, committed: null };
   const access = await src.sourceAccess(cloud, deckId, true);
   // The committed link, written before the upload so the deck's own package.json
@@ -373,12 +379,14 @@ async function sourceContext(args: { dir?: string; api?: string; org?: string })
       hint: 'run `liebstoeckel push --source` first, or name the deck in package.json: "liebstoeckel": { "deck": "<deck id>" }',
     });
   }
-  const cloud = await src.linkedCloud(args, link);
-  if (!cloud) notLoggedIn();
+  const signedIn = await src.linkedCloud(args, link);
+  if (!signedIn) notLoggedIn();
+  // The deck's workspace: --org, else the one this machine's sync state recorded,
+  // else found by the deck's id among the user's workspaces.
+  const { cloud, access } = await src.linkedAccess(signedIn, link.deckId, src.orgPinned(args, link));
   // A folder only the field links (a fresh clone) has no checkpoint yet: its first
   // pull merges from the start, keeping both sides.
   const state = src.linkedState(link, cloud);
-  const access = await src.sourceAccess(cloud, link.deckId, false);
   return { src, deckDir, state, access, cloud, link, deckFrom: link.from };
 }
 

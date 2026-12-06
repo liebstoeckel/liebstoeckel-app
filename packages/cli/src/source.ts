@@ -23,7 +23,7 @@ import {
   withProtocol,
 } from "@liebstoeckel/dev-server/sync";
 import { type SourceListing, listDeckSources } from "@liebstoeckel/dev-server/source-files";
-import { loadCreds } from "./creds";
+import { loadCreds, resolveOrg } from "./creds";
 import { CliError, termsFailure } from "./output";
 
 // ---- sync state -------------------------------------------------------------
@@ -202,7 +202,9 @@ export function resolveDeckLink(deckDir: string): DeckLink | null {
  *  (a fresh clone) a new one with no checkpoint yet, so the first pull merges from
  *  the start and keeps both sides. */
 export function linkedState(link: DeckLink, cloud: { api: string; org?: string }): SyncState {
-  return link.state ?? { deckId: link.deckId, api: cloud.api, ...(cloud.org ? { org: cloud.org } : {}), base: null, committed: null };
+  // The workspace the deck was found in is kept, so the next run asks it first.
+  if (link.state) return link.state.org || !cloud.org ? link.state : { ...link.state, org: cloud.org };
+  return { deckId: link.deckId, api: cloud.api, ...(cloud.org ? { org: cloud.org } : {}), base: null, committed: null };
 }
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -484,7 +486,7 @@ export async function cloudFromCreds(args: { api?: string; org?: string }, state
   if (!creds) return null;
   const api = (args.api ?? state?.api ?? creds.api ?? "").replace(/\/+$/, "");
   if (!api) return null;
-  return { api, token: creds.token, org: args.org ?? state?.org ?? creds.org };
+  return { api, token: creds.token, org: resolveOrg(args, state?.org ?? creds.org) };
 }
 
 /** Get (or with `enable`, first turn on) live-source access for a deck. */
@@ -503,6 +505,71 @@ export async function sourceAccess(cloud: Cloud, deckId: string, enable: boolean
   }
   return (await res.json()) as SyncAccess;
 }
+
+/** The refusal for a deck id no workspace answered for. `org` is the one workspace
+ *  asked when it was fixed (by `--org` or this machine's sync state); without it,
+ *  every workspace of the user was asked. */
+export function deckNotFound(deckId: string, org: string | null): CliError {
+  return new CliError(org ? `no deck ${deckId} in the workspace ${org}` : `no deck ${deckId} in any of your workspaces`, {
+    code: "not_found",
+    hint: org
+      ? "if it is in another workspace, name it with --org <slug> (`liebstoeckel orgs` lists yours)"
+      : "check the deck id in package.json, and that this account is a member of the deck's workspace (`liebstoeckel orgs` lists yours); --org <slug> names a workspace",
+    details: { deckId, ...(org ? { org } : {}) },
+  });
+}
+
+/**
+ * The workspace that holds a deck, among all of the user's. Deck ids are unique, so
+ * a folder's id is enough to find it: a clone of a deck in a team needs no slug
+ * written anywhere (slugs can be renamed). `tried` is the workspace already asked;
+ * without one, the account's default (the listing's active one) counts as asked.
+ * Only reads, and only on the server the sign-in is for. Null when none holds it.
+ */
+export async function findDeckOrg(cloud: Cloud, deckId: string, tried?: string): Promise<string | null> {
+  const auth = { authorization: `Bearer ${cloud.token}` };
+  const res = await fetch(`${cloud.api}/api/v1/orgs`, { headers: auth });
+  if (!res.ok) {
+    const terms = await termsFailure(res);
+    if (terms) throw terms;
+    return null;
+  }
+  const list = (await res.json().catch(() => ({}))) as { active?: { slug?: string }; orgs?: Array<{ slug?: unknown }> };
+  const skip = tried ?? list.active?.slug;
+  const slugs = (list.orgs ?? []).map((o) => o.slug).filter((s): s is string => typeof s === "string" && s !== skip);
+  const holds = await Promise.all(
+    slugs.map(async (slug) => {
+      const r = await fetch(`${cloud.api}/api/v1/decks/${encodeURIComponent(deckId)}`, { headers: { ...auth, "x-org-slug": slug } });
+      await r.body?.cancel();
+      return r.ok;
+    }),
+  );
+  return slugs.find((_, i) => holds[i]) ?? null;
+}
+
+/**
+ * Live-source access for a linked folder's deck, and the workspace it is in. When
+ * neither `--org` nor this machine's sync state fixes the workspace (`pinned`) and
+ * the default one has no such deck, the user's other workspaces are searched: a
+ * fresh clone of a deck in a team finds it by its id alone. A workspace that holds
+ * the deck but has no live source for it answers as before.
+ */
+export async function linkedAccess(cloud: Cloud, deckId: string, pinned: boolean): Promise<{ cloud: Cloud; access: SyncAccess }> {
+  try {
+    return { cloud, access: await sourceAccess(cloud, deckId, false) };
+  } catch (err) {
+    if (!(err instanceof SyncError) || err.status !== 404 || /live source/i.test(err.message)) throw err;
+    if (pinned) throw deckNotFound(deckId, cloud.org ?? null);
+    const org = await findDeckOrg(cloud, deckId, cloud.org);
+    if (!org) throw deckNotFound(deckId, null);
+    const found = { ...cloud, org };
+    return { cloud: found, access: await sourceAccess(found, deckId, false) };
+  }
+}
+
+/** Whether a linked folder's workspace is fixed: by `--org`, or by the workspace
+ *  this machine's sync state recorded. The account's default does not fix it. */
+export const orgPinned = (args: { org?: string }, link: DeckLink): boolean => !!(args.org || link.state?.org);
 
 /** One call to the sync service. A 503 means the deck is changing servers
  *  (a restart or a move), which takes seconds: wait and try again. A 426 means

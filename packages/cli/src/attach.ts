@@ -313,15 +313,30 @@ async function fetchDeck(cloud: Cloud, deckId: string): Promise<CloudDeck> {
   const terms = await termsFailure(res);
   if (terms) throw terms;
   if (res.status === 401) throw new CliError("session expired", { code: "session_expired", hint: "run `liebstoeckel login` again" });
-  if (res.status === 404) {
-    const where = cloud.org ? `the workspace ${cloud.org}` : "your personal workspace";
-    throw new CliError(`no deck ${deckId} in ${where}`, {
-      code: "not_found",
-      hint: `if it is in another workspace, name it: liebstoeckel attach ${deckId} --org <slug> (\`liebstoeckel orgs\` lists yours)`,
-    });
-  }
+  if (res.status === 404) throw new DeckMissing();
   if (res.status === 403) throw new CliError(`you are not a member of the workspace ${cloud.org}`, { code: "forbidden", hint: "`liebstoeckel orgs` lists yours" });
   throw new CliError(`could not read the deck: ${res.status} ${await bodyExcerpt(res)}`.trim(), { code: "request_failed" });
+}
+
+class DeckMissing extends Error {}
+
+/** The deck and the workspace it is in. With the workspace fixed (`pinned`: --org,
+ *  or the folder's sync state) only that one is asked; otherwise a miss in the
+ *  default one searches the user's other workspaces, since deck ids are unique. */
+async function locateDeck(cloud: Cloud, deckId: string, pinned: boolean, src: typeof import("./source")): Promise<{ cloud: Cloud; deck: CloudDeck }> {
+  try {
+    return { cloud, deck: await fetchDeck(cloud, deckId) };
+  } catch (err) {
+    if (!(err instanceof DeckMissing)) throw err;
+  }
+  const org = pinned ? null : await src.findDeckOrg(cloud, deckId, cloud.org);
+  if (!org) throw src.deckNotFound(deckId, pinned ? (cloud.org ?? null) : null);
+  const found = { ...cloud, org };
+  try {
+    return { cloud: found, deck: await fetchDeck(found, deckId) };
+  } catch (err) {
+    throw err instanceof DeckMissing ? src.deckNotFound(deckId, org) : err;
+  }
 }
 
 /**
@@ -479,10 +494,9 @@ async function runAttach(args: AttachArgs, json: boolean, interactive: boolean):
   const api = creds.api.replace(/\/+$/, "");
   const foundState = found.length === 1 ? src.readSyncState(found[0]!) : null;
   const org = resolveOrg(args, foundState?.org ?? creds.org);
-  const cloud: Cloud = { api, token: creds.token, ...(org ? { org } : {}) };
-
-  // The deck (a read: nothing changes on a question round).
-  const deck = await fetchDeck(cloud, ref.deckId);
+  // The deck (a read: nothing changes on a question round), in the workspace --org
+  // or the folder's sync state names, else found by its id among the user's.
+  const { cloud, deck } = await locateDeck({ api, token: creds.token, ...(org ? { org } : {}) }, ref.deckId, !!(args.org || foundState?.org), src);
   const slug = slugifyKey(deck.title || "") || slugifyKey(deck.deckKey ?? "") || "deck";
   let decision = decideAttach({ deckId: ref.deckId, title: deck.title, slug, cwd, dir: args.dir, into: args.into, found, spot: (d) => probeSpot(d, ref.deckId, src) });
   while (decision.kind === "question") {
@@ -500,7 +514,7 @@ async function runAttach(args: AttachArgs, json: boolean, interactive: boolean):
   let packageJson: string | null;
   if (decision.kind === "clone") {
     say(`cloning "${deck.title}" into ${shownPath(cwd, decision.dir)}`);
-    const cloned = await src.cloneDeck(decision.dir, access, { deckId: deck.id, api, org });
+    const cloned = await src.cloneDeck(decision.dir, access, { deckId: deck.id, api, ...(cloud.org ? { org: cloud.org } : {}) });
     written = [...cloned.files, ...cloned.images].sort();
     packageJson = cloned.packageJson;
   } else {

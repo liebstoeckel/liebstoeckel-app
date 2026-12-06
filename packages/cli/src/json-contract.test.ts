@@ -394,10 +394,13 @@ describe("a folder linked by package.json", () => {
     expect(sent.headers["x-deck-id"]).toBe("d7");
     expect(sent.headers["x-deck-key"]).toBeUndefined();
 
-    // pull and sync find the deck without .liebstoeckel/: they ask the control plane for it.
+    // pull and sync find the deck without .liebstoeckel/: they ask the control plane for it,
+    // then the user's other workspaces; a deck none of them holds is named in the refusal.
     seen.length = 0;
-    expectError(await run(["pull", "--json"], { cwd: deck }), "failed");
-    expect(seen.map((r) => r.path)).toEqual(["/api/v1/decks/d7/source"]);
+    const missing = expectError(await run(["pull", "--json"], { cwd: deck }), "not_found");
+    expect(missing.error).toBe("no deck d7 in any of your workspaces");
+    expect(missing.hint).toContain("--org <slug>");
+    expect(seen.map((r) => r.path)).toEqual(["/api/v1/decks/d7/source", "/api/v1/orgs"]);
 
     // A field naming another server: nothing is sent anywhere, the token least of all.
     const foreign = join(work, "foreign-clone");
@@ -422,6 +425,56 @@ describe("a folder linked by package.json", () => {
       expect(doc.error).toContain("d8");
       expect(doc).toMatchObject({ packageJson: "d7", syncState: "d8" });
     }
+    server.stop(true);
+    server = undefined;
+    clearCreds();
+  }, T);
+
+  test("a deck in a team that is not the default is found by its id: push lands there, pull asks there", async () => {
+    const seen: Array<{ method: string; path: string; org: string | null }> = [];
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        const org = req.headers.get("x-org-slug");
+        seen.push({ method: req.method, path: pathname, org });
+        if (pathname === "/api/v1/orgs") {
+          return Response.json({ active: { slug: "me" }, orgs: [{ slug: "me" }, { slug: "team-b" }] });
+        }
+        if (org !== "team-b") return Response.json({ error: "not found" }, { status: 404 });
+        if (req.method === "POST" && pathname === "/api/v1/decks") {
+          return Response.json({ deck: { id: "d9", title: "Talk", deckKey: "talk" }, version: 2, isNew: false });
+        }
+        if (pathname === "/api/v1/decks/d9") return Response.json({ deck: { id: "d9", title: "Talk" } });
+        return Response.json({ error: "the sync service is not here" }, { status: 500 });
+      },
+    });
+    writeCreds(`http://127.0.0.1:${server.port}`);
+    const deck = join(work, "team-clone");
+    mkdirSync(join(deck, "dist"), { recursive: true });
+    writeFileSync(join(deck, "dist", "index.html"), "<!doctype html><title>Talk</title>");
+    writeFileSync(join(deck, "package.json"), JSON.stringify({ name: "talk", liebstoeckel: { deck: "d9" } }));
+
+    const push = oneDoc(await run(["push", "--json"], { cwd: deck }));
+    expect(push).toMatchObject({ ok: true, deck: { id: "d9" }, org: "team-b" });
+    expect(seen.filter((r) => r.method === "POST").map((r) => r.org)).toEqual([null, "team-b"]);
+
+    // pull: the default workspace misses, the team holds it, and the access is asked there.
+    seen.length = 0;
+    await run(["pull", "--json"], { cwd: deck });
+    expect(seen.map((r) => `${r.path} ${r.org ?? "-"}`)).toEqual([
+      "/api/v1/decks/d9/source -",
+      "/api/v1/orgs -",
+      "/api/v1/decks/d9 team-b",
+      "/api/v1/decks/d9/source team-b",
+    ]);
+
+    // --org fixes the workspace: no search past it.
+    seen.length = 0;
+    const pinned = expectError(await run(["pull", "--org", "me", "--json"], { cwd: deck }), "not_found");
+    expect(pinned.error).toBe("no deck d9 in the workspace me");
+    expect(seen.map((r) => r.path)).toEqual(["/api/v1/decks/d9/source"]);
     server.stop(true);
     server = undefined;
     clearCreds();

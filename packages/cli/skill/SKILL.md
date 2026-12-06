@@ -192,7 +192,8 @@ dev's startup line (`{ ok, url, port }`). Then tell the user the folder and the 
   (`liebstoeckel login --api <server>`) to run in their terminal, wait, then attach again.
   **`server_mismatch`**: they are signed in to another server; same fix with the hint's
   `--api`.
-- **`not_found`**: the deck may be in another workspace: ask which, then add `--org <slug>`.
+- **`not_found`**: none of the user's workspaces holds the deck (the CLI looks in all of
+  them); check the deck id with the user.
 - Attaching runs the deck's code (dev builds it): attach decks the user asked for.
 
 The deck id lives in the folder's `package.json` (`"liebstoeckel": { "deck": "<id>",
