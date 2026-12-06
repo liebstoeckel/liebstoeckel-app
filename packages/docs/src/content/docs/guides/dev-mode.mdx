@@ -198,13 +198,30 @@ the list.
   [Marks in layout text](/reference/components/#marks-in-layout-text)). Other text a TSX slide
   states plainly (a quoted prop of your own component, a line of JSX text) can be changed word
   for word, without marks. Text the slide builds in code (from data, a loop, a calculation)
-  cannot: the sidebar says so, and a comment for your agent is the way.
+  cannot: the sidebar says so, and a note for your agent is the way (see *Locked parts* below).
 - While your agent holds a batch, edits are refused (your text stays on the slide; save it
   again once the agent replied). If the same file changes on disk while you type, what you
   typed stays and is saved after; if your text cannot stay on the slide, the sidebar shows it so
   you can copy it.
 - Edits are files written by the dev server, so `dev --live` carries them into the cloud like
   any other save.
+
+### Locked parts
+
+The pointer shows what you can change before you click, as in the dashboard: in Edit mode a
+part you can change by hand gets a dashed gold outline, and a part only your agent can change
+gets a grey dashed outline, a small lock just outside its top-right corner and the reason beside
+it (its text comes from the slide's code or data, it is written in another file, the slide shows
+it more than once, it is set or drawn in code). The [editing guide](/guides/cloud/#what-stays-with-the-assistant)
+lists the reasons.
+
+A click on a locked part shows the reason in the sidebar, with **Note it for your agent** beside
+it. That pins an annotation to the part: a frame round it on the slide and a comment whose first
+line is the reason. The note opens in the sidebar for you to add what you want done (*Make it two
+bullets*); **Save** (or Ctrl+Enter, Cmd+Enter on a Mac) puts your words under the reason in the
+same annotation, **Close** leaves the note with the reason alone. It is an annotation like any
+other: it waits in the sidebar's list until **Send to agent**, and the agent receives it with
+the rest (see [What the agent receives](#what-the-agent-receives)).
 
 ### Moving and resizing parts
 

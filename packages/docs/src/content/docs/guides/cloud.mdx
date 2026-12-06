@@ -437,8 +437,25 @@ live sessions and their results, its source editing history and its assistant co
 ## The deck workspace
 
 A deck with live sources (written with the assistant, or pushed with `push --source`) opens
-in one page in the dashboard: **Edit** on the deck's page (**View slides** for members who may
-not edit it), or `/decks/<id>/edit`.
+in one page in the dashboard, its workspace. A click on the deck in your deck list (its tile,
+or its row in the list view) opens it there, in **Look**: the slide on the stage behaves as it
+does for your audience. Members who may only view the deck open the same page, as viewers (see
+*Viewers* below). Beside each deck in the list sit two small icons:
+
+- **Edit** (the pen) opens the workspace straight in Edit mode, which switches on as soon as
+  the slide has loaded. The pen is there for the people who may manage the deck; members who
+  may only view see none. Where Edit mode cannot run (a deck our servers build, a phone), the
+  workspace opens in Look and says why.
+- **Open deck** opens the deck's page, as your audience sees it (`/d/<id>`).
+
+![A deck tile in the dashboard: the cover, the title, and the quiet icons under it, the pen (Edit) and Open deck first](../../../assets/editing/deck-tile.png)
+
+A deck pushed without its sources (a built `.html` only) has no workspace: a click on it opens
+its page, and its pen shows dimmed. Point at it, focus it or tap it and it says why: the deck
+was published without its source files, so it can't be edited here until you push it once with
+`liebstoeckel push --source` from the deck's folder (see [Live source editing](#live-source-editing)).
+On the deck's own page, **Edit** opens the workspace in Edit mode as the pen does (**View
+slides** for members who may not edit it opens it in Look).
 
 - **The slide list** on the left shows every slide, numbered, with the slide on the stage
   outlined. Click a slide to show it. Where the preview runs in your browser, the list draws
@@ -549,21 +566,26 @@ not edit it), or `/decks/<id>/edit`.
   of versions, without the chat, the code or Restore.
 
 The links of the former pages still work: `/decks/<id>/assistant` opens the workspace on the
-Assistant tab, `/decks/<id>/source` on the Code tab. `?slide=3` opens it on slide 3.
+Assistant tab, `/decks/<id>/source` on the Code tab. `?slide=3` opens it on slide 3, and
+`?mode=edit` in Edit mode: `/decks/<id>/edit?slide=3&mode=edit` is slide 3, ready to edit.
+`?mode=edit` is where the pen leads and only a starting point: once you choose Look or Edit
+yourself, the page keeps your choice. When the page first asks you to sign in, the address
+keeps it for after.
 
 ## Editing by hand
 
 In Edit mode you change the slides yourself, free of credits. A *part* is one thing on a slide
 that you can select: a heading, one bullet, a figure, the quote, a paragraph, a picture, a
 chart, or a text box or shape you placed. The sections below follow the order you meet things:
-selecting, typing and formatting, bullets, copy and paste, adding to a slide, arranging,
+selecting, the parts that stay with the assistant, typing and formatting, bullets, copy and paste, adding to a slide, arranging,
 Properties, slides, Undo, and what goes to the assistant. Every key is in the
 [table at the end](#keyboard-shortcuts).
 
 ### Edit mode and selecting
 
 **Edit** under the stage (or the E key, with the focus outside the slide: in Look mode the slide's
-own keys are the deck's) switches Edit mode on: select a part of the slide,
+own keys are the deck's) switches Edit mode on; the pen in the deck list opens the deck with it on
+already (see [The deck workspace](#the-deck-workspace)). Select a part of the slide,
 then click its text and type. What you type is saved after a short
 pause, on Enter (in a bullet, Enter starts a new bullet: see [Bullets](#bullets)), Esc or a click elsewhere, as a small change to the slide's source (the Code
 tab shows it, and the assistant reads it next time). In Edit mode a toolbar sits above the
@@ -628,6 +650,39 @@ saves the field and **Esc** closes it, **...** goes with it, and the slide has t
 with your words still selected.
 
 ![The menu of a right click on a bullet: Bullet 2 at the top, Add a bullet after and Move first, Bold, Italic, Colour, Size and Align text, the row of Cut, Copy, Paste and Duplicate, then Arrange, Delete and Ask the assistant](../../../assets/editing/context-menu.png)
+
+### What stays with the assistant
+
+Not every part of a slide can be changed by hand. In Edit mode, the pointer shows which can
+before you click: a part you can change gets a dashed gold outline; a part that stays with the
+assistant gets a grey dashed outline, a small lock just outside its top-right corner, and the
+reason beside the lock. The reasons:
+
+- **From the slide's layout or data**: a text the slide's code works out (from a list, a
+  calculation, a loop) rather than writes down.
+- **From another file**: a text or a part written in a file the slide imports, not in the
+  slide's own file.
+- **Shown more than once**: a text the slide shows in several places from one place in its file.
+- **Set in code**: a part of a layout that the slide writes as code, not as plain values, or a
+  block of an MDX slide built in code.
+- **Drawn in code**: a chart the slide draws in code of its own, or a chart that cannot be
+  told apart from another part of the same size.
+
+Anything else that cannot be done by hand says so in its own words.
+
+![Edit mode, the pointer on a bullet the slide's code makes: a grey dashed outline round it, a lock beyond its top-right corner and the reason beside the lock](../../../assets/editing/locked-part.png)
+
+A click on a locked part says the same reason under the slide, with **Ask the assistant** beside
+it. That puts the part into your next message as a chip, as [Point](#the-deck-workspace) does
+(*Slide 3, heading*), opens the Assistant tab if another tab is showing, and leaves Edit mode on:
+write what you want changed and send it. When the assistant cannot take a message right now
+(the credits are used up, your plan has none, a payment is on its way), the button says why
+instead. Any other refusal that sends you to the assistant gets the same button, wherever the
+part it is about is known. Members who may only view the deck have no Edit mode, so no lock and
+no button. The locks show at once: which parts of a slide are locked is worked out when the
+slide shows, and again after each change to its files, not on every move of the pointer.
+
+![The line under the slide after a click on a locked part: This text comes from the slide's layout or data, with Ask the assistant beside it and a close button at the end](../../../assets/editing/locked-notice.png)
 
 ### Typing and formatting
 
@@ -1155,7 +1210,8 @@ is open; after a reload, **Versions** has the deck's earlier states.
 ### What goes to the assistant
 
 Where editing
-stops, **Ask the assistant** adds that part to your next message. While the assistant writes
+stops, **Ask the assistant** adds that part to your next message (see
+[What stays with the assistant](#what-stays-with-the-assistant)). While the assistant writes
 a slide, that slide waits; your text stays where you typed it, saved once you press Enter
 again.
 
