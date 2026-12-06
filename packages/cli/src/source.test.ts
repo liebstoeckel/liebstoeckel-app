@@ -1,7 +1,26 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import type { CheckpointRecord } from "@liebstoeckel/dev-server/sync";
 import { SYNC_PROTOCOL } from "@liebstoeckel/dev-server/sync";
-import { SyncError, attributedMessage, checkpointsBetween, fetchFiles, filesWithMarkers, planPull, withMarkers } from "./source";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CliError } from "./output";
+import {
+  type SyncState,
+  SyncError,
+  addMissingDeckField,
+  attributedMessage,
+  checkpointsBetween,
+  deckFieldFor,
+  fetchFiles,
+  filesWithMarkers,
+  linkedState,
+  planPull,
+  readDeckField,
+  resolveDeckLink,
+  withMarkers,
+  writeDeckField,
+  writeSyncState,
+} from "./source";
 
 const base = { "a.mdx": "1\n2\n3\n4\n5\n", "b.mdx": "b\n" };
 
@@ -244,5 +263,131 @@ describe("pulling the deck's images", () => {
     } finally {
       srv.stop(true);
     }
+  });
+});
+
+describe("the deck id in package.json", () => {
+  const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+  const dirs: string[] = [];
+  const folder = (pkg?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "deck-field-"));
+    dirs.push(dir);
+    if (pkg !== undefined) writeFileSync(join(dir, "package.json"), pkg);
+    return dir;
+  };
+  const state = (deckId: string): SyncState => ({ deckId, api: "https://app.example", base: "c1", committed: "c1" });
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  test("written with the server, keeping every other key, the order, the indentation and the newline", () => {
+    const original = '{\n    "name": "talk",\n    "liebstoeckel": {\n        "migrationOptOut": ["x"]\n    },\n    "scripts": {\n        "dev": "liebstoeckel dev"\n    }\n}\n';
+    const dir = folder(original);
+    expect(writeDeckField(dir, deckFieldFor("d1", "https://app.example"))).toBe("written");
+    const text = readFileSync(join(dir, "package.json"), "utf8");
+    expect(text).toBe(
+      '{\n    "name": "talk",\n    "liebstoeckel": {\n        "migrationOptOut": [\n            "x"\n        ],\n        "deck": "d1",\n        "server": "https://app.example"\n    },\n    "scripts": {\n        "dev": "liebstoeckel dev"\n    }\n}\n',
+    );
+    expect(readDeckField(dir)).toEqual({ deck: "d1", server: "https://app.example" });
+    // The same field again leaves the file alone.
+    expect(writeDeckField(dir, deckFieldFor("d1", "https://app.example"))).toBe("unchanged");
+  });
+
+  test("a new field goes last; tabs, CRLF and a missing final newline stay as they were", () => {
+    const dir = folder('{\r\n\t"name": "talk",\r\n\t"private": true\r\n}');
+    expect(writeDeckField(dir, { deck: "d1" })).toBe("written");
+    expect(readFileSync(join(dir, "package.json"), "utf8")).toBe('{\r\n\t"name": "talk",\r\n\t"private": true,\r\n\t"liebstoeckel": {\r\n\t\t"deck": "d1"\r\n\t}\r\n}');
+    expect(readDeckField(dir)).toEqual({ deck: "d1" });
+  });
+
+  test("no package.json, or one that does not parse, is left alone", () => {
+    const none = folder();
+    expect(writeDeckField(none, { deck: "d1" })).toBe("missing");
+    const broken = folder('{\n<<<<<<< local\n  "name": "a"\n=======\n  "name": "b"\n>>>>>>> live\n}\n');
+    expect(writeDeckField(broken, { deck: "d1" })).toBe("invalid");
+    expect(readFileSync(join(broken, "package.json"), "utf8")).toContain("<<<<<<< local");
+    expect(readDeckField(broken)).toBeNull();
+  });
+
+  test("a malformed field is an error, not a guess", () => {
+    expect(() => readDeckField(folder('{ "liebstoeckel": { "deck": 42 } }'))).toThrow("liebstoeckel.deck");
+    expect(() => readDeckField(folder('{ "liebstoeckel": { "deck": "d1", "server": "ftp://x" } }'))).toThrow("liebstoeckel.server");
+    // Other liebstoeckel settings without a deck do not link the folder.
+    expect(readDeckField(folder('{ "liebstoeckel": { "migrationOptOut": [] } }'))).toBeNull();
+  });
+
+  test("read order: the field, then the sync state, then nothing (push falls back to the name)", () => {
+    const both = folder('{ "liebstoeckel": { "deck": "d1" } }');
+    writeSyncState(both, state("d1"));
+    expect(resolveDeckLink(both)).toMatchObject({ deckId: "d1", from: "package.json", state: { base: "c1" } });
+
+    const onlyState = folder('{ "name": "talk" }');
+    writeSyncState(onlyState, state("d2"));
+    expect(resolveDeckLink(onlyState)).toMatchObject({ deckId: "d2", from: "sync-state", field: null });
+
+    expect(resolveDeckLink(folder('{ "name": "talk" }'))).toBeNull();
+  });
+
+  test("a field and a sync state naming different decks stop with both ids", () => {
+    const dir = folder('{ "liebstoeckel": { "deck": "d1" } }');
+    writeSyncState(dir, state("d2"));
+    let error: unknown;
+    try {
+      resolveDeckLink(dir);
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(CliError);
+    const e = error as CliError;
+    expect(e.code).toBe("deck_mismatch");
+    expect(e.message).toContain("d1");
+    expect(e.message).toContain("d2");
+    expect(e.hint).toContain(".liebstoeckel/sync.json");
+    expect(e.details).toEqual({ packageJson: "d1", syncState: "d2" });
+  });
+
+  test("a fresh clone (the field, no sync state) starts with no checkpoint", () => {
+    const dir = folder('{ "liebstoeckel": { "deck": "d1", "server": "https://app.example" } }');
+    const link = resolveDeckLink(dir)!;
+    expect(link).toMatchObject({ deckId: "d1", from: "package.json", state: null });
+    expect(linkedState(link, { api: "https://app.example", org: "acme" })).toEqual({
+      deckId: "d1",
+      api: "https://app.example",
+      org: "acme",
+      base: null,
+      committed: null,
+    });
+  });
+
+  test("a folder linked only by its sync state gets the field, with edit access only", () => {
+    const dir = folder('{\n  "name": "talk"\n}\n');
+    mkdirSync(join(dir, "slides"));
+    writeSyncState(dir, state("d2"));
+    const link = resolveDeckLink(dir)!;
+    const cloud = { api: "https://app.example", token: "t" };
+    expect(addMissingDeckField(dir, link, cloud, "read")).toBeNull();
+    expect(readDeckField(dir)).toBeNull();
+    expect(addMissingDeckField(dir, link, cloud, "edit")).toBe("written");
+    expect(readDeckField(dir)).toEqual({ deck: "d2", server: "https://app.example" });
+    // Linked by the field now: nothing more to add.
+    expect(addMissingDeckField(dir, resolveDeckLink(dir)!, cloud, "edit")).toBeNull();
+  });
+});
+
+describe("no checkpoint yet: a pull merges from the start and keeps both sides", () => {
+  test("files only one side has are kept, identical files stay, differing ones conflict", () => {
+    const local = { "package.json": "{}\n", "slides/mine.mdx": "mine\n", "slides/same.mdx": "same\n", "slides/both.mdx": "local\n" };
+    const live = { "package.json": "{}\n", "slides/theirs.mdx": "theirs\n", "slides/same.mdx": "same\n", "slides/both.mdx": "live\n" };
+    const plan = planPull({}, local, live);
+    expect(plan.kind).toBe("conflict");
+    if (plan.kind !== "conflict") return;
+    expect(plan.conflicts).toEqual([{ path: "slides/both.mdx", kind: "add" }]);
+    // Nothing silently picked: the local version stays until markers are written.
+    expect(plan.tree).toEqual({ "package.json": "{}\n", "slides/mine.mdx": "mine\n", "slides/theirs.mdx": "theirs\n", "slides/same.mdx": "same\n", "slides/both.mdx": "local\n" });
+  });
+
+  test("without a differing file it merges, writing the cloud's files and uploading the folder's", () => {
+    const plan = planPull({}, { "a.mdx": "a\n" }, { "b.mdx": "b\n" });
+    expect(plan).toEqual({ kind: "merged", tree: { "a.mdx": "a\n", "b.mdx": "b\n" }, writeLocal: true, upload: true });
   });
 });

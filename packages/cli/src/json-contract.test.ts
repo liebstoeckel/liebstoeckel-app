@@ -365,6 +365,54 @@ describe("terms not accepted", () => {
   }, T);
 });
 
+describe("a folder linked by package.json", () => {
+  test("push goes to the named deck by id and says where the id came from; a mismatch stops push, pull and sync", async () => {
+    const seen: Array<{ path: string; headers: Record<string, string> }> = [];
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        seen.push({ path: pathname, headers: Object.fromEntries(req.headers) });
+        if (req.method === "POST" && pathname === "/api/v1/decks") {
+          return Response.json({ deck: { id: req.headers.get("x-deck-id") ?? "dk", title: "Talk", deckKey: "talk" }, version: 3, isNew: false });
+        }
+        return Response.json({ error: "not found" }, { status: 404 });
+      },
+    });
+    const api = `http://127.0.0.1:${server.port}`;
+    writeCreds(api);
+    // A clone in a folder with another name: the field, not the name, picks the deck.
+    const deck = join(work, "linked-clone");
+    mkdirSync(join(deck, "dist"), { recursive: true });
+    writeFileSync(join(deck, "dist", "index.html"), "<!doctype html><title>Talk</title>");
+    writeFileSync(join(deck, "package.json"), `${JSON.stringify({ name: "talk", liebstoeckel: { deck: "d7", server: api } }, null, 2)}\n`);
+    const push = oneDoc(await run(["push", "--json"], { cwd: deck }));
+    expect(push).toMatchObject({ ok: true, deck: { id: "d7" }, deckFrom: "package.json", key: "talk" });
+    const sent = seen.find((r) => r.path === "/api/v1/decks")!;
+    expect(sent.headers["x-deck-id"]).toBe("d7");
+    expect(sent.headers["x-deck-key"]).toBeUndefined();
+
+    // pull and sync find the deck without .liebstoeckel/: they ask the control plane for it.
+    seen.length = 0;
+    expectError(await run(["pull", "--json"], { cwd: deck }), "failed");
+    expect(seen.map((r) => r.path)).toEqual(["/api/v1/decks/d7/source"]);
+
+    // This machine's sync state names another deck: every command stops and names both.
+    mkdirSync(join(deck, ".liebstoeckel"), { recursive: true });
+    writeFileSync(join(deck, ".liebstoeckel", "sync.json"), JSON.stringify({ deckId: "d8", api, base: null, committed: null }));
+    for (const cmd of [["push"], ["pull"], ["sync", "status"], ["sync", "commit"]]) {
+      const doc = expectError(await run([...cmd, "--json"], { cwd: deck }), "deck_mismatch");
+      expect(doc.error).toContain("d7");
+      expect(doc.error).toContain("d8");
+      expect(doc).toMatchObject({ packageJson: "d7", syncState: "d8" });
+    }
+    server.stop(true);
+    server = undefined;
+    clearCreds();
+  }, T);
+});
+
 describe("deck library: folders, moves and deletes", () => {
   test("push --folder, decks list/move/delete and folders against a control plane", async () => {
     const folders = [

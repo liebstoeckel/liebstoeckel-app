@@ -134,7 +134,7 @@ export const devCommand = defineCommand({
     port: { type: "string", description: "port (default: 3000)" },
     host: { type: "string", description: "bind hostname (default 127.0.0.1; 0.0.0.0 to expose)" },
     json: { type: "boolean", description: "print startup info as JSON" },
-    live: { type: "boolean", description: "mirror this folder with the cloud deck's live sources (needs `push --source` once), coming soon" },
+    live: { type: "boolean", description: "mirror this folder with the cloud deck's live sources (the deck named in package.json, or linked by `push --source`), coming soon" },
   },
   subCommands: {
     poll: devPollCommand,

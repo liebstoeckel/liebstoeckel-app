@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { bunBin } from "./bun";
 import { loadCreds, saveCreds } from "./creds";
 import { CliError, bodyExcerpt, reporting, termsFailure, usageError, wantsJson } from "./output";
+import type { DeckFieldWrite, DeckFrom } from "./source";
 
 const CLIENT_ID = "liebstoeckel-cli";
 
@@ -72,6 +73,14 @@ function deckNameFromPath(absFile: string): string | null {
   const di = parts.lastIndexOf("dist");
   if (di > 0) return parts[di - 1] ?? null;
   return basename(dirname(absFile)) || null;
+}
+
+/** The deck folder a built file belongs to: the folder above `dist/`, else the
+ *  file's own folder. */
+function deckDirFromPath(absFile: string): string {
+  const parts = absFile.split(sep);
+  const di = parts.lastIndexOf("dist");
+  return di > 0 ? parts.slice(0, di).join(sep) || sep : dirname(absFile);
 }
 
 /** A stable, url-safe deck key from a name (re-push upserts by it). */
@@ -193,28 +202,36 @@ async function runPush(args: {
       "liebstoeckel build, then liebstoeckel push (or: liebstoeckel push <deck.html>)",
     );
   }
-  const api = (args.api ?? creds?.api ?? "").replace(/\/+$/, "");
-  if (!creds || !api) notLoggedIn();
-
   const path = resolve(file);
   if (!(await Bun.file(path).exists())) throw new CliError(`no such file: ${file}`, { code: "not_found" });
+  const src = await import("./source");
+  // The deck folder: `--dir`, else for --source the current folder (the sources it
+  // uploads), else the folder the built file belongs to (the one above `dist/`).
+  const deckDir = resolve(args.dir ?? (args.source ? "." : deckDirFromPath(path)));
+  // Which deck: one named on purpose (`--name`, `--new`), else the one the folder is
+  // linked to (its package.json, then this machine's sync state), else by the
+  // folder's name as a key.
+  const link = args.name || args.new ? null : src.resolveDeckLink(deckDir);
+  const api = (args.api ?? link?.field?.server ?? link?.state?.api ?? creds?.api ?? "").replace(/\/+$/, "");
+  if (!creds || !api) notLoggedIn();
+
   // With --source, refuse sources holding credentials before anything is uploaded.
-  if (args.source) {
-    const src = await import("./source");
-    src.checkSecrets(src.readLocalTree(resolve(args.dir ?? ".")));
-  }
+  if (args.source) src.checkSecrets(src.readLocalTree(deckDir));
   const html = await Bun.file(path).text();
   const deckName = args.name ?? deckNameFromPath(path) ?? basename(file).replace(/\.html?$/i, "");
   // Deck key: re-push upserts by it. `--new` forces a fresh deck by
   // uniquifying the key, so the same folder can also start a separate deck.
   const fresh = !!args.new;
   const deckKey = fresh ? `${slugifyKey(deckName)}-${Math.random().toString(36).slice(2, 8)}` : slugifyKey(deckName);
+  const deckFrom: DeckFrom | "new" = fresh ? "new" : link ? link.from : "name";
 
   const headers: Record<string, string> = {
     authorization: `Bearer ${creds.token}`,
     "content-type": "text/html",
-    "x-deck-key": deckKey,
   };
+  // A linked folder pushes to its deck by id, whatever the folder is called here.
+  if (link) headers["x-deck-id"] = link.deckId;
+  else headers["x-deck-key"] = deckKey;
   // Title precedence: the server parses the deck's own `<title>`, so we
   // only send a header when the user explicitly overrides it with `--title`. It's
   // URL-encoded because non-Latin1 chars (em-dash, smart quotes, emoji) are illegal
@@ -232,7 +249,7 @@ async function runPush(args: {
     throw await httpFailure(res, "upload failed", `you're not a member of org "${org}"; run \`liebstoeckel orgs\` to see your teams`);
   }
   const { deck, version, isNew, folderIgnored } = (await res.json()) as {
-    deck: { id: string; title: string };
+    deck: { id: string; title: string; deckKey?: string | null };
     version: number;
     isNew: boolean;
     folderIgnored?: boolean;
@@ -245,9 +262,9 @@ async function runPush(args: {
   if (folder && !isNew) {
     // Moving is explicit, so a re-push never undoes someone else's reorganizing.
     say(`  note: this deck already exists, so --folder was ignored and it stays where it is.`);
-    say(`  to move it: liebstoeckel decks move ${deckKey} --to ${JSON.stringify(folder)}${org ? ` --org ${org}` : ""}\n`);
+    say(`  to move it: liebstoeckel decks move ${deck.deckKey ?? (link ? deck.id : deckKey)} --to ${JSON.stringify(folder)}${org ? ` --org ${org}` : ""}\n`);
   }
-  const source = args.source ? await pushSource(resolve(args.dir ?? "."), deck.id, { api, token: creds.token, org }, json) : undefined;
+  const source = args.source ? await pushSource(deckDir, deck.id, { api, token: creds.token, org }, json) : undefined;
   const ok = source ? source.ok : true;
   if (json) {
     console.log(
@@ -256,7 +273,9 @@ async function runPush(args: {
         deck: { id: deck.id, title: deck.title },
         version,
         isNew,
-        key: deckKey,
+        key: deck.deckKey ?? (link ? null : deckKey),
+        // Where the deck came from: package.json, the sync state, the folder's name (or --name), or a --new deck.
+        deckFrom,
         org: org ?? null,
         api,
         // The folder a new deck was put in; null when none was asked for or it was ignored.
@@ -275,12 +294,14 @@ type SourcePushResult =
       changed: boolean;
       commit?: string;
       reset?: boolean;
+      /** What became of the deck id in the folder's package.json. */
+      packageJson: DeckFieldWrite;
       warnings?: Array<{ path: string; line: number; kind: string }>;
       skipped?: Array<{ path: string; reason: string }>;
       /** The folder's pictures: sent this time (with the sizes when the deck keeps a smaller copy), and how many it had already. */
       images?: { uploaded: Array<{ path: string; smaller?: { from: number; to: number } }>; unchanged: number };
     }
-  | { ok: false; conflicts: { path: string; kind: string }[]; reset?: boolean };
+  | { ok: false; conflicts: { path: string; kind: string }[]; reset?: boolean; packageJson: DeckFieldWrite };
 
 /** `push --source`: link the folder to the deck's live source (first time)
  *  and upload the local files as an import based on the last sync. */
@@ -297,10 +318,16 @@ async function pushSource(
       ? previous
       : { deckId, api: cloud.api, org: cloud.org, base: null, committed: null };
   const access = await src.sourceAccess(cloud, deckId, true);
+  // The committed link, written before the upload so the deck's own package.json
+  // carries it too and every clone of the folder finds the deck.
+  const packageJson = src.writeDeckField(deckDir, src.deckFieldFor(deckId, cloud.api));
   const { listDeckSources, describeSkipped } = await import("@liebstoeckel/dev-server/source-files");
   const skipped = listDeckSources(deckDir).skipped;
   const outcome = await src.pushSourceFiles(deckDir, state, access, "Push from the CLI", { progress: (line) => console.error(line) });
   const say = json ? console.error : console.log;
+  if (packageJson === "written") say(`  package.json now names the deck (${deckId}); commit it to link every clone of this folder`);
+  else if (packageJson === "missing") say("  note: this folder has no package.json, so only this machine knows which deck it follows");
+  else if (packageJson === "invalid") say("  note: package.json could not be read as JSON, so the deck id was not written into it");
   if (outcome.reset) {
     say("  note: the deck's history was reset on the server (a history purge or the compaction of old checkpoints);");
     say("  your files were merged against the live files as they are now.");
@@ -316,6 +343,7 @@ async function pushSource(
     if (outcome.warnings?.length) src.warnSecrets(outcome.warnings);
     return {
       ok: true,
+      packageJson,
       changed: outcome.changed,
       ...(outcome.changed ? { commit: outcome.commit } : {}),
       ...(outcome.reset ? { reset: true } : {}),
@@ -327,24 +355,28 @@ async function pushSource(
   console.error(outcome.reset ? "✕ these files differ between your folder and the live deck:" : "✕ the live deck changed the same lines as your local files:");
   for (const c of outcome.conflicts) console.error(`  ${c.path} (${c.kind})`);
   console.error("  run `liebstoeckel pull` to merge, resolve the markers, then push again.");
-  return { ok: false, conflicts: outcome.conflicts.map((c) => ({ path: c.path, kind: c.kind })), ...(outcome.reset ? { reset: true } : {}) };
+  return { ok: false, packageJson, conflicts: outcome.conflicts.map((c) => ({ path: c.path, kind: c.kind })), ...(outcome.reset ? { reset: true } : {}) };
 }
 
 /** Shared preamble of the source-sync commands: deck folder, state, access. */
 async function sourceContext(args: { dir?: string; api?: string; org?: string }) {
   const src = await import("./source");
   const deckDir = resolve(args.dir ?? ".");
-  const state = src.readSyncState(deckDir);
-  if (!state) {
+  // The deck: package.json's field first, then this machine's sync state.
+  const link = src.resolveDeckLink(deckDir);
+  if (!link) {
     throw new CliError("this folder is not linked to a cloud deck", {
       code: "not_linked",
-      hint: "run `liebstoeckel push --source` first",
+      hint: 'run `liebstoeckel push --source` first, or name the deck in package.json: "liebstoeckel": { "deck": "<deck id>" }',
     });
   }
-  const cloud = await src.cloudFromCreds(args, state);
+  const cloud = await src.linkedCloud(args, link);
   if (!cloud) notLoggedIn();
-  const access = await src.sourceAccess(cloud, state.deckId, false);
-  return { src, deckDir, state, access };
+  // A folder only the field links (a fresh clone) has no checkpoint yet: its first
+  // pull merges from the start, keeping both sides.
+  const state = src.linkedState(link, cloud);
+  const access = await src.sourceAccess(cloud, link.deckId, false);
+  return { src, deckDir, state, access, cloud, link, deckFrom: link.from };
 }
 
 const SOURCE_ARGS = {
@@ -360,7 +392,10 @@ export const pullCommand = defineCommand({
   run({ args }) {
     const json = wantsJson(args.json);
     return reporting(json, async () => {
-      const { src, deckDir, state, access } = await sourceContext(args);
+      const { src, deckDir, state, access, cloud, link, deckFrom } = await sourceContext(args);
+      // A folder linked before the field existed gets it now; the pull uploads it.
+      const packageJson = src.addMissingDeckField(deckDir, link, cloud, access.role);
+      if (!json && packageJson === "written") console.log(`package.json now names the deck (${link.deckId}); commit it to link every clone of this folder`);
       const result = await src.pullDeck(deckDir, state, access);
       if (!json && result.reset) {
         console.log("note: the deck's history was reset on the server (a history purge or the compaction of old checkpoints),");
@@ -376,7 +411,7 @@ export const pullCommand = defineCommand({
         for (const p of result.images.kept) console.log(`  ${p}: kept your own copy; the cloud deck has another picture there`);
       }
       if (json) {
-        console.log(JSON.stringify({ ok: result.kind !== "conflict", ...result }));
+        console.log(JSON.stringify({ ok: result.kind !== "conflict", deckId: link.deckId, deckFrom, ...(packageJson ? { packageJson } : {}), ...result }));
       } else if (result.kind === "in-sync") {
         console.log("✓ already in sync");
       } else if (result.kind === "conflict") {
@@ -400,7 +435,7 @@ const syncStatusCommand = defineCommand({
   run({ args }) {
     const json = wantsJson(args.json);
     return reporting(json, async () => {
-      const { src, state, access } = await sourceContext(args);
+      const { src, state, access, deckFrom } = await sourceContext(args);
       const history = await src.fetchHistory(access);
       const since = src.checkpointsBetween(history, state.committed, null);
       const head = since.at(-1)?.commit ?? state.committed;
@@ -414,7 +449,7 @@ const syncStatusCommand = defineCommand({
         changed = [...paths].filter((p) => from.files[p] !== to.files[p]).sort();
       }
       if (json) {
-        console.log(JSON.stringify({ deckId: state.deckId, base: state.base, committed: state.committed, checkpoints: since, changed }));
+        console.log(JSON.stringify({ deckId: state.deckId, deckFrom, base: state.base, committed: state.committed, checkpoints: since, changed }));
         return;
       }
       if (since.length === 0) {
@@ -436,9 +471,9 @@ const syncCommitCommand = defineCommand({
   run({ args }) {
     const json = wantsJson(args.json);
     return reporting(json, async () => {
-      const { src, deckDir, state, access } = await sourceContext(args);
+      const { src, deckDir, state, access, deckFrom } = await sourceContext(args);
       const result = await src.syncCommit(deckDir, state, access);
-      if (json) console.log(JSON.stringify(result));
+      if (json) console.log(JSON.stringify({ deckId: state.deckId, deckFrom, ...result }));
       else console.log(result.committed ? `✓ committed\n\n${result.message}` : "nothing to commit in this folder");
     });
   },

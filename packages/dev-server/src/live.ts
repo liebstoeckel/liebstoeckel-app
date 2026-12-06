@@ -22,11 +22,26 @@ async function gitUserName(dir: string): Promise<string | null> {
 
 export async function startLive(deckDir: string, log: (line: string) => void): Promise<LiveSession> {
   const src = await import("@liebstoeckel/cli/source");
-  const state = src.readSyncState(deckDir);
-  if (!state) throw new LiveStartError("this folder is not linked to a cloud deck; run `liebstoeckel push --source` first");
-  const cloud = await src.cloudFromCreds({}, state);
+  // The deck: package.json's field first, then this machine's sync state.
+  let link: ReturnType<typeof src.resolveDeckLink>;
+  try {
+    link = src.resolveDeckLink(deckDir);
+  } catch (err) {
+    const hint = (err as { hint?: string }).hint;
+    throw new LiveStartError(`${err instanceof Error ? err.message : String(err)}${hint ? `; ${hint}` : ""}`);
+  }
+  if (!link) {
+    throw new LiveStartError('this folder is not linked to a cloud deck; run `liebstoeckel push --source` first, or name the deck in package.json: "liebstoeckel": { "deck": "<deck id>" }');
+  }
+  const cloud = await src.linkedCloud({}, link);
   if (!cloud) throw new LiveStartError("not logged in; run `liebstoeckel login`");
+  // A folder only the field links (a fresh clone) starts with no checkpoint: the
+  // first pull merges from the start and keeps both sides.
+  const state = src.linkedState(link, cloud);
   let access = await src.sourceAccess(cloud, state.deckId, false);
+  if (src.addMissingDeckField(deckDir, link, cloud, access.role) === "written") {
+    log(`package.json now names the deck (${link.deckId}); commit it to link every clone of this folder`);
+  }
 
   const pulled = await src.pullDeck(deckDir, state, access);
   if (pulled.kind === "conflict") {

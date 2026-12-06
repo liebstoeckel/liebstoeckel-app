@@ -63,6 +63,161 @@ export function writeSyncState(deckDir: string, state: SyncState): void {
   writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`);
 }
 
+// ---- the deck id in package.json ----------------------------------------------------
+
+/** The control plane a deck folder talks to when its package.json names none. There
+ *  is no hosted default yet, so every linked folder records its server. */
+export const DEFAULT_API: string | null = null;
+
+/** What a deck folder's package.json says about its cloud deck:
+ *  `"liebstoeckel": { "deck": "<id>", "server": "<api>" }`. Committed with the deck,
+ *  so every clone of the folder, on any machine, is linked. */
+export interface DeckField {
+  deck: string;
+  /** The control plane, when it is not the default. */
+  server?: string;
+}
+
+/** Where a command found the deck it acts on. */
+export type DeckFrom = "package.json" | "sync-state" | "name";
+
+const packageJsonPath = (deckDir: string) => join(deckDir, "package.json");
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The package.json, parsed, or null when there is none or it is not a JSON object
+ *  (a half-resolved merge, say: the commands that need it say so themselves). */
+function readPackageJson(deckDir: string): Record<string, unknown> | null {
+  let text: string;
+  try {
+    text = readFileSync(packageJsonPath(deckDir), "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text.replace(/^﻿/, "")) as unknown;
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The deck the folder's package.json names, or null when it names none. A field
+ *  that is there but malformed is an error: guessing past it could sync the wrong deck. */
+export function readDeckField(deckDir: string): DeckField | null {
+  const pkg = readPackageJson(deckDir);
+  const field = pkg?.liebstoeckel;
+  if (!isPlainObject(field) || field.deck === undefined) return null;
+  const { deck, server } = field;
+  const badDeck = typeof deck !== "string" || !/^[\w-]{1,200}$/.test(deck);
+  const badServer = server !== undefined && (typeof server !== "string" || !/^https?:\/\/[^\s]+$/.test(server));
+  if (badDeck || badServer) {
+    throw new CliError(`package.json has a liebstoeckel.${badDeck ? "deck" : "server"} that is not a ${badDeck ? "deck id" : "http(s) URL"}`, {
+      code: "invalid_deck_field",
+      hint: 'it reads "liebstoeckel": { "deck": "<deck id>" }, with "server": "<https://app-host>" when the deck is not on the default server',
+    });
+  }
+  return { deck, ...(server ? { server: (server as string).replace(/\/+$/, "") } : {}) };
+}
+
+export type DeckFieldWrite = "written" | "unchanged" | "missing" | "invalid";
+
+/**
+ * Write the deck id (and the server, when it is not the default) into the folder's
+ * package.json, keeping every other key, the key order, the indentation, the line
+ * endings and whether the file ends in a newline. Other keys under `liebstoeckel`
+ * stay. A folder without a package.json, or with one that does not parse, is left
+ * alone (`missing`, `invalid`): its link stays in the sync state on this machine.
+ */
+export function writeDeckField(deckDir: string, field: DeckField): DeckFieldWrite {
+  const path = packageJsonPath(deckDir);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return "missing";
+  }
+  const bom = text.startsWith("﻿") ? "﻿" : "";
+  const body = bom ? text.slice(1) : text;
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(body);
+  } catch {
+    return "invalid";
+  }
+  if (!isPlainObject(pkg)) return "invalid";
+  const current = pkg.liebstoeckel;
+  if (current !== undefined && !isPlainObject(current)) return "invalid";
+  const next: Record<string, unknown> = { ...(current ?? {}), deck: field.deck };
+  if (field.server) next.server = field.server;
+  else delete next.server;
+  if (current && current.deck === next.deck && current.server === next.server) return "unchanged";
+  // Assigning an existing key keeps its place; a new one goes last.
+  pkg.liebstoeckel = next;
+  const eol = body.includes("\r\n") ? "\r\n" : "\n";
+  const indent = /^([ \t]+)"/m.exec(body)?.[1] ?? "  ";
+  const trailing = /\r?\n$/.test(body) ? eol : "";
+  writeFileSync(path, `${bom}${JSON.stringify(pkg, null, indent).replace(/\n/g, eol)}${trailing}`);
+  return "written";
+}
+
+/** The field a folder linked to `deckId` on `api` should carry. */
+export const deckFieldFor = (deckId: string, api: string): DeckField =>
+  api && api !== DEFAULT_API ? { deck: deckId, server: api } : { deck: deckId };
+
+export interface DeckLink {
+  deckId: string;
+  from: Exclude<DeckFrom, "name">;
+  field: DeckField | null;
+  state: SyncState | null;
+}
+
+/**
+ * The cloud deck a folder is linked to: the package.json field first, then this
+ * machine's sync state, or null when neither names one (`push` then falls back to
+ * the folder's name). A field and a sync state that name different decks stop with
+ * an error naming both, never a silent pick.
+ */
+export function resolveDeckLink(deckDir: string): DeckLink | null {
+  const field = readDeckField(deckDir);
+  const state = readSyncState(deckDir);
+  if (field && state && field.deck !== state.deckId) {
+    throw new CliError(
+      `this folder's package.json names deck ${field.deck}, but this machine's sync state (.liebstoeckel/sync.json) is for deck ${state.deckId}`,
+      {
+        code: "deck_mismatch",
+        hint:
+          `to follow ${field.deck} (the committed field), delete .liebstoeckel/sync.json and run \`liebstoeckel pull\`; ` +
+          `to stay with ${state.deckId}, set "liebstoeckel": { "deck": "${state.deckId}" } in package.json`,
+        details: { packageJson: field.deck, syncState: state.deckId },
+      },
+    );
+  }
+  if (field) return { deckId: field.deck, from: "package.json", field, state };
+  if (state) return { deckId: state.deckId, from: "sync-state", field: null, state };
+  return null;
+}
+
+/** The sync state to work from: this machine's, or for a folder only the field links
+ *  (a fresh clone) a new one with no checkpoint yet, so the first pull merges from
+ *  the start and keeps both sides. */
+export function linkedState(link: DeckLink, cloud: { api: string; org?: string }): SyncState {
+  return link.state ?? { deckId: link.deckId, api: cloud.api, ...(cloud.org ? { org: cloud.org } : {}), base: null, committed: null };
+}
+
+/** Sign-in for a linked folder: `--api` first, then the field's server, then the sync
+ *  state's, then the stored sign-in's. */
+export function linkedCloud(args: { api?: string; org?: string }, link: DeckLink): Promise<Cloud | null> {
+  return cloudFromCreds({ api: args.api ?? link.field?.server, org: args.org }, link.state);
+}
+
+/** Give a folder linked only by its sync state the field, so its next commit links
+ *  every clone. Only with edit access: the field is a change the pull uploads. */
+export function addMissingDeckField(deckDir: string, link: DeckLink, cloud: Cloud, role: SyncAccess["role"]): DeckFieldWrite | null {
+  if (link.field || role !== "edit") return null;
+  return writeDeckField(deckDir, deckFieldFor(link.deckId, cloud.api));
+}
+
 // ---- local files --------------------------------------------------------------
 
 /** The deck folder's source files, by the same rules the server applies, minus
