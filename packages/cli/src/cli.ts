@@ -1,6 +1,17 @@
 #!/usr/bin/env bun
-import { defineCommand, runMain } from "citty";
+import { defineCommand, runMain, type ArgsDef } from "citty";
 import { looksLikeDeck } from "./targeting";
+
+// `--as` is global: the entry takes it out of argv before routing (see main),
+// so it is declared on the root for `--help` only. Typed as plain ArgsDef so the
+// root stays assignable where any command is expected.
+const rootArgs: ArgsDef = {
+  as: {
+    type: "string",
+    valueHint: "name",
+    description: 'who runs the CLI when the environment does not say: an agent\'s name (`--as "Codex"`), or `person`; also LIEBSTOECKEL_AGENT',
+  },
+};
 
 // The umbrella dispatches in-process to one citty command per subcommand (uniform
 // deck targeting, an agent-readable surface). Heavy command modules
@@ -8,6 +19,7 @@ import { looksLikeDeck } from "./targeting";
 // never loads the live server and `live` never loads the bundler until invoked.
 export const rootCommand = defineCommand({
   meta,
+  args: rootArgs,
   subCommands: {
     new: () => import("./new").then((m) => m.newCommand),
     add: () => import("./add").then((m) => m.addCommand),
@@ -161,7 +173,18 @@ function pidAlive(pid: number): boolean {
 }
 
 async function main() {
-  const argv = process.argv.slice(2);
+  // `--as "<name>"` is global (any command, any position before `--`): who runs
+  // this CLI when the environment does not say, or `--as person` against a wrong
+  // guess. Taken out here so no command's own option check sees it.
+  const { extractAsFlag, setAgentFlag } = await import("./agent");
+  const asFlag = extractAsFlag(process.argv.slice(2));
+  if (asFlag.error) {
+    const { CliError, fail, wantsJson } = await import("./output");
+    const flag = asFlag.argv.includes("--json") ? true : asFlag.argv.includes("--no-json") ? false : undefined;
+    fail(wantsJson(flag), new CliError(asFlag.error, { code: "usage", exit: 2 }));
+  }
+  setAgentFlag(asFlag.as);
+  const argv = asFlag.argv;
 
   const shimPid = Number(process.env.LIEBSTOECKEL_SHIM_PID);
   if (Number.isInteger(shimPid) && shimPid > 0) {

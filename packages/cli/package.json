@@ -51,7 +51,8 @@
     "./trust": "./src/trust.ts",
     "./migrations": "./src/migrations.ts",
     "./dev-loader": "./src/dev-loader.ts",
-    "./source": "./src/source.ts"
+    "./source": "./src/source.ts",
+    "./agent": "./src/agent.ts"
   },
   "dependencies": {
     "@liebstoeckel/build": "workspace:^",

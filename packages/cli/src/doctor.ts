@@ -15,6 +15,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CliError, fail, wantsJson } from "./output";
 import { bunRuntime, bunRuntimeFrom, esbuildRuntime, type BunRuntime, type EsbuildRuntime } from "./runtime";
+import { currentAgent, describeAgent, type AgentDetection } from "./agent";
 
 /** Resolve a Chrome/Chromium path through the same order builds use, or null. */
 function findChromium(): string | null {
@@ -37,6 +38,9 @@ export interface DoctorReport {
    *  cache. Agents gate on `updateAvailable` and suggest `liebstoeckel update`. */
   cli: { version: string; latestKnown: string | null; updateAvailable: boolean };
   configFile: string;
+  /** Who runs the CLI: an agent detected from the environment (or named by
+   *  `--as` / LIEBSTOECKEL_AGENT), or a person. */
+  agent: AgentDetection;
 }
 
 /** Pure: assemble the environment report from the raw probes (unit-tested). */
@@ -49,6 +53,7 @@ export function buildReport(parts: {
   bunPath?: string;
   bunPinned?: string | null;
   esbuild?: EsbuildRuntime;
+  agent?: AgentDetection;
 }): DoctorReport {
   const { version: _version, ...runtime } = bunRuntimeFrom({
     version: parts.bunVersion,
@@ -70,6 +75,7 @@ export function buildReport(parts: {
       updateAvailable: isNewer(parts.latestKnown, parts.cliVersion),
     },
     configFile: CONFIG_FILE,
+    agent: parts.agent ?? { agent: false },
   };
 }
 
@@ -206,6 +212,7 @@ export const doctorCommand = defineCommand({
       chromium: findChromium(),
       cliVersion: await cliVersion(),
       latestKnown: await cachedLatestVersion(),
+      agent: currentAgent(),
     });
     const stored = (await loadConfig()).chromium;
 
@@ -261,6 +268,7 @@ export const doctorCommand = defineCommand({
         console.error(`↻ migration needed (${m.id}): ${m.reason}; ${how}, or opt out via package.json liebstoeckel.migrationOptOut`);
         for (const d of m.details ?? []) console.error(`    ${d}`);
       }
+      console.error(`  ${describeAgent(report.agent)}`);
       console.error(`  config: ${CONFIG_FILE}`);
     }
 

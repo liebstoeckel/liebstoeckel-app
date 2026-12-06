@@ -45,6 +45,7 @@ describe("diagnosticExitCode", () => {
     chromium: { path: chromiumOk ? "/usr/bin/chromium" : null, ok: chromiumOk },
     cli: { version: "0.3.0", latestKnown: null, updateAvailable: false },
     configFile: "/tmp/config.json",
+    agent: { agent: false },
   });
 
   test("non-zero when Bun is unsatisfied (gateable by CI/agents)", () => {
