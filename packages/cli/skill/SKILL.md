@@ -7,7 +7,8 @@ description: >-
   exports PNG/PDF. Also runs dev mode: serve a deck with hot reload and apply the
   user's in-browser slide annotations live. Use when the user asks to turn a
   document into slides, build or edit a presentation/deck, add a chart to a slide,
-  asks for dev mode or to pick up / apply their annotations, or mentions
+  asks for dev mode or to pick up / apply their annotations, wants to work on a
+  cloud deck in a local folder (liebstoeckel attach, "Work locally"), or mentions
   liebstoeckel.
 metadata:
   version: 0.0.0
@@ -168,6 +169,37 @@ it is the authoritative next step. Deck warnings (`deck_log`), build problems
 (`build_status`) and Bun-plugin entries (`plugin_status`) arrive on the same poll and take no reply. Full contract, harness policy, and the reply
 shape: `references/dev-mode.md`.
 
+## Work on a cloud deck locally (attach)
+
+When the user wants a deck from their liebstoeckel workspace in a folder here (they pasted
+`liebstoeckel attach <deck>`, a workspace link `https://<app>/decks/<id>/edit`, or the
+"Work locally" prompt), run:
+
+```bash
+liebstoeckel attach <deck id or link> --json
+```
+
+It continues in a folder that already has the deck, or clones it, then keeps running as
+`dev --live` (the folder and the cloud deck stay in step): run it in the background and
+read its first two stdout lines, attach's result (`{ ok, deck, dir, action, ... }`) and
+dev's startup line (`{ ok, url, port }`). Then tell the user the folder and the preview URL.
+
+- **`code: "attach_question"` (exit 2)**: attach will not guess where the deck goes. Show
+  the user `error` (the question) and each choice's `label`, let them pick, then run attach
+  again with the chosen choice's `args` (replace `<path>` with the folder they name).
+  Nothing was written yet. Never pick a choice yourself.
+- **`not_logged_in`**: the user signs in, not you. Show them the hint's command
+  (`liebstoeckel login --api <server>`) to run in their terminal, wait, then attach again.
+  **`server_mismatch`**: they are signed in to another server; same fix with the hint's
+  `--api`.
+- **`not_found`**: the deck may be in another workspace: ask which, then add `--org <slug>`.
+- Attaching runs the deck's code (dev builds it): attach decks the user asked for.
+
+The deck id lives in the folder's `package.json` (`"liebstoeckel": { "deck": "<id>",
+"server": "<api>" }`); `pull`, `push --source` and `dev --live` find the deck from it.
+Never edit or remove it unless the user asks. Details, the other codes and view-only
+access: `references/cloud.md`.
+
 ## Brand a deck (custom theme / fonts)
 
 Pick a built-in brand with `liebstoeckel new <name> --brand <liebstoeckel|nocturne|acme|sunset>`,
@@ -231,6 +263,7 @@ plugin, see `references/build-plugins.md`. To put the join QR on a slide (title 
 - `references/build-plugins.md` — author a custom plugin (`definePlugin`, state, surfaces, server).
 - `references/dev-mode.md` — the `liebstoeckel dev` annotation live loop: poll for the user's in-browser annotations, apply them to slide source, reply.
 - `references/troubleshooting.md` — the `build --check` loop and common errors.
+- `references/cloud.md` — a cloud deck in a local folder: `attach`, its questions and codes, the deck id in `package.json`, `pull`/`dev --live`.
 - `references/migrations/` — one guide per scaffold migration `doctor` can report (why, the manual edit, the opt-out).
 
 Full reference docs: https://docs.liebstoeckel.app/llms.txt

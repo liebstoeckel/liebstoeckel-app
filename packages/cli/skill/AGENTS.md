@@ -10,6 +10,7 @@ self-contained HTML). To create or edit a deck, drive the `liebstoeckel` CLI:
 - A user's picture: `liebstoeckel image add <file> --name <name> --dir <deck> --json` (shrinks it, drops its metadata, writes `assets/`), then the printed `import` and `<Image src={...} alt="what it shows" />`.
 - Validate (run in a loop until `ok:true`): `liebstoeckel build --check --dir <deck>`.
 - Build / export: `liebstoeckel build <deck>` · `liebstoeckel export <deck> --format pdf -o deck.pdf` (printable handout: add `--page-size a4`).
+- A cloud deck into a local folder: `liebstoeckel attach <deck id or workspace link> --json` (keeps running as `dev --live`). On `code: "attach_question"` ask the user which choice, then rerun with its `args`; on `not_logged_in` the user signs in, not you.
 - Live plugins (not in the registry): `liebstoeckel install @liebstoeckel/plugin-poll` (or `-qa`/`-reactions`), register on `<Present plugins={[poll]}>`, place `<Plugin id="poll" props={{ … }} />`; present with `liebstoeckel live <deck>`.
 
 Slides are MDX/TSX files in `<deck>/slides/`, listed in order in `main.tsx`; charts are

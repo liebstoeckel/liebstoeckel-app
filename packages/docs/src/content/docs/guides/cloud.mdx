@@ -15,7 +15,7 @@ For teams, it adds a shared library with members, roles, and invitations.
 
 <Aside type="caution" title="Coming soon">
 liebstoeckel cloud is not generally available yet. The CLI already ships the cloud
-commands (`login`, `push`, `orgs`, `decks`, `brand`), but there is no public hosted
+commands (`login`, `push`, `orgs`, `decks`, `brand`, `attach`), but there is no public hosted
 service to sign in to. Everything on this page describes the hosted layer as it will
 launch; the rest of the framework works fully offline today.
 </Aside>
@@ -1358,7 +1358,9 @@ the slide list, the assistant or the gallery of layouts, which `liebstoeckel dev
 A deck pushed with `liebstoeckel push --source` keeps its source files in the cloud: team
 members edit them together in the dashboard (the **Code** tab of the deck workspace), the
 assistant works on them, and a developer mirrors them into their own folder with
-`liebstoeckel dev --live` (or merges with `pull`). See the [CLI reference](/reference/cli/#pull-and-sync).
+`liebstoeckel dev --live` (or merges with `pull`), or gets there in one step with
+`liebstoeckel attach` (see [Working locally](#working-locally)). See the
+[CLI reference](/reference/cli/#pull-and-sync).
 
 **Editing while the assistant works.** You and your team can keep editing while the
 assistant changes the deck. It is told who changed which file, and it never replaces or
@@ -1453,6 +1455,67 @@ step. A purge cannot reach copies that already left: developers' own repositorie
 After a purge, a developer's folder no longer finds the checkpoint it was based on. `pull`
 and `dev --live` say so and merge against the live files as they are: identical files stay,
 files that differ get conflict markers to resolve, and nothing is lost.
+
+## Working locally
+
+A deck in the workspace can also live in a folder on your computer, where you work on it
+with your own editor or your own coding agent. While the folder is attached, changes go
+both ways: an edit in the workspace shows up in the folder, and a file you save in the
+folder shows up in the workspace.
+
+**The button.** **Work locally** in the workspace header, beside **Versions**, opens a small
+panel. It is there for the people who may edit the deck.
+
+- **In a terminal**: the command to copy, `liebstoeckel attach <deck id>`. For a deck on
+  another server than the hosted one, the command carries the workspace link instead of the
+  id, so it names the server too.
+- **Copy for your agent**: one prompt for Claude Code or any other coding agent. It tells
+  the agent to install the CLI if it is missing, run the command, show you the sign-in link
+  and wait for you, ask you where the deck's folder should go, and keep the preview running.
+  **What your agent is told** shows the text before you paste it.
+- **First time?** Install the CLI once with `npm install -g @liebstoeckel/cli` (see
+  [Installing the CLI](/guides/installation/)).
+
+**The command.** `liebstoeckel attach` continues in a folder that already has the deck, or
+clones the deck into a new folder, then starts the preview with `dev --live`
+(`http://localhost:3000`), which keeps the folder and the workspace in step until you stop
+it with Ctrl-C. It never guesses where the deck goes: when no folder here has it, or more
+than one does, it asks. If you are not signed in yet, it signs you in first. Later,
+`liebstoeckel attach` again (or `liebstoeckel dev --live` in the folder) picks up where you
+left off, bringing in what changed in the workspace meanwhile. Every flag and the
+`--json` output are in the [CLI reference](/reference/cli/#attach).
+
+<Aside type="caution" title="Attaching runs the deck's code">
+The preview builds and runs the deck on your computer, as any dev server does with a
+project. Attach decks you trust, such as your team's.
+</Aside>
+
+**Your agent.** An agent runs the same command. When `attach` needs an answer (where to
+put the folder), it does not pick one: it returns the question and the choices, the agent
+asks you, and runs it again with your answer. Signing in stays with you: the agent shows
+you the link. The `liebstoeckel-deck` skill explains the steps to it; install it once with
+`liebstoeckel skill install --global` (see the [CLI reference](/reference/cli/#skill)).
+
+**Your own GitHub or GitLab.** The folder is yours. Put it in your own repository and
+commit, push and review it on GitHub, GitLab or wherever you keep code, beside the deck's
+versions in the workspace. We do not sync with your repository: we never read it or push to
+it, and your commits stay where you put them. The link between the folder and the deck is
+one entry in the folder's `package.json`, `"liebstoeckel": { "deck": "<deck id>", … }`,
+which `attach` and `push --source` write. Commit it, and every clone of your repository is
+linked too: a teammate runs `liebstoeckel attach <deck id>` in their clone and continues in
+its deck folder, even in a subfolder of the repository. The first sync of a fresh clone
+keeps both sides: what differs between your commit and the workspace gets conflict markers
+to resolve, so nothing is lost. Files Git ignores never go to the workspace. To credit the
+people who edited in the workspace in your history, see `sync commit` in the
+[CLI reference](/reference/cli/#pull-and-sync).
+
+**Members who may only view.** They do not see the button, but they can attach a deck
+with its link: the folder gets the deck's last saved version, the preview runs and
+follows the edits made in the workspace, and what they change in their folder stays there.
+
+**Another server.** Your sign-in is only ever sent to the server you signed in to. If the
+deck's link or its folder's `package.json` names another server, `attach` stops and tells
+you to sign in there with `liebstoeckel login --api <server>`.
 
 ## View analytics
 

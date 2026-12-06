@@ -33,7 +33,9 @@ for every one of them.
 - **When.** JSON mode is on with `--json`, and by default whenever stdout is not a
   terminal (piped, redirected, run by an agent or in CI). Pass `--no-json` to get the
   human output in a pipe. `dev` is the exception: it is a server, and prints its startup
-  line as JSON only with an explicit `--json`. `dev poll` always prints JSON.
+  line as JSON only with an explicit `--json`. `dev poll` always prints JSON. `attach`,
+  which goes on to run `dev --live`, prints its own result line and then dev's startup
+  line (see [`attach`](#attach)).
 - **One document.** In JSON mode stdout carries exactly one JSON document, whether the
   command succeeds or fails. Progress lines, warnings and the output of tools the command
   runs go to stderr.
@@ -61,6 +63,7 @@ for every one of them.
 | `add`, `install`, `registry list`/`view`, `build`, `pack`, `licenses`, `image add`, `doctor` | yes |
 | `push`, `pull`, `sync status`/`commit`, `orgs` (`orgs list`), `decks` (`list`/`move`/`delete`), `folders` (`list`/`create`/`rename`/`delete`), `brand list` | yes |
 | `dev` | startup line with `--json` |
+| `attach` | yes: its result, then dev's startup line on the next line |
 | `dev poll` | always |
 | `new`, `eject`, `skill`, `thumbs`, `export`, `orgs use`, `brand push`/`pull` | no: they write files or change a setting and print what they did |
 | `live`, `relay`, `login`, `update` | no: servers, an interactive sign-in, and `bun`'s own output |
@@ -81,14 +84,24 @@ for every one of them.
 | `untrusted_deck` | `build`, `licenses` | the deck has not been trusted on this machine. Building runs its code, so a human decides; an agent should ask, not approve it on its own |
 | `build_failed` | `build` | the build threw; `error` has the message |
 | `no_notices` | `licenses` | the built `.html` carries no license notices; run it on the deck source instead |
-| `add_failed`, `pack_failed`, `install_failed` | `add`, `pack`, `install`, `doctor --install-chromium` | the step failed; `error` has the message |
+| `add_failed`, `pack_failed`, `install_failed` | `add`, `pack`, `install`, `doctor --install-chromium`, `attach` | the step failed; `error` has the message |
 | `not_a_deck` | `install` | the folder has no `package.json`; pass `--dir <deck>` |
 | `bun_missing`, `bun_variant_missing`, `bun_version_mismatch`, `bun_binary_missing`, `bun_start_failed`, `bun_unsupported_platform` | any command, before it starts | the CLI's own Bun is not usable; the `hint` is the command that fixes it. See [When the Bun binary is missing](/guides/installation/#when-the-bun-binary-is-missing). Only printed as JSON with an explicit `--json` |
 | `not_logged_in` | cloud commands | no credentials; liebstoeckel cloud is coming soon |
 | `session_expired` | cloud commands | run `liebstoeckel login` again |
 | `forbidden` | cloud commands | your role or plan does not allow this; `error` says which |
 | `terms_not_accepted` | cloud commands that create or change something | the account has not accepted the terms of service; `url` is the dashboard, where a person signs in and accepts. An agent should show the link, not accept on the user's behalf |
-| `not_linked` | `pull`, `sync` | the folder is not linked to a cloud deck; `push --source` first |
+| `not_linked` | `pull`, `sync` | the folder is not linked to a cloud deck; `push --source` first, or name the deck in `package.json` (see [the deck id in `package.json`](#the-deck-id-in-packagejson)) |
+| `invalid_deck_field` | `push`, `pull`, `sync`, `dev --live`, `attach` | the `liebstoeckel` field in `package.json` holds a `deck` that is not a deck id, or a `server` that is not an http(s) URL |
+| `deck_mismatch` | `push`, `pull`, `sync`, `dev --live`, `attach` | `package.json` names one deck and this machine's `.liebstoeckel/sync.json` another; `details` names both (`packageJson`, `syncState`), the hint both ways out. From `attach`: the folder given with `--dir` is linked to another deck |
+| `server_mismatch` | `push`, `pull`, `sync`, `dev --live`, `attach` | the deck is on another server than the one you are signed in to (named by the workspace link, `--api` or `package.json`); your sign-in is never sent there. `details` has `server` and `signedIn`; sign in to that server with the hint, `liebstoeckel login --api <origin>` |
+| `insecure_server` | `push`, `pull`, `sync`, `dev --live`, `attach` | the server named is not https (plain http only reaches this machine); fix the link or `package.json` |
+| `attach_question` | `attach` | attach needs an answer before it changes anything (exit 2): where to clone, or which folder to continue in. `question` and `choices` say what to ask; see [`attach`](#attach) |
+| `empty_deck` | `attach` | the deck has no source files to clone yet; push them with `push --source` from the folder that has them |
+| `no_live_source` | `attach` | the deck has no live source yet, and only someone who may manage it can turn it on |
+| `conflict` | `attach` | continuing in a folder, the pull found conflicts; `conflicts` lists them. Resolve the markers and attach again |
+| `dev_failed` | `attach` | the folder is ready, but `dev --live` did not start; the hint is the command to run |
+| `sync_unavailable` | `attach` | the live sync service did not answer; try again in a moment |
 | `secret_found` | `push --source`, `pull` | a source file looks like it holds a credential (a private key, a provider token); `findings` lists `{ path, line, kind }`, never the value. Remove the value (read it from an environment variable) or add the file to `.gitignore`, then run the command again. Nothing was uploaded |
 | `history_reset` | `sync status` | the checkpoint this folder was based on is gone (the deck's history was purged, or compacted long ago); run `liebstoeckel pull`, which merges against the live files as they are now |
 | `confirmation_required` | `decks delete` | deleting needs a yes (exit 2); pass `--yes` when no one can answer the prompt |
@@ -474,7 +487,8 @@ liebstoeckel dev poll --reply <batchId> done --data '{"applied":["<id>"],"files"
 | `--dir <deck>` | deck directory (default: current directory) |
 | `--port N` | port (default: 3000) |
 | `--host <addr>` | bind hostname (default `127.0.0.1`) |
-| `--json` | machine-readable startup info: `{ ok, url, port, pluginProblems? }`, or the error object (`not_a_deck`, `port_in_use`, …) |
+| `--live` | mirror the folder with its cloud deck's live sources while the server runs (coming soon, see [`pull` and `sync`](#pull-and-sync)). The deck is the one the folder's `package.json` names, else the one `push --source` linked on this machine |
+| `--json` | machine-readable startup info: `{ ok, url, port, pluginProblems? }`, or the error object (`not_a_deck`, `port_in_use`, `live_failed`, …) |
 
 ### `dev poll`
 
@@ -855,7 +869,7 @@ The remaining commands talk to **liebstoeckel cloud**, the hosted control plane.
 
 <Aside type="caution" title="Coming soon">
 liebstoeckel cloud is not generally available yet. `login`, `push`, `orgs`, `decks`,
-`folders`, and `brand` ship in the CLI today, but without a hosted service to sign in to they exit with
+`folders`, `brand`, `pull`, `sync` and `attach` ship in the CLI today, but without a hosted service to sign in to they exit with
 a "coming soon" notice. They work against a private control-plane deployment via
 `--api` / `LIEBSTOECKEL_API`. See the [Cloud & teams guide](/guides/cloud/).
 </Aside>
@@ -920,9 +934,23 @@ moves a deck: moving is explicit (`decks move`), so a teammate's push can't undo
 else's filing. `folderIgnored` is `true` when `--folder` was given for a deck that already
 exists; the prose output then prints the `decks move` command that would move it.
 
+**Which deck.** A folder linked to a cloud deck pushes to that deck, whatever the folder is
+called on this machine: the deck its `package.json` names (see
+[the deck id in `package.json`](#the-deck-id-in-packagejson)), else the one
+`.liebstoeckel/sync.json` remembers, else the deck whose key is the folder's name. `--name`
+and `--new` choose the deck yourself. `deckFrom` in the JSON says which it was:
+`package.json`, `sync-state`, `name` or `new`.
+
+**`--source` writes the deck id into `package.json`.** Before it uploads, `push --source`
+adds `"liebstoeckel": { "deck": "<id>", "server": "<api>" }` to the folder's `package.json`,
+keeping every other key, the key order, the indentation and the trailing newline. Commit it,
+and every clone of the folder, on any machine, is linked to the deck. A folder without a
+`package.json`, or with one that does not parse, is left as it is, and the output says so.
+
 With `--source` it adds `source`: `{ "ok": true, "changed": true, "commit": "…" }`, or
 `{ "ok": false, "conflicts": [{ "path", "kind" }] }` (then `ok` is false and the exit code 1).
-`source` can also carry `reset: true` (the deck's history was reset, see below),
+`source` can also carry `packageJson` (`written`, `unchanged`, `missing` or `invalid`: what
+became of the deck id in `package.json`), `reset: true` (the deck's history was reset, see below),
 `warnings: [{ path, line, kind }]` (text that might be a credential, uploaded anyway),
 `skipped: [{ path, reason }]` (files left out, `reason` `gitignore` or `denylist`) and
 `images: { uploaded: [{ path, smaller? }], unchanged }` when the folder has pictures
@@ -1112,10 +1140,19 @@ liebstoeckel sync status --json          # { deckId, base, committed, checkpoint
 liebstoeckel sync commit --json          # { committed, message, checkpoint }
 ```
 
-`pull --json` returns `{ ok, kind, written, conflicts, head }`, where `kind` is
+`pull --json` returns `{ ok, deckId, deckFrom, kind, written, conflicts, head }`, where `kind` is
 `in-sync`, `pulled`, `merged` or `conflict`; with conflicts `ok` is false and the exit
-code 1. A folder that is not linked yet fails with code `not_linked`. `skipped` lists files
-left out (see [which files are synced](#push)).
+code 1. `deckFrom` says where the deck id came from (`package.json` or `sync-state`), and
+`packageJson` is `written` when the pull added the deck id to a folder linked before the
+field existed. A folder that is not linked yet fails with code `not_linked`. `skipped` lists files
+left out (see [which files are synced](#push)). `sync status` and `sync commit` also carry
+`deckId` and `deckFrom`.
+
+**With view access only.** A member who may view the deck but not edit it can pull too:
+the cloud's edits come into the folder, and the folder's own changes stay in the folder,
+since sharing them needs edit rights. The pull then reports `kind: "pulled"` with
+`unshared: true`, and the text output says the changes stay local. `dev --live` does the
+same.
 
 **Pictures.** A cloud deck's pictures (the assistant's, a teammate's, or ones pushed from
 another folder) come down beside the sources, at the paths the slides import them from
@@ -1138,3 +1175,151 @@ the live files as they are now: files that are the same on both sides stay, file
 side has are kept, and files that differ get Git's conflict markers for you to resolve,
 so nothing is lost on either side. `push --source` does the same on the server: files that
 differ come back as conflicts, and `pull` then marks them.
+
+#### The deck id in `package.json`
+
+A deck folder names its cloud deck in its own `package.json`, so the link travels with the
+folder: commit the file, and every clone of the repository, on any machine, follows the
+same deck.
+
+```json
+{
+  "name": "q3-talk",
+  "liebstoeckel": { "deck": "<deck id>", "server": "https://<app-host>" }
+}
+```
+
+`push --source` writes the field, and `attach` writes it into a folder it clones. A folder
+linked before the field existed gets it on its next `push --source`, `pull` or `dev --live`
+(with edit access: the pull shares the change). Other keys under `liebstoeckel` stay as
+they are.
+
+- **Which deck.** `push`, `pull`, `sync`, `dev --live` and `attach` read the field first, then
+  this machine's `.liebstoeckel/sync.json`; `push` falls back to the folder's name. When the
+  two name different decks, the command stops with `deck_mismatch` and names both ids: to
+  follow the field, delete `.liebstoeckel/sync.json` and run `pull`; to stay with the other
+  deck, change the field.
+- **The server is checked, never followed.** `server` says where the deck lives. Your
+  sign-in is only sent to the server you signed in to: a folder whose `server` is another one
+  stops with `server_mismatch`, and `liebstoeckel login --api <origin>` signs you in there. A
+  `server` that is not https (plain http works only for `localhost`) stops with
+  `insecure_server`.
+- **What stays on this machine.** The last checkpoint the folder matched stays in
+  `.liebstoeckel/sync.json`, which Git ignores. A fresh clone has none yet, so its first
+  `pull` (or `dev --live`) merges from the start: files that are the same on both sides stay,
+  files only one side has are kept, and files that differ get conflict markers. Nothing is
+  lost on either side.
+- **The workspace.** The field does not name a workspace. If the deck is in a team that is
+  not your default (`orgs use`), pass `--org <slug>`.
+
+### `attach`
+
+Work on a cloud deck in a folder on your computer, in one command: `attach` continues in a
+folder that already has the deck, or clones the deck into a new one, and then runs
+`dev --live` there, so the folder and the cloud deck stay in step while you edit. The
+workspace's **Work locally** button copies the command for you (see
+[Working locally](/guides/cloud/#working-locally)).
+
+```bash
+liebstoeckel attach <deck id>                         # continue where the deck is, or ask where to clone it
+liebstoeckel attach https://<app-host>/decks/<id>/edit  # the workspace link names the server too
+liebstoeckel attach <deck id> --into ./talks/q3       # clone into this folder
+liebstoeckel attach <deck id> --dir ./talks/q3        # continue in this folder
+```
+
+<Aside type="caution" title="Attaching runs the deck's code">
+`dev` builds and serves the deck, so attaching runs the deck's code on your machine, as
+opening any project in a dev server does. Attach decks you trust. Dependencies are
+installed without their install scripts, and attaching does not trust the deck for
+`build`, which still asks.
+</Aside>
+
+**Finding the folder.** Without `--dir` or `--into`, `attach` looks for a folder that names
+the deck (its `package.json` field, or this machine's link from `push --source`): the
+current folder, the folders above it up to your home folder, and up to three levels below
+it, leaving out `node_modules`, `dist`, `build`, `out`, `coverage`, `vendor` and hidden
+folders. So from the root of a fresh `git clone` it finds the deck in a subfolder. With one
+match it continues there. With several, or none, it asks.
+
+- **`--dir <folder>`** is the folder that has the deck. If it is linked to another deck,
+  `attach` stops with `deck_mismatch`. If it is linked to none, `attach` asks where to clone,
+  offering the folder itself when it is missing or empty.
+- **`--into <folder>`** is where to clone: a folder that is missing or empty. If it already
+  holds this deck, `attach` continues there. If it holds other files, another deck or is a
+  file, `attach` asks where to clone instead.
+- `--dir` and `--into` together are a usage error (exit 2).
+
+**Continuing** pulls the cloud's edits into the folder first, like `pull`; conflicts stop
+`attach` with code `conflict`, listing the files. **Cloning** writes the deck's source files
+and pictures into the new folder, with the deck id in its `package.json`. Either way, a
+folder without `node_modules` gets the deck's dependencies (as `liebstoeckel install`), and
+then `dev --live` starts in the same process; Ctrl-C stops both. If the deck has no live
+source yet, `attach` turns it on, which the people who may manage the deck can do; anyone
+else gets `no_live_source`.
+
+**Members who may only view the deck** can attach too: the clone is the deck's last saved
+version, and `dev --live` brings the edits made since. The preview runs, and edits made in
+the folder stay there, since sharing them needs edit rights. Such a clone gets no
+`package.json` field (it would be a change the folder cannot share).
+
+**Signing in.** On a terminal with no sign-in yet, `attach` starts `login` against the
+deck's server (from the link, `--api`, the folder's `package.json` or `LIEBSTOECKEL_API`). An
+agent's run (JSON mode, or no terminal) fails with `not_logged_in` instead, and the hint is
+the `login` command for a person to run. A deck on another server than the one you are
+signed in to stops with `server_mismatch` before anything is sent; `attach` never signs in
+again by itself. Run `liebstoeckel login --api <origin>` (the hint has it), then attach
+again. A deck the workspace does not have fails with `not_found`, and the hint names
+`--org <slug>`.
+
+| Flag | Meaning |
+| --- | --- |
+| `<deck>` | the deck id, or the workspace link (`https://<app-host>/decks/<id>/edit`), which also names the server |
+| `--dir <folder>` | the folder that has the deck (default: found from here) |
+| `--into <path>` | clone into this folder (missing or empty) |
+| `--port N` | port for the dev server (default: 3000) |
+| `--org <slug>` | the workspace the deck is in (default: the one set by `orgs use`, else personal) |
+| `--api <url>` | the control plane; must be the one you are signed in to |
+| `--json` | machine-readable output (default when piped) |
+
+**Questions.** `attach` never guesses where a deck goes. On a terminal it asks, with numbered
+choices. With `--json` it prints the question as its one document, exits with code `2` and
+changes nothing: no folder is made, no live source turned on, no sign-in started.
+
+```json
+{
+  "ok": false,
+  "code": "attach_question",
+  "error": "No folder here is linked to the deck \"Q3 Talk\" (<id>). Where should it be cloned?",
+  "hint": "run it again with your answer, for example `liebstoeckel attach <id> --into ./q3-talk`",
+  "question": "folder",
+  "choices": [
+    { "id": "clone", "label": "clone into ./q3-talk", "args": ["--into", "./q3-talk"] },
+    { "id": "path", "label": "clone into another folder of your choosing, for example one inside your repo", "args": ["--into", "<path>"] }
+  ]
+}
+```
+
+`question` is `folder` (where to clone, or which of several folders to continue in, with
+`--dir` choices) or `target_exists` (the `--into` folder holds something else). `error` is
+the question in words. Each choice's `args` are the flags that answer it; `<path>` stands
+for a folder the person picks. An agent shows the question and the choices to its person
+and runs `attach` again with the chosen `args`. Piped without `--json`, the same question
+and choices go to stderr, with exit code `2`.
+
+**The result.** With `--json`, `attach` prints its result on one line, then `dev`'s own
+startup line follows on the next, and the command keeps running, as `dev` does (run it in
+the background):
+
+```json
+{ "ok": true, "deck": { "id": "<id>", "title": "Q3 Talk" }, "dir": "/home/me/q3-talk", "action": "cloned", "source": { "role": "edit", "enabled": false }, "written": ["index.html", "main.tsx", "package.json", "slides/01-intro.tsx"], "packageJson": "written", "installed": true }
+{ "ok": true, "url": "http://localhost:3000", "port": 3000, "_instructions": "…" }
+```
+
+`action` is `cloned` or `continued`. `source.role` is `edit` or `read`; `source.enabled` is
+`true` when `attach` turned live source on, and `source.readOnly` says why the folder's own
+edits stay local. `written` lists the files written into the folder (the clone, or the
+edits pulled in), `packageJson` what became of the deck id there (`written`, `unchanged`,
+`missing`, `invalid`, or `null` when it was not touched) and `installed` whether the
+dependencies were installed. If `dev` cannot start, the second line is its error
+(`port_in_use`, `live_failed`, see [`dev`](#dev)), or `attach`'s own `dev_failed` with the
+`dev --live` command to run in the hint.
