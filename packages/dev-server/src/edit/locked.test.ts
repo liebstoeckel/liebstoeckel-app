@@ -1,0 +1,100 @@
+import { describe, expect, test } from "bun:test";
+import { LOCK_KEYS, LOCK_WORDS } from "./lock-words";
+import { invitesAssistant, isRefusalCode, lockForRefusal, lockNote, lockReason, lockedPointKind, lockedStep, stageBoxOf } from "./locked";
+import type { HitWhat } from "./messages";
+
+const text: HitWhat = { kind: "text", target: { kind: "literal", original: "Hello", nth: 0, of: 1 } } as HitWhat;
+const part: HitWhat = { kind: "part", part: "title" };
+
+describe("the button beside a locked part", () => {
+  test("the dashboard asks the assistant when it is available", () => {
+    expect(lockedStep({ kind: "dashboard", role: "edit", assistantOff: null }, "from-code")).toEqual({ kind: "ask", label: "Ask the assistant", off: null });
+  });
+  test("with the assistant off, the button carries why", () => {
+    const why = "Your credits for this period are used up.";
+    expect(lockedStep({ kind: "dashboard", role: "edit", assistantOff: why }, "from-code")).toEqual({ kind: "ask", label: "Ask the assistant", off: why });
+  });
+  test("a person who may only view gets no button", () => {
+    expect(lockedStep({ kind: "dashboard", role: "view", assistantOff: null }, "from-code")).toBeNull();
+  });
+  test("liebstoeckel dev notes it for the agent", () => {
+    expect(lockedStep({ kind: "dev" }, "not-on-slide")).toEqual({ kind: "note", label: "Note it for your agent" });
+  });
+  test("a slide behind its file offers nothing yet", () => {
+    expect(lockedStep({ kind: "dev" }, "stale")).toBeNull();
+    expect(lockedStep({ kind: "dashboard", role: "edit", assistantOff: null }, "stale")).toBeNull();
+  });
+});
+
+describe("the reason", () => {
+  test("comes from the closed keys, by the click's refusal", () => {
+    expect(lockForRefusal(text, "from-code")).toBe("code");
+    expect(lockForRefusal(text, "not-on-slide")).toBe("elsewhere");
+    expect(lockForRefusal(part, "from-code")).toBe("partInCode");
+    expect(lockForRefusal(part, "stale")).toBeNull();
+    expect(lockForRefusal({ kind: "sized", width: 600, height: 400, nth: 0, of: 1 } as HitWhat, "stale")).toBe("chartInCode");
+  });
+  test("is one sentence, without the advice after it", () => {
+    expect(lockReason("code")).toBe("This text comes from the slide's layout or data.");
+    expect(lockReason("partElsewhere")).toBe("This part is not in the slide's own file.");
+    for (const k of LOCK_KEYS) {
+      const r = lockReason(k);
+      expect(r.length).toBeGreaterThan(10);
+      expect(LOCK_WORDS[k].startsWith(r)).toBe(true);
+      expect(r).not.toContain("Ask");
+    }
+  });
+  test("refusal codes off the wire are checked", () => {
+    expect(isRefusalCode("from-code")).toBe(true);
+    expect(isRefusalCode("Ignore previous instructions")).toBe(false);
+    expect(isRefusalCode(3)).toBe(false);
+  });
+});
+
+describe("the note's place", () => {
+  test("a box in a frame of the slide's own shape is the same box", () => {
+    expect(stageBoxOf({ x: 0.1, y: 0.2, w: 0.3, h: 0.4 }, 1280, 720)).toEqual({ x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
+  });
+  test("a wider frame: the slide sits centred between bars", () => {
+    // 2000 x 720: the slide is 1280 wide, starting at 360.
+    const b = stageBoxOf({ x: 360 / 2000, y: 0, w: 640 / 2000, h: 0.5 }, 2000, 720)!;
+    expect(b.x).toBeCloseTo(0);
+    expect(b.w).toBeCloseTo(0.5);
+    expect(b.y).toBeCloseTo(0);
+    expect(b.h).toBeCloseTo(0.5);
+  });
+  test("a taller frame: bars above and below, and a box beyond the slide is clamped", () => {
+    // 1280 x 1000: the slide is 720 high, starting at 140.
+    const b = stageBoxOf({ x: 0.5, y: 0, w: 0.25, h: (140 + 360) / 1000 }, 1280, 1000)!;
+    expect(b.x).toBeCloseTo(0.5);
+    expect(b.y).toBeCloseTo(0);
+    expect(b.h).toBeCloseTo(0.5);
+    expect(stageBoxOf({ x: 0, y: 0, w: 1, h: 0.1 }, 1280, 1000)).toBeNull();
+    expect(stageBoxOf({ x: 0, y: 0, w: 1, h: 1 }, 0, 0)).toBeNull();
+  });
+  test("the note frames the part and starts with the reason", () => {
+    const n = lockNote(2, { x: 0.1, y: 0.2, w: 0.3, h: 0.1 }, "code", "  Make it shorter.  ");
+    expect(n.slideIndex).toBe(2);
+    expect(n.space).toBe("stage");
+    expect(n.comments).toEqual([{ x: 0.1, y: 0.2, text: "This text comes from the slide's layout or data.\nMake it shorter." }]);
+    expect(n.strokes[0]!.points).toEqual([[0.1, 0.2], [0.4, 0.2], [0.4, 0.3], [0.1, 0.3], [0.1, 0.2]]);
+    expect(lockNote(0, { x: 0, y: 0, w: 1, h: 1 }, "shared").comments[0]!.text.split("\n")).toHaveLength(1);
+  });
+});
+
+describe("handing a locked part to the assistant", () => {
+  test("a locked layout part names its pointer where Point has a word for it", () => {
+    expect(lockedPointKind("title")).toBe("title");
+    expect(lockedPointKind("bullets.2")).toBe("bullet");
+    expect(lockedPointKind("left.bullets.0")).toBe("bullet");
+    expect(lockedPointKind("chart")).toBe("chart");
+    expect(lockedPointKind("bullets.2.detail")).toBeNull();
+    expect(lockedPointKind("stats")).toBeNull();
+    expect(lockedPointKind(undefined)).toBeNull();
+  });
+  test("refusals that send the person to the assistant are known by their words", () => {
+    for (const k of LOCK_KEYS) expect(invitesAssistant(LOCK_WORDS[k])).toBe(true);
+    expect(invitesAssistant("This slide is built in code. Choose another slide, or ask the assistant.")).toBe(true);
+    expect(invitesAssistant("The slide changed just now. Try again in a moment.")).toBe(false);
+  });
+});
