@@ -1,5 +1,5 @@
 import type { LayerView } from "../src/edit/model/layer";
-import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, isLockKey, isRefusalCode, lockForRefusal, lockNote, stageBoxOf, type HitWhat, type LockKey, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
+import { BREAK_WORDS, HELD_WORDS, MOVE_KEYS, SELECT_PART, manyPick, newItem, placeWords, type PlaceKind, canvasBoxOf, selectable, marqueeItems, withoutContainers, reduceSelection, type ManyChange, type CanvasBox, type PlaceMove, CLIP_WORDS, LOOSE_TEXT, PAGE_BURST, PAGE_WINDOW_MS, barState, catchPaste, clipLines, clipMessage, clipTarget, commandView, pasteStrings, readClip, readClipJson, writeClip, type Clip, blockNoun, rangeAfter, boundKeys, command, isMac, pickPath, conflictOf, decideTextSave, skipText, type PendingText, type TextConflict, isLockKey, isRefusalCode, LOCK_WORDS, clickLock, type LastLocks, lockNote, stageBoxOf, type HitWhat, type LockKey, readFrameEdit, routeKey, runCommand, type BarAction, type BarState, type BlockAction, type BlockTarget, type EditActions, type EditAsk, type EditBox, type EditorEditMessage, type EditRequest, type EditState, type FrameEditMessage, type KeyFrom, type KeyLike, type LayoutTarget, type ListOp, type ListState, type OpSelection, type PartChange, type PartFigure, type Pick, type Selection, type Splice } from "../src/edit";
 import type { CommandId, RunArg, RunResult } from "../src/edit";
 import type { DevTransport } from "../drawer/bridge";
 
@@ -331,8 +331,9 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
   /** A refused click's notice: the dev server's words, and for a locked part what a note
    *  for the agent needs (the reason by its key, from the refusal's code). */
   const refusedNotice = (a: Answer, what: HitWhat, slide: number, box: EditBox | undefined): NonNullable<EditView["notice"]> => {
-    const why = box && isRefusalCode(a.code) ? lockForRefusal(what, a.code) : null;
-    return { text: words(a), ...(why && box ? { note: { slide, box, why } } : {}) };
+    const why = isRefusalCode(a.code) ? clickLock(what, a.code, lastLocks?.slide === slide ? lastLocks : null) : null;
+    // A locked part: the reason the hover gave, from the same table.
+    return { text: why ? LOCK_WORDS[why] : words(a), ...(why && box ? { note: { slide, box, why } } : {}) };
   };
 
   const runUndo = async (fromRedo: boolean) => {
@@ -663,6 +664,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
    *  leave the slide's elements as they were, so the page would not ask again). */
   let lastSurvey: Extract<FrameEditMessage, { type: "edit-survey" }> | null = null;
   let surveyTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What the page was last told is locked: a refused click gives the reason the hover gave. */
+  let lastLocks: (LastLocks & { slide: number }) | null = null;
   async function onSurvey(m: Extract<FrameEditMessage, { type: "edit-survey" }>, again = false) {
     lastSurvey = m;
     const asked = ++surveyAsked;
@@ -670,6 +673,8 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (asked !== surveyAsked || !v.on || a.ok !== true || !Array.isArray(a.locks)) return;
     const locks = (a.locks as Array<{ i?: unknown; why?: unknown }>).flatMap((l) => (l && typeof l.i === "number" && Number.isInteger(l.i) && l.i >= 0 && isLockKey(l.why) ? [{ i: l.i, why: l.why }] : []));
     const keep = Array.isArray(a.keep) ? (a.keep as unknown[]).filter((i): i is number => typeof i === "number" && Number.isInteger(i) && i >= 0) : [];
+    const was = lastLocks?.slide === m.slide && lastLocks.targets === m.targets ? lastLocks.locks : [];
+    lastLocks = { slide: m.slide, targets: m.targets, locks: [...locks, ...was.filter((l) => keep.includes(l.i))] };
     post({ type: "edit-locks", slide: m.slide, seq: m.seq, locks, ...(keep.length ? { keep } : {}) });
   }
 

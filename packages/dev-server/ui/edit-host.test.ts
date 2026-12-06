@@ -4,7 +4,7 @@
 // frame and the dev server are stand-ins.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { DevTransport } from "../drawer/bridge";
-import { CLIP_WORDS } from "../src/edit";
+import { CLIP_WORDS, LOCK_WORDS } from "../src/edit";
 import { createEditHost, DEV_EDIT_FRAME, type EditHost } from "./edit-host";
 
 const ORIGIN = "http://dev.local";
@@ -95,7 +95,8 @@ test("a part the file now builds in code is let go, with the reason", async () =
   host.filesChanged();
   await Bun.sleep(200);
   expect(host.view().layoutPart).toBeNull();
-  expect(host.view().notice?.text).toBe("This part comes from the slide's code.");
+  // The reason as the hover gives it, from the shared lock table.
+  expect(host.view().notice?.text).toBe(LOCK_WORDS.partInCode);
   expect(posted.some((m) => m.type === "edit-select" && m.pick === null)).toBe(true);
   // Let go: a later change asks nothing.
   const before = asked;
@@ -666,12 +667,12 @@ test("Copy, Paste and Duplicate on a bullet: the copy as the dev server read it,
 });
 
 test("Note it for your agent: a locked part's click pins one annotation with its slide, its box on the slide and the reason, open for the author's words", async () => {
-  // The dev server refuses the part as set in code; its words are not what the note says.
+  // The dev server refuses the part as set in code; the shell says it in the hover's words.
   answer = { ok: false, code: "from-code", words: "Words of the dev server's answer." };
   fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "title" }, rect: { x: 360, y: 72, w: 640, h: 72 }, vw: 2000, vh: 720, mods: { shift: false, alt: false, mod: false } });
   await settle();
   const n = host.view().notice;
-  expect(n?.text).toBe("Words of the dev server's answer.");
+  expect(n?.text).toBe(LOCK_WORDS.partInCode);
   expect(n?.note?.why).toBe("partInCode");
   await host.noteIt();
   expect(notes).toHaveLength(1);
@@ -706,4 +707,14 @@ test("a text from the slide's data: the note's reason is the host's own words fo
   await settle();
   await host.noteIt();
   expect((notes[0]!.comments as Array<{ text: string }>)[0]!.text).toBe("This text comes from the slide's layout or data.");
+});
+
+test("a click gives the reason the hover gave: a text inside a part the page was told is set in code", async () => {
+  handler = (body) => (body.action === "locks" ? { ok: true, locks: [{ i: 0, why: "partInCode" }] } : { ok: false, code: "from-code", words: "x" });
+  fromFrame({ type: "edit-survey", seq: 7, slide: 0, targets: [{ kind: "part", part: "bullets.0" }] });
+  await settle();
+  fromFrame({ type: "edit-hit", how: "pick", seq: 3, slide: 0, what: { kind: "text", target: { kind: "rich", original: "Two depots", nth: 0, of: 1, part: "bullets.0" } }, rect: { x: 400, y: 100, w: 100, h: 20 }, vw: 2000, vh: 720, mods: { shift: false, alt: false, mod: false } });
+  await settle();
+  expect(host.view().notice?.text).toBe(LOCK_WORDS.partInCode);
+  expect(host.view().notice?.note?.why).toBe("partInCode");
 });

@@ -6,6 +6,7 @@ import { MAX_FIGURE, figureHint } from "../src/edit/figure";
 import { command, commandView, shortcutSheet, type CommandId } from "../src/edit/commands";
 import { barMenu, menuHeading, slideMenu, type MenuItem, type MenuSection } from "../src/edit/menu";
 import { isMac, keyLabel } from "../src/edit/keys";
+import { lockReason } from "../src/edit/locked";
 import type { EditHost, EditView } from "./edit-host";
 import type { DevSidebarProps, FrameEvents, OverlayMode, SlideInfo } from "./types";
 import "./sidebar.css";
@@ -730,7 +731,8 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
   const v = useEditView(host);
   if (!v) return null;
   const status =
-    v.notice?.text ??
+    // Beside Note it for your agent, the reason alone (its advice is for the dashboard's assistant).
+    (v.notice?.note ? lockReason(v.notice.note.why) : v.notice?.text) ??
     (v.saving === "saving"
       ? "Saving..."
       : v.saving === "saved"
@@ -799,15 +801,14 @@ function EditSection({ host, onOn }: { host: EditHost; onOn: () => void }) {
               </button>
             </>
           )}
-          {v.notice?.note && (
-            <>
-              {" "}
-              <button type="button" className="lst-btn" title="Pin a note to this part, with the reason, for your agent to pick up on Send" onClick={() => void host.noteIt()}>
-                <Icon d={ICONS.comment} /> Note it for your agent
-              </button>
-            </>
-          )}
         </p>
+        {v.notice?.note && (
+          <div className="lst-row">
+            <button type="button" className="lst-btn" title="Pin a note to this part, with the reason, for your agent to pick up on Send" onClick={() => void host.noteIt()}>
+              <Icon d={ICONS.comment} /> Note it for your agent
+            </button>
+          </div>
+        )}
         {v.noted && <NoteForm key={v.noted.id} host={host} noted={v.noted} />}
       </div>
     </section>

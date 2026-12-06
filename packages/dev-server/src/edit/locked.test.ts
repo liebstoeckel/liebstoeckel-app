@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { LOCK_KEYS, LOCK_WORDS } from "./lock-words";
-import { invitesAssistant, isRefusalCode, lockForRefusal, lockNote, lockReason, lockedPointKind, lockedStep, stageBoxOf } from "./locked";
+import { clickLock, invitesAssistant, isRefusalCode, lockForRefusal, lockNote, lockReason, lockedPointKind, lockedStep, stageBoxOf, withoutAsk } from "./locked";
 import type { HitWhat } from "./messages";
 
 const text: HitWhat = { kind: "text", target: { kind: "literal", original: "Hello", nth: 0, of: 1 } } as HitWhat;
@@ -97,4 +97,24 @@ describe("handing a locked part to the assistant", () => {
     expect(invitesAssistant("This slide is built in code. Choose another slide, or ask the assistant.")).toBe(true);
     expect(invitesAssistant("The slide changed just now. Try again in a moment.")).toBe(false);
   });
+});
+
+test("beside the button, a refusal's words drop their advice to ask the assistant", () => {
+  for (const k of LOCK_KEYS) expect(withoutAsk(LOCK_WORDS[k])).toBe(lockReason(k));
+  expect(withoutAsk("This slide is built in code in the deck's main file, so a new slide cannot go after it by hand. Choose another slide, or ask the assistant.")).toBe("This slide is built in code in the deck's main file, so a new slide cannot go after it by hand. Choose another slide.");
+  expect(withoutAsk("Text boxes go on slides made from a layout. This slide is built in code: ask the assistant.")).toBe("Text boxes go on slides made from a layout. This slide is built in code.");
+  expect(withoutAsk("The slide changed just now. Try again in a moment.")).toBe("The slide changed just now. Try again in a moment.");
+});
+
+test("a refused click gives the reason the hover gave for the same part", () => {
+  const rich: HitWhat = { kind: "text", target: { kind: "rich", original: "Two depots", nth: 0, of: 1, part: "bullets.0" } } as HitWhat;
+  const last = { targets: [part, { kind: "part", part: "bullets.0" } as HitWhat, text], locks: [{ i: 1, why: "partInCode" as const }, { i: 2, why: "elsewhere" as const }] };
+  // A text inside a part the hover said is set in code: that reason, not the text's own.
+  expect(clickLock(rich, "from-code", last)).toBe("partInCode");
+  // The very target the hover named: its reason.
+  expect(clickLock(text, "from-code", last)).toBe("elsewhere");
+  // Nothing said for it: the refusal's own reason.
+  expect(clickLock(part, "from-code", last)).toBe("partInCode");
+  expect(clickLock(rich, "from-code", null)).toBe("code");
+  expect(clickLock(text, "stale", last)).toBeNull();
 });

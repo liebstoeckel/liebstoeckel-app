@@ -23,12 +23,53 @@ export function lockForRefusal(what: HitWhat, code: RefusalCode): LockKey | null
   return why === "keep" ? null : why;
 }
 
+/** What a host last told the page is locked: the page's survey and the host's answer. */
+export interface LastLocks {
+  targets: ReadonlyArray<HitWhat | null>;
+  locks: ReadonlyArray<{ i: number; why: LockKey }>;
+}
+
+/** The reason for a refused click, as the hover gave it: the lock the host last told the
+ *  page for the same target (or, for a text inside a layout part, for that part), so the
+ *  click and the hover say one thing; else the lock the refusal's code stands for. */
+export function clickLock(what: HitWhat, code: RefusalCode, last: LastLocks | null = null): LockKey | null {
+  if (code === "stale") return null;
+  if (last) {
+    const find = (ok: (t: HitWhat) => boolean): LockKey | null => {
+      for (const l of last.locks) {
+        const t = last.targets[l.i];
+        if (t && ok(t)) return l.why;
+      }
+      return null;
+    };
+    const key = JSON.stringify(what);
+    const same = find((t) => JSON.stringify(t) === key);
+    if (same) return same;
+    const part = what.kind === "text" && what.target.kind === "rich" ? what.target.part : undefined;
+    const around = part ? find((t) => t.kind === "part" && t.part === part) : null;
+    if (around) return around;
+  }
+  return lockForRefusal(what, code);
+}
+
 /** The reason in one sentence, without the advice that follows it ("Ask the assistant
  *  to change it"): what a note for the author's agent starts with. */
 export function lockReason(key: LockKey): string {
   const words: string = LOCK_WORDS[key];
   const cut = words.search(/\.\s+Ask\b/);
   return cut > 0 ? words.slice(0, cut + 1) : words;
+}
+
+/** A refusal's words without their advice to ask the assistant, for when the button
+ *  that does it sits beside them ("... Ask the assistant to change it." goes, ", or ask
+ *  the assistant." and ": ask the assistant." end the sentence instead). */
+export function withoutAsk(words: string): string {
+  const w = words
+    .replace(/\s*\bAsk the assistant\b[^.]*\.\s*$/, "")
+    .replace(/,\s*or ask the assistant\.\s*$/i, ".")
+    .replace(/:\s*ask the assistant\.\s*$/i, ".")
+    .trim();
+  return w || words;
 }
 
 /** Whether a refusal's words send the person to the assistant ("... Ask the
