@@ -56,6 +56,7 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
   }
   if (pulled.reset) log("the deck's history was reset on the server (a history purge or the compaction of old checkpoints); merged against the live files as they are now");
   if (pulled.kind !== "in-sync") log(`caught up with the live deck (${pulled.written.length} file(s) updated locally)`);
+  if (pulled.unshared) log("your changes in this folder stay here: sharing them with the live deck needs edit rights");
   const { describeSkipped } = await import("./source-files.ts");
   const skipped = describeSkipped(pulled.skipped ?? []);
   if (skipped) log(skipped);
@@ -63,7 +64,7 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
     log(
       access.readOnly
         ? `read-only: ${access.readOnly.error} Until then, live edits reach your files, but yours are not shared.`
-        : "read-only access: live edits reach your files, but yours are not shared",
+        : "read-only access: live edits reach your files, but yours are not shared; editing the deck needs edit rights",
     );
   }
 

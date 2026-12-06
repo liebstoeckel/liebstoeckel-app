@@ -868,9 +868,13 @@ export interface PullResult {
   /** The deck's images written into the folder, removed from it, or kept because
    *  the folder's copy was changed. */
   images?: { written: string[]; removed: string[]; kept: string[] };
+  /** Read access only: the folder has changes the live deck does not, and they stay
+   *  in the folder (sharing them needs edit rights). */
+  unshared?: boolean;
 }
 
-/** Bring local files and the live deck together. */
+/** Bring local files and the live deck together. With read access nothing is
+ *  uploaded: the cloud's edits come in, the folder's own stay where they are. */
 export async function pullDeck(deckDir: string, state: SyncState, access: SyncAccess): Promise<PullResult> {
   const listing = listDeckSources(deckDir);
   const local = readLocalTree(deckDir, listing);
@@ -917,10 +921,15 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
     return { kind: moved ? "pulled" : "in-sync", written: [], conflicts: [], head: live.commit, ...extra, ...withImages };
   }
   if (plan.kind === "merged") {
-    if (plan.upload) checkSecrets(omit(plan.tree, new Set(Object.keys(keepLive))));
+    const share = plan.upload && access.role === "edit";
+    if (share) checkSecrets(omit(plan.tree, new Set(Object.keys(keepLive))));
     const written = plan.writeLocal ? writeTreeChanges(deckDir, local, omit(plan.tree, new Set(Object.keys(keepLive)))) : [];
     let head = live.commit;
-    if (plan.upload) {
+    if (!share && plan.upload) {
+      writeSyncState(deckDir, { ...state, base: head, pending: null });
+      return { kind: "pulled", written, conflicts: [], head, unshared: true, ...extra, ...withImages };
+    }
+    if (share) {
       const imported = await importFiles(access, live.commit, plan.tree, "Merge local changes");
       if (!imported.ok) {
         // The live deck moved while we merged; the next pull picks it up.
@@ -930,7 +939,7 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
       head = imported.commit;
     }
     writeSyncState(deckDir, { ...state, base: head, pending: null });
-    return { kind: plan.upload ? "merged" : "pulled", written, conflicts: [], head, ...extra, ...withImages };
+    return { kind: share ? "merged" : "pulled", written, conflicts: [], head, ...extra, ...withImages };
   }
 
   // Conflicts: write everything that merged, plus markers where it did not.
@@ -946,6 +955,44 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   const written = writeTreeChanges(deckDir, local, tree);
   writeSyncState(deckDir, { ...state, pending: live.commit });
   return { kind: "conflict", written, conflicts: plan.conflicts, head: live.commit, ...extra, ...withImages };
+}
+
+export interface CloneResult {
+  /** The checkpoint the written files are, and the folder's merge base (null for a
+   *  deck that has never been checkpointed). */
+  commit: string | null;
+  /** Source files written. */
+  files: string[];
+  /** The deck's pictures written. */
+  images: string[];
+  /** What became of the deck id in the package.json; null with read access, where
+   *  the field would be a change the folder could not share. */
+  packageJson: DeckFieldWrite | null;
+}
+
+/**
+ * Write a cloud deck into a new folder (missing or empty) through the sync documents:
+ * its source files and pictures, the package.json field (with edit access) and this
+ * machine's sync state. With edit access the server checkpoints first, so the files
+ * are exactly the base. A read grant cannot checkpoint, and the live files may hold
+ * edits made after the last checkpoint: the clone then writes that checkpoint's files,
+ * so files and base agree and the first pull brings the rest without a conflict.
+ */
+export async function cloneDeck(deckDir: string, access: SyncAccess, link: { deckId: string; api: string; org?: string }): Promise<CloneResult> {
+  const live = await fetchFiles(access);
+  const at = access.role !== "edit" && live.commit ? await fetchFiles(access, live.commit) : live;
+  if (Object.keys(at.files).length === 0) {
+    throw new CliError(`the deck ${link.deckId} has no source files to clone yet`, {
+      code: "empty_deck",
+      hint: "push them from the folder that has them with `liebstoeckel push --source`, then attach again",
+    });
+  }
+  mkdirSync(deckDir, { recursive: true });
+  const files = writeTreeChanges(deckDir, {}, at.files);
+  const images = await pullImages(deckDir, {}, at.images, access);
+  const packageJson = access.role === "edit" ? writeDeckField(deckDir, deckFieldFor(link.deckId, link.api)) : null;
+  writeSyncState(deckDir, { deckId: link.deckId, api: link.api, ...(link.org ? { org: link.org } : {}), base: at.commit, committed: null, pending: null });
+  return { commit: at.commit, files, images: images.written, packageJson };
 }
 
 /** Upload local files and pictures as an import based on the last synced checkpoint.

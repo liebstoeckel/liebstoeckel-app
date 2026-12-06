@@ -62,6 +62,7 @@ export const rootCommand = defineCommand({
     login: () => import("./cloud").then((m) => m.loginCommand),
     push: () => import("./cloud").then((m) => m.pushCommand),
     pull: () => import("./cloud").then((m) => m.pullCommand),
+    attach: () => import("./attach").then((m) => m.attachCommand),
     sync: () => import("./cloud").then((m) => m.syncCommand),
     orgs: () => import("./cloud").then((m) => m.orgsCommand),
     decks: () => import("./library").then((m) => m.decksCommand),

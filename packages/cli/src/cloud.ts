@@ -25,7 +25,7 @@ export const JSON_ARG = { type: "boolean" as const, description: "machine-readab
 /** Failure for a cloud command that has no API to talk to. The hosted control
  *  plane is not generally available yet, so OSS users see "coming soon" instead
  *  of a bare auth error that looks like a bug. */
-function notLoggedIn(): never {
+export function notLoggedIn(): never {
   throw new CliError("not logged in", {
     code: "not_logged_in",
     hint: "liebstoeckel cloud is coming soon; run `liebstoeckel login --api <https://app-host>` once a control plane is available",
@@ -84,7 +84,7 @@ function deckDirFromPath(absFile: string): string {
 }
 
 /** A stable, url-safe deck key from a name (re-push upserts by it). */
-function slugifyKey(name: string): string {
+export function slugifyKey(name: string): string {
   return (
     name
       .toLowerCase()
@@ -94,7 +94,7 @@ function slugifyKey(name: string): string {
   );
 }
 
-async function runLogin(api: string): Promise<void> {
+export async function runLogin(api: string): Promise<void> {
   if (!api) {
     throw usageError(
       "no control plane given: liebstoeckel login --api <https://app-host>",
@@ -426,6 +426,7 @@ export const pullCommand = defineCommand({
       } else {
         for (const p of result.written) console.log(`  ${p}`);
         console.log(result.kind === "merged" ? "✓ merged and uploaded" : "✓ pulled");
+        if (result.unshared) console.log("  your changes in this folder stay here: sharing them with the live deck needs edit rights");
       }
       if (result.kind === "conflict") process.exit(1);
     });

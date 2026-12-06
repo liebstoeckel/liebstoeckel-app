@@ -34,6 +34,7 @@ const INVENTORY: Record<string, "json" | "always-json" | "explicit-json" | strin
   login: "interactive device sign-in",
   push: "json",
   pull: "json",
+  attach: "json",
   "sync status": "json",
   "sync commit": "json",
   "orgs list": "json",
@@ -421,6 +422,80 @@ describe("a folder linked by package.json", () => {
       expect(doc.error).toContain("d8");
       expect(doc).toMatchObject({ packageJson: "d7", syncState: "d8" });
     }
+    server.stop(true);
+    server = undefined;
+    clearCreds();
+  }, T);
+});
+
+describe("attach", () => {
+  test("is its own command, never the `liebstoeckel <deck>` shorthand for live", async () => {
+    // An existing path would be taken for a deck to present, were attach not a command.
+    const doc = expectError(await run(["attach", work, "--json"]), "usage", 2);
+    expect(doc.error).toContain("not a deck id or a workspace link");
+  }, T);
+
+  test("without credentials an agent's run reports not_logged_in and signs in nowhere", async () => {
+    clearCreds();
+    const doc = expectError(await run(["attach", "https://app.example.com/decks/d1/edit", "--json"]), "not_logged_in");
+    expect(doc.hint).toBe("sign in first: liebstoeckel login --api https://app.example.com");
+  }, T);
+
+  test("asks where with --json, writes nothing, and the answer completes the question round", async () => {
+    const seen: string[] = [];
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const { pathname } = new URL(req.url);
+        seen.push(`${req.method} ${pathname}`);
+        if (pathname === "/api/v1/decks/d1") return Response.json({ deck: { id: "d1", title: "Q3 Talk", source: "sync" } });
+        return Response.json({ error: "not found" }, { status: 404 });
+      },
+    });
+    const api = `http://127.0.0.1:${server.port}`;
+    writeCreds(api);
+    const here = join(work, "attach-here");
+    mkdirSync(here, { recursive: true });
+
+    const asked = expectError(await run(["attach", "d1", "--json"], { cwd: here }), "attach_question", 2);
+    expect(asked.error).toContain('"Q3 Talk" (d1)');
+    expect(asked.question).toBe("folder");
+    expect(asked.choices[0]).toEqual({ id: "clone", label: "clone into ./q3-talk", args: ["--into", "./q3-talk"] });
+    expect(asked.choices[1].args).toEqual(["--into", "<path>"]);
+    expect(asked.hint).toContain("liebstoeckel attach d1 --into ./q3-talk");
+    // A question round only reads: no live source turned on, no folder made.
+    expect(seen).toEqual(["GET /api/v1/decks/d1"]);
+    expect(await Bun.file(join(here, "q3-talk", "package.json")).exists()).toBe(false);
+
+    // Piped without --json: the same question in words, exit 2, nothing on stdout.
+    const prose = await run(["attach", "d1", "--no-json"], { cwd: here });
+    expect(prose.code).toBe(2);
+    expect(prose.stdout).toBe("");
+    expect(prose.stderr).toContain("Where should it be cloned?");
+    expect(prose.stderr).toContain("liebstoeckel attach d1 --into ./q3-talk");
+
+    // A target holding something else: refused with the reason, as a question.
+    writeFileSync(join(here, "notes.txt"), "mine");
+    const taken = expectError(await run(["attach", "d1", "--into", ".", "--json"], { cwd: here }), "attach_question", 2);
+    expect(taken.question).toBe("target_exists");
+    expect(taken.error).toContain("already holds files that are not this deck");
+    expect(taken.choices[0].args).toEqual(["--into", "./q3-talk"]);
+
+    // The answer goes on to ask the control plane for the deck's source (here: refused).
+    seen.length = 0;
+    expectError(await run(["attach", "d1", "--into", "./q3-talk", "--json"], { cwd: here }), "failed");
+    expect(seen).toEqual(["GET /api/v1/decks/d1", "GET /api/v1/decks/d1/source"]);
+
+    // A deck the workspace does not have: the hint names --org.
+    expect(expectError(await run(["attach", "nope", "--json"], { cwd: here }), "not_found").hint).toContain("--org <slug>");
+
+    // A link to another server: refused before anything is sent, the token least of all.
+    seen.length = 0;
+    const mismatch = expectError(await run(["attach", "https://elsewhere.example/decks/d1/edit", "--json"], { cwd: here }), "server_mismatch");
+    expect(mismatch.hint).toBe("liebstoeckel login --api https://elsewhere.example");
+    expectError(await run(["attach", "http://elsewhere.example/decks/d1/edit", "--json"], { cwd: here }), "insecure_server");
+    expect(seen).toEqual([]);
     server.stop(true);
     server = undefined;
     clearCreds();
