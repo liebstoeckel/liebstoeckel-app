@@ -23,17 +23,23 @@ async function gitUserName(dir: string): Promise<string | null> {
 export async function startLive(deckDir: string, log: (line: string) => void): Promise<LiveSession> {
   const src = await import("@liebstoeckel/cli/source");
   // The deck: package.json's field first, then this machine's sync state.
+  // A refusal from the CLI's checks (a deck mismatch, a server the sign-in is not for)
+  // keeps its sentence and its hint.
+  const startError = (err: unknown) => {
+    const hint = (err as { hint?: string }).hint;
+    return new LiveStartError(`${err instanceof Error ? err.message : String(err)}${hint ? `; ${hint}` : ""}`);
+  };
   let link: ReturnType<typeof src.resolveDeckLink>;
+  let cloud: Awaited<ReturnType<typeof src.linkedCloud>>;
   try {
     link = src.resolveDeckLink(deckDir);
+    if (!link) {
+      throw new LiveStartError('this folder is not linked to a cloud deck; run `liebstoeckel push --source` first, or name the deck in package.json: "liebstoeckel": { "deck": "<deck id>" }');
+    }
+    cloud = await src.linkedCloud({}, link);
   } catch (err) {
-    const hint = (err as { hint?: string }).hint;
-    throw new LiveStartError(`${err instanceof Error ? err.message : String(err)}${hint ? `; ${hint}` : ""}`);
+    throw err instanceof LiveStartError ? err : startError(err);
   }
-  if (!link) {
-    throw new LiveStartError('this folder is not linked to a cloud deck; run `liebstoeckel push --source` first, or name the deck in package.json: "liebstoeckel": { "deck": "<deck id>" }');
-  }
-  const cloud = await src.linkedCloud({}, link);
   if (!cloud) throw new LiveStartError("not logged in; run `liebstoeckel login`");
   // A folder only the field links (a fresh clone) starts with no checkpoint: the
   // first pull merges from the start and keeps both sides.

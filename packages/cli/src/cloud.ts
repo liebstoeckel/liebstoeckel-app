@@ -212,7 +212,10 @@ async function runPush(args: {
   // linked to (its package.json, then this machine's sync state), else by the
   // folder's name as a key.
   const link = args.name || args.new ? null : src.resolveDeckLink(deckDir);
-  const api = (args.api ?? link?.field?.server ?? link?.state?.api ?? creds?.api ?? "").replace(/\/+$/, "");
+  // A server the committed field names is only checked, never followed: the stored
+  // sign-in goes to the server it was made for, or nowhere.
+  if (creds && !args.api && link?.field?.server) src.checkFieldServer(link.field.server, creds.api);
+  const api = (args.api ?? link?.state?.api ?? creds?.api ?? "").replace(/\/+$/, "");
   if (!creds || !api) notLoggedIn();
 
   // With --source, refuse sources holding credentials before anything is uploaded.

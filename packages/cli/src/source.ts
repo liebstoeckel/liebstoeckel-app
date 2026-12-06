@@ -205,10 +205,61 @@ export function linkedState(link: DeckLink, cloud: { api: string; org?: string }
   return link.state ?? { deckId: link.deckId, api: cloud.api, ...(cloud.org ? { org: cloud.org } : {}), base: null, committed: null };
 }
 
-/** Sign-in for a linked folder: `--api` first, then the field's server, then the sync
- *  state's, then the stored sign-in's. */
-export function linkedCloud(args: { api?: string; org?: string }, link: DeckLink): Promise<Cloud | null> {
-  return cloudFromCreds({ api: args.api ?? link.field?.server, org: args.org }, link.state);
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** A server's origin (`https://host[:port]`), or null when it is not a URL the
+ *  sign-in may travel to: https only, plain http only to this machine. */
+export function serverOrigin(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol === "https:") return url.origin;
+  if (url.protocol === "http:" && LOCAL_HOSTS.has(url.hostname)) return url.origin;
+  return null;
+}
+
+/**
+ * Check a server named by a folder's package.json before anything signed is sent.
+ * The field is committed, so whoever wrote the repo chose it: the stored sign-in
+ * (one server, one token) is only ever sent to the server it was made for. Throws
+ * `insecure_server` for a field that is not https (or localhost), `server_mismatch`
+ * when the field and the sign-in are on different origins.
+ */
+export function checkFieldServer(fieldServer: string, signedInApi: string): void {
+  const field = serverOrigin(fieldServer);
+  if (!field) {
+    throw new CliError(`package.json names the server ${fieldServer}, which is not https; the sign-in is only sent over https (or to localhost)`, {
+      code: "insecure_server",
+      hint: 'set "liebstoeckel": { "server": "https://<app-host>" } in package.json',
+      details: { server: fieldServer },
+    });
+  }
+  let signedIn: string | null = null;
+  try {
+    signedIn = new URL(signedInApi).origin;
+  } catch {
+    // no usable sign-in: a mismatch like any other
+  }
+  if (field !== signedIn) {
+    throw new CliError(`this folder's deck is on ${field}, but you are signed in to ${signedIn ?? signedInApi}; your sign-in is never sent to another server`, {
+      code: "server_mismatch",
+      hint: `liebstoeckel login --api ${field}`,
+      details: { server: field, signedIn: signedIn ?? signedInApi },
+    });
+  }
+}
+
+/** Sign-in for a linked folder: `--api` first, then this machine's sync state, then
+ *  the stored sign-in's. A server the package.json field names must be the stored
+ *  sign-in's own (`checkFieldServer`); it is never a reason to send the token elsewhere. */
+export async function linkedCloud(args: { api?: string; org?: string }, link: DeckLink): Promise<Cloud | null> {
+  const creds = await loadCreds();
+  if (!creds) return null;
+  if (link.field?.server && !args.api) checkFieldServer(link.field.server, creds.api);
+  return cloudFromCreds(args, link.state);
 }
 
 /** Give a folder linked only by its sync state the field, so its next commit links

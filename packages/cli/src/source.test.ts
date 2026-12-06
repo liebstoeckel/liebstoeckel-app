@@ -9,6 +9,7 @@ import {
   SyncError,
   addMissingDeckField,
   attributedMessage,
+  checkFieldServer,
   checkpointsBetween,
   deckFieldFor,
   fetchFiles,
@@ -17,6 +18,7 @@ import {
   planPull,
   readDeckField,
   resolveDeckLink,
+  serverOrigin,
   withMarkers,
   writeDeckField,
   writeSyncState,
@@ -389,5 +391,53 @@ describe("no checkpoint yet: a pull merges from the start and keeps both sides",
   test("without a differing file it merges, writing the cloud's files and uploading the folder's", () => {
     const plan = planPull({}, { "a.mdx": "a\n" }, { "b.mdx": "b\n" });
     expect(plan).toEqual({ kind: "merged", tree: { "a.mdx": "a\n", "b.mdx": "b\n" }, writeLocal: true, upload: true });
+  });
+});
+
+describe("a server named by package.json never gets another server's sign-in", () => {
+  test("origins: https anywhere, http only to this machine", () => {
+    expect(serverOrigin("https://app.example/")).toBe("https://app.example");
+    expect(serverOrigin("https://app.example:8443/some/path")).toBe("https://app.example:8443");
+    expect(serverOrigin("http://localhost:3000")).toBe("http://localhost:3000");
+    expect(serverOrigin("http://127.0.0.1:4000/")).toBe("http://127.0.0.1:4000");
+    expect(serverOrigin("http://app.example")).toBeNull();
+    expect(serverOrigin("ftp://app.example")).toBeNull();
+    expect(serverOrigin("not a url")).toBeNull();
+  });
+
+  test("the same origin passes, whatever the trailing slash or path", () => {
+    expect(() => checkFieldServer("https://app.example", "https://app.example")).not.toThrow();
+    expect(() => checkFieldServer("https://app.example/", "https://app.example")).not.toThrow();
+    expect(() => checkFieldServer("https://app.example/api", "https://APP.example/")).not.toThrow();
+    expect(() => checkFieldServer("http://127.0.0.1:4000", "http://127.0.0.1:4000/")).not.toThrow();
+  });
+
+  const refusal = (fn: () => void): CliError => {
+    try {
+      fn();
+    } catch (err) {
+      if (err instanceof CliError) return err;
+      throw err;
+    }
+    throw new Error("expected a refusal");
+  };
+
+  test("another host, port or scheme is refused with a sign-in hint for the field's server", () => {
+    for (const [field, creds] of [
+      ["https://evil.example", "https://app.example"],
+      ["https://app.example:8443", "https://app.example"],
+      ["https://app.example.evil.example", "https://app.example"],
+      ["http://localhost:3000", "https://app.example"],
+    ] as const) {
+      const e = refusal(() => checkFieldServer(field, creds));
+      expect(e.code).toBe("server_mismatch");
+      expect(e.hint).toBe(`liebstoeckel login --api ${new URL(field).origin}`);
+      expect(e.message).toContain("app.example");
+    }
+  });
+
+  test("plain http to another machine is refused even when signed in there", () => {
+    const e = refusal(() => checkFieldServer("http://app.example", "http://app.example"));
+    expect(e.code).toBe("insecure_server");
   });
 });

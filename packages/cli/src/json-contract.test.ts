@@ -398,6 +398,20 @@ describe("a folder linked by package.json", () => {
     expectError(await run(["pull", "--json"], { cwd: deck }), "failed");
     expect(seen.map((r) => r.path)).toEqual(["/api/v1/decks/d7/source"]);
 
+    // A field naming another server: nothing is sent anywhere, the token least of all.
+    const foreign = join(work, "foreign-clone");
+    mkdirSync(join(foreign, "dist"), { recursive: true });
+    writeFileSync(join(foreign, "dist", "index.html"), "<!doctype html><title>Talk</title>");
+    writeFileSync(join(foreign, "package.json"), JSON.stringify({ liebstoeckel: { deck: "d7", server: "https://elsewhere.example" } }));
+    seen.length = 0;
+    for (const cmd of [["push"], ["push", "--source"], ["pull"], ["sync", "status"]]) {
+      const doc = expectError(await run([...cmd, "--json"], { cwd: foreign }), "server_mismatch");
+      expect(doc.hint).toBe("liebstoeckel login --api https://elsewhere.example");
+    }
+    writeFileSync(join(foreign, "package.json"), JSON.stringify({ liebstoeckel: { deck: "d7", server: "http://elsewhere.example" } }));
+    expectError(await run(["pull", "--json"], { cwd: foreign }), "insecure_server");
+    expect(seen).toEqual([]);
+
     // This machine's sync state names another deck: every command stops and names both.
     mkdirSync(join(deck, ".liebstoeckel"), { recursive: true });
     writeFileSync(join(deck, ".liebstoeckel", "sync.json"), JSON.stringify({ deckId: "d8", api, base: null, committed: null }));
