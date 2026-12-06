@@ -82,6 +82,9 @@ export interface LiveMirrorOptions {
   onCheckpoint?: (record: CheckpointRecord) => void;
   /** The server rewrote the checkpoint history; `head` is its newest record. */
   onRewrite?: (head: CheckpointRecord) => void;
+  /** A file (or picture) changed in the folder and went to the document: what
+   *  this folder's worker is on now. */
+  onLocalChange?: (path: string) => void;
 }
 
 interface Seen {
@@ -292,6 +295,7 @@ export class LiveMirror {
     // only the lines it changed count as local changes.
     const base = disk !== undefined && live !== undefined && agreed !== undefined ? this.staleBase(path, disk, agreed) : null;
     if (base !== null) {
+      this.opts.onLocalChange?.(path);
       const m = mergeText(base, disk!, live!, { preferOurs: true });
       const merged = m.ok ? m.text : disk!;
       if (merged !== disk) this.writeDisk(path, merged, disk);
@@ -300,6 +304,9 @@ export class LiveMirror {
       this.opts.log?.(`${path}: kept remote lines over a stale save`);
       return;
     }
+    // The file moved: the folder's worker is on it (when only the document moved,
+    // the change was someone else's and returned above).
+    this.opts.onLocalChange?.(path);
     if (live === agreed) {
       // Only the file moved: send it.
       this.writeDoc(path, disk);
@@ -406,6 +413,7 @@ export class LiveMirror {
     }
     // The folder's picture wins over a document change made meanwhile, as typed lines do.
     this.doc.transact(() => assets.set(path, up.record), LOCAL);
+    this.opts.onLocalChange?.(path);
     agree(up.record.hash);
     this.opts.log?.(`${path} (picture) sent${up.note ? `: ${up.note}` : ""}`);
   }

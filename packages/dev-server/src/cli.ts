@@ -32,6 +32,18 @@ class PollError extends Error {
 // longer wait from shorter requests.
 const PER_REQUEST_TIMEOUT_MS = 240_000;
 
+/** Who runs `dev --live`, from the CLI's own detection (the environment's agent
+ *  markers and `--as`). An older CLI without it, or any failure, counts as a person. */
+async function liveRunner(): Promise<{ agent: true; name: string } | { agent: false }> {
+  try {
+    const { currentAgent } = await import("@liebstoeckel/cli/agent");
+    const d = currentAgent();
+    return d.agent ? { agent: true, name: d.name } : { agent: false };
+  } catch {
+    return { agent: false };
+  }
+}
+
 async function pollOnce(base: string, token: string, totalTimeoutMs: number): Promise<unknown> {
   const deadline = Date.now() + totalTimeoutMs;
   for (;;) {
@@ -170,7 +182,7 @@ export const devCommand = defineCommand({
     if (args.live) {
       const { startLive } = await import("./live.ts");
       try {
-        live = await startLive(deckDir, (line) => console.error(`⇄ ${line}`));
+        live = await startLive(deckDir, (line) => console.error(`⇄ ${line}`), { runner: await liveRunner() });
       } catch (err) {
         startupFail("live_failed", err instanceof Error ? err.message : String(err));
       }

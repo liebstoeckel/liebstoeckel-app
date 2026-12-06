@@ -10,3 +10,4 @@ export * from "./sync/wire.ts";
 export * from "./sync/sources.ts";
 export * from "./sync/secrets.ts";
 export * from "./sync/client.ts";
+export * from "./sync/presence.ts";

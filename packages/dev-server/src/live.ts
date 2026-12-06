@@ -1,8 +1,12 @@
 // `liebstoeckel dev --live`: catch up with the deck's live document, then keep
 // the folder and the document mirrored while the dev server runs.
 
+import { realpathSync } from "node:fs";
+import { basename } from "node:path";
 import { LiveMirror, type MirrorImages } from "./live-mirror.ts";
-import { type AssetRecord, SyncClient } from "./sync.ts";
+import { FolderPresence, type FolderRunner } from "./live-presence.ts";
+import { folderSlideMap } from "./slides.ts";
+import { type AssetRecord, SyncClient, folderLabel, slidesOfFiles } from "./sync.ts";
 
 export interface LiveSession {
   stop(): void;
@@ -20,7 +24,21 @@ async function gitUserName(dir: string): Promise<string | null> {
   }
 }
 
-export async function startLive(deckDir: string, log: (line: string) => void): Promise<LiveSession> {
+export interface LiveOptions {
+  /** Who runs this session, as the CLI detected it (a person when not given). */
+  runner?: FolderRunner;
+}
+
+/** The folder's name as others see it: its own name only, never the path. */
+function labelOf(deckDir: string): string {
+  try {
+    return folderLabel(basename(realpathSync(deckDir)));
+  } catch {
+    return folderLabel(basename(deckDir));
+  }
+}
+
+export async function startLive(deckDir: string, log: (line: string) => void, opts: LiveOptions = {}): Promise<LiveSession> {
   const src = await import("@liebstoeckel/cli/source");
   // The deck: package.json's field first, then this machine's sync state.
   // A refusal from the CLI's checks (a deck mismatch, a server the sign-in is not for)
@@ -68,6 +86,14 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
     );
   }
 
+  // Who this folder's worker is: the signed-in user as the server's hello names
+  // them (the server stamps that id on our presence), the git user only when the
+  // hello has no name. Never the email: every member of the deck sees presence.
+  let named: { id?: string; name: string } | null = null;
+  let presence: FolderPresence | null = null;
+  const fallbackName = (await gitUserName(deckDir)) ?? "developer";
+  const nameFrom = (user: { id?: string; name: string }) => ({ ...(user.id ? { id: user.id } : {}), name: user.name.trim() || fallbackName });
+
   const client = new SyncClient({
     url: async ({ renewGrant }) => {
       // Grants are short-lived; fetch a fresh one when reconnecting late, or when
@@ -76,6 +102,13 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
       return `${access.wsUrl}?t=${encodeURIComponent(access.grant)}`;
     },
     onNotice: (n) => {
+      if (n.type === "hello") {
+        const next = nameFrom(n.user);
+        if (named?.id !== next.id || named?.name !== next.name) {
+          named = next;
+          presence?.setUser(next);
+        }
+      }
       if (n.type === "error" || n.type === "removed") log(`live: ${n.message}`);
     },
     onStatus: (status) => {
@@ -93,7 +126,13 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
     client.close();
     throw err;
   }
-  client.awareness.setLocalState({ user: { name: (await gitUserName(deckDir)) ?? "developer" }, kind: "cli" });
+  presence = new FolderPresence({
+    awareness: client.awareness,
+    label: labelOf(deckDir),
+    runner: opts.runner ?? { agent: false },
+    slidesOf: (paths) => slidesOfFiles(folderSlideMap(deckDir), paths),
+  });
+  presence.setUser(named ?? { name: fallbackName });
 
   // The folder's pictures: uploaded as files of the deck (kept as they are when clean,
   // else a cleaned copy whose hash the sync state remembers), and written when they arrive.
@@ -142,6 +181,7 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
       const who = record.authors.map((a) => a.name).join(", ");
       log(`checkpoint ${record.commit.slice(0, 8)}: ${record.message} (${who})`);
     },
+    onLocalChange: (path) => presence?.changed(path),
     onRewrite: (head) => {
       const current = src.readSyncState(deckDir);
       if (current) src.writeSyncState(deckDir, { ...current, base: head.commit, pending: null });
@@ -151,6 +191,7 @@ export async function startLive(deckDir: string, log: (line: string) => void): P
   mirror.start();
   return {
     stop() {
+      presence?.stop();
       mirror.stop();
       client.close();
     },

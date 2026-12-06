@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
-import { slideMap, type Files } from "@liebstoeckel/build/core";
+import { slideMap, type Files, type SlideMap } from "@liebstoeckel/build/core";
 import { findEntryFile } from "@liebstoeckel/cli/migrations";
 
 // Entry resolution lives with the scaffold-migration registry (its detectors
@@ -56,4 +56,10 @@ export function slideFilesOf(deckDir: string, index: number): { file: string; us
  *  failed, or null when the entry or slides array could not be found at all. */
 export function resolveSlideFiles(deckDir: string): Array<string | null> | null {
   return slideMap(deckFiles(deckDir), "/")?.slides.map((s) => s.file) ?? null;
+}
+
+/** The deck folder's whole slide map (each slide's file and the files it uses), or
+ *  null when the entry or its slides array cannot be found. */
+export function folderSlideMap(deckDir: string): SlideMap | null {
+  return slideMap(deckFiles(deckDir), "/");
 }
