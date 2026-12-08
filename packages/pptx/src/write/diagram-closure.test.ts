@@ -1,4 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { keptFiles, readKept } from "../carried";
 import { sampleModel } from "../fixtures/model";
 import type { CarriedFile, CarriedItem, DeckModel } from "../model";
 import { REL, relsPartOf, resolveTarget } from "../opc";
@@ -79,6 +83,24 @@ describe("a carried SmartArt graphic keeps the drawing its data names", () => {
     const again = drawingsReached(writePptx(read.deck).bytes);
     expect(again).toHaveLength(1);
     expect(again[0]).toContain("<dsp:drawing");
+  });
+
+  test("kept in a deck folder and read back, it still goes out with its drawing", () => {
+    const root = mkdtempSync(join(tmpdir(), "lst-diagram-"));
+    afterAll(() => rmSync(root, { recursive: true, force: true }));
+    const read = readPptx(writePptx(withDiagram()).bytes);
+    const slide = read.deck.slides.find((s) => s.items.some((i) => i.kind === "carried" && !!i.part?.xml.includes(DGM)))!;
+    const item = slide.items.find((i): i is CarriedItem => i.kind === "carried" && !!i.part?.xml.includes(DGM))!;
+    for (const [path, text] of Object.entries(keptFiles("02-probe", "layer.d", item.part!, { why: item.why, frame: item.frame }))) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    const kept = readKept(root, "02-probe", "layer.d")!;
+    const model = sampleModel();
+    model.slides[1]!.items.push({ ...item, part: kept.part });
+    const drawings = drawingsReached(writePptx(model).bytes);
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]).toContain("<dsp:drawing");
   });
 
   test("only the dataModelExt's relId is renamed", () => {
