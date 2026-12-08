@@ -1,0 +1,48 @@
+{
+  "name": "@liebstoeckel/pptx",
+  "version": "0.1.0",
+  "description": ".pptx files (Office Open XML presentations) in and out for liebstoeckel decks: the shared deck model, its ids, a hardened .pptx reader and a writer of its own.",
+  "keywords": [
+    "liebstoeckel",
+    "slides",
+    "presentation-slides",
+    "pptx",
+    "office-open-xml",
+    "import",
+    "export"
+  ],
+  "homepage": "https://liebstoeckel.app",
+  "bugs": "https://github.com/liebstoeckel/liebstoeckel-app/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liebstoeckel/liebstoeckel-app.git",
+    "directory": "packages/pptx"
+  },
+  "license": "MPL-2.0",
+  "author": "Leon Kaucher <contact@liebstoeckel.app>",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/**/fixtures",
+    "LICENSE"
+  ],
+  "engines": {
+    "bun": ">=1.3"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./read": "./src/read/index.ts",
+    "./spec": "./src/spec/index.ts"
+  },
+  "dependencies": {
+    "@liebstoeckel/components": "workspace:^"
+  },
+  "devDependencies": {
+    "@liebstoeckel/dev-server": "workspace:^"
+  }
+}

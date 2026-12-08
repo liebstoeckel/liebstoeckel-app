@@ -725,6 +725,16 @@
         "react": "^19.2.7",
       },
     },
+    "packages/pptx": {
+      "name": "@liebstoeckel/pptx",
+      "version": "0.1.0",
+      "dependencies": {
+        "@liebstoeckel/components": "workspace:^",
+      },
+      "devDependencies": {
+        "@liebstoeckel/dev-server": "workspace:^",
+      },
+    },
     "packages/present-relay": {
       "name": "@liebstoeckel/present-relay",
       "version": "0.4.1",
@@ -773,6 +783,7 @@
       "name": "@liebstoeckel/slide-spec",
       "version": "0.0.0",
       "dependencies": {
+        "@liebstoeckel/pptx": "workspace:^",
         "@liebstoeckel/registry": "workspace:^",
         "zod": "4.6.6",
       },
@@ -1479,6 +1490,8 @@
     "@liebstoeckel/plugin-ui": ["@liebstoeckel/plugin-ui@workspace:packages/plugin-ui"],
 
     "@liebstoeckel/poll-demo": ["@liebstoeckel/poll-demo@workspace:presentations/poll-demo"],
+
+    "@liebstoeckel/pptx": ["@liebstoeckel/pptx@workspace:packages/pptx"],
 
     "@liebstoeckel/present-relay": ["@liebstoeckel/present-relay@workspace:packages/present-relay"],
 
