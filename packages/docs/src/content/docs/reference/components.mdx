@@ -301,7 +301,7 @@ import logo from "../assets/logo.svg";
 
 Every item has these fields. Numbers are canvas pixels on the 1280x720 slide, from its top left
 corner (not from the layout's padded content area). Items are drawn in list order, so a later
-item is in front of an earlier one, and fade in with the slide. Items with `behind: true` are
+item is in front of an earlier one, and fade in with the slide (or, with `reveal`, step by step after it). Items with `behind: true` are
 drawn under the layout's content and above the slide's background; write them first in the list
 (a list that does not is read the same way). Behind means under the whole layout: where the
 layout covers the slide itself (a `TitleSlide` picture with `placement: "background"`) such an
@@ -327,6 +327,7 @@ the layer, still in front of the text.
 | `w` | the width (a line or an arrow ends at `x + w`, so it may be negative) |
 | `h` | the height, optional: see each kind |
 | `behind` | `true` draws it under the layout's content instead of in front of it |
+| `reveal` | the step it shows on, a whole number from `1` to `20`: hidden until the presenter steps to it, then it fades in. Items count by their order, so `2`, `5` and `9` are three steps, and items with one number show together; a `<Step>` on the slide counts on after them. Outside the deck's stepping (a still, a thumbnail, a print) every item shows. Leave it out to show the item with the slide. |
 | `rotate` | turns it about its middle, in degrees clockwise from `-180` to `180`. Not on a line or an arrow, whose ends say where it points. Edit mode leaves a turned item to code and the assistant. |
 
 | Kind | Fields | Defaults and notes |

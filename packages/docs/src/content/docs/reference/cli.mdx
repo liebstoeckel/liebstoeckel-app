@@ -726,6 +726,13 @@ XML files, such as PowerPoint, Keynote, LibreOffice Impress or Google Slides:
   sparklines, become native charts with their data in an embedded workbook, coloured
   with the brand's tones.
 - **Notes** become the slides' speaker notes.
+- **Steps and transitions.** Free layer items with [`reveal`](/reference/components/#free-layer)
+  become on-click builds in the same order, each step's items fading in together. A slide's
+  transition (its own, else the deck's, else the default fade) becomes a fade, or for
+  `slide` a push from the right; `none` writes no transition. `blur`, `zoom` and a
+  transition set in code have no equivalent in the file: the slide cuts in, and the report
+  lists it as `dropped`. Steps inside a carried slide (`<Step>`, animated code) stay in its
+  picture, which shows the last step.
 - **Carried slides.** A slide the file format cannot express (a component of your own,
   Motion, animated code, a plugin, an MDX slide) becomes a **picture** of the slide, and its
   source travels inside the file, so the deck can be rebuilt from it unchanged. Drawing
@@ -762,7 +769,8 @@ items) or `picture` (carried). A carried part's `reason` is one of `custom-compo
 `motion`, `animated-code`, `plugin`, `unsupported-element:<kind>` (for example an SVG
 picture), `edited-carried-flattened` or `no-renderer`. Carried parts are not failures: the
 export still succeeds (`ok: true`, exit 0). Warning codes are `backdrop-flat`,
-`font-missing`, `simplified` and `brand-unknown`. Without `--json` the export prints one
+`font-missing`, `simplified`, `brand-unknown` and `dropped` (a transition the file has no
+equivalent for). Without `--json` the export prints one
 summary line, one line per carried slide or part, and the fonts the file needs.
 
 **PNG and PDF in JSON mode** print `{ "ok": true, "action": "export", "format": "png" | "pdf", "files": [...], "slides": <rendered>, "count": <deck slides> }`.
@@ -868,11 +876,21 @@ slide file per slide. An import never writes into a folder that exists (`exists`
 - **Line breaks** inside a paragraph (a soft return) stay line breaks in their paragraph:
   the text holds a U+2028 (line separator), which the layouts draw as a break.
 - **Notes** become each slide's `notes`, hidden slides `{ slide: X, skip: true }`.
+- **Animations and transitions.** On-click appear or fade entrances of whole items, in
+  sequence, become the items' [`reveal`](/reference/components/#free-layer) steps, the items of
+  one click sharing a number. A fade becomes the `fade` transition, a push from the right
+  `slide`, and no transition `none`: `<Present transition>` takes the one most slides have,
+  and a slide with another one says so with `export const transition`. Anything else (exit,
+  emphasis or other entrance effects, motion paths, effects that start by themselves or
+  after another, text built by paragraph, an animation of a layout's text, other
+  transitions or one that moves on by itself) is kept with the slide for the next export,
+  but not shown in the deck: the report lists it as `dropped`. A slide whose animations
+  are kept shows all its items at once.
 
 **Carried elements.** An element the deck cannot express (a table, a SmartArt graphic, a
 group holding a picture, a chart or something carried, a preset shape the layer has no
 shape for, words placed in a shape other than centred or in colours between the brand's
-tones, a 3-D shape, a video, a transition) keeps its XML in
+tones, a 3-D shape, a video, a transition or animations the deck does not show) keeps its XML in
 `.liebstoeckel/pptx/<slide>/`, which the new deck's `.gitignore` keeps tracked. On the
 slide a picture of it stands in, drawn by [DeckCraft](https://github.com/storytold/deckcraft)'s
 command line (`deckcraft-cli`) when it is on the `PATH` (or named by

@@ -113,6 +113,8 @@ export const transition = {
 };
 ```
 
+In an [editable PPTX export](/reference/cli/#pptx), `fade` becomes the file's fade and `slide` a push from the right; `none` writes none, and `blur`, `zoom` and custom specs cut in there.
+
 Transitions respect `prefers-reduced-motion` (they collapse to a tiny fade), and don't affect persistent-layer elements: those travel above the swap untouched.
 
 On **mobile** (touch / coarse pointer) transitions are **off by default**. The stage is heavily down-scaled there, so cuts feel snappier and avoid jank. Opt back in with the `mobileTransitions` escape hatch:
