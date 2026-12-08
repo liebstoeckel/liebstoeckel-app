@@ -729,10 +729,10 @@
       "name": "@liebstoeckel/pptx",
       "version": "0.1.0",
       "dependencies": {
+        "@liebstoeckel/build": "workspace:^",
         "@liebstoeckel/components": "workspace:^",
-      },
-      "devDependencies": {
         "@liebstoeckel/dev-server": "workspace:^",
+        "@liebstoeckel/theme": "workspace:^",
       },
     },
     "packages/present-relay": {
@@ -810,6 +810,7 @@
       "dependencies": {
         "@liebstoeckel/build": "workspace:^",
         "@liebstoeckel/engine": "workspace:^",
+        "@liebstoeckel/pptx": "workspace:^",
         "citty": "^0.2.2",
         "playwright-core": "1.60.0",
       },

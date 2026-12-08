@@ -1,0 +1,97 @@
+// @liebstoeckel/pptx/cli: the export as the CLI runs it. A deck folder in, a .pptx and its
+// report out. The CLI's `export --format pptx` calls `exportPptx` and hands in a renderer
+// (the PNG export in headless Chromium) for the pictures a deck needs: carried slides and
+// the backdrop. The package itself never launches a browser, so a deck of layouts and free
+// layer slides exports where no Chromium is installed.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+import { writePptx } from "../write/deck";
+import { countSlides, type PptxReport, type ReportFont } from "../report";
+import { fontIsCommon } from "../source/brand";
+import { DeckSourceError, readDeckSource } from "../source/deck";
+import { deckModel, RendererMissing, type SlideRenderer } from "../source/model";
+
+export { reportLines, type PptxReport } from "../report";
+export type { RenderRequest, Rendered, SlideRenderer } from "../source/model";
+export { readDeckSource, type DeckSource } from "../source/deck";
+export { deckModel } from "../source/model";
+
+/** A failed export, with a stable code, the words for the person and how to fix it. */
+export class PptxExportError extends Error {
+  constructor(
+    readonly code: "not_a_deck" | "no_slides" | "pptx_needs_source" | "chromium_missing" | "no_slides_matched",
+    message: string,
+    readonly hint: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface PptxExportOptions {
+  /** The deck folder. */
+  dir: string;
+  /** The .pptx to write (default: `<deck>.pptx` in the working folder). */
+  out?: string;
+  /** 0-based slides to keep, in deck order (default: every slide), or a function of the
+   *  deck's slide count giving them (for a `--slides` spec with open ranges). */
+  slides?: readonly number[] | ((count: number) => number[]);
+  /** Draws carried slides and the backdrop; null when no Chromium is available. */
+  renderer?: SlideRenderer | null;
+}
+
+export interface PptxExportResult {
+  file: string;
+  bytes: Uint8Array;
+  report: PptxReport;
+}
+
+/** Whether a path names a built deck rather than its source. */
+export const isBuiltDeck = (target: string): boolean => /\.html?$/i.test(target);
+
+/** Export a deck folder as a .pptx file. Throws `PptxExportError`. */
+export async function exportPptx(opts: PptxExportOptions): Promise<PptxExportResult> {
+  if (isBuiltDeck(opts.dir)) {
+    throw new PptxExportError("pptx_needs_source", `${opts.dir} is a built deck; the .pptx export reads the deck's source (its layouts, parts, ids and notes)`, "pass the deck folder: liebstoeckel export --dir <deck> --format pptx");
+  }
+  let source;
+  try {
+    source = await readDeckSource(opts.dir);
+  } catch (e) {
+    if (e instanceof DeckSourceError) throw new PptxExportError(e.code, e.message, e.hint);
+    throw e;
+  }
+  const only = typeof opts.slides === "function" ? opts.slides(source.slides.length) : opts.slides;
+  if (only && only.filter((i) => i >= 0 && i < source.slides.length).length === 0) {
+    throw new PptxExportError("no_slides_matched", `no slides matched (the deck has ${source.slides.length})`, "pass --slides with numbers from 1 to the deck's slide count, e.g. --slides 1,3,5-7");
+  }
+  let built;
+  try {
+    built = await deckModel(source, { renderer: opts.renderer ?? null, ...(only ? { only } : {}) });
+  } catch (e) {
+    if (e instanceof RendererMissing) {
+      throw new PptxExportError("chromium_missing", e.message, "run `liebstoeckel doctor --install-chromium`, or set LIEBSTOECKEL_CHROMIUM to a Chrome/Chromium binary");
+    }
+    throw e;
+  }
+  const { bytes } = writePptx(built.deck);
+  const file = resolve(opts.out ?? `${basename(source.dir) || "deck"}.pptx`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, bytes);
+
+  const fonts: ReportFont[] = [...new Set([built.deck.brand.fonts.heading, built.deck.brand.fonts.body, built.deck.brand.fonts.mono])].map((family) => ({ family, needed: true, available: fontIsCommon(family) }));
+  const warnings = [...built.warnings];
+  for (const f of fonts) if (!f.available) warnings.push({ code: "font-missing", message: `${f.family} must be installed where the file is opened, or the text shows in another font` });
+  const report: PptxReport = {
+    ok: true,
+    action: "export",
+    file,
+    deck: source.dir,
+    slides: built.slides,
+    brand: { name: built.deck.brand.name, proposed: false },
+    fonts,
+    counts: countSlides(built.slides),
+    warnings,
+  };
+  return { file, bytes, report };
+}

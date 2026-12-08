@@ -37,12 +37,13 @@
   "exports": {
     ".": "./src/index.ts",
     "./read": "./src/read/index.ts",
-    "./spec": "./src/spec/index.ts"
+    "./spec": "./src/spec/index.ts",
+    "./cli": "./src/cli/index.ts"
   },
   "dependencies": {
-    "@liebstoeckel/components": "workspace:^"
-  },
-  "devDependencies": {
-    "@liebstoeckel/dev-server": "workspace:^"
+    "@liebstoeckel/build": "workspace:^",
+    "@liebstoeckel/components": "workspace:^",
+    "@liebstoeckel/dev-server": "workspace:^",
+    "@liebstoeckel/theme": "workspace:^"
   }
 }
