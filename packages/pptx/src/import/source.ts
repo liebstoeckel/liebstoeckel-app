@@ -39,6 +39,8 @@ export interface SlideOut {
   hidden: boolean;
   /** The backdrop look it shows, when it is not the deck's first (`backdropProps`). */
   look?: string;
+  /** Its own background, which its look draws in place of the look's own (`backdropProps`). */
+  ground?: { color: string } | { picture: Picture };
 }
 
 /** What the slides of one import share: the brand (for the nearest tone), the pictures
@@ -53,6 +55,10 @@ export interface WriteEnv {
   chartItems: Set<string>;
   /** A picture of a carried element, or null when nothing can draw one. */
   drawCarried?: (slide: string, item: CarriedItem) => Picture | null;
+  /** Where a frame of the file's slide shows on the canvas, when the file's slide is
+   *  fitted onto it (a 4:3 file): a carried element keeps its file's frame, for its XML and
+   *  its picture, while its stand-in is drawn where the slide shows it. */
+  fit?: (r: Rect) => Rect;
 }
 
 /** A carried element as the slide holds it now. */
@@ -386,13 +392,14 @@ function carriedItem(it: CarriedItem, id: string, ctx: SlideCtx): LayerItemSpec 
   const info: StandInfo = { id: `layer.${id}`, why: it.why, item: it, stand: null, drawn: !!pic };
   ctx.carried.push(info);
   if (!frame.w || !frame.h) return null;
+  const at = ctx.env.fit ? ctx.env.fit(frame) : frame;
   if (pic) {
     const binding = ctx.picture(pic, id);
-    info.stand = { kind: "image", x: px(frame.x), y: px(frame.y), w: px(frame.w), h: px(frame.h), picture: sha256(pic.data) };
+    info.stand = { kind: "image", x: px(at.x), y: px(at.y), w: px(at.w), h: px(at.h), picture: sha256(pic.data) };
     return { id, kind: "image", src: { binding }, alt: it.why, x: info.stand.x, y: info.stand.y, w: info.stand.w, h: info.stand.h, ...(placePicture(pic, frame).crop ? { fit: "contain" as const } : {}), ...(it.behind ? { behind: true } : {}) };
   }
   // Nothing draws it: a marked box in its place, its XML still kept.
-  info.stand = { kind: "shape", x: px(frame.x), y: px(frame.y), w: px(frame.w), h: px(frame.h) };
+  info.stand = { kind: "shape", x: px(at.x), y: px(at.y), w: px(at.w), h: px(at.h) };
   return { id, kind: "shape", shape: "rect", stroke: "muted", weight: "thin", x: info.stand.x, y: info.stand.y, w: info.stand.w, h: info.stand.h, ...(it.behind ? { behind: true } : {}) };
 }
 
@@ -661,11 +668,16 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
     named = "Layer";
     element = `    <Layer items={${layerLiteral(layerSpecs(s.items, ctx), "    ")}} />`;
   }
+  const asks = [
+    ...(s.look ? [`look: ${JSON.stringify(s.look)}`] : []),
+    ...(s.ground && "color" in s.ground ? [`ground: ${JSON.stringify(s.ground.color)}`] : []),
+    ...(s.ground && "picture" in s.ground ? [`picture: ${ctx.picture(s.ground.picture, "background")}`] : []),
+  ];
   const imports = [`import { ${named} } from "@liebstoeckel/components";`];
   for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
   for (const b of ctx.charts.values()) imports.push(`import { ${b.component} } from "${b.module}";`);
   const notes = s.notes ? `export const notes = ${JSON.stringify(s.notes)};\n\n` : "";
-  const look = s.look ? `export const backdropProps = { look: ${JSON.stringify(s.look)} };\n\n` : "";
+  const look = asks.length ? `export const backdropProps = { ${asks.join(", ")} };\n\n` : "";
   const text = `${imports.join("\n")}\n\n${notes}${look}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
   return { file, text, simplified: ctx.simplified, carried: ctx.carried };
 }
@@ -699,7 +711,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
  *  `area`: where the file's slide sits on the canvas (a 4:3 slide is fitted and centred),
  *  in canvas pixels. Values from the file are written as JSON literals only. */
 export function backdropSource(looks: readonly BackdropLook[], area: { x: number; y: number; w: number; h: number }, env: WriteEnv): BackdropWritten {
-  const ctx = new SlideCtx({ id: "backdrop", layout: null, own: false, parts: [], items: [], notes: "", hidden: false }, env);
+  // The looks' items are on the canvas already: nothing to fit.
+  const ctx = new SlideCtx({ id: "backdrop", layout: null, own: false, parts: [], items: [], notes: "", hidden: false }, { ...env, fit: undefined });
   const left: string[] = [];
   const bodies = looks.map((l, k) => {
     // What only DeckCraft draws comes in as its picture, or stays out: a marked box has no
@@ -715,11 +728,14 @@ export function backdropSource(looks: readonly BackdropLook[], area: { x: number
     });
     const layer = layerSpecs(items, ctx).map((x) => ({ ...x, behind: undefined }));
     const pic = l.picture ? ctx.picture(l.picture, `${l.name}-background`) : null;
-    const lines = [`    <div style={{ position: "absolute", inset: 0, background: ${JSON.stringify(l.ground)} }}>`];
-    if (pic) lines.push(`      <img src={${pic}} alt="" style={{ position: "absolute", left: ${r2(area.x)}, top: ${r2(area.y)}, width: ${r2(area.w)}, height: ${r2(area.h)} }} />`);
+    const place = `style={{ position: "absolute", left: ${r2(area.x)}, top: ${r2(area.y)}, width: ${r2(area.w)}, height: ${r2(area.h)} }}`;
+    const lines = [`    <div style={{ position: "absolute", inset: 0, background: ground ?? ${JSON.stringify(l.ground)} }}>`];
+    // A slide's own background takes the place of the look's.
+    if (pic) lines.push(`      {ground !== undefined || picture !== undefined ? null : <img src={${pic}} alt="" ${place} />}`);
+    lines.push(`      {picture !== undefined ? <img src={picture} alt="" ${place} /> : null}`);
     if (layer.length) lines.push(`      <Layer items={${layerLiteral(layer as LayerItemSpec[], "      ")}} />`);
     lines.push("    </div>");
-    return `function Look${k + 1}() {\n  return (\n${lines.join("\n")}\n  );\n}\n`;
+    return `function Look${k + 1}({ ground, picture }: Own) {\n  return (\n${lines.join("\n")}\n  );\n}\n`;
   });
   const imports = [`import { Layer } from "@liebstoeckel/components";`];
   for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
@@ -730,11 +746,14 @@ export function backdropSource(looks: readonly BackdropLook[], area: { x: number
     `// The imported presentation's masters and slide layouts: the ground and the drawing each\n` +
     `// layout shows under its slides, drawn once for every slide that uses it. A slide shows the\n` +
     `// first look unless it names another: export const backdropProps = { look: "<name>" }.\n\n` +
+    `// A slide with a background of its own hands it over as well: { ground: "#rrggbb" } or\n` +
+    `// { picture }, drawn under the look's drawing in place of the look's background.\n` +
+    `type Own = { ground?: string; picture?: string };\n\n` +
     `${bodies.join("\n")}\n` +
     `const LOOKS: Record<string, typeof Look1> = {\n${map}\n};\n\n` +
-    `export default function Backdrop({ look }: { look?: string; still?: boolean; slide?: number }) {\n` +
+    `export default function Backdrop({ look, ground, picture }: Own & { look?: string; still?: boolean; slide?: number }) {\n` +
     `  const Look = (look !== undefined && LOOKS[look]) || Look1;\n` +
-    `  return <Look />;\n` +
+    `  return <Look ground={ground} picture={picture} />;\n` +
     `}\n`;
   return { text, simplified: ctx.simplified, left };
 }

@@ -814,7 +814,9 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   their slides (the background, logos, bands, lines, pictures; not their placeholders)
   becomes `components/backdrop.tsx`, drawn once for every slide on that layout rather than
   copied onto each slide. Each distinct look is one function in it; a slide on another
-  look than the first says so with `export const backdropProps = { look: "<name>" }`. A
+  look than the first says so with `export const backdropProps = { look: "<name>" }`, and a
+  slide with a background of its own hands it over the same way (`ground` for a colour,
+  `picture` for a picture), so its look draws it under the layout's graphics. A
   file with several masters keeps each master's colours and text styles. A slide that
   hides its master's graphics gets a look with the background alone. When the whole file has one plain
   coloured background, it becomes the brand's ground and there is no backdrop file.

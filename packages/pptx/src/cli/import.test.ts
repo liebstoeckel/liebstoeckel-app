@@ -373,13 +373,18 @@ describe("carried reasons", () => {
 
 describe("a file from elsewhere", () => {
   // Our sample file without its manifest, made into another application's: a 4:3 slide, a
-  // band drawn on the slide master, Calibri as the theme's fonts, a soft return in a title.
+  // band drawn on the slide master, Calibri as the theme's fonts, a soft return in a title, a
+  // group of shapes.
   async function foreignFile(): Promise<string> {
     let bytes = stripManifest(writePptx(sampleModel()).bytes);
     bytes = editPart(bytes, "ppt/presentation.xml", (x) => x.replace(/<p:sldSz[^>]*\/>/, '<p:sldSz cx="9144000" cy="6858000"/>'));
     bytes = editPart(bytes, "ppt/theme/theme1.xml", (x) => x.replace(/(<a:(?:major|minor)Font><a:latin typeface=")[^"]*"/g, '$1Calibri"'));
     const band = '<p:sp><p:nvSpPr><p:cNvPr id="90" name="band"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="6400800"/><a:ext cx="9144000" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="E07020"/></a:solidFill></p:spPr></p:sp>';
     bytes = editPart(bytes, "ppt/slideMasters/slideMaster1.xml", (x) => x.replace("</p:spTree>", `${band}</p:spTree>`));
+    // A group (carried: the deck has no groups) one inch in from the slide's top left.
+    const rect = '<p:sp><p:nvSpPr><p:cNvPr id="92" name="r"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp>';
+    const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="91" name="grp"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/><a:chOff x="914400" y="914400"/><a:chExt cx="914400" cy="914400"/></a:xfrm></p:grpSpPr>${rect}</p:grpSp>`;
+    bytes = editPart(bytes, slidePart(bytes, 2), (x) => x.replace("</p:spTree>", `${group}</p:spTree>`));
     bytes = editPart(bytes, slidePart(bytes, 1), (x) => x.replace("</a:r>", '</a:r><a:br><a:rPr lang="en-US"/></a:br><a:r><a:rPr lang="en-US"/><a:t>second line</a:t></a:r>'));
     const file = join(root, `foreign-${++n}.pptx`);
     writeFileSync(file, bytes);
@@ -396,6 +401,10 @@ describe("a file from elsewhere", () => {
     const slides = [...plan.write].filter(([p]) => p.startsWith("slides/")).map(([, v]) => String(v));
     expect(slides.length).toBeGreaterThan(0);
     for (const s of slides) expect(s).not.toContain("E07020");
+    // A slide's own background is handed to its look, which draws it under the band.
+    expect(slides.some((s) => /export const backdropProps = \{ (?:look: "[^"]+", )?ground: "#[0-9a-f]{6}" \};/.test(s))).toBe(true);
+    expect(slides.some((s) => /id: "background"/.test(s))).toBe(false);
+    expect(backdrop as string).toContain("background: ground ?? ");
   });
 
   test("a 4:3 file keeps its proportions: the backdrop's ground covers the canvas, the slide its middle", async () => {
@@ -404,6 +413,13 @@ describe("a file from elsewhere", () => {
     // 960 of the canvas's 1280 pixels, centred.
     expect(backdrop).toMatch(/left: 160\b/);
     expect(backdrop).toMatch(/width: 960\b/);
+  });
+
+  test("a carried element's stand-in sits where the fitted slide shows it", async () => {
+    const { plan } = await importNew(await foreignFile(), "foreign");
+    const slides = [...plan.write].filter(([p]) => p.startsWith("slides/")).map(([, v]) => String(v)).join("\n");
+    // 96 pixels in on the 960-pixel slide, which starts 160 pixels into the canvas.
+    expect(slides).toContain('kind: "shape", x: 256, y: 96, w: 96, h: 96, shape: "rect", stroke: "muted", weight: "thin"');
   });
 
   test("Calibri is set with its open twin, as a dependency, and the report names the fallback", async () => {
@@ -420,8 +436,9 @@ describe("a file from elsewhere", () => {
     const all = [...plan.write.values()].filter((v): v is string => typeof v === "string").join("\n");
     expect(all).toContain("\\u2028second line");
     const back = await modelOf(dir);
-    const runs = back.slides.flatMap((s) => s.items).flatMap((it) => ("content" in it && it.content && "paragraphs" in it.content ? it.content.paragraphs : [])).flatMap((p) => p.runs);
-    const parts = back.slides.flatMap((s) => s.parts ?? []).flatMap((p) => (p.content && "paragraphs" in p.content ? p.content.paragraphs : [])).flatMap((p) => p.runs);
-    expect([...runs, ...parts].some((r) => r.text.includes("\nsecond line"))).toBe(true);
+    const inItems = back.slides.flatMap((s) => s.items).flatMap((it) => (it.kind === "text" ? it.paragraphs : []));
+    const inParts = back.slides.flatMap((s) => s.parts).flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs : []));
+    // One paragraph holding both lines, not two paragraphs.
+    expect([...inItems, ...inParts].some((p) => p.runs.map((r) => r.text).join("").includes("\nsecond line"))).toBe(true);
   });
 });

@@ -17,6 +17,7 @@ import type { DeckSource } from "../source/deck";
 import type { ModelResult } from "../source/model";
 import { brandId, brandSource, bundledBrand, nearestBrand, sameBrand, twinsCss, type Twin } from "./brand";
 import { mapLayout, type LayoutMap } from "./layouts";
+import { LAYOUTS } from "../source/layouts";
 import { backdropSource, slideSource, type BackdropLook, type SlideOut, type WriteEnv } from "./source";
 
 /** Why an import stops, with a stable code. */
@@ -110,6 +111,16 @@ function newIds(deck: DeckModel, keep: (s: SlideModel) => boolean, titled: Reado
 }
 
 /** A part the slide's layout does not hold, on the free layer where the file placed it. */
+/** Whether a part's content is of the kind our layout's part holds: a picture in a
+ *  placeholder of the file that ours fills with text goes on the free layer instead. */
+function fitsPart(v: PartValue, layout: string, part: string): boolean {
+  const type = LAYOUTS[layout]?.placeholders.find((p) => p.part === part)?.type;
+  if (!type) return true;
+  if ("picture" in v.content) return type === "pic";
+  if ("chart" in v.content) return type === "chart";
+  return type !== "pic" && type !== "chart";
+}
+
 function partAsItem(v: PartValue, layout: LayoutModel | null, id: string): Item | null {
   const holder = layout?.placeholders.find((p) => p.part === v.part);
   const frame = v.frame ?? holder?.frame;
@@ -142,7 +153,7 @@ function scaleItems(items: Item[], fit: Fit): Item[] {
 }
 
 /** The slide as ours: our layout and parts, the rest on its free layer. */
-function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit, ground: string | null = null, brand?: BrandModel, size: { w: number; h: number } = CANVAS_EMU): SlideOut {
+function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit, ground: string | null = null, brand?: BrandModel, size: { w: number; h: number } = CANVAS_EMU, under = false): SlideOut {
   const layout = s.layout ? (layouts.get(s.layout) ?? null) : null;
   const map = layout ? (maps.get(layout.name) ?? null) : null;
   const parts: PartValue[] = [];
@@ -150,7 +161,7 @@ function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, ma
   const used = new Set(s.items.map((i) => i.id));
   for (const v of s.parts) {
     const ours = map?.parts.get(v.part);
-    if (ours && !parts.some((p) => p.part === ours)) {
+    if (ours && !parts.some((p) => p.part === ours) && fitsPart(v, map!.layout, ours)) {
       if (map!.own) parts.push({ ...v, part: ours });
       else {
         // A foreign layout's part keeps where the file put it and how large its text is,
@@ -180,9 +191,15 @@ function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, ma
   // the ground of its look (its layout's background is the backdrop's).
   const bg = ground !== null ? s.background : undefined;
   const whole = { x: 0, y: 0, w: size.w, h: size.h };
-  if (bg?.picture) extra.unshift({ kind: "picture", id: "layer.background", frame: whole, picture: bg.picture, alt: "", behind: true });
+  // With a backdrop of looks (`under`), the look draws it in place of its own background,
+  // under its master's and layout's drawing, as the file shows it.
+  let own: SlideOut["ground"];
+  if (under && bg?.picture) own = { picture: bg.picture };
+  else if (under && bg?.color && brand && hexOf(bg.color, brand) !== ground) own = { color: `#${hexOf(bg.color, brand).toLowerCase()}` };
+  else if (under) own = undefined;
+  else if (bg?.picture) extra.unshift({ kind: "picture", id: "layer.background", frame: whole, picture: bg.picture, alt: "", behind: true });
   else if (bg?.color && brand && hexOf(bg.color, brand) !== ground) extra.unshift({ kind: "shape", id: "layer.background", shape: "rect", frame: whole, fill: bg.color, stroke: null, weight: 0, radius: 0, behind: true });
-  return { id, layout: map?.layout ?? null, own: !!map, ...(map && !map.own ? { foreign: true } : {}), parts, items: scaleItems([...extra, ...s.items], scale), notes: s.notes, hidden: s.hidden };
+  return { id, layout: map?.layout ?? null, own: !!map, ...(map && !map.own ? { foreign: true } : {}), parts, items: scaleItems([...extra, ...s.items], scale), notes: s.notes, hidden: s.hidden, ...(own ? { ground: own } : {}) };
 }
 
 // ---- the backdrop's looks ----
@@ -381,6 +398,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
   if (twins.length) files.set("fonts.css", twinsCss(twins));
   const dependencies = Object.fromEntries(twins.map((t) => [t.pkg, t.range]));
   const env: WriteEnv = { brand: deck.brand, pictures: new Map(), files, chartItems: new Set(), ...(opts.drawCarried ? { drawCarried: (slide, item) => opts.drawCarried!(deck, slide, item) } : {}) };
+  if (scale.k !== 1 || scale.dx || scale.dy) env.fit = (r) => fitRect(r, scale);
 
   // The backdrop: the default one for a file of ours; else the file's masters and layouts,
   // each look once (see looksOf), or none when they draw nothing but the brand's ground.
@@ -406,7 +424,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
   const firstLook = looks?.looks[0]?.name;
   const mapped = deck.slides.map((s, i) => {
     if (s.carried) return null;
-    const out = asOurs(s, "", layouts, maps, scale, looks ? looks.ground[i]! : null, deck.brand, size);
+    const out = asOurs(s, "", layouts, maps, scale, looks ? looks.ground[i]! : null, deck.brand, size, backdrop === "picture");
     const look = looks?.bySlide[i];
     return backdrop === "picture" && look && look !== firstLook ? { ...out, look } : out;
   });
