@@ -11,6 +11,7 @@ import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { emuToPx, szToPx } from "../emu";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
 import { REL } from "../opc";
+import { STATE_KEY } from "../state";
 import { attr, intAttr, kid, kids, path, rawElement, textOf, type XmlEl } from "../xml";
 import { openPackage, PptxError, safeHref, type PackageReader, type Rel } from "./package";
 import { lineHeightOf, trackingOf } from "../write/text";
@@ -22,8 +23,9 @@ import type { ZipLimits } from "../zip";
 export interface ReadReport {
   /** The file's slide size in EMU (the canvas is 12192000x6858000). */
   size: { w: number; h: number };
-  /** Whether the file carries a manifest of ours. */
-  manifest: { deck: string } | null;
+  /** Whether the file carries a manifest of ours: the deck it came from, and per slide it
+   *  held then the state of its pieces (see state.ts), all of it untrusted. */
+  manifest: { deck: string; slides: Array<{ id: string; state: Map<string, string> }> } | null;
   slides: Array<{
     id: string;
     /** How the slide's id was found; null: a new slide. */
@@ -46,6 +48,7 @@ interface ManifestSlide {
   sldId: number | null;
   layout: string;
   items: Map<number, string>;
+  state: Map<string, string>;
   carried: { why: string; file: string; sha256: string; text: string } | null;
 }
 
@@ -85,6 +88,12 @@ function readManifest(root: XmlEl): Manifest | null {
       const shape = intAttr(it, "shape");
       if (iid && shape !== undefined && shape > 0) items.set(shape, iid);
     }
+    const state = new Map<string, string>();
+    for (const st of kids(s, "lst:state")) {
+      const key = attr(st, "key") ?? "";
+      const hash = attr(st, "hash") ?? "";
+      if (STATE_KEY.test(key) && /^[0-9a-f]{32}$/.test(hash) && state.size < 10_000) state.set(key, hash);
+    }
     const c = kid(s, "lst:carried");
     const sum = attr(c, "sha256") ?? "";
     slides.push({
@@ -92,6 +101,7 @@ function readManifest(root: XmlEl): Manifest | null {
       sldId: intAttr(s, "sldId") ?? null,
       layout: cap(attr(s, "layout"), 64),
       items,
+      state,
       carried: c ? { why: cap(attr(c, "why"), 500), file: cap(attr(c, "file"), 300), sha256: /^[0-9a-f]{64}$/.test(sum) ? sum : "", text: textOf(c).slice(0, CARRIED_TEXT_MAX) } : null,
     });
   }
@@ -128,6 +138,8 @@ interface Ctx {
   brand: BrandModel;
   clrMap: Record<string, string>;
   notes: string[];
+  /** Whether a chart is one the reader's caller keeps as a chart (else it is carried). */
+  coreChart?: (chart: ChartModel) => boolean;
 }
 
 function colorOf(fill: XmlEl | undefined, c: Ctx): Color | null {
@@ -482,7 +494,8 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null) {
     if (el.name === "p:graphicFrame") {
       const gd = path(el, "a:graphic", "a:graphicData");
       const chartRel = relOf(rels, attr(kid(gd, "c:chart"), "r:id"));
-      const chart = chartRel?.part ? chartOf(c, chartRel.part) : null;
+      const read = chartRel?.part ? chartOf(c, chartRel.part) : null;
+      const chart = read && (!c.coreChart || c.coreChart(read)) ? read : null;
       if (!chart || !frame) {
         out(chartRel ? "a chart of a kind the core does not draw" : `an object the core does not draw (${(attr(gd, "uri") ?? "").split("/").pop()})`);
         continue;
@@ -564,7 +577,7 @@ function backgroundOf(c: Ctx, bg: XmlEl | undefined, rels: readonly Rel[]): { co
 // ---- the deck ----
 
 /** Read a .pptx into the deck model. Throws PptxError for a file it will not read. */
-export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSlides?: ReadonlySet<string> } = {}): ReadResult {
+export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSlides?: ReadonlySet<string>; coreChart?: (chart: ChartModel) => boolean } = {}): ReadResult {
   const pkg = openPackage(bytes, opts.limits);
   const main = pkg.rootRels().find((r) => r.type === REL.officeDocument && r.part);
   if (!main?.part || !/presentationml\.(presentation|slideshow|template)\.main\+xml$/.test(pkg.contentType(main.part) ?? "")) throw new PptxError("not a presentation");
@@ -641,11 +654,23 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     fonts: { heading, body, mono: mt?.mono ?? "monospace" },
     typeScale: { title: pxOf("p:titleStyle", "a:lvl1pPr") ?? 44, body: bodyPx, detail: pxOf("p:bodyStyle", "a:lvl2pPr") ?? bodyPx, kicker: mt?.kicker ?? Math.round(bodyPx * 0.6) },
   };
-  const c: Ctx = { pkg, brand, clrMap, notes };
+  const c: Ctx = { pkg, brand, clrMap, notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
   const mbg = backgroundOf(c, kid(kid(master, "p:cSld"), "p:bg"), masterRels);
   const backdrop: DeckModel["backdrop"] = { color: mbg && mbg !== "carry" && mbg.color ? mbg.color : { rgb: brand.bg } };
   if (mbg && mbg !== "carry" && mbg.picture) backdrop.picture = mbg.picture;
   if (mbg === "carry") notes.push("the master's background is drawn in a way the core does not read; its colour is the brand's ground");
+
+  // The master's own places: a layout's placeholder without a frame of its own sits where
+  // the master's of its kind does.
+  const masterFrames = new Map<string, Rect>();
+  for (const sp of kids(path(master, "p:cSld", "p:spTree"), "p:sp")) {
+    const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
+    const frame = rectOf(path(sp, "p:spPr", "a:xfrm"));
+    if (!ph || !frame) continue;
+    const t = attr(ph, "type") ?? "body";
+    const kind = t === "ctrTitle" || t === "title" ? "title" : t === "obj" || t === "subTitle" || t === "pic" || t === "chart" ? "body" : t;
+    if (!masterFrames.has(kind)) masterFrames.set(kind, frame);
+  }
 
   // Layouts, in the master's order.
   const layouts: LayoutModel[] = [];
@@ -662,9 +687,12 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     const placeholders: PlaceholderModel[] = [];
     for (const sp of kids(path(lay, "p:cSld", "p:spTree"), "p:sp")) {
       const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
-      const frame = rectOf(path(sp, "p:spPr", "a:xfrm"));
-      if (!ph || !frame) continue;
-      const type = (attr(ph, "type") ?? "body") as PlaceholderModel["type"];
+      if (!ph) continue;
+      // A content placeholder (`obj`, or no type) holds text like a body.
+      const raw = attr(ph, "type") ?? "body";
+      const frame = rectOf(path(sp, "p:spPr", "a:xfrm")) ?? masterFrames.get(raw === "ctrTitle" || raw === "title" ? "title" : "body");
+      if (!frame) continue;
+      const type = (raw === "obj" ? "body" : raw) as PlaceholderModel["type"];
       if (!["title", "ctrTitle", "subTitle", "body", "pic", "chart"].includes(type)) continue;
       const lv = levelsOf(path(sp, "p:txBody", "a:lstStyle"), c);
       const l0 = full(lv[0] ?? {}, { size: bodyPx, font: "body" });
@@ -707,7 +735,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     return id;
   };
 
-  const report: ReadReport = { size: { w: intAttr(sz, "cx") ?? 0, h: intAttr(sz, "cy") ?? 0 }, manifest: manifest ? { deck: manifest.deck } : null, slides: [], notes };
+  const report: ReadReport = { size: { w: intAttr(sz, "cx") ?? 0, h: intAttr(sz, "cy") ?? 0 }, manifest: manifest ? { deck: manifest.deck, slides: manifest.slides.map((m) => ({ id: m.id, state: m.state })) } : null, slides: [], notes };
   const slides: SlideModel[] = raw.map((r, i) => {
     const match = matches[i]!;
     const id = match.id ?? newSlideId();

@@ -8,3 +8,5 @@ export { DECK_TAG, MANIFEST_NS, SLIDE_TAG, carriedXmlPath, itemId, matchItems, m
 export { TONE_SLOT, alphaOf, colorXml, hex6, schemeOf, toneOfHex, toneOfSlot } from "./colors";
 export { writePptx, xfrmXml, type WriteReport, type Written } from "./write/deck";
 export { CARRIED_REASONS, WARNING_CODES, countSlides, isCarriedReason, reportLines, type Became, type CarriedEntry, type CarriedReason, type PptxReport, type ReportFont, type ReportSlide, type ReportWarning } from "./report";
+export { KEPT_DIR, keptFiles, readKept, type Kept, type KeptMeta, type StandIn } from "./carried";
+export { slidePieces, slideState, stateHash } from "./state";

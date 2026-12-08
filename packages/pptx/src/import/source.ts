@@ -1,0 +1,640 @@
+// One slide of the deck model as deck source: a layout slide (the layout's props, the
+// `parts` it overrides, its free layer) or a slide of the free layer alone, its pictures as
+// files of the deck, its charts as the registry's own, its notes. The rule of every writer
+// of deck source holds here: values from the file are written only as JSON literals, and
+// the only code is the slide's own imports and the bindings they make, named by us.
+//
+// Each value is written so the export reads it back as it was: a title's size is left to
+// the layout when the layout picks the same size for those words, a free item states only
+// what differs from the look it draws, a picture's cut becomes the focus and zoom that cut
+// it the same way. What the deck's closed sets cannot hold (a colour that is no tone of the
+// brand, a stroke between two weights) is rounded to the nearest it can and reported.
+
+import { LAYER_LOOKS, serialiseRich, stepPx, type LayerLook, type PartOverride, type TextTone } from "@liebstoeckel/components/markup";
+import type { BrandModel, CarriedItem, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TextItem, TextStyle } from "../model";
+import { EMU_PER_PX } from "../emu";
+import { sha256 } from "../ids";
+import { CHART_BINDINGS, SPARKLINE_BINDING, type ChartBinding } from "../spec/charts";
+import { layerLiteral, type LayerItemSpec } from "../spec/layer";
+import { headingPx, LAYOUTS, quotePx } from "../source/layouts";
+import { LOOK_STYLE, RADIUS_PX, TEXT_PX, WEIGHT_PX, textHeight } from "../source/layer";
+import { pictureSize, placePicture } from "../source/pictures";
+import { paragraphsOf, plain } from "../source/text";
+import { sizeMarks } from "../read/deck";
+
+/** A slide as the import writes it: our layout (or none) and its parts by our names. */
+export interface SlideOut {
+  /** The slide's id, its file's stem. */
+  id: string;
+  layout: string | null;
+  /** The parts keep their places and sizes as overrides (a file of ours, or a layout
+   *  mapped from another file's). */
+  own: boolean;
+  /** The layout was mapped from another file's: its empty lines are dropped. */
+  foreign?: boolean;
+  parts: PartValue[];
+  /** The free layer; carried items stand in as a picture or a marked box. */
+  items: Item[];
+  notes: string;
+  hidden: boolean;
+}
+
+/** What the slides of one import share: the brand (for the nearest tone), the pictures
+ *  written so far (by digest, so one picture is one file), the deck's files, the registry
+ *  charts the slides use, and what draws a carried element. */
+export interface WriteEnv {
+  brand: BrandModel;
+  pictures: Map<string, string>;
+  /** Deck-relative path to contents: everything the import writes. */
+  files: Map<string, string | Uint8Array>;
+  /** Registry items the slides need (`bar-chart`). */
+  chartItems: Set<string>;
+  /** A picture of a carried element, or null when nothing can draw one. */
+  drawCarried?: (slide: string, item: CarriedItem) => Picture | null;
+}
+
+/** A carried element as the slide holds it now. */
+export interface StandInfo {
+  id: string;
+  why: string;
+  item: CarriedItem;
+  /** The free layer item standing in, or null when it has no place on the slide. */
+  stand: { kind: "image" | "shape"; x: number; y: number; w: number; h: number; picture?: string } | null;
+  drawn: boolean;
+}
+
+export interface SlideWritten {
+  file: string;
+  text: string;
+  /** Values rounded to what the deck can hold, in words. */
+  simplified: string[];
+  carried: StandInfo[];
+}
+
+/** EMU as canvas pixels, to four places (a whole EMU comes back from them). */
+export const px = (emu: number): number => Math.round((emu / EMU_PER_PX) * 10000) / 10000;
+
+const EXT: Record<Picture["contentType"], string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
+
+/** A paragraph's runs as the inline markup. Spaces at the edges of a marked run move out
+ *  of it, so the markup's delimiters sit against words (`**Note:** *this*`, where
+ *  `**Note: ***this*` would not read back). */
+export function markupOf(p: Paragraph): string {
+  const runs: Array<{ text: string; marks: Record<string, unknown> }> = [];
+  for (const r of p.runs) {
+    const marked = Object.keys(r.marks).length > 0;
+    const m = marked ? /^(\s*)([\s\S]*?)(\s*)$/.exec(r.text) : null;
+    if (!m || !m[2]) {
+      runs.push({ text: r.text, marks: { ...r.marks } });
+      continue;
+    }
+    if (m[1]) runs.push({ text: m[1], marks: {} });
+    runs.push({ text: m[2], marks: { ...r.marks } });
+    if (m[3]) runs.push({ text: m[3], marks: {} });
+  }
+  return serialiseRich(runs as Parameters<typeof serialiseRich>[0]);
+}
+/** Paragraphs as a text value, one line each. */
+export const textOf = (paras: readonly Paragraph[]): string => paras.map(markupOf).join("\n");
+
+/** Points and their detail lines as a layout's bullets. */
+export function bulletsOf(paras: readonly Paragraph[], dropEmpty: boolean): Array<string | { text: string; detail?: string }> {
+  const out: Array<string | { text: string; detail?: string }> = [];
+  for (const p of paras) {
+    const t = markupOf(p);
+    if (dropEmpty && !plain(t).trim()) continue;
+    const last = out[out.length - 1];
+    if (p.level === 1 && last !== undefined) {
+      if (typeof last === "string") out[out.length - 1] = { text: last, detail: t };
+      else last.detail = last.detail ? `${last.detail}\n${t}` : t;
+    } else out.push(t);
+  }
+  return out;
+}
+
+/** The tone of a colour: its own, or the brand's nearest. */
+export function toneNear(c: Color, brand: BrandModel): { tone: TextTone; exact: boolean } {
+  if ("tone" in c) return { tone: c.tone, exact: c.alpha === undefined };
+  const rgb = (h: string) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const want = rgb(c.rgb);
+  let best: TextTone = "text";
+  let dist = Infinity;
+  for (const [t, hex] of Object.entries(brand.tones) as Array<[TextTone, string]>) {
+    const have = rgb(hex);
+    const d = have.reduce((s, v, i) => s + (v - want[i]!) ** 2, 0);
+    if (d < dist) {
+      dist = d;
+      best = t;
+    }
+  }
+  return { tone: best, exact: false };
+}
+
+const near = <K extends string>(table: Readonly<Record<K, number>>, v: number): K => (Object.entries(table) as Array<[K, number]>).reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[0];
+
+/** The step from `base` that draws `size`, the nearest when none does. */
+function stepFor(size: number, base: number): { step?: number; exact: boolean } {
+  if (Math.round(size) === Math.round(base)) return { exact: true };
+  let best = 0;
+  for (let st = -4; st <= 8; st++) {
+    if (stepPx(base, st) === Math.round(size)) return { step: st, exact: true };
+    if (Math.abs(stepPx(base, st) - size) < Math.abs(stepPx(base, best) - size)) best = st;
+  }
+  return best ? { step: best, exact: false } : { exact: false };
+}
+
+/** Slide-local state while writing one slide: its imports and what was rounded. */
+class SlideCtx {
+  readonly pictures = new Map<string, string>();
+  readonly charts = new Map<string, ChartBinding>();
+  readonly simplified: string[] = [];
+  readonly carried: StandInfo[] = [];
+  constructor(
+    readonly slide: SlideOut,
+    readonly env: WriteEnv,
+  ) {}
+
+  /** The binding of a picture, written to the deck's assets once. */
+  picture(p: Picture, hint: string): string {
+    const key = sha256(p.data);
+    let path = this.env.pictures.get(key);
+    if (!path) {
+      const base = `assets/${this.slide.id}-${hint.replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture"}`;
+      path = `${base}.${EXT[p.contentType]}`;
+      for (let n = 2; this.env.files.has(path); n++) path = `${base}-${n}.${EXT[p.contentType]}`;
+      this.env.files.set(path, p.data);
+      this.env.pictures.set(key, path);
+    }
+    let binding = this.pictures.get(path);
+    if (!binding) {
+      binding = `picture${this.pictures.size + 1}`;
+      this.pictures.set(path, binding);
+    }
+    return binding;
+  }
+
+  /** The binding of a registry chart's component. */
+  chart(kind: ChartModel["kind"]): string {
+    const b = kind === "sparkline" ? SPARKLINE_BINDING : CHART_BINDINGS[kind];
+    this.charts.set(b.component, b);
+    this.env.chartItems.add(b.item);
+    return b.component;
+  }
+
+  rounded(what: string): void {
+    if (!this.simplified.includes(what)) this.simplified.push(what);
+  }
+
+  tone(c: Color | null | undefined): TextTone | undefined {
+    if (!c) return undefined;
+    const t = toneNear(c, this.env.brand);
+    if (!t.exact) this.rounded("rgb" in c ? `a colour (#${c.rgb}) that is no tone of the brand, drawn in its nearest tone (${t.tone})` : "a colour's transparency");
+    return t.tone;
+  }
+}
+
+// ---- charts ----
+
+const numOr = (s: string): number | string => (/^-?\d+(?:\.\d+)?$/.test(s.trim()) ? Number(s) : s);
+
+/** Whether the deck holds a chart as one of its registry charts. */
+export function chartFits(c: ChartModel): boolean {
+  if (!c.series.length || !c.categories.length) return false;
+  if (c.kind === "line") return true;
+  if (c.series.length !== 1) return false;
+  if (c.kind === "sparkline") return c.series[0]!.values.every((v) => v !== null);
+  return true;
+}
+
+/** A chart's rows in the registry chart's own schema. */
+export function chartRows(c: ChartModel): unknown {
+  const s0 = c.series[0]!;
+  switch (c.kind) {
+    case "bar":
+    case "horizontal-bar":
+    case "donut":
+      return c.categories.map((label, i) => ({ label, value: s0.values[i] ?? null }));
+    case "area":
+      return c.categories.map((x, i) => ({ x: numOr(x), y: s0.values[i] ?? null }));
+    case "line":
+      return c.series.map((s) => ({ label: s.name, points: c.categories.flatMap((x, i) => (s.values[i] === null || s.values[i] === undefined ? [] : [{ x: numOr(x), y: s.values[i] }])) }));
+    case "sparkline":
+      return s0.values;
+  }
+}
+
+// ---- the free layer ----
+
+const ITEM_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
+
+/** Free layer ids for the slide's items: the id after `layer.`, made a short name. */
+function layerIds(items: readonly Item[]): string[] {
+  const taken = new Set<string>();
+  return items.map((it, k) => {
+    const raw = it.id.startsWith("layer.") ? it.id.slice(6) : it.id;
+    let id = ITEM_ID.test(raw) ? raw : raw.replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+/, "").slice(0, 32) || `item-${k + 1}`;
+    if (!ITEM_ID.test(id)) id = `item-${k + 1}`;
+    const base = id;
+    for (let n = 2; taken.has(id); n++) id = `${base.slice(0, 28)}-${n}`;
+    taken.add(id);
+    return id;
+  });
+}
+
+const box = (r: Rect) => ({ x: px(r.x), y: px(r.y), w: px(r.w) });
+
+function textItem(it: TextItem, id: string, ctx: SlideCtx): LayerItemSpec {
+  const flat = it.paragraphs.some((p) => p.level === 1);
+  if (flat) ctx.rounded("a text box's second level, written as plain lines");
+  const text = textOf(it.paragraphs);
+  const s = it.style;
+  type Pick = { look?: LayerLook; base: TextStyle; cost: number };
+  const fits: Pick[] = [];
+  for (const look of [undefined, ...LAYER_LOOKS] as Array<LayerLook | undefined>) {
+    const base: TextStyle = look ? LOOK_STYLE[look] : { size: TEXT_PX, font: "body", color: { tone: "text" } };
+    if (base.font !== s.font || !!base.caps !== !!s.caps || (base.bold && !s.bold) || (base.italic && !s.italic)) continue;
+    const st = stepFor(s.size, base.size);
+    let cost = (look ? 1 : 0) + (st.step ? 1 : 0) + (st.exact ? 0 : 10);
+    const tone = s.color && "tone" in s.color ? s.color.tone : null;
+    const baseTone = base.color && "tone" in base.color ? base.color.tone : null;
+    if (tone !== baseTone) cost++;
+    if (s.bold && !base.bold) cost++;
+    if (s.italic && !base.italic) cost++;
+    fits.push({ ...(look ? { look } : {}), base, cost });
+  }
+  const pick = fits.sort((a, b) => a.cost - b.cost)[0] ?? { base: { size: TEXT_PX, font: "body", color: { tone: "text" } } as TextStyle, cost: 99 };
+  if (!fits.length) ctx.rounded("a text box in a face or case the deck's looks do not draw");
+  const out: LayerItemSpec & { kind: "text" } = { id, kind: "text", ...box(it.frame), text };
+  if (pick.look) out.look = pick.look;
+  const st = stepFor(s.size, pick.base.size);
+  if (!st.exact) ctx.rounded(`a text size (${s.size}px) between the deck's steps, drawn at the nearest`);
+  if (st.step) out.step = st.step;
+  const baseTone = pick.base.color && "tone" in pick.base.color ? pick.base.color.tone : null;
+  const tone = ctx.tone(s.color);
+  if (tone && tone !== baseTone) out.tone = tone;
+  const align = s.align ?? (it.paragraphs.length && it.paragraphs.every((p) => p.align === it.paragraphs[0]!.align) ? it.paragraphs[0]!.align : undefined);
+  if (align) out.align = align;
+  if (s.bold && !pick.base.bold) out.bold = true;
+  if (s.italic && !pick.base.italic) out.italic = true;
+  const size = st.step ? stepPx(pick.base.size, st.step) : pick.base.size;
+  const h = px(it.frame.h);
+  if (h !== textHeight(paragraphsOf(text), size, Math.max(1, out.w))) out.h = h;
+  if (it.behind) out.behind = true;
+  return out;
+}
+
+/** The fit, focus and zoom that place a picture as the item does. */
+function placement(it: { picture: Picture; frame: Rect; crop?: PictureItem["crop"] }, ctx: SlideCtx): { fit?: "contain"; focus?: string; zoom?: number } {
+  const size = pictureSize(it.picture);
+  if (!size || !size.w || !size.h || !it.frame.w || !it.frame.h) return {};
+  const frame = { ...it.frame, w: Math.abs(it.frame.w), h: Math.abs(it.frame.h) };
+  if (!it.crop) {
+    if (placePicture(it.picture, frame).crop) ctx.rounded("a picture stretched to its frame, shown cut to fill it instead");
+    return {};
+  }
+  const pa = size.w / size.h;
+  const fa = frame.w / frame.h;
+  const sw0 = pa > fa ? fa / pa : 1;
+  const sw = 1 - (it.crop.l + it.crop.r) / 100000;
+  const sh = 1 - (it.crop.t + it.crop.b) / 100000;
+  const zoom = Math.min(4, Math.max(1, sw0 / Math.max(sw, 1e-6)));
+  const fx = 1 - sw > 1e-6 ? it.crop.l / 100000 / (1 - sw) : 0.5;
+  const fy = 1 - sh > 1e-6 ? it.crop.t / 100000 / (1 - sh) : 0.5;
+  const r = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
+  const crop = it.crop;
+  const miss = (o: { focus?: string; zoom?: number }) => {
+    const back = placePicture(it.picture, frame, "cover", o.focus, o.zoom ?? 1).crop ?? { l: 0, t: 0, r: 0, b: 0 };
+    return (["l", "t", "r", "b"] as const).reduce((m, k) => Math.max(m, Math.abs(back[k] - crop[k])), 0);
+  };
+  // The shortest numbers that cut the picture exactly as the file does.
+  let best: { focus?: string; zoom?: number } = {};
+  let bestMiss = Infinity;
+  for (const d of [0, 1, 2, 4]) {
+    const o: { focus?: string; zoom?: number } = {};
+    if (r(fx * 100, d) !== 50 || r(fy * 100, d) !== 50) o.focus = `${r(fx * 100, d)}% ${r(fy * 100, d)}%`;
+    if (r(zoom, d + 2) !== 1) o.zoom = r(zoom, d + 2);
+    const m = miss(o);
+    if (m < bestMiss) {
+      best = o;
+      bestMiss = m;
+    }
+    if (m === 0) break;
+  }
+  if (bestMiss > 1) ctx.rounded("a picture's cut, drawn as the nearest focus and zoom");
+  return best;
+}
+
+function pictureItem(it: PictureItem, id: string, ctx: SlideCtx): LayerItemSpec {
+  const binding = ctx.picture(it.picture, id);
+  const out: LayerItemSpec & { kind: "image" } = { id, kind: "image", src: { binding }, alt: it.alt, ...box(it.frame), ...placement(it, ctx) };
+  // Without a height the picture keeps its own proportions at its width.
+  const natural = placePicture(it.picture, { x: 0, y: 0, w: it.frame.w, h: it.frame.w }, "contain").frame;
+  const h = Math.round((natural.h / natural.w) * it.frame.w) || it.frame.w;
+  if (h !== it.frame.h || !pictureSize(it.picture)) out.h = px(it.frame.h);
+  if (it.behind) out.behind = true;
+  return out;
+}
+
+function shapeItem(it: ShapeItem, id: string, ctx: SlideCtx): LayerItemSpec {
+  const out: LayerItemSpec & { kind: "shape" } = { id, kind: "shape", shape: it.shape, ...box(it.frame) };
+  const line = it.shape === "line" || it.shape === "arrow";
+  const fill = line ? undefined : ctx.tone(it.fill);
+  const stroke = ctx.tone(it.stroke);
+  if (fill) out.fill = fill;
+  if (!stroke) {
+    if (line || !fill) out.stroke = "none";
+  } else if (line ? stroke !== "accent" : fill || stroke !== "accent") out.stroke = stroke;
+  if (stroke) {
+    const w = near(WEIGHT_PX, it.weight);
+    if (WEIGHT_PX[w] !== Math.round(it.weight)) ctx.rounded(`a line ${it.weight}px wide, drawn ${w}`);
+    if (w !== "regular") out.weight = w;
+  }
+  if (it.shape === "rect" && it.radius) {
+    const r = near(RADIUS_PX, it.radius);
+    if (RADIUS_PX[r] !== Math.round(it.radius)) ctx.rounded(`a corner radius of ${it.radius}px, drawn ${r}`);
+    if (r !== "none") out.radius = r;
+  }
+  const h = px(it.frame.h);
+  if (line ? h !== 0 : h !== out.w) out.h = h;
+  if (it.behind) out.behind = true;
+  return out;
+}
+
+function chartItem(it: ChartItem, id: string, ctx: SlideCtx): LayerItemSpec {
+  const out: LayerItemSpec & { kind: "chart" } = { id, kind: "chart", chart: { binding: ctx.chart(it.chart.kind) }, data: chartRows(it.chart) as Array<Record<string, unknown>>, ...box(it.frame) };
+  if (it.frame.h !== Math.round(it.frame.w * 0.7) && Math.round(px(it.frame.h)) !== Math.round(out.w * 0.7)) out.h = px(it.frame.h);
+  else if (px(it.frame.h) !== Math.round(out.w * 0.7)) out.h = px(it.frame.h);
+  if (it.behind) out.behind = true;
+  return out;
+}
+
+const norm = (r: Rect): Rect => ({ x: Math.min(r.x, r.x + r.w), y: Math.min(r.y, r.y + r.h), w: Math.abs(r.w), h: Math.abs(r.h) });
+
+function carriedItem(it: CarriedItem, id: string, ctx: SlideCtx): LayerItemSpec | null {
+  const frame = norm(it.frame);
+  const pic = it.picture ?? ctx.env.drawCarried?.(ctx.slide.id, it) ?? null;
+  const info: StandInfo = { id: `layer.${id}`, why: it.why, item: it, stand: null, drawn: !!pic };
+  ctx.carried.push(info);
+  if (!frame.w || !frame.h) return null;
+  if (pic) {
+    const binding = ctx.picture(pic, id);
+    info.stand = { kind: "image", x: px(frame.x), y: px(frame.y), w: px(frame.w), h: px(frame.h), picture: sha256(pic.data) };
+    return { id, kind: "image", src: { binding }, alt: it.why, x: info.stand.x, y: info.stand.y, w: info.stand.w, h: info.stand.h, ...(placePicture(pic, frame).crop ? { fit: "contain" as const } : {}), ...(it.behind ? { behind: true } : {}) };
+  }
+  // Nothing draws it: a marked box in its place, its XML still kept.
+  info.stand = { kind: "shape", x: px(frame.x), y: px(frame.y), w: px(frame.w), h: px(frame.h) };
+  return { id, kind: "shape", shape: "rect", stroke: "muted", weight: "thin", x: info.stand.x, y: info.stand.y, w: info.stand.w, h: info.stand.h, ...(it.behind ? { behind: true } : {}) };
+}
+
+function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
+  const ids = layerIds(items);
+  const out: LayerItemSpec[] = [];
+  items.forEach((it, k) => {
+    const id = ids[k]!;
+    switch (it.kind) {
+      case "text":
+        out.push(textItem(it, id, ctx));
+        return;
+      case "picture":
+        out.push(pictureItem(it, id, ctx));
+        return;
+      case "shape":
+        out.push(shapeItem(it, id, ctx));
+        return;
+      case "chart":
+        out.push(chartItem(it, id, ctx));
+        return;
+      case "carried": {
+        const s = carriedItem(it, id, ctx);
+        if (s) out.push(s);
+      }
+    }
+  });
+  // Behind items first: the layer draws them in list order under the layout's parts.
+  return [...out.filter((x) => x.behind), ...out.filter((x) => !x.behind)];
+}
+
+// ---- layout slides ----
+
+type Value = unknown | { code: string };
+const code = (c: string): { code: string } => ({ code: c });
+const isCode = (v: unknown): v is { code: string } => !!v && typeof v === "object" && "code" in (v as object) && Object.keys(v as object).length === 1;
+
+/** A layout's props from its parts, our layout's way round. */
+function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]>; children?: string } {
+  const layout = s.layout!;
+  const spec = LAYOUTS[layout]!;
+  const part = (n: string) => s.parts.find((p) => p.part === n);
+  const paras = (n: string) => {
+    const c = part(n)?.content;
+    return c && "paragraphs" in c ? c.paragraphs : null;
+  };
+  const md = (n: string) => {
+    const p = paras(n);
+    return p ? textOf(p) : undefined;
+  };
+  const props: Array<[string, Value]> = [];
+  const put = (name: string, v: Value | undefined) => {
+    if (v !== undefined) props.push([name, v]);
+  };
+  // Split a line of runs at a separator run (a byline and its date, a contact and its URL).
+  const split = (n: string, sepText: string): [string | undefined, string | undefined] => {
+    const p = paras(n);
+    if (!p?.length) return [undefined, undefined];
+    const runs = p[0]!.runs;
+    const at = runs.findIndex((r) => r.text === sepText);
+    if (at < 0) return [textOf(p), undefined];
+    return [markupOf({ level: 0, runs: runs.slice(0, at) }) || undefined, markupOf({ level: 0, runs: runs.slice(at + 1) }) || undefined];
+  };
+  const titleText = plain(md("title") ?? md("quote") ?? "");
+  const auto = new Map<string, number>();
+  let children: string | undefined;
+
+  switch (layout) {
+    case "TitleSlide": {
+      put("kicker", md("kicker"));
+      put("title", md("title"));
+      put("subtitle", md("subtitle"));
+      const [byline, date] = split("byline", "  •  ");
+      put("byline", byline);
+      put("date", date);
+      auto.set("title", headingPx(titleText, "hero"));
+      break;
+    }
+    case "SectionSlide": {
+      const index = md("index");
+      if (index !== undefined && /^\d{1,4}$/.test(plain(index).trim())) put("index", Number(plain(index).trim()));
+      put("title", md("title"));
+      put("subtitle", md("subtitle"));
+      auto.set("title", headingPx(titleText, "hero"));
+      break;
+    }
+    case "BulletsSlide": {
+      put("kicker", md("kicker"));
+      put("title", md("title") ?? "");
+      const list = bulletsOf(paras("bullets") ?? [], !!s.foreign);
+      put("bullets", list);
+      const load = list.reduce<number>((n, b) => n + plain(typeof b === "string" ? b : b.text).length + plain(typeof b === "string" ? "" : b.detail).length, 0);
+      const heavy = (load > 520 && list.length >= 4) || list.length > 8;
+      const dense = list.length > 4 || list.some((b) => typeof b !== "string" && !!b.detail);
+      auto.set("title", headingPx(titleText, heavy ? "medium" : "large"));
+      auto.set("bullets", heavy ? 16 : dense ? 20 : 24);
+      break;
+    }
+    case "TwoColumnSlide": {
+      put("kicker", md("kicker"));
+      put("title", md("title") ?? "");
+      for (const side of ["left", "right"] as const) {
+        const col: Record<string, unknown> = {};
+        const heading = md(`${side}.heading`);
+        if (heading !== undefined) col.heading = heading;
+        const list = bulletsOf(paras(side) ?? [], !!s.foreign);
+        if (list.length) col.bullets = list;
+        put(side, col);
+      }
+      auto.set("title", headingPx(titleText, "medium"));
+      break;
+    }
+    case "QuoteSlide": {
+      put("quote", md("quote") ?? "");
+      const [by, role] = split("attribution", "  ");
+      put("attribution", by);
+      if (role !== undefined) {
+        const runs = paras("attribution")![0]!.runs;
+        const at = runs.findIndex((r) => r.text === "  ");
+        const plainRole = runs.slice(at + 1).map((r) => {
+          const { tone, step, ...marks } = r.marks;
+          return { text: r.text, marks: { ...marks, ...(tone && tone !== "muted" ? { tone } : {}), ...(step !== undefined && step !== -1 ? { step } : {}) } };
+        });
+        put("role", markupOf({ level: 0, runs: plainRole }));
+      }
+      auto.set("quote", quotePx(titleText.length));
+      break;
+    }
+    case "BigStatSlide": {
+      put("kicker", md("kicker"));
+      put("title", md("title"));
+      const value = md("stat.0");
+      if (value !== undefined) {
+        const shown = plain(value);
+        const m = /^(\D*?)(-?\d+(?:\.(\d+))?)(\D*)$/.exec(shown);
+        const stat: Record<string, unknown> = m && shown === value ? { value: Number(m[2]), ...(m[1] ? { prefix: m[1] } : {}), ...(m[3] ? { decimals: m[3].length } : {}), ...(m[4] ? { suffix: m[4] } : {}) } : { value };
+        stat.label = md("stat.0.label") ?? "";
+        const note = md("stat.0.note");
+        if (note !== undefined) stat.note = note;
+        put("stats", [stat]);
+      }
+      const aside = part("aside")?.content;
+      if (aside && "chart" in aside && chartFits(aside.chart)) {
+        const comp = ctx.chart("sparkline");
+        put("aside", code(`<${comp} data={${JSON.stringify(chartRows({ ...aside.chart, kind: "sparkline" }))}} width={${SPARKLINE_BINDING.width}} height={${SPARKLINE_BINDING.height}} />`));
+      }
+      auto.set("title", headingPx(titleText, "medium"));
+      break;
+    }
+    case "ChartSlide": {
+      put("kicker", md("kicker"));
+      put("title", md("title") ?? "");
+      put("insight", md("insight"));
+      const c = part("chart")?.content;
+      if (c && "chart" in c && chartFits(c.chart)) {
+        const comp = ctx.chart(c.chart.kind);
+        const b = c.chart.kind === "sparkline" ? SPARKLINE_BINDING : CHART_BINDINGS[c.chart.kind];
+        children = `<${comp} data={${JSON.stringify(chartRows(c.chart))}} width={${b.width}} height={${b.height}} />`;
+      }
+      break;
+    }
+    case "ImageSlide": {
+      put("kicker", md("kicker"));
+      put("title", md("title") ?? "");
+      put("caption", md("caption"));
+      const v = part("image");
+      if (v && "picture" in v.content) {
+        const binding = ctx.picture(v.content.picture, "image");
+        const holder = spec.placeholders.find((p) => p.part === "image")!.frame;
+        // The layout places the picture: `contain` when the file shows all of it in a frame
+        // of its proportions inside the layout's, else a cut around a focus.
+        const fields: string[] = [`src: ${binding}`, `alt: ${JSON.stringify(v.content.alt)}`];
+        if (s.own && v.frame && (v.frame.w !== holder.w || v.frame.h !== holder.h)) fields.push(`fit: "contain"`);
+        put("image", code(`{ ${fields.join(", ")} }`));
+      }
+      auto.set("title", headingPx(titleText, "medium"));
+      break;
+    }
+    case "ClosingSlide": {
+      put("title", md("title") ?? "");
+      put("subtitle", md("subtitle"));
+      const [contact, url] = split("contact", "  •  ");
+      put("contact", contact);
+      put("url", url);
+      auto.set("title", headingPx(titleText, "hero"));
+      break;
+    }
+  }
+
+  // A file of ours keeps what its slides override; a foreign file's places are its own.
+  if (s.own) {
+    const parts: Record<string, PartOverride> = {};
+    for (const v of s.parts) {
+      const base = spec.placeholders.find((p) => p.part === v.part);
+      if (!base) continue;
+      const o: PartOverride = {};
+      if (v.frame && v.part !== "image" && v.part !== "chart" && v.part !== "aside") {
+        const dx = px(v.frame.x - base.frame.x);
+        const dy = px(v.frame.y - base.frame.y);
+        if (dx) o.x = dx;
+        if (dy) o.y = dy;
+        if (v.frame.w !== base.frame.w) o.w = px(v.frame.w);
+        if (v.frame.h !== base.frame.h) o.h = px(v.frame.h);
+      }
+      const st = v.style ?? {};
+      const size = auto.get(v.part) ?? base.levels[0].size;
+      if (st.size !== undefined && st.size !== size) Object.assign(o, sizeMarks(st.size, size));
+      if (st.color) {
+        const tone = "tone" in st.color ? st.color.tone : ctx.tone(st.color);
+        if (tone) o.tone = tone;
+      }
+      if (st.align) o.align = st.align;
+      if (st.bold !== undefined) o.bold = st.bold;
+      if (st.italic !== undefined) o.italic = st.italic;
+      if (Object.keys(o).length) parts[v.part] = o;
+    }
+    if (Object.keys(parts).length) put("parts", parts);
+  }
+  return { props, ...(children ? { children } : {}) };
+}
+
+// ---- the slide file ----
+
+const componentName = (id: string) => `Slide${id.replace(/[^A-Za-z0-9]+(.)?/g, (_, c: string | undefined) => (c ?? "").toUpperCase()).replace(/^[^A-Za-z]+/, "").replace(/^./, (c) => c.toUpperCase()) || "Imported"}`;
+
+/** A value as a JSX attribute: a JSON literal, or our own code. */
+function attrLine(name: string, v: Value, indent: string): string {
+  if (isCode(v)) return `${indent}${name}={${v.code}}\n`;
+  return `${indent}${name}={${JSON.stringify(v, null, 2)!.split("\n").join(`\n${indent}`)}}\n`;
+}
+
+/** One slide as its deck source. */
+export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
+  const ctx = new SlideCtx(s, env);
+  const file = `slides/${s.id}.tsx`;
+  let element: string;
+  let named: string;
+  if (s.layout && LAYOUTS[s.layout]) {
+    const { props, children } = layoutProps(s, ctx);
+    const layer = layerSpecs(s.items, ctx);
+    if (layer.length) props.push(["layer", code(layerLiteral(layer, "      "))]);
+    named = s.layout;
+    const attrs = props.map(([n, v]) => attrLine(n, v, "      ")).join("");
+    element = children ? `    <${s.layout}\n${attrs}    >\n      ${children}\n    </${s.layout}>` : `    <${s.layout}\n${attrs}    />`;
+  } else {
+    named = "Layer";
+    element = `    <Layer items={${layerLiteral(layerSpecs(s.items, ctx), "    ")}} />`;
+  }
+  const imports = [`import { ${named} } from "@liebstoeckel/components";`];
+  for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
+  for (const b of ctx.charts.values()) imports.push(`import { ${b.component} } from "${b.module}";`);
+  const notes = s.notes ? `export const notes = ${JSON.stringify(s.notes)};\n\n` : "";
+  const text = `${imports.join("\n")}\n\n${notes}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
+  return { file, text, simplified: ctx.simplified, carried: ctx.carried };
+}

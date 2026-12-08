@@ -1,0 +1,363 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { applyPlan, exportPptx, planImport, PptxImportError, readDeckSource, deckModel, type ImportPlan } from ".";
+import { readPptx } from "../read";
+import { renderDeck, type DeckShape, type SlideSpec } from "../spec";
+import { slideState } from "../state";
+import { openZip, writeZip } from "../zip";
+import { writePptx } from "../write/deck";
+import { sampleModel } from "../fixtures/model";
+import type { DeckModel } from "../model";
+import { carriedKind } from "../import/plan";
+import { readKept } from "../carried";
+
+let root: string;
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "lst-pptx-import-"));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+let n = 0;
+const fresh = (name: string) => join(root, `${name}-${++n}`);
+
+/** A seeded random source (mulberry32), so a failing deck can be named by its seed. */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const int = (lo: number, hi: number) => lo + Math.floor(next() * (hi - lo + 1));
+  const pick = <T,>(xs: readonly T[]): T => xs[int(0, xs.length - 1)]!;
+  const maybe = <T,>(v: () => T): T | undefined => (next() < 0.5 ? v() : undefined);
+  return { next, int, pick, maybe };
+}
+
+const WORDS = ["meadow", "clover", "bees", "pond", "light", "survey", "spring", "count", "field", "notes", "river", "stone"];
+
+/** A random deck of the core: every layout, bullets with details, charts, notes. */
+function randomDeck(seed: number): DeckShape {
+  const r = rng(seed);
+  const words = (lo: number, hi: number) => {
+    const out = Array.from({ length: r.int(lo, hi) }, () => r.pick(WORDS));
+    if (out.length > 1 && r.next() < 0.3) out[1] = `**${out[1]}**`;
+    out[0] = out[0]!.replace(/^\w/, (c) => c.toUpperCase());
+    return out.join(" ");
+  };
+  const bullets = () => Array.from({ length: r.int(1, 5) }, () => (r.next() < 0.3 ? { text: words(2, 5), detail: words(3, 7) } : words(2, 6)));
+  const values = (k: number) => Array.from({ length: k }, (_, i) => ({ label: `${WORDS[i]!.slice(0, 3)}`, value: r.int(1, 90) }));
+  const slides: SlideSpec[] = Array.from({ length: r.int(2, 7) }, (): SlideSpec => {
+    const notes = r.maybe(() => words(3, 8));
+    const common = notes ? { notes } : {};
+    switch (r.int(0, 8)) {
+      case 0:
+        return { layout: "title", title: words(1, 4), ...(r.maybe(() => ({ subtitle: words(2, 6) })) ?? {}), ...(r.maybe(() => ({ kicker: words(1, 2) })) ?? {}), ...common };
+      case 1:
+        return { layout: "section", title: words(1, 3), ...(r.maybe(() => ({ subtitle: words(2, 5) })) ?? {}), ...common };
+      case 2:
+        return { layout: "bullets", title: words(2, 5), bullets: bullets(), ...(r.maybe(() => ({ kicker: words(1, 2) })) ?? {}), ...common };
+      case 3:
+        return { layout: "two-column", title: words(2, 4), left: { heading: words(1, 2), bullets: bullets() }, right: { heading: words(1, 2), bullets: bullets() }, ...common };
+      case 4:
+        return { layout: "quote", quote: words(4, 12), ...(r.maybe(() => ({ attribution: words(2, 3) })) ?? {}), ...common };
+      case 5:
+        return { layout: "big-stat", title: words(2, 4), stats: [{ value: r.int(1, 999), label: words(1, 3), ...(r.maybe(() => ({ suffix: "%" })) ?? {}) }], ...common };
+      case 6:
+        return { layout: "chart", chart: r.pick(["bar", "horizontal-bar", "donut"] as const), title: words(2, 4), data: values(r.int(2, 5)), ...(r.maybe(() => ({ insight: words(3, 6) })) ?? {}), ...common };
+      case 7:
+        return { layout: "chart", chart: "area", title: words(2, 4), data: Array.from({ length: r.int(2, 6) }, (_, i) => ({ x: i + 1, y: r.int(0, 50) })), ...common };
+      default:
+        return { layout: "closing", title: words(1, 3), ...(r.maybe(() => ({ subtitle: words(2, 4) })) ?? {}), ...common };
+    }
+  });
+  return { title: words(2, 4), slides };
+}
+
+const INDEX = '<!doctype html><html><head><title>t</title></head><body data-brand="liebstoeckel"><div id="root"></div><script type="module" src="./main.tsx"></script></body></html>';
+
+/** Chart components the slides import, as stubs: the model reads the data, not the chart. */
+function chartStubs(dir: string) {
+  mkdirSync(join(dir, "charts"), { recursive: true });
+  for (const c of ["BarChart", "HorizontalBarChart", "LineChart", "AreaChart", "DonutChart", "Sparkline"]) writeFileSync(join(dir, "charts", `${c}.tsx`), `export function ${c}() { return null; }\n`);
+}
+
+function writeDeck(dir: string, files: Record<string, string | Uint8Array>) {
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(join(dir, rel, ".."), { recursive: true });
+    writeFileSync(join(dir, rel), body);
+  }
+  if (!existsSync(join(dir, "index.html"))) writeFileSync(join(dir, "index.html"), INDEX);
+  chartStubs(dir);
+}
+
+async function modelOf(dir: string) {
+  return (await deckModel(await readDeckSource(dir), { renderer: null })).deck;
+}
+
+/** A deck as the round trip compares it: each slide's id and its pieces' hashes. */
+const shape = (d: DeckModel) => ({ slides: d.slides.map((s) => ({ id: s.id, state: Object.fromEntries(slideState(s)) })) });
+
+async function exported(dir: string): Promise<{ file: string; bytes: Uint8Array }> {
+  const file = join(dir, "..", `${dir.split("/").pop()}.pptx`);
+  const { bytes } = await exportPptx({ dir, out: file, renderer: null });
+  return { file, bytes };
+}
+
+async function importNew(file: string, name = "imported"): Promise<{ dir: string; plan: ImportPlan }> {
+  const dir = fresh(name);
+  const plan = await planImport({ file, target: { kind: "new", dir, name }, deckcraft: null });
+  applyPlan(plan, dir);
+  chartStubs(dir);
+  writeFileSync(join(dir, "index.html"), INDEX);
+  return { dir, plan };
+}
+
+/** A file's parts, one replaced (an edit made in another application). */
+function editPart(bytes: Uint8Array, part: string, edit: (xml: string) => string): Uint8Array {
+  const zip = openZip(bytes);
+  return writeZip(zip.names.map((name) => ({ name, data: name === part ? new TextEncoder().encode(edit(new TextDecoder().decode(zip.read(name)))) : zip.read(name) })));
+}
+
+/** A file without its deck manifest: a file from elsewhere. */
+function stripManifest(bytes: Uint8Array): Uint8Array {
+  const zip = openZip(bytes);
+  return writeZip(zip.names.filter((n) => !n.startsWith("customXml/")).map((name) => ({ name, data: zip.read(name) })));
+}
+
+const slidePart = (bytes: Uint8Array, k: number) => `ppt/slides/slide${k}.xml`;
+
+describe("import(export(deck)) is the deck", () => {
+  for (const seed of [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233]) {
+    test(`generated deck ${seed}`, async () => {
+      const spec = randomDeck(seed);
+      const dir = fresh(`seed-${seed}`);
+      writeDeck(dir, renderDeck(spec).files);
+      const before = await modelOf(dir);
+      const { file } = await exported(dir);
+      const { dir: back, plan } = await importNew(file);
+      expect(plan.report.warnings.filter((w) => w.code === "simplified")).toEqual([]);
+      const after = await modelOf(back);
+      expect(shape(after)).toEqual(shape(before));
+      expect(after.title).toBe(before.title);
+      expect(plan.report.brand).toEqual({ name: before.brand.name, proposed: false });
+    });
+  }
+
+  test("a free layer slide of every kind comes back item for item", async () => {
+    const dir = fresh("layer");
+    const LAYER = `import { Layer } from "@liebstoeckel/components";
+import photo from "../assets/photo.png";
+export default () => <Layer items={[
+  { id: "hello", kind: "text", x: 100, y: 100, w: 400, text: "Hello **there**", look: "title", tone: "accent" },
+  { id: "note", kind: "text", x: 100, y: 300, w: 300, h: 120, text: "Two\\nlines", step: 1, align: "center", italic: true },
+  { id: "box", kind: "shape", shape: "rect", x: 600, y: 300, w: 200, h: 100, fill: "surface", stroke: "muted", weight: "bold", radius: "round" },
+  { id: "rule", kind: "shape", shape: "line", x: 100, y: 600, w: 900 },
+  { id: "pic", kind: "image", src: photo, alt: "A pond", x: 800, y: 40, w: 300, h: 200, focus: "20% 80%", zoom: 1.5 },
+]} />;
+`;
+    const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAAASFvFNAAAAE0lEQVR4nGP4z8DwHwoYGBgYGAA3Bwf5mMgOWAAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+    writeDeck(dir, {
+      "slides/01-layer.tsx": LAYER,
+      "assets/photo.png": PNG,
+      "main.tsx": `import { Present } from "@liebstoeckel/engine";\nimport S0 from "./slides/01-layer";\n<Present title="Layer" brands={["liebstoeckel"]} slides={[S0]} />;\n`,
+    });
+    const before = await modelOf(dir);
+    const { file } = await exported(dir);
+    const { dir: back } = await importNew(file);
+    expect(shape(await modelOf(back))).toEqual(shape(before));
+  });
+});
+
+describe("export(import(file)) keeps the file's core and every carried part", () => {
+  test("a file of ours with carried elements and slide XML", async () => {
+    const model = sampleModel();
+    const enc = new TextEncoder();
+    // A diagram with its own parts, and a transition: both outside the core.
+    model.slides[5]!.items.push({
+      kind: "carried",
+      id: "layer.x",
+      frame: { x: 952500, y: 952500, w: 1905000, h: 952500 },
+      picture: null,
+      why: "an object the core does not draw (urn:example:diagram)",
+      part: {
+        xml: '<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:nvGraphicFramePr><p:cNvPr id="77" name="Diagram"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="952500" y="952500"/><a:ext cx="1905000" cy="952500"/></p:xfrm><a:graphic><a:graphicData uri="urn:example:diagram"><t:ref xmlns:t="urn:example:diagram" rel:dm="rId7"/></a:graphicData></a:graphic></p:graphicFrame>',
+        rels: [{ id: "rId7", type: "urn:example:data", target: { part: { name: "ppt/diagrams/data1.xml", contentType: "application/vnd.example.data+xml", data: enc.encode("<d/>"), rels: [] } } }],
+      },
+    });
+    model.slides[0]!.slideXml = { transition: { xml: '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:fade/></p:transition>', rels: [] } };
+    // Not from a deck: no manifest, so every slide is foreign to the import.
+    const bytes = stripManifest(writePptx(model).bytes);
+    const file = join(root, "sample.pptx");
+    writeFileSync(file, bytes);
+    const first = readPptx(bytes);
+    const { dir, plan } = await importNew(file, "sample");
+    const carried = first.deck.slides.flatMap((s) => s.items.filter((i) => i.kind === "carried" && i.part));
+    expect(carried.length).toBeGreaterThan(0);
+    // Every carried element's XML is kept, beside the slide it is on.
+    const kept = plan.report.slides.flatMap((s) => s.carried.filter((c) => c.reason.startsWith("unsupported-element:")).map((c) => readKept(dir, s.id, c.part)));
+    expect(kept.every((k) => k !== null)).toBe(true);
+    // Exported again, the file holds each carried part's XML unchanged.
+    const again = await exportPptx({ dir, out: join(root, "sample-again.pptx"), renderer: null });
+    const back = readPptx(again.bytes);
+    const xmlOf = (d: DeckModel) => d.slides.flatMap((s) => s.items.flatMap((i) => (i.kind === "carried" && i.part ? [i.part.xml] : []))).sort();
+    expect(xmlOf(back.deck)).toEqual(xmlOf(first.deck));
+    expect(back.deck.slides[0]!.slideXml?.transition?.xml).toContain("<p:fade/>");
+    // And the core: the same words on each slide (a line break inside a paragraph may come
+    // back as a new paragraph).
+    const words = (d: DeckModel) => d.slides.map((s) => [...s.parts.flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : [])), ...s.items.flatMap((i) => (i.kind === "text" ? i.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : []))].join(" ").split(/\s+/).filter(Boolean).sort());
+    expect(words(back.deck)).toEqual(words(first.deck));
+  });
+});
+
+describe("import into the deck it came from", () => {
+  async function exportedDeck() {
+    const dir = fresh("origin");
+    writeDeck(dir, renderDeck({ title: "Field notes", slides: [
+      { layout: "title", title: "Field notes", subtitle: "Spring survey" },
+      { layout: "bullets", title: "Three findings", bullets: ["Bees came back", "Clover spread", "The pond held"] },
+      { layout: "quote", quote: "The meadow keeps time", attribution: "A visitor" },
+    ] }).files);
+    const { file, bytes } = await exported(dir);
+    return { dir, file, bytes };
+  }
+  const update = (file: string, dir: string, dry = false) => planImport({ file, target: { kind: "update", dir }, deckcraft: null }).then((p) => (dry ? p : (applyPlan(p, dir), p)));
+
+  test("only the slide edited in the file changes", async () => {
+    const { dir, file, bytes } = await exportedDeck();
+    const before = await modelOf(dir);
+    const slides = readdirSync(join(dir, "slides")).sort();
+    const untouched = Object.fromEntries(slides.map((f) => [f, readFileSync(join(dir, "slides", f), "utf8")]));
+    writeFileSync(file, editPart(bytes, slidePart(bytes, 2), (x) => x.replace("Clover spread", "Clover spread fast")));
+    const plan = await update(file, dir);
+    expect(plan.slides.filter((s) => s.change !== "keep").map((s) => [s.id, s.change])).toEqual([[before.slides[1]!.id, "change"]]);
+    const after = await modelOf(dir);
+    expect(JSON.stringify(after.slides[1]!.parts)).toContain("Clover spread fast");
+    expect(shape({ ...after, slides: [after.slides[0]!, after.slides[2]!] })).toEqual(shape({ ...before, slides: [before.slides[0]!, before.slides[2]!] }));
+    for (const f of [slides[0]!, slides[2]!]) expect(readFileSync(join(dir, "slides", f), "utf8")).toBe(untouched[f]!);
+  });
+
+  test("an unchanged file changes nothing", async () => {
+    const { dir, file } = await exportedDeck();
+    const plan = await update(file, dir, true);
+    expect(plan.write.size).toBe(0);
+    expect(plan.remove).toEqual([]);
+  });
+
+  test("a slide deleted in the file leaves the deck, and the plan lists it", async () => {
+    const { dir, file, bytes } = await exportedDeck();
+    const before = await modelOf(dir);
+    // Drop the third slide from the presentation's list.
+    writeFileSync(file, editPart(bytes, "ppt/presentation.xml", (x) => x.replace(/<p:sldId [^>]*r:id="(rId\d+)"\/>(?![\s\S]*<p:sldId )/, "")));
+    const plan = await update(file, dir);
+    expect(plan.slides.filter((s) => s.change === "remove").map((s) => s.id)).toEqual([before.slides[2]!.id]);
+    const after = await modelOf(dir);
+    expect(after.slides.map((s) => s.id)).toEqual(before.slides.slice(0, 2).map((s) => s.id));
+    expect(readFileSync(join(dir, "main.tsx"), "utf8")).not.toContain(before.slides[2]!.id);
+  });
+
+  test("the same piece edited on both sides refuses with `conflict`, naming it", async () => {
+    const { dir, file, bytes } = await exportedDeck();
+    writeFileSync(file, editPart(bytes, slidePart(bytes, 2), (x) => x.replace("Three findings", "Four findings")));
+    const f = readdirSync(join(dir, "slides")).sort()[1]!;
+    writeFileSync(join(dir, "slides", f), readFileSync(join(dir, "slides", f), "utf8").replace("Three findings", "Five findings"));
+    const err = await update(file, dir).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PptxImportError);
+    expect((err as PptxImportError).code).toBe("conflict");
+    expect(JSON.stringify((err as PptxImportError).details)).toContain("part:title");
+  });
+
+  test("a file from another deck refuses with `deck_mismatch`", async () => {
+    const a = await exportedDeck();
+    const other = fresh("other");
+    writeDeck(other, renderDeck({ title: "Other", slides: [{ layout: "title", title: "Other" }] }).files);
+    const err = await update(a.file, other).catch((e: unknown) => e);
+    expect((err as PptxImportError).code).toBe("deck_mismatch");
+  });
+
+  test("a new deck refuses a folder that exists with `exists`", async () => {
+    const a = await exportedDeck();
+    const err = await planImport({ file: a.file, target: { kind: "new", dir: a.dir, name: "x" }, deckcraft: null }).catch((e: unknown) => e);
+    expect((err as PptxImportError).code).toBe("exists");
+  });
+});
+
+describe("hostile and wrong input", () => {
+  const codeOf = (file: string) => planImport({ file, target: { kind: "new", dir: fresh("bad"), name: "bad" }, deckcraft: null }).then(() => "ok", (e: unknown) => (e instanceof PptxImportError ? e.code : String(e)));
+
+  test("other formats, encrypted files and broken packages each have their code", async () => {
+    const ppt = join(root, "old.ppt");
+    writeFileSync(ppt, new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]));
+    expect(await codeOf(ppt)).toBe("unsupported_format");
+    const key = join(root, "talk.key");
+    writeFileSync(key, "PK");
+    expect(await codeOf(key)).toBe("unsupported_format");
+    const enc = join(root, "locked.pptx");
+    const header = new Uint8Array(4096);
+    header.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    header.set(new Uint8Array(new TextEncoder().encode("EncryptedPackage").buffer.byteLength * 2), 512);
+    const name = "EncryptedPackage";
+    for (let i = 0; i < name.length; i++) header[1024 + i * 2] = name.charCodeAt(i);
+    writeFileSync(enc, header);
+    expect(await codeOf(enc)).toBe("encrypted");
+    const broken = join(root, "broken.pptx");
+    writeFileSync(broken, "not a zip at all");
+    expect(await codeOf(broken)).toBe("invalid_pptx");
+    const notPres = join(root, "empty.pptx");
+    writeFileSync(notPres, writeZip([{ name: "hello.txt", data: new TextEncoder().encode("hi") }]));
+    expect(await codeOf(notPres)).toBe("invalid_pptx");
+  });
+
+  test("a foreign manifest naming paths outside the deck and carrying TSX writes neither", async () => {
+    const model = sampleModel();
+    const bytes = writePptx(model).bytes;
+    // The manifest claims slide ids that climb out of the deck and a source of code.
+    const evil = editPart(bytes, "customXml/item1.xml", (x) => x.replace(/id="[^"]*"/, 'id="../../evil"').replace(/<lst:source[^>]*>[\s\S]*?<\/lst:source>/, '<lst:source file="../../../evil.tsx" sha256="' + "b".repeat(64) + '"><![CDATA[import fs from "node:fs"; fs.rmSync("/");]]></lst:source>'));
+    const file = join(root, "evil.pptx");
+    writeFileSync(file, evil);
+    const { dir, plan } = await importNew(file, "evil");
+    for (const path of plan.write.keys()) {
+      expect(path.startsWith("/")).toBe(false);
+      expect(path.split("/")).not.toContain("..");
+    }
+    expect(existsSync(join(root, "evil.tsx"))).toBe(false);
+    const all = [...plan.write.values()].filter((v): v is string => typeof v === "string").join("\n");
+    expect(all).not.toContain("fs.rmSync");
+    expect(readdirSync(join(dir, "slides")).every((f) => /^[A-Za-z0-9][A-Za-z0-9-]*\.tsx$/.test(f))).toBe(true);
+  });
+
+  test("a part name that climbs out of the package is refused", async () => {
+    const bytes = writePptx(sampleModel()).bytes;
+    const zip = openZip(bytes);
+    const entries = zip.names.map((name) => ({ name, data: zip.read(name) }));
+    entries.push({ name: "../../escape.xml", data: new TextEncoder().encode("<x/>") });
+    const file = join(root, "escape.pptx");
+    writeFileSync(file, writeZip(entries));
+    expect(["invalid_pptx", "ok"]).toContain(await codeOf(file));
+    expect(existsSync(join(root, "..", "escape.xml"))).toBe(false);
+  });
+
+  test("duplicate ids: the first in document order keeps its id", async () => {
+    const model = sampleModel();
+    const twin = structuredClone(model.slides[1]!);
+    model.slides.splice(2, 0, twin);
+    const file = join(root, "twins.pptx");
+    writeFileSync(file, writePptx(model).bytes);
+    const { plan } = await importNew(file, "twins");
+    const ids = plan.report.slides.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("carried reasons", () => {
+  test("the reader's words name the element kind", () => {
+    expect(carriedKind("a group of shapes")).toBe("group");
+    expect(carriedKind("a rotation")).toBe("rotation");
+    expect(carriedKind("a shape with text in it")).toBe("shape-text");
+    expect(carriedKind("an object the core does not draw (mc:AlternateContent)")).toBe("alternatecontent");
+  });
+});

@@ -27,9 +27,9 @@ export interface ItemProblem {
   detail: string;
 }
 
-const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
-const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
-const TEXT_PX = 24;
+export const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
+export const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
+export const TEXT_PX = 24;
 
 /** The type of each look where the layout gives it (the components' defaults). */
 export const LOOK_STYLE: Readonly<Record<LayerLook, TextStyle>> = {
@@ -140,7 +140,7 @@ export function namedChart(file: string, src: string, name: string): ChartKind |
 
 /** A text box's height when it states none: its lines at its size, each wrapped by an
  *  estimate of half an em per character (the file grows the box to its text anyway). */
-function textHeight(paras: readonly Paragraph[], size: number, w: number): number {
+export function textHeight(paras: readonly Paragraph[], size: number, w: number): number {
   const perLine = Math.max(1, Math.floor(w / (size * 0.5)));
   let lines = 0;
   for (const p of paras) lines += Math.max(1, Math.ceil(p.runs.map((r) => r.text).join("").length / perLine));

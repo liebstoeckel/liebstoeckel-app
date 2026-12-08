@@ -1,4 +1,4 @@
-// @liebstoeckel/pptx/cli: the export as the CLI runs it. A deck folder in, a .pptx and its
+// @liebstoeckel/pptx/cli: the export and the import as the CLI runs them. A deck folder in, a .pptx and its
 // report out. The CLI's `export --format pptx` calls `exportPptx` and hands in a renderer
 // (the PNG export in headless Chromium) for the pictures a deck needs: carried slides and
 // the backdrop. The package itself never launches a browser, so a deck of layouts and free
@@ -16,6 +16,7 @@ export { reportLines, type PptxReport } from "../report";
 export type { RenderRequest, Rendered, SlideRenderer } from "../source/model";
 export { readDeckSource, type DeckSource } from "../source/deck";
 export { deckModel } from "../source/model";
+export { applyPlan, planFiles, planImport, readInput, PptxImportError, DECKCRAFT_HINT, findDeckcraft, type ImportOptions, type ImportPlan, type PlannedSlide } from "./import";
 
 /** A failed export, with a stable code, the words for the person and how to fix it. */
 export class PptxExportError extends Error {

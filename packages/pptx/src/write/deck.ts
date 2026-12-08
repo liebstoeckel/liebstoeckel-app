@@ -16,6 +16,7 @@ import { clrMapAttrs, colorXml, schemeOf } from "../colors";
 import { CANVAS_EMU, NOTES_EMU, pxToEmu } from "../emu";
 import { DECK_TAG, MANIFEST_NS, SLIDE_TAG, sha256, shapeName, slideName } from "../ids";
 import { CT, REL } from "../opc";
+import { slideState } from "../state";
 import { esc, XML_HEAD } from "../xml";
 import { textShift } from "../fonts";
 import { chartXml, workbookXlsx } from "./chart";
@@ -401,7 +402,7 @@ export function writePptx(deck: DeckModel): Written {
         ? `<lst:carried why="${esc(s.carried.why)}"/>`
         : "";
     manifestSlides.push(
-      `<lst:slide id="${esc(s.id)}" sldId="${sldId}" layout="${esc(s.layout ?? "")}" hidden="${s.hidden ? 1 : 0}">${c.shapes.map((x) => `<lst:item id="${esc(x.item)}" shape="${x.shape}"/>`).join("")}${carried}</lst:slide>`,
+      `<lst:slide id="${esc(s.id)}" sldId="${sldId}" layout="${esc(s.layout ?? "")}" hidden="${s.hidden ? 1 : 0}">${c.shapes.map((x) => `<lst:item id="${esc(x.item)}" shape="${x.shape}"/>`).join("")}${carried}${[...slideState(s)].map(([k, h]) => `<lst:state key="${esc(k)}" hash="${h}"/>`).join("")}</lst:slide>`,
     );
     report.slides.push({ id: s.id, part, sldId, layout: s.carried ? null : s.layout, ...(s.carried ? { carried: s.carried.why } : {}) });
   });

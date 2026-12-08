@@ -42,7 +42,7 @@ export function headingPx(text: string, scale: "hero" | "large" | "medium"): num
   if (scale === "large") return n <= 24 ? 72 : n <= 48 ? 56 : 44;
   return n <= 30 ? 52 : n <= 60 ? 42 : 34;
 }
-const quotePx = (n: number) => (n <= 60 ? 64 : n <= 140 ? 48 : n <= 240 ? 38 : 30);
+export const quotePx = (n: number) => (n <= 60 ? 64 : n <= 140 ? 48 : n <= 240 ? 38 : 30);
 
 const ph = (part: string, type: PlaceholderModel["type"], idx: number, frame: Rect, levels: PlaceholderModel["levels"], prompt?: string): PlaceholderModel => ({ part, type, idx, frame, levels, ...(prompt ? { prompt } : {}) });
 /** A part of a centred column: its box is the typical slide's text, anchored at its middle,

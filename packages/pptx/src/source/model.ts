@@ -15,6 +15,7 @@ import type { CarriedEntry, CarriedReason, ReportSlide, ReportWarning } from "..
 import { brandModel } from "./brand";
 import type { DeckSource, SourceSlide } from "./deck";
 import { layerItems, layerOnlySlide, layoutLayer } from "./layer";
+import { restoreKept } from "../carried";
 import { layoutModel, layoutSlide, partOffsets } from "./layouts";
 import { notesText } from "./text";
 
@@ -221,6 +222,17 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
   }
   const backdropPic = pictures.get(masterSlide)?.backdrop;
   if (deck.backdrop !== "none" && !backdropPic) warnings.push({ code: "backdrop-flat", message: "the backdrop could not be drawn without Chromium; the slides show the brand's ground colour instead" });
+
+  // Parts an import kept (an element outside the core, a transition) go back in place.
+  for (const p of planned) {
+    if (p.model.carried) continue;
+    p.model = restoreKept(deck.dir, p.model);
+    for (const it of p.model.items) {
+      if (it.kind !== "carried") continue;
+      const kind = /^<([\w.-]+:)?([\w.-]+)/.exec(it.part?.xml ?? "")?.[2]?.toLowerCase() ?? "element";
+      p.report.carried.push({ part: it.id, reason: `unsupported-element:${kind}`, detail: `${it.why || "an element outside the core"}, kept from the file it was imported from` });
+    }
+  }
 
   const used = [...new Set(planned.map((p) => p.model.layout).filter((l): l is string => !!l))];
   const layouts: LayoutModel[] = used.flatMap((l) => layoutModel(l, theme, planned.filter((p) => p.model.layout === l).map((p) => p.model)) ?? []);

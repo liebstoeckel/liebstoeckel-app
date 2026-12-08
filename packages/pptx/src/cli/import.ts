@@ -1,0 +1,147 @@
+// The import as the CLI runs it: a .pptx file in, a deck folder out (a new one, or the deck
+// the file was exported from), and the shared report. Input is checked before it is read
+// (the format by its first bytes, not its name), read only through the hardened reader,
+// and every path written is built from our own ids under the deck root.
+
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, extname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { under } from "../ids";
+import { readPptx } from "../read/deck";
+import { PptxError } from "../read/package";
+import { DeckSourceError, readDeckSource } from "../source/deck";
+import { deckModel, type SlideRenderer } from "../source/model";
+import { deckcraftDrawer, DECKCRAFT_HINT, findDeckcraft } from "../import/deckcraft";
+import { planNewDeck, planUpdate, PptxImportError, type ImportPlan } from "../import/plan";
+import { chartFits } from "../import/source";
+
+export { PptxImportError, type ImportPlan, type PlannedSlide } from "../import/plan";
+export { DECKCRAFT_HINT, findDeckcraft } from "../import/deckcraft";
+
+/** The most bytes a .pptx may have to be read at all (the zip's own limits apply inside). */
+export const PPTX_MAX = 512 * 2 ** 20;
+
+const CFB = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+const OTHER: Record<string, string> = { ".ppt": "a PowerPoint 97-2003 file", ".pptm": "a presentation with macros", ".potm": "a template with macros", ".ppsm": "a slide show with macros", ".key": "a Keynote file", ".odp": "an OpenDocument presentation", ".pps": "a PowerPoint 97-2003 slide show", ".pot": "a PowerPoint 97-2003 template" };
+const SAVE_AS = "open it in its application and save it as a .pptx (a PowerPoint presentation), then import that";
+
+/** The file's bytes, refused with a stable code when they are no .pptx this import reads. */
+export function readInput(file: string): Uint8Array {
+  const ext = extname(file).toLowerCase();
+  if (OTHER[ext]) throw new PptxImportError("unsupported_format", `${file} is ${OTHER[ext]}, not a .pptx`, SAVE_AS);
+  let st;
+  try {
+    st = statSync(file);
+  } catch {
+    throw new PptxImportError("invalid_pptx", `no such file: ${file}`, "pass the path of a .pptx file");
+  }
+  if (!st.isFile()) throw new PptxImportError("invalid_pptx", `${file} is not a file`, "pass the path of a .pptx file");
+  if (st.size > PPTX_MAX) throw new PptxImportError("invalid_pptx", `${file} is larger than ${PPTX_MAX / 2 ** 20} MB`, "make the file smaller (fewer or smaller pictures and videos) and import again");
+  const bytes = new Uint8Array(readFileSync(file));
+  if (CFB.every((b, i) => bytes[i] === b)) {
+    // An Office container: a password-protected .pptx, or a 97-2003 file.
+    const text = new TextDecoder("utf-16le").decode(bytes.subarray(0, Math.min(bytes.length, 1 << 20)));
+    if (text.includes("EncryptedPackage") || text.includes("EncryptionInfo")) throw new PptxImportError("encrypted", `${file} is protected with a password`, "open it, remove the password (save it without encryption) and import that copy");
+    throw new PptxImportError("unsupported_format", `${file} is a PowerPoint 97-2003 file, not a .pptx`, SAVE_AS);
+  }
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    if (ext !== ".pptx" && ext !== ".potx" && ext !== ".ppsx") throw new PptxImportError("unsupported_format", `${file} is not a .pptx`, SAVE_AS);
+    throw new PptxImportError("invalid_pptx", `${file} is not a valid .pptx (not a zip package)`, "the file is damaged or not a presentation; save it again as .pptx and import that");
+  }
+  return bytes;
+}
+
+/** Read a file with the hardened reader; a file it refuses is an `invalid_pptx`. */
+function read(file: string, bytes: Uint8Array, knownSlides?: ReadonlySet<string>) {
+  try {
+    return readPptx(bytes, { coreChart: chartFits, ...(knownSlides ? { knownSlides } : {}) });
+  } catch (e) {
+    if (e instanceof PptxError) {
+      if (/macros|ActiveX/.test(e.message)) throw new PptxImportError("unsupported_format", `${file}: ${e.message}`, SAVE_AS);
+      throw new PptxImportError("invalid_pptx", `${file} could not be read: ${e.message}`, "the file is damaged or not a presentation; save it again as .pptx and import that");
+    }
+    throw e;
+  }
+}
+
+export interface ImportOptions {
+  /** The .pptx. */
+  file: string;
+  /** Where the deck is: a new deck at `dir` (refused when it exists), or the deck at `dir`
+   *  the file was exported from. */
+  target: { kind: "new"; dir: string; name: string } | { kind: "update"; dir: string };
+  /** A new deck's brand: a bundled brand, or `nearest`; default a proposal from the theme. */
+  brand?: string;
+  /** The DeckCraft CLI that draws carried elements; default the one on the PATH, `null` none. */
+  deckcraft?: string | null;
+}
+
+/** A renderer that draws nothing: an update compares the deck's model, not its pictures. */
+const NO_PICTURES: SlideRenderer = {
+  async render() {
+    return new Map();
+  },
+  async count() {
+    return 0;
+  },
+};
+
+/** The plan of an import, written nowhere yet. Throws `PptxImportError`. */
+export async function planImport(opts: ImportOptions): Promise<ImportPlan> {
+  const bytes = readInput(opts.file);
+  const bin = opts.deckcraft === undefined ? findDeckcraft() : opts.deckcraft;
+  const draw = bin ? deckcraftDrawer(bin) : undefined;
+  const common = { file: resolve(opts.file), dir: resolve(opts.target.dir), ...(opts.brand ? { brand: opts.brand } : {}), ...(draw ? { drawCarried: draw } : {}), rendererHint: DECKCRAFT_HINT };
+  if (opts.target.kind === "new") {
+    if (existsSync(opts.target.dir)) throw new PptxImportError("exists", `${resolve(opts.target.dir)} already exists`, "pass another --name or --dir, or import into the deck the file came from with --dir <deck>");
+    return planNewDeck(read(opts.file, bytes), opts.target.name, common);
+  }
+  let source;
+  try {
+    source = await readDeckSource(opts.target.dir);
+  } catch (e) {
+    if (e instanceof DeckSourceError) throw new PptxImportError("not_a_deck", e.message.replace("export --dir <deck> --format pptx", "import <file.pptx> --dir <deck>"), "pass the deck folder the file was exported from: liebstoeckel import <file.pptx> --dir <deck>");
+    throw e;
+  }
+  const model = await deckModel(source, { renderer: NO_PICTURES });
+  const dir = source.dir;
+  const fileHash = (rel: string) => {
+    try {
+      return createHash("sha256").update(readFileSync(under(dir, ...rel.split("/")), "utf-8")).digest("hex");
+    } catch {
+      return null;
+    }
+  };
+  return planUpdate(read(opts.file, bytes, new Set(model.deck.slides.map((s) => s.id))), { source, model, id: model.deck.id, fileHash }, common);
+}
+
+/** Write a plan into its deck folder. Every path is checked to stay under the folder. */
+export function applyPlan(plan: ImportPlan, dir: string): void {
+  const root = resolve(dir);
+  mkdirSync(root, { recursive: true });
+  for (const [rel, content] of plan.write) {
+    const path = under(root, ...rel.split("/"));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  }
+  for (const rel of plan.remove) {
+    const path = under(root, ...rel.split("/"));
+    rmSync(path, { force: true });
+    // A slide's carried parts go with it.
+    const stem = rel.split("/").pop()!.replace(/\.[^.]*$/, "");
+    try {
+      rmSync(under(root, ".liebstoeckel", "pptx", stem), { recursive: true, force: true });
+    } catch {
+      // not an id of ours: nothing kept for it
+    }
+  }
+}
+
+/** What an import changes, as lists of deck-relative paths. */
+export function planFiles(plan: ImportPlan, dir: string): { add: string[]; change: string[]; remove: string[] } {
+  const root = resolve(dir);
+  const add: string[] = [];
+  const change: string[] = [];
+  for (const rel of [...plan.write.keys()].sort()) (existsSync(join(root, rel)) ? change : add).push(rel);
+  return { add, change, remove: [...plan.remove].sort() };
+}
