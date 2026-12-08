@@ -384,8 +384,8 @@ async function sourceContext(args: { dir?: string; api?: string; org?: string })
   // The deck's workspace: --org, else the one this machine's sync state recorded,
   // else found by the deck's id among the user's workspaces.
   const { cloud, access } = await src.linkedAccess(signedIn, link.deckId, src.orgPinned(args, link));
-  // A folder only the field links (a fresh clone) has no checkpoint yet: its first
-  // pull merges from the start, keeping both sides.
+  // A folder only the field links (a fresh clone) has no sync history yet: its first
+  // pull or push merges from the checkpoint its files match, else from the start.
   const state = src.linkedState(link, cloud);
   return { src, deckDir, state, access, cloud, link, deckFrom: link.from };
 }
@@ -447,7 +447,10 @@ const syncStatusCommand = defineCommand({
   run({ args }) {
     const json = wantsJson(args.json);
     return reporting(json, async () => {
-      const { src, state, access, deckFrom } = await sourceContext(args);
+      const ctx = await sourceContext(args);
+      const { src, access, deckFrom } = ctx;
+      // A fresh clone whose last commit holds a checkpoint: only what came after it is new.
+      const { state } = await src.adoptBase(ctx.deckDir, ctx.state, access);
       const history = await src.fetchHistory(access);
       const since = src.checkpointsBetween(history, state.committed, null);
       const head = since.at(-1)?.commit ?? state.committed;

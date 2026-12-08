@@ -199,8 +199,9 @@ export function resolveDeckLink(deckDir: string): DeckLink | null {
 }
 
 /** The sync state to work from: this machine's, or for a folder only the field links
- *  (a fresh clone) a new one with no checkpoint yet, so the first pull merges from
- *  the start and keeps both sides. */
+ *  (a fresh clone) a new one with no checkpoint yet. Its first pull or push merges from
+ *  the checkpoint the folder's files match (`adoptBase`), else from the start, keeping
+ *  both sides. */
 export function linkedState(link: DeckLink, cloud: { api: string; org?: string }): SyncState {
   // The workspace the deck was found in is kept, so the next run asks it first.
   if (link.state) return link.state.org || !cloud.org ? link.state : { ...link.state, org: cloud.org };
@@ -878,6 +879,109 @@ export async function fetchHistory(access: SyncAccess): Promise<CheckpointRecord
   return body.checkpoints;
 }
 
+// ---- the merge base of a folder with no sync history -----------------------------
+
+/** A text file's Git blob id: what `git hash-object` prints for it. */
+export function blobId(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+export interface CheckpointHashes {
+  commit: string;
+  /** The checkpoint's source files: path -> Git blob id. */
+  files: Record<string, string>;
+}
+
+/** A page of the newest checkpoints' file hashes (newest first), older than `before`
+ *  when given; `next` continues the listing. Null when the server cannot list them
+ *  (an older sync service): the caller then has no base, as before. */
+export async function fetchCheckpointHashes(access: SyncAccess, before?: string): Promise<{ checkpoints: CheckpointHashes[]; next: string | null } | null> {
+  const { status, body } = await syncCall<{ checkpoints?: CheckpointHashes[]; next?: string | null }>(
+    access,
+    `/trees${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+  );
+  if (status !== 200 || !Array.isArray(body.checkpoints)) return null;
+  return { checkpoints: body.checkpoints, next: body.next ?? null };
+}
+
+/** The source files of the deck folder as its Git repository last committed them
+ *  (path, relative to the folder -> blob id), or null outside a repository. */
+export async function committedHashes(deckDir: string): Promise<Record<string, string> | null> {
+  let listed: Awaited<ReturnType<typeof git>>;
+  try {
+    listed = await git(deckDir, ["ls-tree", "-r", "-z", "HEAD", "."]);
+  } catch {
+    return null; // no Git installed
+  }
+  if (listed.code !== 0) return null;
+  const out: Record<string, string> = {};
+  for (const record of listed.out.split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, type, sha] = record.slice(0, tab).split(" ");
+    const path = record.slice(tab + 1);
+    if (type === "blob" && (mode === "100644" || mode === "100755") && sha && isSyncPath(path)) out[path] = sha;
+  }
+  return out;
+}
+
+/** How many pages of checkpoints a folder is compared with before giving up. */
+const MATCH_PAGES = 8;
+
+/**
+ * The merge base for a folder with no sync history yet (a fresh clone, a copy): the
+ * newest checkpoint whose source files are the folder's, either as they are now or as
+ * the folder's Git repository last committed them. An unedited clone then catches up
+ * without a conflict, an edited one merges its edits like any other. `committed` says
+ * the folder's last Git commit already holds that checkpoint, so `sync commit` credits
+ * only the edits after it. Null when no checkpoint matches: the first sync then merges
+ * from nothing, and every file that differs gets conflict markers (never a silent pick).
+ * Files the folder does not sync (ignored by Git, credential files) are left out of the
+ * comparison on both sides, as the merge leaves them out.
+ */
+export async function matchCheckpoint(deckDir: string, local: FileTree, access: SyncAccess): Promise<{ commit: string; committed: boolean } | null> {
+  const { exclusionOf } = await import("@liebstoeckel/dev-server/source-files");
+  const known = new Map<string, boolean>();
+  const synced = (p: string) => {
+    let v = known.get(p);
+    if (v === undefined) known.set(p, (v = isSyncPath(p) && exclusionOf(deckDir, p) === null));
+    return v;
+  };
+  const mine = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([p]) => synced(p)));
+  const own = Object.fromEntries(Object.entries(local).map(([p, text]) => [p, blobId(text)]));
+  const head = await committedHashes(deckDir);
+  const committed = head ? mine(head) : null;
+  const hasOwn = Object.keys(own).length > 0;
+  const hasCommitted = !!committed && Object.keys(committed).length > 0;
+  if (!hasOwn && !hasCommitted) return null;
+  let before: string | undefined;
+  for (let page = 0; page < MATCH_PAGES; page++) {
+    const got = await fetchCheckpointHashes(access, before);
+    if (!got) return null;
+    for (const c of got.checkpoints) {
+      const files = mine(c.files);
+      const isCommitted = hasCommitted && sameTree(files, committed!);
+      if ((hasOwn && sameTree(files, own)) || isCommitted) return { commit: c.commit, committed: isCommitted };
+    }
+    if (!got.next) return null;
+    before = got.next;
+  }
+  return null;
+}
+
+/** A folder with no sync history takes the checkpoint it matches as its merge base
+ *  (see `matchCheckpoint`); any other state is returned as it is. */
+export async function adoptBase(deckDir: string, state: SyncState, access: SyncAccess, local?: FileTree): Promise<{ state: SyncState; matched?: string }> {
+  if (state.base || state.pending) return { state };
+  const found = await matchCheckpoint(deckDir, local ?? readLocalTree(deckDir), access);
+  if (!found) return { state };
+  return {
+    state: { ...state, base: found.commit, committed: state.committed ?? (found.committed ? found.commit : null) },
+    matched: found.commit,
+  };
+}
+
 export type ImportOutcome =
   | { ok: true; commit: string; changed: boolean; warnings?: ReturnType<typeof publicFindings>; reset?: boolean }
   | { ok: false; conflicts: FileConflict[]; head: string | null; reset?: boolean };
@@ -938,6 +1042,9 @@ export interface PullResult {
   /** Read access only: the folder has changes the live deck does not, and they stay
    *  in the folder (sharing them needs edit rights). */
   unshared?: boolean;
+  /** The folder had no sync history (a fresh clone): the checkpoint it matched, which
+   *  it was merged from. */
+  matched?: string;
 }
 
 /** Bring local files and the live deck together. With read access nothing is
@@ -949,6 +1056,9 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   if (marked.length > 0) {
     throw new SyncError(`resolve the conflict markers first: ${marked.join(", ")}`);
   }
+  // A folder with no sync history merges from the checkpoint it matches, if any.
+  const adopted = await adoptBase(deckDir, state, access, local);
+  state = adopted.state;
   // A resolved conflict: the local files now contain what `pending` brought.
   const baseCommit = state.pending ?? state.base;
   const live = await fetchFiles(access);
@@ -968,7 +1078,11 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
       reset = true;
     }
   }
-  const extra = { ...(reset ? { reset: true } : {}), ...(listing.skipped.length > 0 ? { skipped: listing.skipped } : {}) };
+  const extra = {
+    ...(reset ? { reset: true } : {}),
+    ...(listing.skipped.length > 0 ? { skipped: listing.skipped } : {}),
+    ...(adopted.matched && !reset ? { matched: adopted.matched } : {}),
+  };
   // Files this folder does not sync (ignored by Git, credential files) are not the
   // folder's to change: the merge leaves them out, and an upload carries the live
   // version along, so a file created in the browser is never deleted by a pull.
@@ -1076,6 +1190,11 @@ export async function pushSourceFiles(
   const marked = filesWithMarkers(local);
   if (marked.length > 0) throw new SyncError(`resolve the conflict markers first: ${marked.join(", ")}`);
   const warnings = checkSecrets(local);
+  // The first push links the folder: what it uploaded is already in the developer's
+  // history, so it is also where `sync commit` starts crediting.
+  const first = state.base === null && state.committed === null;
+  // A folder with no sync history merges from the checkpoint it matches, if any.
+  state = (await adoptBase(deckDir, state, access, local)).state;
   // Files this folder does not sync must not read as deleted: send them as they
   // were at the base, so the merge keeps whatever the live deck has.
   const baseCommit = state.pending ?? state.base;
@@ -1116,10 +1235,7 @@ export async function pushSourceFiles(
   }
   if (outcome.ok && warnings.length > 0 && !outcome.warnings) outcome = { ...outcome, warnings };
   if (outcome.ok) {
-    // The first push links the folder: what it uploaded is already in the
-    // developer's history, so it is also where `sync commit` starts crediting.
-    const first = state.base === null && state.committed === null;
-    writeSyncState(deckDir, { ...state, base: outcome.commit, pending: null, committed: first ? outcome.commit : state.committed, promoted: remembered });
+    writeSyncState(deckDir, { ...state, base: outcome.commit, pending: null, committed: first ? (state.committed ?? outcome.commit) : state.committed, promoted: remembered });
   } else if (Object.keys(remembered).length > 0) {
     writeSyncState(deckDir, { ...state, promoted: remembered });
   }
@@ -1182,6 +1298,8 @@ export interface SyncCommitResult {
 export async function syncCommit(deckDir: string, state: SyncState, access: SyncAccess): Promise<SyncCommitResult> {
   const inRepo = await git(deckDir, ["rev-parse", "--is-inside-work-tree"]);
   if (inRepo.code !== 0) throw new SyncError("not inside a Git repository");
+  // A fresh clone whose last commit holds a checkpoint credits only the edits after it.
+  state = (await adoptBase(deckDir, state, access)).state;
   // When the folder matches the live deck, save a version first so edits
   // since the last checkpoint are credited too.
   let upTo = state.base;

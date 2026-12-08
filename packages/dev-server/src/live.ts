@@ -70,8 +70,8 @@ export async function startLive(deckDir: string, log: (line: string) => void, op
   } catch (err) {
     throw startError(err);
   }
-  // A folder only the field links (a fresh clone) starts with no checkpoint: the
-  // first pull merges from the start and keeps both sides.
+  // A folder only the field links (a fresh clone) starts with no sync history: the
+  // first pull merges from the checkpoint its files match, else from the start.
   const state = src.linkedState(link, cloud);
   if (src.addMissingDeckField(deckDir, link, cloud, access.role) === "written") {
     log(`package.json now names the deck (${link.deckId}); commit it to link every clone of this folder`);

@@ -1207,9 +1207,13 @@ they are.
   `insecure_server`.
 - **What stays on this machine.** The last checkpoint the folder matched stays in
   `.liebstoeckel/sync.json`, which Git ignores. A fresh clone has none yet, so its first
-  `pull` (or `dev --live`) merges from the start: files that are the same on both sides stay,
-  files only one side has are kept, and files that differ get conflict markers. Nothing is
-  lost on either side.
+  `pull`, `push --source`, `sync` or `dev --live` looks for the newest checkpoint of the deck
+  whose files are the folder's, as they are now or as your last Git commit holds them, and
+  merges from there (`pull --json` names it as `matched`). An unedited clone catches up with
+  the workspace without a conflict, and your edits since the commit merge like any other.
+  The search covers the deck's 400 newest checkpoints. When none matches, the first sync
+  merges from the start: files that are the same on both sides stay, files only one side
+  has are kept, and files that differ get conflict markers. Nothing is lost on either side.
 - **The workspace.** The field does not name a workspace: deck ids are unique, so when the
   deck is not in your default (`orgs use`), `push`, `pull`, `sync`, `dev --live` and
   `attach` find it in the other workspaces you belong to, and this machine remembers which

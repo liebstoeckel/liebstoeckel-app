@@ -1504,8 +1504,9 @@ one entry in the folder's `package.json`, `"liebstoeckel": { "deck": "<deck id>"
 which `attach` and `push --source` write. Commit it, and every clone of your repository is
 linked too: a teammate runs `liebstoeckel attach <deck id>` in their clone and continues in
 its deck folder, even in a subfolder of the repository. The first sync of a fresh clone
-keeps both sides: what differs between your commit and the workspace gets conflict markers
-to resolve, so nothing is lost. Files Git ignores never go to the workspace. To credit the
+starts from the deck's version your commit holds, so the workspace's later edits come in
+cleanly and yours merge with them. Only when your commit matches no version of the deck
+does what differs get conflict markers to resolve, so nothing is lost either way. Files Git ignores never go to the workspace. To credit the
 people who edited in the workspace in your history, see `sync commit` in the
 [CLI reference](/reference/cli/#pull-and-sync).
 

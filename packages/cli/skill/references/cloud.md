@@ -102,8 +102,9 @@ A linked deck folder names its cloud deck in `package.json`:
 from it first, then from this machine's `.liebstoeckel/sync.json` (Git-ignored; it holds
 the last checkpoint). Committed, it links every clone of the user's repository: in a fresh
 clone, `attach` from the repository root finds the deck folder, and `pull` /
-`dev --live` work in it (the first sync merges from the start; files that differ get
-conflict markers, nothing is lost).
+`dev --live` work in it (the first sync merges from the deck checkpoint the clone's files
+or last commit match, so an unedited clone catches up cleanly; only when none matches do
+files that differ get conflict markers, nothing is lost).
 
 - Leave the field alone unless the user asks. Never point `server` somewhere else.
 - The field names no workspace: the CLI finds the deck among the user's workspaces by its
