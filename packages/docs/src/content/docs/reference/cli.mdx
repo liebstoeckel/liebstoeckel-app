@@ -122,6 +122,14 @@ for every one of them.
 | `no_slides_matched` | `export` | `--slides` selected none of the deck's slides (exit 2) |
 | `chromium_missing` | `export` | a picture is needed (any PNG or PDF; in a PPTX, a slide carried as a picture) and no Chromium was found; the hint installs one |
 | `deck_build_failed`, `export_failed` | `export` | the deck did not build, or rendering failed; `error` has the message |
+| `unsupported_format` | `import` | the file is not a `.pptx` (a 97-2003 `.ppt`, a `.pptm` with macros, a Keynote or OpenDocument file); open it in its application and save it as `.pptx` |
+| `encrypted` | `import` | the file is protected with a password; save a copy without one and import that |
+| `invalid_pptx` | `import` | the file is damaged or not a presentation |
+| `exists` | `import` | the folder for the new deck already exists; pass another `--name` or `--dir`. An import never overwrites a folder |
+| `deck_mismatch` | `import` | the file was not exported from this deck (or from no deck at all); import it as a new deck instead. An import never merges into another deck |
+| `conflict` | `import` | the deck and the file both changed the same piece since the export; `conflicts` lists `{ slide, piece }`. Keep one side and import again |
+| `unsupported_deck` | `import` | the deck's slide list is built in code, so slides cannot be placed in it |
+| `unknown_brand` | `import` | `--brand` names no bundled brand (exit 2) |
 
 ## Who runs the CLI: a person or an agent
 
@@ -756,6 +764,108 @@ export still succeeds (`ok: true`, exit 0). Warning codes are `backdrop-flat`,
 summary line, one line per carried slide or part, and the fonts the file needs.
 
 **PNG and PDF in JSON mode** print `{ "ok": true, "action": "export", "format": "png" | "pdf", "files": [...], "slides": <rendered>, "count": <deck slides> }`.
+
+## `import`
+
+Turns a `.pptx` file into a deck, or brings a file you exported back into its deck.
+
+```sh
+liebstoeckel import talk.pptx                    # a new deck in ./talk
+liebstoeckel import talk.pptx --dir decks        # a new deck in ./decks/talk
+liebstoeckel import talk.pptx --name spring-talk # a new deck in ./spring-talk
+liebstoeckel import my-talk.pptx --dir ./my-talk # back into the deck it was exported from
+liebstoeckel import my-talk.pptx --dry --json    # what it would add, change and remove
+```
+
+| Flag | Meaning |
+|---|---|
+| `--name <name>` | the new deck's name (default: the file's name, in lower case with hyphens) |
+| `--dir <dir>` | the parent folder of the new deck; or, when `<dir>` is a deck, the deck to import into |
+| `--brand <brand>` | a new deck's brand: a bundled brand, or `nearest` for the bundled brand closest to the file's colours (default: a proposal from the file's theme) |
+| `--dry` | list the slides and the files the import would add, change or remove; write nothing |
+| `--no-install` | do not install a new deck's dependencies |
+| `--json` | print one JSON document (default when stdout is not a terminal) |
+
+**A new deck** is scaffolded like [`new`](#new), as `./<name>` (or under `--dir`), with a
+slide file per slide. An import never writes into a folder that exists (`exists`).
+
+- **Layouts.** A slide whose layout has a title placeholder becomes one of the deck's
+  layouts, chosen by the placeholders it has and where they are: a title slide, a section
+  header, a picture with a caption, a chart, two columns of text, or bullets. Its text,
+  pictures and charts become the layout's parts; any other placeholder joins the slide's
+  free layer. A slide without a title becomes a slide of free layer items.
+- **Free layer items.** Text boxes, pictures (with their cut as `focus` and `zoom`),
+  rectangles, ellipses, lines and arrows keep their places. A colour that is not one of
+  the brand's tones becomes the nearest tone, and a size, stroke or corner between the
+  deck's steps the nearest step; the report lists each as `simplified`.
+- **Charts.** Bar, horizontal bar, line, area and donut charts (one series; a line chart
+  any number) and sparklines become the registry's charts, added to `charts/` as
+  [`add`](#add) would.
+- **The theme** becomes a brand proposal, `brands/<name>.ts`, applied through
+  `<Present brandThemes>`; adjust its tokens freely. A font the deck does not bundle stays
+  named, shows in the system font, and is reported as `font-missing`. A file exported from
+  a deck in a bundled brand gets that brand back.
+- **The background** of the slide master becomes the deck's backdrop: a picture becomes
+  `components/backdrop.tsx`, a colour the brand's ground.
+- **Sections** that start with a section header slide become `SectionSlide`s; other
+  section names are kept for the next export.
+- **Slides of a different size** (4:3, for example) are fitted onto the 16:9 slide and
+  centred.
+- **Notes** become each slide's `notes`, hidden slides `{ slide: X, skip: true }`.
+
+**Carried elements.** An element the deck cannot express (a group, a table, a SmartArt
+graphic, a rotated or 3-D shape, a video, a transition) keeps its XML in
+`.liebstoeckel/pptx/<slide>/`, which the new deck's `.gitignore` keeps tracked. On the
+slide a picture of it stands in, drawn by [DeckCraft](https://github.com/storytold/deckcraft)'s
+command line (`deckcraft-cli`) when it is on the `PATH` (or named by
+`LIEBSTOECKEL_DECKCRAFT`); without it a marked box stands in, and the report says
+`no-renderer`. While the stand-in stays where it is, [`export --format pptx`](#export) puts
+the original XML back; move, resize or replace it and the export writes what is there now.
+
+**Back into its deck.** A file exported from a deck carries the deck's id and a hash of
+each slide's pieces (a part, a free layer item, the slide's settings). Imported with
+`--dir <deck>` (or from inside the deck), only what changed in the file since the export
+changes in the deck: a slide with an edited piece is written again, untouched slides keep
+their files byte for byte, slides added in the file are added, and slides deleted in the
+file are removed from the deck and from its slide list (the plan lists them). A slide the
+deck drew in code (carried as a picture) and edited in the file comes back as its picture
+with the edits on its free layer (`edited-carried-flattened`). The deck's brand stays as
+it is. It refuses, and changes nothing, when:
+
+- the file came from another deck, or from none (`deck_mismatch`);
+- the deck and the file both changed the same piece since the export (`conflict`, with
+  the pieces listed): keep one side, then import again.
+
+**The report** is the export's, with `"action": "import"`, and the files changed:
+
+```json
+{
+  "ok": true,
+  "action": "import",
+  "file": "/work/talk.pptx",
+  "deck": "/work/talk",
+  "slides": [
+    { "n": 1, "id": "01-spring-survey", "title": "Spring survey", "became": "layout:TitleSlide", "hidden": false, "carried": [] },
+    { "n": 2, "id": "02-results", "title": "Results", "became": "layout:BulletsSlide", "hidden": false,
+      "carried": [{ "part": "layer.n2", "reason": "unsupported-element:group", "detail": "a group of shapes" }] }
+  ],
+  "brand": { "name": "talk", "proposed": true },
+  "fonts": [{ "family": "Calibri", "needed": true, "available": false }],
+  "counts": { "native": 2, "free": 0, "carried": 0 },
+  "warnings": [{ "code": "font-missing", "message": "Calibri is not a font the deck bundles; it shows in the viewer's system font unless the deck adds a webfont for it" }],
+  "files": { "add": ["brands/talk.ts", "main.tsx", "slides/01-spring-survey.tsx"], "change": [], "remove": [] },
+  "installed": true
+}
+```
+
+With `--dry` it adds `"dry": true` and `plan`, one entry per slide:
+`{ "n", "id", "file", "change": "add" | "change" | "keep" | "remove" }`.
+
+**Input is untrusted.** The file is read with the same limits as any upload (sizes, zip
+bombs, part names), and a file with macros or ActiveX controls is refused. Every path
+written is built from the import's own ids, under the deck folder. Code a file carries for
+a slide drawn in code returns only into the deck it came from, and only while that deck's
+slide file is unchanged; anywhere else the slide comes in as its picture.
 
 PowerPoint is a trademark of Microsoft Corporation.
 

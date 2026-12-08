@@ -107,6 +107,7 @@
         "@liebstoeckel/dev-server": "workspace:^",
         "@liebstoeckel/engine": "workspace:^",
         "@liebstoeckel/live-server": "workspace:^",
+        "@liebstoeckel/pptx": "workspace:^",
         "@liebstoeckel/present-relay": "workspace:^",
         "@liebstoeckel/registry": "workspace:^",
         "@liebstoeckel/theme": "workspace:^",

@@ -55,6 +55,7 @@ export const rootCommand = defineCommand({
     relay: () => import("@liebstoeckel/present-relay/cli").then((m) => m.relayCommand),
     thumbs: () => import("@liebstoeckel/thumbnails/cli").then((m) => m.thumbsCommand),
     export: () => import("@liebstoeckel/thumbnails/cli").then((m) => m.exportCommand),
+    import: () => import("./import").then((m) => m.importCommand),
     skill: () => import("./skill").then((m) => m.skillCommand),
     update: () => import("./update-cmd").then((m) => m.updateCommand),
     doctor: () => import("./doctor").then((m) => m.doctorCommand),

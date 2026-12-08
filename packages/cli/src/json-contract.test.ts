@@ -29,6 +29,7 @@ const INVENTORY: Record<string, "json" | "always-json" | "explicit-json" | strin
   relay: "long-running server",
   thumbs: "writes image files",
   export: "json",
+  import: "json",
   "skill install": "writes files",
   "skill update": "writes files",
   update: "its output is bun's (subprocesses)",
@@ -245,6 +246,17 @@ describe("backend-free commands print one JSON document when piped", () => {
     expect(expectError(await run(["export", work, "--format", "pptx", "--raster"]), "usage", 2).error).toContain("--raster");
     expectError(await run(["export", work, "--format", "gif"]), "usage", 2);
     expectError(await run(["export", join(work, "nowhere"), "--format", "pptx"]), "not_a_deck");
+  }, T);
+
+  test("import: refusals carry their codes", async () => {
+    expectError(await run(["import"]), "usage", 2);
+    const ppt = join(work, "old.ppt");
+    writeFileSync(ppt, "x");
+    expect(expectError(await run(["import", ppt]), "unsupported_format").hint).toContain("save it as a .pptx");
+    const broken = join(work, "broken.pptx");
+    writeFileSync(broken, "not a zip");
+    expectError(await run(["import", broken, "--dir", join(work, "imports")]), "invalid_pptx");
+    expectError(await run(["import", broken, "--name", "Not Valid"]), "usage", 2);
   }, T);
 
   test("dev poll without a server reports on stdout", async () => {

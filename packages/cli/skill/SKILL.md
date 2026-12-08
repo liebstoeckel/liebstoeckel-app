@@ -151,6 +151,30 @@ hint names the closest one; never guess flags).
    (`--scale`, `--width`, `--quality`, `--raster`, `--page-size`, `--orientation`,
    `--margin`) are refused for PPTX (exit 2).
 
+## Import a .pptx
+
+To start from a presentation file, or to take back a file the user edited after a PPTX
+export:
+
+```bash
+liebstoeckel import talk.pptx --dir ./presentations --json        # new deck ./presentations/talk
+liebstoeckel import deck.pptx --dir ./presentations/<name> --dry --json   # what would change
+liebstoeckel import deck.pptx --dir ./presentations/<name> --json  # back into its deck
+```
+
+A new deck gets one slide file per slide on the deck's layouts (or free layer slides),
+its pictures in `assets/`, the registry's charts, and the file's theme as a brand
+proposal in `brands/<name>.ts` (`--brand <bundled>` or `--brand nearest` instead).
+Elements the deck cannot express are kept under `.liebstoeckel/pptx/` and stand in as a
+picture (or a marked box, `no-renderer`, without DeckCraft's `deckcraft-cli` on the PATH);
+the next PPTX export puts them back while the stand-in is untouched. Into its own deck,
+only what changed in the file since the export changes; preview with `--dry` and show
+the user `plan` (slides `add`, `change`, `remove`) before importing for real. Refusals
+change nothing: `deck_mismatch` (another deck's file: import as a new deck), `exists`
+(pick another `--name`), `conflict` (both sides changed `conflicts[]`: ask the user which
+side to keep), `unsupported_format` (ask for a `.pptx`), `encrypted`, `invalid_pptx`.
+Report `simplified` and `font-missing` warnings to the user, then run `build --check`.
+
 ## Edit an existing deck
 
 Decks live under `presentations/<name>/` (or the project root). Slides are the files
