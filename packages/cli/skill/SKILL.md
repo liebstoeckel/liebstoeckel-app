@@ -4,7 +4,7 @@ description: >-
   Create and edit liebstoeckel presentation decks from source material (reports,
   notes, data). Scaffolds a deck, adds visx chart components from the registry,
   wires in real data, validates, and builds to a single self-contained HTML or
-  exports PNG/PDF. Also runs dev mode: serve a deck with hot reload and apply the
+  exports PNG/PDF/PPTX. Also runs dev mode: serve a deck with hot reload and apply the
   user's in-browser slide annotations live. Use when the user asks to turn a
   document into slides, build or edit a presentation/deck, add a chart to a slide,
   asks for dev mode or to pick up / apply their annotations, wants to work on a
@@ -137,8 +137,19 @@ hint names the closest one; never guess flags).
    liebstoeckel build ./presentations/<name>                 # → dist/<name>.html
    liebstoeckel export ./presentations/<name> --format pdf -o deck.pdf
    liebstoeckel export ./presentations/<name> --page-size a4 -o handout.pdf   # printable: slide fitted on A4
+   liebstoeckel export --dir ./presentations/<name> -o deck.pptx --json        # editable PPTX
    ```
    Report the output path.
+
+   A **PPTX** is made from the deck folder (never a built `.html`: that fails with
+   `pptx_needs_source`). Layout slides, free layer items, the registry's charts, notes,
+   sections and skipped (hidden) slides stay editable; a slide it cannot express (own
+   components, Motion, animated code, plugins, MDX) is carried as a picture with its
+   source kept in the file. Carried slides are not errors (`ok: true`): read the report's
+   `slides[].became` and `slides[].carried[].reason`, and tell the user which slides
+   became pictures and why, and the `fonts` they need installed. Picture and page flags
+   (`--scale`, `--width`, `--quality`, `--raster`, `--page-size`, `--orientation`,
+   `--margin`) are refused for PPTX (exit 2).
 
 ## Edit an existing deck
 

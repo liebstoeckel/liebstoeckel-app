@@ -63,12 +63,12 @@ for every one of them.
 
 | Command | JSON mode |
 | --- | --- |
-| `add`, `install`, `registry list`/`view`, `build`, `pack`, `licenses`, `image add`, `doctor` | yes |
+| `add`, `install`, `registry list`/`view`, `build`, `pack`, `licenses`, `image add`, `export`, `doctor` | yes |
 | `push`, `pull`, `sync status`/`commit`, `orgs` (`orgs list`), `decks` (`list`/`move`/`delete`), `folders` (`list`/`create`/`rename`/`delete`), `brand list` | yes |
 | `dev` | startup line with `--json` |
 | `attach` | yes: its result, then dev's startup line on the next line |
 | `dev poll` | always |
-| `new`, `eject`, `skill`, `thumbs`, `export`, `orgs use`, `brand push`/`pull` | no: they write files or change a setting and print what they did |
+| `new`, `eject`, `skill`, `thumbs`, `orgs use`, `brand push`/`pull` | no: they write files or change a setting and print what they did |
 | `live`, `relay`, `login`, `update` | no: servers, an interactive sign-in, and `bun`'s own output |
 
 ### Error codes
@@ -117,6 +117,11 @@ for every one of them.
 | `failed` | any command | an unexpected error; `error` has the message |
 | `no_dev_server`, `unauthorized`, `forbidden_host`, `poll_failed`, `invalid_reply`, `invalid_data_json`, and the dev server's reply codes | `dev poll` | see [`dev poll`](#dev-poll) |
 | `port_in_use`, `live_failed` | `dev --json` | the port is taken; the live mirror could not start |
+| `pptx_needs_source` | `export --format pptx` | the input is a built `.html`; a PPTX is made from the deck's source, so pass the deck folder: `liebstoeckel export --dir <deck> --format pptx` |
+| `not_a_deck`, `no_slides` | `export --format pptx` | the folder has no `index.html`, or no entry module with a slide list |
+| `no_slides_matched` | `export` | `--slides` selected none of the deck's slides (exit 2) |
+| `chromium_missing` | `export` | a picture is needed (any PNG or PDF; in a PPTX, a slide carried as a picture) and no Chromium was found; the hint installs one |
+| `deck_build_failed`, `export_failed` | `export` | the deck did not build, or rendering failed; `error` has the message |
 
 ## Who runs the CLI: a person or an agent
 
@@ -633,11 +638,12 @@ Needs Chromium and fails if none is found ([Chromium setup](/guides/chromium/)).
 
 ## `export`
 
-Export slides to **PNG** files or a single **PDF** (one slide, a range, or the
-whole deck), rendered headless on the native 1280×720 canvas, the same pipeline as
-thumbnails. The input is a built `.html` **or** a deck source directory (built on
-demand); it defaults to the **current directory**, or pass it as a positional or
-with `--dir <deck>`.
+Export slides to **PNG** files, a single **PDF**, or an editable **PPTX** file (one
+slide, a range, or the whole deck). PNG and PDF are rendered headless on the native
+1280×720 canvas, the same pipeline as thumbnails; their input is a built `.html` **or**
+a deck source directory (built on demand). A PPTX is made from the deck's **source
+directory**. The input defaults to the **current directory**, or pass it as a
+positional or with `--dir <deck>`.
 
 ```bash
 liebstoeckel export [deck.html|deck-dir|--dir <deck>] [opts]
@@ -645,16 +651,17 @@ liebstoeckel export [deck.html|deck-dir|--dir <deck>] [opts]
 
 | flag | meaning |
 | --- | --- |
-| `--format png\|pdf` | output format (default: inferred from `-o`'s extension, else `png`) |
+| `--format png\|pdf\|pptx` | output format (default: inferred from `-o`'s extension, `.pdf` or `.pptx`, else `png`) |
 | `--slides <spec>` | 1-based, inclusive: `3`, `2-5`, `1,3,5-7`, `3-`, `-4` (default: all) |
-| `-o`, `--out <path>` | PDF: the `.pdf` file. PNG: an output directory |
-| `--width <n>` | viewport / page width (default `1280`, the authoring canvas) |
+| `-o`, `--out <path>` | PDF, PPTX: the file. PNG: an output directory |
+| `--width <n>` | PNG, PDF: viewport / page width (default `1280`, the authoring canvas) |
 | `--scale <n>` | device-scale factor for PNG / raster PDF (default `2` → 2560×1440) |
 | `--raster` | PDF only: image-per-page instead of the default vector PDF |
 | `--quality <n>` | JPEG quality for the raster PDF (default `92`) |
 | `--page-size <size>` | PDF only: the paper. `slide` (default, the page *is* the 16:9 canvas), `a3`, `a4`, `a5`, `letter`, `legal`, or an explicit `<w>x<h>` with a unit (`210x297mm`, `8.5x11in`) |
 | `--orientation landscape\|portrait` | PDF only, with a paper page: default `landscape` |
 | `--margin <n><mm\|cm\|in\|px>` | PDF only, with a paper page: clearance on every side (default `10mm`) |
+| `--json` | one result document on stdout (default when piped); progress goes to stderr |
 
 ```bash
 # slide 3 of a built deck → PNG
@@ -665,6 +672,9 @@ liebstoeckel export ./presentations/demo --format pdf -o demo.pdf
 
 # printable handout: one slide per A4 page (landscape), 10 mm margin
 liebstoeckel export ./presentations/demo --page-size a4 -o handout.pdf
+
+# an editable PPTX of the deck, for PowerPoint, Keynote or LibreOffice Impress
+liebstoeckel export --dir ./my-talk -o my-talk.pptx
 ```
 
 **PDF is vector by default**: selectable, searchable text with embedded fonts and
@@ -683,8 +693,71 @@ text stays selectable, and `--raster` produces the same page geometry. A paper
 page sizes the slide itself, so it cannot be combined with `--width`.
 
 PNGs come straight off the page (lossless, native resolution), named
-`<deck>-slide-NN.png` (1-based, zero-padded). Like `thumbs`, `export` needs Chromium
-and fails loudly if none is found ([Chromium setup](/guides/chromium/)).
+`<deck>-slide-NN.png` (1-based, zero-padded). Like `thumbs`, PNG and PDF export need
+Chromium and fail loudly if none is found ([Chromium setup](/guides/chromium/)).
+
+### PPTX
+
+A PPTX export keeps the deck **editable** in presentation software that opens Office Open
+XML files, such as PowerPoint, Keynote, LibreOffice Impress or Google Slides:
+
+- **The master** carries the brand: its colours and fonts as the theme, the type scale as
+  the text styles, and the backdrop as the background, drawn once.
+- **Layouts.** Each layout the deck uses (`TitleSlide`, `BulletsSlide`, `ChartSlide`, ...)
+  becomes a slide layout with placeholders named after its parts (`title`, `kicker`,
+  `bullets`, ...). A slide states only its values and what you changed by hand, so
+  changing a slide layout changes every slide that uses it.
+- **Sections and skipped slides.** A `SectionSlide` starts a section of the same name;
+  slides written `{ slide: X, skip: true }` become hidden slides.
+- **Text.** Points with a `detail` become a second paragraph level; bold, italic, links and
+  tones stay runs of the text.
+- **The free layer** (`<Layer>` items) is placed at its exact positions.
+- **Charts.** Bar, horizontal bar, line, area and donut charts from the registry, and
+  sparklines, become native charts with their data in an embedded workbook, coloured
+  with the brand's tones.
+- **Notes** become the slides' speaker notes.
+- **Carried slides.** A slide the file format cannot express (a component of your own,
+  Motion, animated code, a plugin, an MDX slide) becomes a **picture** of the slide, and its
+  source travels inside the file, so the deck can be rebuilt from it unchanged. Drawing
+  those pictures, and the backdrop, takes Chromium; a deck of layouts and free layer slides
+  exports without it (the backdrop is then the brand's background colour, with a warning).
+
+The fonts the brand uses must be installed where the file is opened; the report names
+them. Options for pictures and pages (`--raster`, `--page-size`, `--orientation`,
+`--margin`, `--scale`, `--width`, `--quality`) have no meaning for a PPTX and are refused
+with exit code 2.
+
+**The report.** With `--json` (or when piped), the export prints what each slide became:
+
+```json
+{
+  "ok": true,
+  "action": "export",
+  "file": "/work/my-talk.pptx",
+  "deck": "/work/my-talk",
+  "slides": [
+    { "n": 1, "id": "01-title", "title": "My talk", "became": "layout:TitleSlide", "hidden": false, "carried": [] },
+    { "n": 2, "id": "02-demo", "title": "", "became": "picture", "hidden": false,
+      "carried": [{ "part": "slide", "reason": "plugin", "detail": "a live plugin; its offline picture is in the file" }] }
+  ],
+  "brand": { "name": "liebstoeckel", "proposed": false },
+  "fonts": [{ "family": "Schibsted Grotesk", "needed": true, "available": false }],
+  "counts": { "native": 1, "free": 0, "carried": 1 },
+  "warnings": [{ "code": "font-missing", "message": "Schibsted Grotesk must be installed where the file is opened, or the text shows in another font" }]
+}
+```
+
+`became` is `layout:<name>`, `section` (a section slide), `free` (a slide of only free layer
+items) or `picture` (carried). A carried part's `reason` is one of `custom-component`,
+`motion`, `animated-code`, `plugin`, `unsupported-element:<kind>` (for example an SVG
+picture), `edited-carried-flattened` or `no-renderer`. Carried parts are not failures: the
+export still succeeds (`ok: true`, exit 0). Warning codes are `backdrop-flat`,
+`font-missing`, `simplified` and `brand-unknown`. Without `--json` the export prints one
+summary line, one line per carried slide or part, and the fonts the file needs.
+
+**PNG and PDF in JSON mode** print `{ "ok": true, "action": "export", "format": "png" | "pdf", "files": [...], "slides": <rendered>, "count": <deck slides> }`.
+
+PowerPoint is a trademark of Microsoft Corporation.
 
 ## `skill`
 
