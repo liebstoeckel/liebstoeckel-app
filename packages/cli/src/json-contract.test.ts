@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ArgsDef, CommandDef } from "citty";
 import { rootCommand } from "./cli";
+import { exportOutput } from "@liebstoeckel/thumbnails/cli";
+import { CliError, errorDoc, usageError, wantsJson } from "./output";
 
 /** Every command, and whether it has a JSON mode. A string is the reason it has
  *  none; adding a command means adding it here, on purpose. */
@@ -26,7 +28,7 @@ const INVENTORY: Record<string, "json" | "always-json" | "explicit-json" | strin
   live: "long-running server",
   relay: "long-running server",
   thumbs: "writes image files",
-  export: "writes image or PDF files",
+  export: "json",
   "skill install": "writes files",
   "skill update": "writes files",
   update: "its output is bun's (subprocesses)",
@@ -234,9 +236,38 @@ describe("backend-free commands print one JSON document when piped", () => {
     expect(r.stderr).not.toContain("--trust");
   }, T);
 
+  test("export: PPTX refusals carry their codes", async () => {
+    const html = join(work, "built.html");
+    writeFileSync(html, "<!doctype html><title>x</title>");
+    const built = expectError(await run(["export", html, "--format", "pptx"]), "pptx_needs_source");
+    expect(built.hint).toBe("pass the deck folder: liebstoeckel export --dir <deck> --format pptx");
+    expect(expectError(await run(["export", work, "-o", "x.pptx", "--scale", "2"]), "usage", 2).error).toContain("--scale");
+    expect(expectError(await run(["export", work, "--format", "pptx", "--raster"]), "usage", 2).error).toContain("--raster");
+    expectError(await run(["export", work, "--format", "gif"]), "usage", 2);
+    expectError(await run(["export", join(work, "nowhere"), "--format", "pptx"]), "not_a_deck");
+  }, T);
+
   test("dev poll without a server reports on stdout", async () => {
     expectError(await run(["dev", "poll"]), "no_dev_server");
   }, T);
+});
+
+describe("export's own statement of the contract", () => {
+  // The export command lives below the CLI (in the thumbnails package), so it states the
+  // contract again; the two must give the same shapes.
+  test("error documents, usage errors and the JSON switch are the CLI's", () => {
+    const cases: [unknown, unknown][] = [
+      [new CliError("no deck", { code: "not_a_deck", hint: "pass --dir" }), new exportOutput.CliError("no deck", { code: "not_a_deck", hint: "pass --dir" })],
+      [new CliError("boom", { code: "export_failed" }), new exportOutput.CliError("boom", { code: "export_failed" })],
+      [usageError("bad", "try this"), exportOutput.usageError("bad", "try this")],
+      [new Error("plain"), new Error("plain")],
+      ["text", "text"],
+    ];
+    for (const [ours, theirs] of cases) expect(exportOutput.errorDoc(theirs)).toEqual(errorDoc(ours));
+    expect(exportOutput.usageError("x").exit).toBe(usageError("x").exit);
+    expect(new exportOutput.CliError("x", { code: "c" }).exit).toBe(new CliError("x", { code: "c" }).exit);
+    for (const flag of [true, false, undefined]) expect(exportOutput.wantsJson(flag)).toBe(wantsJson(flag));
+  });
 });
 
 describe("unknown commands", () => {
