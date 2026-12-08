@@ -6,7 +6,7 @@
 // through the same fixed character sets as everything else.
 
 import { stepPx, TEXT_SIZE_PX, TEXT_STEPS, TEXT_TONES, type CharMarks, type PartAlign, type TextSize, type TextStep, type TextTone } from "@liebstoeckel/components/markup";
-import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type TextStyle } from "../model";
+import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type TextStyle } from "../model";
 import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { emuToPx, szToPx } from "../emu";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
@@ -405,6 +405,8 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
   const tree = kid(cSld, "p:spTree");
   const found: Found[] = [];
   const carriedWhy: Array<{ el: XmlEl; why: string }> = [];
+  /** The slide's own slide-number field: it shows its layout's (no place of its own). */
+  let number: { el: XmlEl; place: NumberPlace; before: string; after: string } | null = null;
   const bodyStyle: TextStyle = { size: c.brand.typeScale.body, font: "body" };
 
   for (const el of kids(tree)) {
@@ -423,6 +425,11 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
     const frameEl = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
     const frame = rectOf(frameEl);
     const out = (why: string) => carriedWhy.push({ el, why });
+    const words: { before: string; after: string } | null = !drawing && !frame && !number && meta && el.name === "p:sp" ? numberWords(el) : null;
+    if (words) {
+      number = { el, place: attr(ph, "type") as NumberPlace, ...words };
+      continue;
+    }
 
     if (el.name === "p:sp") {
       const look = outsideLook(el);
@@ -546,7 +553,52 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
     const frame = rectOf(kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm") ?? kid(kid(el, "p:grpSpPr"), "a:xfrm")) ?? { x: 0, y: 0, w: 0, h: 0 };
     all.push({ el, name: attr(cNvPr, "name") ?? "", shape: intAttr(cNvPr, "id") ?? 0, item: { kind: "carried", id: "", frame, picture: null, why: cw.why, part: carry(c, src, el, rels) } });
   }
-  return { root, src, rels, cSld, found: all };
+  return { root, src, rels, cSld, found: all, number };
+}
+
+const NUMBER_WORDS_MAX = 60;
+
+/** The words around the slide's number, when a placeholder holds one line with one number
+ *  field in it ("Page 3"); null for anything else. */
+function numberWords(sp: XmlEl): { before: string; after: string } | null {
+  let field = false;
+  let before = "";
+  let after = "";
+  const paras = kids(kid(sp, "p:txBody"), "a:p");
+  if (paras.length !== 1) return null;
+  for (const k of kids(paras[0])) {
+    if (k.name === "a:fld") {
+      if (attr(k, "type") !== "slidenum" || field) return null;
+      field = true;
+    } else if (k.name === "a:r") {
+      const t = textOf(kid(k, "a:t"));
+      if (field) after += t;
+      else before += t;
+    } else if (k.name === "a:br") return null;
+  }
+  if (!field || before.length > NUMBER_WORDS_MAX || after.length > NUMBER_WORDS_MAX) return null;
+  return { before, after };
+}
+
+/** A slide-number placeholder's look: its frame less its insets, and its first level's
+ *  style over what it inherits. */
+function numberOf(sp: XmlEl, inherited: { frame: Rect | null; style: Partial<TextStyle>; bodyPr: XmlEl | undefined }, c: Ctx, start: number): SlideNumber | null {
+  const box = rectOf(path(sp, "p:spPr", "a:xfrm")) ?? inherited.frame;
+  if (!box || box.w <= 0 || box.h <= 0) return null;
+  const own = styleOf(path(sp, "p:txBody", "a:lstStyle", "a:lvl1pPr"), c);
+  const style = full({ ...inherited.style, ...own }, { size: 18, font: "body" });
+  delete style.bullet;
+  const bodyPr = path(sp, "p:txBody", "a:bodyPr");
+  const inset = (k: string, d: number) => intAttr(bodyPr, k) ?? intAttr(inherited.bodyPr, k) ?? d;
+  const l = inset("lIns", 91440);
+  const r = inset("rIns", 91440);
+  const t = inset("tIns", 45720);
+  const b = inset("bIns", 45720);
+  const frame = { x: box.x + l, y: box.y + t, w: Math.max(0, box.w - l - r), h: Math.max(0, box.h - t - b) };
+  const out: SlideNumber = { frame, style, start };
+  const anchor = attr(bodyPr, "anchor") ?? attr(inherited.bodyPr, "anchor");
+  if (anchor === "ctr" || anchor === "b") out.anchor = anchor;
+  return out;
 }
 
 function shapeOf(c: Ctx, el: XmlEl, prst: string, frame: Rect): Item {
@@ -618,6 +670,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   const presRels = pkg.rels(presPart);
   const sz = kid(pres, "p:sldSz");
   const notes: string[] = [];
+  const firstNumber = Math.max(0, Math.min(9999, intAttr(pres, "firstSlideNum") ?? 1));
 
   // The manifest: a custom XML part of ours, if the file kept one.
   let manifest: Manifest | null = null;
@@ -749,6 +802,14 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       const anchor = attr(path(sp, "p:txBody", "a:bodyPr"), "anchor");
       if (anchor && !masterAnchors.has(kind)) masterAnchors.set(kind, anchor);
     }
+    // The master's slide number: where a layout's sits when it states no place of its own,
+    // and the style it inherits (the master's other text, then its own placeholder).
+    const masterPlace = (type: NumberPlace) => {
+      const sp = kids(path(mRoot, "p:cSld", "p:spTree"), "p:sp").find((x) => attr(path(x, "p:nvSpPr", "p:nvPr", "p:ph"), "type") === type);
+      const other = styleOf(path(mts, "p:otherStyle", "a:lvl1pPr"), mc);
+      if (!sp) return { frame: null, style: other, bodyPr: undefined };
+      return { frame: rectOf(path(sp, "p:spPr", "a:xfrm")), style: { ...other, ...styleOf(path(sp, "p:txBody", "a:lstStyle", "a:lvl1pPr"), mc) }, bodyPr: path(sp, "p:txBody", "a:bodyPr") };
+    };
     // What the master draws on every slide (another application's file).
     const named = (items: Item[], prefix: string) => items.map((it, k) => ({ ...it, id: `layer.${prefix}${k + 1}` }) as Item);
     const mDrawing = foreign ? named(readSlide(mc, mPart, null, true).found.flatMap((f) => (f.item ? [f.item] : [])), `m${mi + 1}-`) : [];
@@ -798,6 +859,15 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
         const own = named(readSlide(mc, r.part, null, true).found.flatMap((f) => (f.item ? [f.item] : [])), `l${layouts.length + 1}-`);
         const drawing = [...(attr(lay, "showMasterSp") === "0" || attr(lay, "showMasterSp") === "false" ? [] : mDrawing), ...own];
         if (drawing.length) model.drawing = drawing;
+        // The places a slide's number may fill: the layout's own, where the master's are.
+        const places: Partial<Record<NumberPlace, SlideNumber>> = {};
+        for (const sp of kids(path(lay, "p:cSld", "p:spTree"), "p:sp")) {
+          const type = attr(path(sp, "p:nvSpPr", "p:nvPr", "p:ph"), "type") as NumberPlace | undefined;
+          if (!type || !["sldNum", "dt", "ftr", "hdr"].includes(type) || places[type]) continue;
+          const n = numberOf(sp, masterPlace(type), mc, firstNumber);
+          if (n) places[type] = n;
+        }
+        if (Object.keys(places).length) model.number = places;
       }
       layouts.push(model);
       layoutByPart.set(r.part, model);
@@ -883,6 +953,10 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     if (tr) slideXml.transition = carry(c, read.src, tr, r.rels);
     const timing = kid(r.root, "p:timing");
     if (timing) slideXml.timing = carry(c, read.src, timing, r.rels);
+    if (read.number) {
+      slideXml.number = carry(sc, read.src, read.number.el, r.rels);
+      slide.number = { place: read.number.place, before: read.number.before, after: read.number.after };
+    }
     if (Object.keys(slideXml).length) slide.slideXml = slideXml;
     if (m?.carried && match.id) {
       const pic = items.find((x) => x.id === "carried" && x.kind === "picture");

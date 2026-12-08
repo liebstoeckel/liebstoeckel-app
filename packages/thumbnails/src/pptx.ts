@@ -80,16 +80,20 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
           const got: Rendered = { ...out.get(index) };
           if (want.slide) got.slide = await page.screenshot({ type: "png" });
           if (want.backdrop) {
-            // The capture stage holds the backdrop first and the slide's frame last.
+            // The capture stage holds the backdrop first and the slide's frame last. A field
+            // the backdrop fills per slide (a slide number) is left out: the file draws its own.
             await page.evaluate(() => {
               const stage = document.querySelector("[data-capture-stage]");
               const frame = stage?.lastElementChild as HTMLElement | null | undefined;
               if (frame && stage!.children.length > 1) frame.style.visibility = "hidden";
+              for (const f of stage?.querySelectorAll<HTMLElement>("[data-lst-field]") ?? []) f.style.visibility = "hidden";
             });
             got.backdrop = await page.screenshot({ type: "png" });
             await page.evaluate(() => {
-              const frame = document.querySelector("[data-capture-stage]")?.lastElementChild as HTMLElement | null | undefined;
+              const stage = document.querySelector("[data-capture-stage]");
+              const frame = stage?.lastElementChild as HTMLElement | null | undefined;
               if (frame) frame.style.visibility = "";
+              for (const f of stage?.querySelectorAll<HTMLElement>("[data-lst-field]") ?? []) f.style.visibility = "";
             });
           }
           out.set(index, got);

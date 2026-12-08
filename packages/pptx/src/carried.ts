@@ -216,7 +216,7 @@ export function readKeptDeck(deckDir: string): KeptDeck {
 }
 
 /** The keys of slide-level XML a deck may keep for a slide. */
-export const SLIDE_XML_KEYS = { bg: "slide.bg", transition: "slide.transition", timing: "slide.timing" } as const;
+export const SLIDE_XML_KEYS = { bg: "slide.bg", transition: "slide.transition", timing: "slide.timing", number: "slide.number" } as const;
 
 /** The key of the names a slide's chart series had in the file (`<slide>/slide.charts.json`):
  *  a registry chart's rows hold one series without a name (a bar chart's is "value" in the

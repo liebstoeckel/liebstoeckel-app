@@ -11,11 +11,11 @@
 // brand, a stroke between two weights) is rounded to the nearest it can and reported.
 
 import { LAYER_LOOKS, serialiseRich, stepPx, type LayerLook, type PartOverride, type TextTone } from "@liebstoeckel/components/markup";
-import type { BrandModel, CarriedItem, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TextItem, TextStyle } from "../model";
+import type { BrandModel, CarriedItem, NumberPlace, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TextItem, TextStyle } from "../model";
 import { EMU_PER_PX } from "../emu";
 import { sha256 } from "../ids";
 import { CHART_BINDINGS, SPARKLINE_BINDING, type ChartBinding } from "../spec/charts";
-import { layerLiteral, visibleSeparators, type LayerItemSpec } from "../spec/layer";
+import { layerItemLine, layerLiteral, visibleSeparators, type LayerItemSpec } from "../spec/layer";
 import { headingPx, LAYOUTS, quotePx } from "../source/layouts";
 import { LOOK_STYLE, RADIUS_PX, TEXT_PX, WEIGHT_PX, textHeight } from "../source/layer";
 import { chartModel } from "../source/charts";
@@ -42,6 +42,10 @@ export interface SlideOut {
   look?: string;
   /** Its own background, which its look draws in place of the look's own (`backdropProps`). */
   ground?: { color: string } | { picture: Picture };
+  /** The slide number it shows in a place of its look's (`backdropProps`): the place (the
+   *  layout's slide-number place, or its date's, footer's or header's) and the words around
+   *  the number. */
+  number?: { at: NumberPlace; before: string; after: string };
 }
 
 /** What the slides of one import share: the brand (for the nearest tone), the pictures
@@ -702,6 +706,7 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
     ...(s.look ? [`look: ${JSON.stringify(s.look)}`] : []),
     ...(s.ground && "color" in s.ground ? [`ground: ${JSON.stringify(s.ground.color)}`] : []),
     ...(s.ground && "picture" in s.ground ? [`picture: ${ctx.picture(s.ground.picture, "background")}`] : []),
+    ...(s.number ? [`number: ${numberAsk(s.number)}`] : []),
   ];
   const imports = [`import { ${named} } from "@liebstoeckel/components";`];
   for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
@@ -714,6 +719,31 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
 
 // ---- the backdrop ----
 
+type NumberSpot = NonNullable<NonNullable<BackdropLook["number"]>[NumberPlace]>;
+
+/** A slide's `backdropProps.number`: `true` for its number alone in the slide-number place,
+ *  else the place and the words around it. */
+function numberAsk(n: NonNullable<SlideOut["number"]>): string {
+  if (n.at === "sldNum" && !n.before && !n.after) return "true";
+  const f = [...(n.at !== "sldNum" ? [`at: ${JSON.stringify(n.at)}`] : []), ...(n.before ? [`before: ${visibleSeparators(JSON.stringify(n.before))}`] : []), ...(n.after ? [`after: ${visibleSeparators(JSON.stringify(n.after))}`] : [])];
+  return `{ ${f.join(", ")} }`;
+}
+
+/** A look's slide number as a free layer text item whose text is the slide's number. */
+function numberLine(n: NumberSpot, ctx: SlideCtx): string {
+  const MARK = "\u0000number";
+  const spec = textItem({ kind: "text", id: "number", frame: n.frame, style: n.style, paragraphs: [{ level: 0, runs: [{ text: MARK, marks: {} }] }] }, "number", ctx) as LayerItemSpec & { kind: "text" };
+  delete spec.h;
+  // One line, placed in its box as the file anchors it.
+  const base = spec.look ? LOOK_STYLE[spec.look as LayerLook].size : TEXT_PX;
+  const size = spec.step ? stepPx(base, spec.step) : base;
+  const line = size * 1.3;
+  const h = px(n.frame.h);
+  if (n.anchor === "ctr") spec.y = r2(spec.y + (h - line) / 2);
+  else if (n.anchor === "b") spec.y = r2(spec.y + h - line);
+  return layerItemLine(spec).replace(JSON.stringify(MARK), "number.text");
+}
+
 /** One look of an imported deck's backdrop: what a slide layout of the file (with its
  *  master) draws under its slides' content. */
 export interface BackdropLook {
@@ -725,6 +755,10 @@ export interface BackdropLook {
   picture?: Picture;
   /** The drawing, on the canvas (EMU), in drawing order. */
   items: Item[];
+  /** The places the look draws a slide's number in, for the slides that show it: where its
+   *  text sits on the canvas (EMU), its style at the canvas's scale, the first slide's
+   *  number. */
+  number?: Partial<Record<NumberPlace, { frame: Rect; style: TextStyle; anchor?: "ctr" | "b"; start: number }>>;
 }
 
 export interface BackdropWritten {
@@ -744,6 +778,7 @@ export function backdropSource(looks: readonly BackdropLook[], area: { x: number
   // The looks' items are on the canvas already: nothing to fit.
   const ctx = new SlideCtx({ id: "backdrop", layout: null, own: false, parts: [], items: [], notes: "", hidden: false }, { ...env, fit: undefined });
   const left: string[] = [];
+  const numbered = looks.flatMap((l) => Object.values(l.number ?? {}))[0] ?? null;
   const bodies = looks.map((l, k) => {
     // What only DeckCraft draws comes in as its picture, or stays out: a marked box has no
     // place in a backdrop.
@@ -757,6 +792,9 @@ export function backdropSource(looks: readonly BackdropLook[], area: { x: number
       return [{ ...it, picture: pic }];
     });
     const layer = layerSpecs(items, ctx).map((x) => ({ ...x, behind: undefined }));
+    // One item per place, picked by the place the slide names.
+    const places = Object.entries(l.number ?? {}) as Array<[NumberPlace, NumberSpot]>;
+    const number = places.length ? places.reduceRight((rest: string | null, [at, n]) => (rest === null ? numberLine(n, ctx) : `number.at === ${JSON.stringify(at)} ? ${numberLine(n, ctx)} : ${rest}`), null) : null;
     const pic = l.picture ? ctx.picture(l.picture, `${l.name}-background`) : null;
     const place = `style={{ position: "absolute", left: ${r2(area.x)}, top: ${r2(area.y)}, width: ${r2(area.w)}, height: ${r2(area.h)} }}`;
     const lines = [`    <div style={{ position: "absolute", inset: 0, background: ground ?? ${JSON.stringify(l.ground)} }}>`];
@@ -764,8 +802,11 @@ export function backdropSource(looks: readonly BackdropLook[], area: { x: number
     if (pic) lines.push(`      {ground !== undefined || picture !== undefined ? null : <img src={${pic}} alt="" ${place} />}`);
     lines.push(`      {picture !== undefined ? <img src={picture} alt="" ${place} /> : null}`);
     if (layer.length) lines.push(`      <Layer items={${layerLiteral(layer as LayerItemSpec[], "      ")}} />`);
+    // The slide's number, in front of the drawing; marked as a field, so a picture of the
+    // backdrop alone (an export's) leaves it out: the file draws its own.
+    if (number) lines.push(`      {number === undefined ? null : (\n        <div data-lst-field="slide-number" style={{ position: "absolute", inset: 0 }}>\n          <Layer items={[${number}]} />\n        </div>\n      )}`);
     lines.push("    </div>");
-    return `function Look${k + 1}({ ground, picture }: Own) {\n  return (\n${lines.join("\n")}\n  );\n}\n`;
+    return `function Look${k + 1}({ ground, picture${number ? ", number" : ""} }: Own) {\n  return (\n${lines.join("\n")}\n  );\n}\n`;
   });
   const imports = [`import { Layer } from "@liebstoeckel/components";`];
   for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
@@ -778,12 +819,20 @@ export function backdropSource(looks: readonly BackdropLook[], area: { x: number
     `// first look unless it names another: export const backdropProps = { look: "<name>" }.\n\n` +
     `// A slide with a background of its own hands it over as well: { ground: "#rrggbb" } or\n` +
     `// { picture }, drawn under the look's drawing in place of the look's background.\n` +
-    `type Own = { ground?: string; picture?: string };\n\n` +
+    (numbered ? `// A slide that shows its layout's slide number says so: { number: true }, or with the place\n// and the words around it: { number: { at: "dt", before: "Page " } }.\n` : "") +
+    `type Own = { ground?: string; picture?: string${numbered ? "; number?: { at: string; text: string }" : ""} };\n\n` +
     `${bodies.join("\n")}\n` +
     `const LOOKS: Record<string, typeof Look1> = {\n${map}\n};\n\n` +
-    `export default function Backdrop({ look, ground, picture }: Own & { look?: string; still?: boolean; slide?: number }) {\n` +
-    `  const Look = (look !== undefined && LOOKS[look]) || Look1;\n` +
-    `  return <Look ground={ground} picture={picture} />;\n` +
+    (numbered
+      ? `type NumberAsk = true | { at?: string; before?: string; after?: string };\n\n` +
+        `export default function Backdrop({ look, ground, picture, number, slide }: Omit<Own, "number"> & { look?: string; number?: NumberAsk; still?: boolean; slide?: number }) {\n` +
+        `  const Look = (look !== undefined && LOOKS[look]) || Look1;\n` +
+        `  const n = number === true ? {} : number;\n` +
+        `  const shown = n && slide !== undefined ? { at: n.at ?? "sldNum", text: \`\${n.before ?? ""}\${slide + ${numbered.start}}\${n.after ?? ""}\` } : undefined;\n` +
+        `  return <Look ground={ground} picture={picture} number={shown} />;\n`
+      : `export default function Backdrop({ look, ground, picture }: Own & { look?: string; still?: boolean; slide?: number }) {\n` +
+        `  const Look = (look !== undefined && LOOKS[look]) || Look1;\n` +
+        `  return <Look ground={ground} picture={picture} />;\n`) +
     `}\n`;
   return { text, simplified: ctx.simplified, left };
 }

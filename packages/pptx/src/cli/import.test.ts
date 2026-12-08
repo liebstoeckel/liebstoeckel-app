@@ -539,6 +539,37 @@ describe("a file from elsewhere", () => {
     expect(wordsOf(back.deck.slides[1]!)).toEqual(wordsOf(first.deck.slides[1]!));
   });
 
+  test("a slide number the layout places is drawn by the backdrop, numbered per slide, and goes out as the slide's own field", async () => {
+    // The master places the slide number at the foot, right; every layout inherits it, and
+    // the second slide shows it as "Page <n>" (no place of its own).
+    const num = (id: number, xfrm: string, text: string) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Slide Number Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="12"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="r"><a:defRPr sz="1400"/></a:lvl1pPr></a:lstStyle><a:p>${text}<a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:rPr lang="en-US"/><a:t>2</a:t></a:fld></a:p></p:txBody></p:sp>`;
+    const zip = openZip(stripManifest(writePptx(sampleModel()).bytes));
+    const edits: Record<string, (xml: string) => string> = {
+      "ppt/slideMasters/slideMaster1.xml": (x) => x.replace("</p:spTree>", `${num(97, '<a:xfrm><a:off x="10668000" y="6248400"/><a:ext cx="1219200" cy="457200"/></a:xfrm>', "")}</p:spTree>`),
+      "ppt/slides/slide2.xml": (x) => x.replace("</p:spTree>", `${num(98, "", '<a:r><a:rPr lang="en-US"/><a:t>Page </a:t></a:r>')}</p:spTree>`),
+    };
+    for (const name of zip.names) if (/^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(name)) edits[name] = (x) => x.replace("</p:spTree>", `${num(96, "", "")}</p:spTree>`);
+    const { file, bytes } = await edited(edits);
+    const first = readPptx(bytes);
+    expect(first.deck.slides[1]!.number).toEqual({ place: "sldNum", before: "Page ", after: "" });
+    expect(first.deck.slides[1]!.items.some((i) => i.kind === "carried")).toBe(false);
+    const { dir, plan } = await importNew(file, "foreign");
+    // Not carried: the backdrop draws it in the layout's place, the slide asks for it.
+    expect(plan.report.slides[1]!.carried).toEqual([]);
+    const backdrop = String(plan.write.get("components/backdrop.tsx"));
+    expect(backdrop).toContain('data-lst-field="slide-number"');
+    expect(backdrop).toContain("text: number.text");
+    expect(backdrop).toContain('align: "end"');
+    expect(backdrop).toContain("${slide + 1}");
+    expect(String(plan.write.get(`slides/${plan.report.slides[1]!.id}.tsx`))).toContain('export const backdropProps = { number: { before: "Page " } };');
+    expect(String(plan.write.get(`slides/${plan.report.slides[0]!.id}.tsx`))).not.toContain("number");
+    // The field goes out as the slide's own, as it came.
+    const back = await again(dir);
+    expect(back.deck.slides[1]!.number).toEqual({ place: "sldNum", before: "Page ", after: "" });
+    expect(back.deck.slides[1]!.slideXml?.number?.xml.replace(/ id="\d+"/g, "")).toBe(first.deck.slides[1]!.slideXml?.number?.xml.replace(/ id="\d+"/g, ""));
+  });
+
   test("a soft return stays a line break in its paragraph", async () => {
     const { dir, plan } = await importNew(await foreignFile(), "foreign");
     const all = [...plan.write.values()].filter((v): v is string => typeof v === "string").join("\n");

@@ -369,6 +369,8 @@ export function writePptx(deck: DeckModel): Written {
       for (const it of s.items) if (it.behind) body += itemXml(c, it);
       for (const v of s.parts) body += partXml(c, layout, v);
       for (const it of s.items) if (!it.behind) body += itemXml(c, it);
+      // The slide's own slide-number field, in front, as it came.
+      if (s.slideXml?.number) body += itemXml(c, { kind: "carried", id: "slide-number", frame: { x: 0, y: 0, w: 0, h: 0 }, picture: null, why: "", part: s.slideXml.number });
     }
     const bg = s.slideXml?.bg ? writeCarried(c, s.slideXml.bg) : s.background ? bgXml(c, s.background) : "";
     const tags = `ppt/tags/tag${i + 1}.xml`;

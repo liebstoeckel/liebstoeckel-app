@@ -271,6 +271,27 @@ export interface LayoutModel {
    *  then its own, in the file's own EMU. Never written: an import draws it in the deck's
    *  backdrop, once for all the slides on the layout. */
   drawing?: Item[];
+  /** Where the layout's slide number sits and how it draws, read from another application's
+   *  file: its slide-number place, and its date, footer and header places (a slide may put
+   *  its number in one of those). A slide that shows it (`SlideModel.number`) fills it with
+   *  its own number. Never written: an import draws it in the deck's backdrop. */
+  number?: Partial<Record<NumberPlace, SlideNumber>>;
+}
+
+/** A layout's places a slide number may fill: the slide number's own, the date's, the
+ *  footer's and the header's. */
+export type NumberPlace = "sldNum" | "dt" | "ftr" | "hdr";
+
+/** A slide number a layout places and styles: a field every slide that shows it fills with
+ *  its own place in the deck. */
+export interface SlideNumber {
+  /** Where its text sits (the box less its insets), in the file's own EMU. */
+  frame: Rect;
+  style: TextStyle;
+  /** Where its text sits in its box: at the top (unset), the middle or the bottom. */
+  anchor?: "ctr" | "b";
+  /** The number of the deck's first slide (the file's `firstSlideNum`, usually 1). */
+  start: number;
 }
 
 /** A part's value on a slide: its text, picture or chart, and what the slide overrides. */
@@ -308,10 +329,16 @@ export interface SlideModel {
   /** The slide hides its layout's and master's drawing (read from another application's
    *  file, where a slide can turn off its master's shapes). */
   hidesDrawing?: boolean;
+  /** The slide shows its number in a place of its layout's (read from another
+   *  application's file), with the words around it ("Page 3"); the element itself is
+   *  `slideXml.number`. */
+  number?: { place: NumberPlace; before: string; after: string };
   notes: string;
   /** Slide-level XML outside the core (a background the core does not draw, a transition,
-   *  animation timing), carried with its relationship closure and written back in place. */
-  slideXml?: { bg?: CarriedPart; transition?: CarriedPart; timing?: CarriedPart };
+   *  animation timing), carried with its relationship closure and written back in place;
+   *  and `number`, the slide's own slide-number field of another application's file (it
+   *  shows its layout's slide number there), kept as it was so it goes back as it came. */
+  slideXml?: { bg?: CarriedPart; transition?: CarriedPart; timing?: CarriedPart; number?: CarriedPart };
   /** A slide outside the core: shown as its picture, its source carried in the manifest. */
   carried?: { picture: Picture | null; why: string; source?: CarriedSource };
 }

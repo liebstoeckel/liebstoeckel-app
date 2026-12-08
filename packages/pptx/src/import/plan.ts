@@ -219,6 +219,8 @@ interface Looks {
   bySlide: Array<string | null>;
   /** Per slide, its look's ground (`RRGGBB`). */
   ground: Array<string | null>;
+  /** Per slide, the slide number it shows in a place of its look's. */
+  numbered: Array<SlideOut["number"] | null>;
 }
 
 /** What each slide layout of another application's file draws under its slides (its own
@@ -237,7 +239,10 @@ function looksOf(deck: DeckModel, fit: Fit, draw?: (slide: string, item: Carried
   };
   const keys: Array<string | null> = [];
   const grounds: Array<string | null> = [];
+  const numbered: Array<SlideOut["number"] | null> = [];
   deck.slides.forEach((s, i) => {
+    const place = !s.carried && s.number && s.layout ? layouts.get(s.layout)?.number?.[s.number.place] : undefined;
+    numbered.push(place && s.number ? { at: s.number.place, before: s.number.before, after: s.number.after } : null);
     if (s.carried) {
       keys.push(null);
       grounds.push(null);
@@ -248,10 +253,12 @@ function looksOf(deck: DeckModel, fit: Fit, draw?: (slide: string, item: Carried
     const ground = bg.color ? hexOf(bg.color, deck.brand) : deck.brand.bg.toUpperCase();
     // An element only DeckCraft draws is drawn where the file has it, then placed.
     const items = s.hidesDrawing ? [] : (l?.drawing ?? []).map((it) => ({ ...it, frame: toCanvas(it.frame), ...(it.kind === "carried" ? { picture: it.picture ?? drawn(it) } : {}) }) as Item);
-    const key = digest({ ground, picture: bg.picture?.data ?? null, items });
+    // The layout's slide number, on the canvas at the canvas's scale.
+    const number = l?.number ? Object.fromEntries(Object.entries(l.number).map(([k, n]) => [k, { frame: toCanvas(n.frame), style: { ...n.style, size: Math.round(n.style.size * fit.k * 100) / 100 }, ...(n.anchor ? { anchor: n.anchor } : {}), start: n.start }])) : undefined;
+    const key = digest({ ground, picture: bg.picture?.data ?? null, items, number: number ?? null });
     let look = byKey.get(key);
     if (!look) {
-      look = { name: "", ground, ...(bg.picture ? { picture: bg.picture } : {}), items, slides: 0, first: i };
+      look = { name: "", ground, ...(bg.picture ? { picture: bg.picture } : {}), items, ...(number ? { number } : {}), slides: 0, first: i };
       byKey.set(key, look);
       const base = norm(l?.name ?? "master").slice(0, 40).replace(/-+$/, "") || "look";
       let name = base;
@@ -267,6 +274,7 @@ function looksOf(deck: DeckModel, fit: Fit, draw?: (slide: string, item: Carried
     looks: looks.map(({ slides: _s, first: _f, ...l }) => l),
     bySlide: keys.map((k) => (k === null ? null : byKey.get(k)!.name)),
     ground: grounds,
+    numbered,
   };
 }
 
@@ -412,7 +420,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
   const size = read.report.manifest || !read.report.size.w || !read.report.size.h ? CANVAS_EMU : read.report.size;
   const looks = read.report.manifest ? null : looksOf(deck, scale, env.drawCarried);
   if (looks) {
-    const plain = looks.looks.length === 1 && !looks.looks[0]!.picture && !looks.looks[0]!.items.length && looks.looks[0]!.ground === deck.brand.bg.toUpperCase();
+    const plain = looks.looks.length === 1 && !looks.looks[0]!.picture && !looks.looks[0]!.items.length && looks.looks[0]!.ground === deck.brand.bg.toUpperCase() && !looks.numbered.some(Boolean);
     if (plain) backdrop = "none";
     else {
       backdrop = "picture";
@@ -432,7 +440,9 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     if (s.carried) return null;
     const out = asOurs(s, "", layouts, maps, scale, looks ? looks.ground[i]! : null, deck.brand, size, backdrop === "picture");
     const look = looks?.bySlide[i];
-    return backdrop === "picture" && look && look !== firstLook ? { ...out, look } : out;
+    const shown = backdrop === "picture" && look && look !== firstLook ? { ...out, look } : out;
+    const number = backdrop === "picture" ? looks?.numbered[i] : null;
+    return number ? { ...shown, number } : shown;
   });
   const ids = newIds(deck, own, mapped.map((o) => o?.parts ?? []));
   const reportSlides: ReportSlide[] = [];
