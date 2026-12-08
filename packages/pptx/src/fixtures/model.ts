@@ -40,7 +40,7 @@ const ph = (part: string, type: PlaceholderModel["type"], idx: number, frame: Re
 
 export const LAYOUTS: LayoutModel[] = [
   { name: "TitleSlide", type: "title", placeholders: [ph("kicker", "body", 1, r(96, 200, 1088, 28), [kicker]), ph("title", "ctrTitle", 0, r(96, 240, 1088, 140), [title], "Title of your talk"), ph("subtitle", "subTitle", 2, r(96, 390, 1088, 60), [lede]), ph("byline", "body", 3, r(96, 600, 600, 30), [{ size: 18, font: "body" }])] },
-  { name: "SectionSlide", type: "secHead", placeholders: [ph("title", "title", 0, r(96, 280, 1088, 100), [title]), ph("subtitle", "body", 1, r(96, 390, 1088, 60), [lede])] },
+  { name: "SectionSlide", type: "secHead", placeholders: [{ ...ph("title", "title", 0, r(96, 280, 1088, 100), [title]), anchor: "ctr" }, ph("subtitle", "body", 1, r(96, 390, 1088, 60), [lede])] },
   { name: "BulletsSlide", type: "obj", placeholders: [ph("kicker", "body", 1, r(96, 64, 1088, 28), [kicker]), ph("title", "title", 0, r(96, 100, 1088, 80), [{ ...title, size: 44 }]), ph("bullets", "body", 2, r(96, 210, 1088, 420), [point, detail])] },
   { name: "TwoColumnSlide", type: "twoObj", placeholders: [ph("title", "title", 0, r(96, 100, 1088, 70), [title]), ph("left", "body", 1, r(96, 200, 528, 400), [point, detail]), ph("right", "body", 2, r(656, 200, 528, 400), [point, detail])] },
   { name: "QuoteSlide", type: "cust", placeholders: [ph("quote", "body", 1, r(140, 200, 1000, 240), [{ size: 40, font: "heading", italic: true }]), ph("attribution", "body", 2, r(140, 470, 1000, 40), [{ size: 20, font: "body", color: { tone: "accent" } }])] },
@@ -79,8 +79,8 @@ export function sampleModel(): DeckModel {
         layout: "TitleSlide",
         parts: [
           { part: "kicker", content: { paragraphs: [p("Annual review")] } },
-          { part: "title", content: { paragraphs: [p("State of the Anthill")] } },
-          { part: "subtitle", content: { paragraphs: [p("Growth & the road to two million.")] } },
+          { part: "title", content: { paragraphs: [p("State of the Anthill")] }, offset: -12.5 },
+          { part: "subtitle", content: { paragraphs: [p("Growth & the road to two million.")] }, offset: 8 },
         ],
         items: [],
         hidden: false,

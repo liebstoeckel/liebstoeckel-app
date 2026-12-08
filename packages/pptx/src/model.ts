@@ -235,6 +235,10 @@ export interface PlaceholderModel {
   levels: [TextStyle] | [TextStyle, TextStyle];
   /** The words an empty placeholder shows while editing. */
   prompt?: string;
+  /** Where its text sits in its box: at the top (unset), the middle or the bottom. A layout
+   *  that centres its column of parts anchors them at the middle, so a part with more or
+   *  fewer lines than the layout's typical slide grows both ways, as it does in the column. */
+  anchor?: "t" | "ctr" | "b";
 }
 
 export const LAYOUT_TYPES = ["title", "secHead", "obj", "twoObj", "picTx", "cust", "blank"] as const;
@@ -261,6 +265,11 @@ export interface PartValue {
   frame?: Rect;
   /** Style overrides of the first level. */
   style?: Partial<TextStyle>;
+  /** How far, in canvas pixels, the part's text sits below its inherited place on this
+   *  slide (above it when negative). The layouts centre their column of parts, so a slide
+   *  with more or less text than the typical one draws its parts a little higher or lower;
+   *  the slide states that shift and keeps the layout's place (its frame is not restated). */
+  offset?: number;
 }
 
 /** A slide's own background, over the deck's backdrop. */

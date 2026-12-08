@@ -14,6 +14,7 @@ import { REL } from "../opc";
 import { attr, intAttr, kid, kids, path, rawElement, textOf, type XmlEl } from "../xml";
 import { openPackage, PptxError, safeHref, type PackageReader, type Rel } from "./package";
 import { lineHeightOf, trackingOf } from "../write/text";
+import { textShift } from "../fonts";
 import type { ZipLimits } from "../zip";
 
 /** What reading found that the model does not show: how each id was matched, what was
@@ -404,7 +405,20 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null) {
         const base = (l: number) => (l === 0 ? own[0]?.size : undefined) ?? holder.levels[l]?.size ?? holder.levels[0].size;
         const v: PartValue = { part: holder.part, content: { paragraphs: paragraphsOf(tx, base, rels, c) } };
         if (frame) v.frame = frame;
-        if (own[0] && Object.keys(own[0]).length) v.style = own[0];
+        // A line height or letter spacing restated only because the size changed (both are
+        // written in points) is the layout's own, not an override.
+        const st = own[0] ? { ...own[0] } : undefined;
+        const same = (a: number, b: number | undefined) => b !== undefined && Math.abs(a - b) < 0.002;
+        if (st?.lineHeight !== undefined && same(st.lineHeight, holder.levels[0].lineHeight)) delete st.lineHeight;
+        if (st?.tracking !== undefined && same(st.tracking, holder.levels[0].tracking)) delete st.tracking;
+        if (st && Object.keys(st).length) v.style = st;
+        // The part's text moved inside its inherited place: its top inset beyond what its
+        // type needs (see fonts.ts).
+        const tIns = intAttr(kid(tx, "a:bodyPr"), "tIns");
+        if (tIns !== undefined) {
+          const offset = Math.round((emuToPx(tIns) - textShift({ ...holder.levels[0], ...(own[0] ?? {}) }, c.brand)) * 2) / 2;
+          if (Math.abs(offset) >= 1) v.offset = offset;
+        }
         found.push({ el, name, shape, part: v });
         continue;
       }
@@ -658,6 +672,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       const prompt = textOf(path(sp, "p:txBody", "a:p"));
       const p: PlaceholderModel = { part: itemId(attr(path(sp, "p:nvSpPr", "p:cNvPr"), "name")) ?? `${type}${intAttr(ph, "idx") ?? 0}`, type, idx: type === "title" || type === "ctrTitle" ? 0 : (intAttr(ph, "idx") ?? 0), frame, levels };
       if (prompt) p.prompt = prompt;
+      const anchor = attr(path(sp, "p:txBody", "a:bodyPr"), "anchor");
+      if (anchor === "ctr" || anchor === "b") p.anchor = anchor;
       placeholders.push(p);
     }
     const lt = attr(lay, "type") ?? "";

@@ -17,6 +17,7 @@ import { CANVAS_EMU, NOTES_EMU, pxToEmu } from "../emu";
 import { DECK_TAG, MANIFEST_NS, SLIDE_TAG, sha256, shapeName, slideName } from "../ids";
 import { CT, REL } from "../opc";
 import { esc, XML_HEAD } from "../xml";
+import { textShift } from "../fonts";
 import { chartXml, workbookXlsx } from "./chart";
 import { PackageWriter } from "./package";
 import { levelXml, listStyleXml, paragraphsXml, type TextContext } from "./text";
@@ -151,6 +152,14 @@ function nv(c: SlideCtx, item: string, tag: "p:cNvSpPr" | "p:cNvPicPr" | "p:cNvC
   return `<p:cNvPr id="${id}" name="${esc(shapeName(c.slideId, item))}"${d}/><${tag}${inner ? `>${inner}</${tag}>` : "/>"}<p:nvPr>${ph ?? ""}</p:nvPr>`;
 }
 
+/** A text body's insets: none at the sides, and the text moved down (or up) inside its box
+ *  so its first baseline sits where the deck draws it (see fonts.ts). Top and bottom move
+ *  together, so the box's text area keeps its height under any anchor. */
+function insetsAttrs(s: Partial<TextStyle> | undefined, brand: BrandModel, offset = 0): string {
+  const shift = pxToEmu(textShift(s, brand) + offset);
+  return `lIns="0" tIns="${shift}" rIns="0" bIns="${-shift}"`;
+}
+
 function textBodyXml(paras: readonly Paragraph[], levels: ReadonlyArray<Partial<TextStyle> | undefined>, base: (l: number) => number, c: SlideCtx, bodyPr: string): string {
   return `<p:txBody>${bodyPr}${listStyleXml(levels, c.deck.brand)}${paragraphsXml(paras, base, textCtx(c))}</p:txBody>`;
 }
@@ -162,7 +171,7 @@ function itemXml(c: SlideCtx, it: Item): string {
       return (
         `<p:sp><p:nvSpPr>${nv(c, it.id, "p:cNvSpPr", "", undefined)}</p:nvSpPr>`.replace("<p:cNvSpPr/>", '<p:cNvSpPr txBox="1"/>') +
         `<p:spPr>${xfrmXml(it.frame)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
-        textBodyXml(it.paragraphs, [it.style], () => it.style.size, c, '<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:spAutoFit/></a:bodyPr>') +
+        textBodyXml(it.paragraphs, [it.style], () => it.style.size, c, `<a:bodyPr wrap="square" ${insetsAttrs(it.style, brand)} anchor="t"><a:spAutoFit/></a:bodyPr>`) +
         "</p:sp>"
       );
     case "picture": {
@@ -224,7 +233,7 @@ function layoutPlaceholderXml(p: PlaceholderModel, id: number, brand: BrandModel
   return (
     `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(p.part)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${phXml(p)}</p:nvPr></p:nvSpPr>` +
     `<p:spPr>${xfrmXml(p.frame)}</p:spPr>` +
-    `<p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:normAutofit/></a:bodyPr>${styled ? listStyleXml(p.levels, brand) : "<a:lstStyle/>"}<a:p>${prompt}</a:p></p:txBody></p:sp>`
+    `<p:txBody><a:bodyPr ${insetsAttrs(p.levels[0], brand)} anchor="${p.anchor ?? "t"}"><a:noAutofit/></a:bodyPr>${styled ? listStyleXml(p.levels, brand) : "<a:lstStyle/>"}<a:p>${prompt}</a:p></p:txBody></p:sp>`
   );
 }
 
@@ -240,9 +249,15 @@ function partXml(c: SlideCtx, layout: LayoutModel, v: PartValue): string {
   }
   const base = levelSize(p.levels, c.deck.brand.typeScale.body);
   const sized = (l: number) => (l === 0 && v.style?.size !== undefined ? v.style.size : base(l));
+  // Line height and letter spacing are written in points, worked out from the size: a slide
+  // that states another size states them again for it, or they stay those of the layout's.
+  const own = p.levels[0];
+  const style = v.style?.size !== undefined && v.style.size !== own.size ? { ...(own.lineHeight ? { lineHeight: own.lineHeight } : {}), ...(own.tracking ? { tracking: own.tracking } : {}), ...v.style } : v.style;
   return (
     `<p:sp><p:nvSpPr>${nv(c, v.part, "p:cNvSpPr", '<a:spLocks noGrp="1"/>', undefined, phXml(p))}</p:nvSpPr><p:spPr>${frame}</p:spPr>` +
-    textBodyXml(content.paragraphs, v.style ? [v.style] : [], sized, c, "<a:bodyPr/>") +
+    // The slide states its own insets when its text moves: another size, or a shift of the
+    // layout's centred column (the part's place itself stays the layout's).
+    textBodyXml(content.paragraphs, style ? [style] : [], sized, c, style !== v.style || v.offset ? `<a:bodyPr ${insetsAttrs({ ...own, ...style }, c.deck.brand, v.offset ?? 0)}/>` : "<a:bodyPr/>") +
     "</p:sp>"
   );
 }
@@ -307,7 +322,7 @@ export function writePptx(deck: DeckModel): Written {
   pkg.parts.get(master)!.data =
     `${XML_HEAD}<p:sldMaster ${NS_PML}><p:cSld name="${esc(brand.name)}">${backdrop}<p:spTree>${GRP}${[masterTitle, masterBody].map((p, k) => layoutPlaceholderXml(p, k + 2, brand, false)).join("")}</p:spTree></p:cSld>` +
     `<p:clrMap ${clrMapAttrs(scheme.dark)}/><p:sldLayoutIdLst>${layoutIds.join("")}</p:sldLayoutIdLst>` +
-    `<p:txStyles><p:titleStyle>${levelXml(0, { ...titleStyle, bullet: false }, brand)}</p:titleStyle><p:bodyStyle>${levelXml(0, { ...bodyStyle, bullet: false }, brand)}${levelXml(1, { ...detailStyle, bullet: false }, brand)}</p:bodyStyle><p:otherStyle>${levelXml(0, bodyStyle, brand)}</p:otherStyle></p:txStyles></p:sldMaster>`;
+    `<p:txStyles><p:titleStyle>${levelXml(0, { ...titleStyle, bullet: false }, brand, true)}</p:titleStyle><p:bodyStyle>${levelXml(0, { ...bodyStyle, bullet: false }, brand, true)}${levelXml(1, { ...detailStyle, bullet: false }, brand, true)}</p:bodyStyle><p:otherStyle>${levelXml(0, bodyStyle, brand, true)}</p:otherStyle></p:txStyles></p:sldMaster>`;
 
   // The notes master, on a plain theme of its own.
   const notesMaster = "ppt/notesMasters/notesMaster1.xml";
@@ -404,7 +419,7 @@ export function writePptx(deck: DeckModel): Written {
     `<p:notesMasterIdLst><p:notesMasterId r:id="${notesMasterRel}"/></p:notesMasterIdLst>` +
     `<p:sldIdLst>${sldIds.join("")}</p:sldIdLst>` +
     `<p:sldSz cx="${CANVAS_EMU.w}" cy="${CANVAS_EMU.h}"/><p:notesSz cx="${NOTES_EMU.w}" cy="${NOTES_EMU.h}"/>` +
-    `<p:defaultTextStyle>${levelXml(0, { ...bodyStyle, bullet: false }, brand)}</p:defaultTextStyle>${sections}</p:presentation>`;
+    `<p:defaultTextStyle>${levelXml(0, { ...bodyStyle, bullet: false }, brand, true)}</p:defaultTextStyle>${sections}</p:presentation>`;
 
   // The manifest, a custom XML part of the presentation.
   const tones = Object.entries(brand.tones).map(([t, v]) => `<lst:tone name="${esc(t)}" rgb="${esc(v)}"/>`).join("");

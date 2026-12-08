@@ -56,6 +56,69 @@ function segmentFill(c: Color | undefined, brand: BrandModel): string {
 
 const SHEET = "Sheet1";
 
+/** A tick step as d3's linear scale picks it for about `count` ticks over a span. */
+export function tickStep(lo: number, hi: number, count: number): number {
+  const raw = (hi - lo) / Math.max(1, count);
+  if (!(raw > 0) || !Number.isFinite(raw)) return 0;
+  const power = Math.floor(Math.log10(raw));
+  const error = raw / 10 ** power;
+  const factor = error >= Math.sqrt(50) ? 10 : error >= Math.sqrt(10) ? 5 : error >= Math.sqrt(2) ? 2 : 1;
+  return factor * 10 ** power;
+}
+
+/** A domain widened to whole steps, as d3's `nice()` does. */
+function nice(lo: number, hi: number, count = 10): [number, number] {
+  for (let i = 0; i < 10; i++) {
+    const step = tickStep(lo, hi, count);
+    if (!step) break;
+    const nlo = Math.floor(lo / step) * step;
+    const nhi = Math.ceil(hi / step) * step;
+    if (nlo === lo && nhi === hi) break;
+    [lo, hi] = [nlo, nhi];
+  }
+  return [lo, hi];
+}
+
+/** The value axis as the registry charts scale it: from zero to a tenth above the largest
+ *  value (the columns), niced (lines and areas), a twentieth above it (the ranking bars),
+ *  or the values' own range (a sparkline); ticks about five to an axis. Null when there
+ *  are no values. */
+export function valueScale(chart: ChartModel): { min: number; max: number; step: number } | null {
+  const vals = chart.series.flatMap((s) => s.values).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (!vals.length || chart.kind === "donut") return null;
+  const top = Math.max(...vals);
+  const fix = (x: number) => Number(x.toPrecision(12));
+  let lo = 0;
+  let hi: number;
+  switch (chart.kind) {
+    case "bar":
+      hi = top * 1.1;
+      break;
+    case "horizontal-bar":
+      hi = top * 1.05;
+      break;
+    case "line":
+    case "area":
+      [lo, hi] = nice(0, top * 1.1);
+      break;
+    case "sparkline":
+      lo = Math.min(...vals);
+      hi = top;
+      break;
+  }
+  if (Math.min(...vals) < lo) lo = Math.min(...vals);
+  if (!(hi > lo)) return null;
+  return { min: fix(lo), max: fix(hi), step: fix(tickStep(lo, hi, 5)) };
+}
+
+/** Value labels as the registry's bars carry them: the value in the mono face, in the text
+ *  colour, over a column or after a bar. */
+function valueLabels(chart: ChartModel, brand: BrandModel): string {
+  const fmt = Math.max(...chart.series.flatMap((s) => s.values).map((v) => Math.abs(v ?? 0))) < 10_000 ? "#,##0" : "General";
+  const tx = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${pxToSz(14)}"><a:solidFill>${colorXml({ tone: "text" }, brand)}</a:solidFill><a:latin typeface="${esc(brand.fonts.mono)}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
+  return `<c:dLbls><c:numFmt formatCode="${fmt}" sourceLinked="${fmt === "General" ? 1 : 0}"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>${tx}<c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>`;
+}
+
 /** The chart part. */
 export function chartXml(chart: ChartModel, brand: BrandModel, workbookRel: string, textPx: number): string {
   const n = chart.categories.length;
@@ -92,7 +155,8 @@ export function chartXml(chart: ChartModel, brand: BrandModel, workbookRel: stri
   switch (chart.kind) {
     case "bar":
     case "horizontal-bar":
-      plot = `<c:barChart><c:barDir val="${chart.kind === "bar" ? "col" : "bar"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="40"/>${ax}</c:barChart>`;
+      // Each bar carries its value, as the registry's bars do: over a column, after a bar.
+      plot = `<c:barChart><c:barDir val="${chart.kind === "bar" ? "col" : "bar"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}${valueLabels(chart, brand)}<c:gapWidth val="${chart.kind === "bar" ? 47 : 43}"/>${ax}</c:barChart>`;
       break;
     case "line":
       plot = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${ax}</c:lineChart>`;
@@ -106,17 +170,27 @@ export function chartXml(chart: ChartModel, brand: BrandModel, workbookRel: stri
       break;
   }
   const hide = chart.axes ? 0 : 1;
-  // Axes as the registry draws them: small muted mono ticks, a faint base line, no grid.
-  const tick = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${pxToSz(10)}"><a:solidFill>${colorXml({ tone: "muted" }, brand)}</a:solidFill><a:latin typeface="${esc(brand.fonts.mono)}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
+  // Axes as the registry draws them: small muted ticks (values in the mono face, categories
+  // in the body face), a faint base line, no grid, the value scale the registry picks.
+  const textPr = (px: number, font: string, tone: "muted" | "text" = "muted") =>
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${pxToSz(px)}"><a:solidFill>${colorXml({ tone }, brand)}</a:solidFill><a:latin typeface="${esc(font)}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
+  const mono = brand.fonts.mono;
   const baseLine = `<c:spPr><a:ln w="9525"><a:solidFill>${colorXml({ tone: "muted", alpha: 0.4 }, brand)}</a:solidFill></a:ln></c:spPr>`;
   const noLine = '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>';
-  const catPos = chart.kind === "horizontal-bar" ? "l" : "b";
-  const valPos = chart.kind === "horizontal-bar" ? "b" : "l";
+  const horizontal = chart.kind === "horizontal-bar";
+  const catPos = horizontal ? "l" : "b";
+  const valPos = horizontal ? "b" : "l";
+  const scale = valueScale(chart);
+  const bounds = scale ? `<c:max val="${fmtNum(scale.max)}"/><c:min val="${fmtNum(scale.min)}"/>` : "";
+  const unit = scale?.step ? `<c:majorUnit val="${fmtNum(scale.step)}"/>` : "";
+  const valFmt = scale && Math.max(Math.abs(scale.min), Math.abs(scale.max)) < 10_000 ? '<c:numFmt formatCode="#,##0" sourceLinked="0"/>' : '<c:numFmt formatCode="General" sourceLinked="1"/>';
+  // A ranking (the horizontal bars) shows its values at the bars, not on an axis.
+  const valHidden = hide || (horizontal ? 1 : 0);
   const axes =
     chart.kind === "donut"
       ? ""
-      : `<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="${chart.kind === "horizontal-bar" ? "maxMin" : "minMax"}"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${catPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${baseLine}${tick}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
-        `<c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${valPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${noLine}${tick}<c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="${chart.kind === "area" || chart.kind === "line" || chart.kind === "sparkline" ? "midCat" : "between"}"/></c:valAx>`;
+      : `<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="${horizontal ? "maxMin" : "minMax"}"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${catPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="${horizontal ? "none" : "out"}"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${baseLine}${textPr(horizontal ? 13 : 12, brand.fonts.body)}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
+        `<c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/>${bounds}</c:scaling><c:delete val="${valHidden}"/><c:axPos val="${valPos}"/>${valFmt}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${noLine}${textPr(11, mono)}<c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="${chart.kind === "area" || chart.kind === "line" || chart.kind === "sparkline" ? "midCat" : "between"}"/>${unit}</c:valAx>`;
   // The donut's legend stands at its right, as the registry's does; a line chart's below.
   const legend = chart.legend ? `<c:legend><c:legendPos val="${chart.kind === "donut" ? "r" : "b"}"/><c:overlay val="0"/></c:legend>` : "";
   const txPr = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${pxToSz(textPx)}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;

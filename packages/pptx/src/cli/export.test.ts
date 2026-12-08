@@ -89,8 +89,9 @@ describe("exportPptx", () => {
       ["05-image", "layout:ImageSlide", false],
       ["06-layer", "free", false],
     ]);
-    // Only the backdrop was drawn, once.
-    expect(renderer.asked).toEqual([{ index: 0, slide: false, backdrop: true }]);
+    // Only the backdrop was drawn, once; the layout slides' parts were measured.
+    expect(renderer.asked.filter((r) => r.slide || r.backdrop)).toEqual([{ index: 0, slide: false, backdrop: true, parts: true }]);
+    expect(renderer.asked.filter((r) => r.parts).map((r) => r.index)).toEqual([0, 1, 2, 3, 4]);
     expect(report.warnings.filter((w) => w.code === "backdrop-flat")).toEqual([]);
 
     const back = readPptx(bytes).deck;

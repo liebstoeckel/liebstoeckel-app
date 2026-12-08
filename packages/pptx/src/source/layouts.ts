@@ -6,17 +6,20 @@
 // hand), never the place a placeholder already has, so a change to a slide layout changes
 // every slide that uses it.
 //
-// The places are fixed per layout: the layouts centre their column of parts on the slide,
-// so a slide with much more or much less text than the typical one sits a little higher or
-// lower here than in the deck. That is the price of inheriting places (the alternative,
-// every slide restating every place, would flatten the layout into copies).
+// The places are fixed per layout, sized for a typical slide. The layouts centre their
+// column of parts on the slide, so the parts of that column are anchored at their middle: a
+// part with more or fewer lines grows both ways, as in the column. What is left (a long
+// title pushing the parts under it down) is stated per slide as the part's shift inside its
+// inherited box, measured on the drawn slide when a renderer is at hand; the place itself
+// is never restated, since every slide restating every place would flatten the layout into
+// copies.
 
 import { LAYOUT_SCHEMA, plainText, stepPx, TEXT_SIZE_PX, toneOf, type PartOverride } from "@liebstoeckel/components/markup";
 import { readLiteral, readSlide, scanElementAt, valueOf, type SlideDoc } from "@liebstoeckel/dev-server/edit";
 import type { Theme } from "@liebstoeckel/theme";
 import type { ChartModel, Color, LayoutModel, LayoutType, Paragraph, PartValue, Picture, PlaceholderModel, Rect, Run, ShapeItem, TextStyle } from "../model";
 import { hex6 } from "../colors";
-import { pxToEmu } from "../emu";
+import { EMU_PER_PX, pxToEmu } from "../emu";
 import { chartModel } from "./charts";
 import { defaultImport, namedChart } from "./layer";
 import { deckPicture, placePicture } from "./pictures";
@@ -42,6 +45,9 @@ export function headingPx(text: string, scale: "hero" | "large" | "medium"): num
 const quotePx = (n: number) => (n <= 60 ? 64 : n <= 140 ? 48 : n <= 240 ? 38 : 30);
 
 const ph = (part: string, type: PlaceholderModel["type"], idx: number, frame: Rect, levels: PlaceholderModel["levels"], prompt?: string): PlaceholderModel => ({ part, type, idx, frame, levels, ...(prompt ? { prompt } : {}) });
+/** A part of a centred column: its box is the typical slide's text, anchored at its middle,
+ *  so more or fewer lines grow or shrink it both ways, as the column does. */
+const mid = (p: PlaceholderModel): PlaceholderModel => ({ ...p, anchor: "ctr" });
 
 // The kicker's words start after its rule (32 px and a 12 px gap).
 const KX = 96 + 44;
@@ -56,33 +62,34 @@ export const LAYOUTS: Record<string, { type: LayoutType; placeholders: Placehold
   TitleSlide: {
     type: "title",
     placeholders: [
-      ph("kicker", "body", 1, r(KX, 224, 1044, 20), [KICKER]),
-      ph("title", "ctrTitle", 0, r(96, 263, 1088, 172), [heading(88)], "Title of your talk"),
-      ph("subtitle", "subTitle", 2, r(96, 381, 672, 78), [lede(24)], "What it is about, in one line"),
-      ph("byline", "body", 3, r(96, 476, 1088, 20), [MONO_SMALL("muted")]),
+      mid(ph("kicker", "body", 1, r(KX, 224, 1044, 20), [KICKER])),
+      mid(ph("title", "ctrTitle", 0, r(96, 263, 1088, 86), [heading(88)], "Title of your talk")),
+      mid(ph("subtitle", "subTitle", 2, r(96, 381, 672, 39), [lede(24)], "What it is about, in one line")),
+      mid(ph("byline", "body", 3, r(96, 476, 1088, 20), [MONO_SMALL("muted")])),
     ],
   },
   SectionSlide: {
     type: "secHead",
     placeholders: [
       ph("index", "body", 2, r(704, 190, 480, 340), [{ size: 340, font: "heading", bold: true, color: { tone: "text", alpha: 0.08 }, align: "end", lineHeight: 1 }]),
-      ph("title", "title", 0, r(96, 293, 1088, 110), [heading(112)], "Section title"),
-      ph("subtitle", "body", 1, r(96, 427, 576, 66), [lede(20)], "What this part covers"),
+      mid(ph("title", "title", 0, r(96, 293, 1088, 110), [heading(112)], "Section title")),
+      mid(ph("subtitle", "body", 1, r(96, 427, 576, 33), [lede(20)], "What this part covers")),
     ],
   },
   BulletsSlide: {
     type: "obj",
     placeholders: [
-      ph("kicker", "body", 1, r(KX, 221, 1044, 20), [KICKER]),
-      ph("title", "title", 0, r(96, 261, 1088, 110), [heading(56)], "Title"),
-      ph("bullets", "body", 2, r(96, 356, 768, 268), [POINT(20, 16), DETAIL(18)], "First point"),
+      mid(ph("kicker", "body", 1, r(KX, 221, 1044, 20), [KICKER])),
+      mid(ph("title", "title", 0, r(96, 261, 1088, 55), [heading(56)], "Title")),
+      mid(ph("bullets", "body", 2, r(96, 356, 768, 143), [POINT(20, 16), DETAIL(18)], "First point")),
     ],
   },
   TwoColumnSlide: {
     type: "twoObj",
+    // The columns stand side by side from one top line, so they keep their tops.
     placeholders: [
-      ph("kicker", "body", 1, r(KX, 197, 1044, 20), [KICKER]),
-      ph("title", "title", 0, r(96, 237, 1088, 102), [heading(52)], "Title"),
+      mid(ph("kicker", "body", 1, r(KX, 197, 1044, 20), [KICKER])),
+      mid(ph("title", "title", 0, r(96, 237, 1088, 51), [heading(52)], "Title")),
       ph("left.heading", "body", 3, r(96, 361, 520, 20), [MONO_SMALL("accent", 0.25)]),
       ph("left", "body", 4, r(96, 397, 520, 220), [POINT(20, 12), { ...DETAIL(16), spaceBefore: 0 }]),
       ph("right.heading", "body", 5, r(664, 361, 520, 20), [MONO_SMALL("accent", 0.25)]),
@@ -92,27 +99,27 @@ export const LAYOUTS: Record<string, { type: LayoutType; placeholders: Placehold
   QuoteSlide: {
     type: "cust",
     placeholders: [
-      ph("quote", "body", 1, r(96, 321, 896, 120), [{ size: 64, font: "heading", color: { tone: "text" }, lineHeight: 1.15, tracking: -0.01 }], "The quotation"),
-      ph("attribution", "body", 2, r(144, 471, 1040, 28), [{ size: 20, font: "body", color: { tone: "text" }, lineHeight: 1.4 }]),
+      mid(ph("quote", "body", 1, r(96, 321, 896, 110), [{ size: 64, font: "heading", color: { tone: "text" }, lineHeight: 1.15, tracking: -0.01 }], "The quotation")),
+      mid(ph("attribution", "body", 2, r(144, 471, 1040, 28), [{ size: 20, font: "body", color: { tone: "text" }, lineHeight: 1.4 }])),
     ],
   },
   BigStatSlide: {
     type: "cust",
     placeholders: [
-      ph("kicker", "body", 1, r(KX, 175, 1044, 20), [KICKER]),
-      ph("title", "title", 0, r(96, 214, 1088, 102), [heading(52)], "Title"),
-      ph("stat.0", "body", 2, r(96, 313, 528, 160), [{ size: FIGURE.value, font: "heading", bold: true, color: { tone: "primary" }, lineHeight: 1, tracking: -0.03 }]),
-      ph("stat.0.label", "body", 3, r(96, 489, 528, 28), [{ size: FIGURE.label, font: "body", color: { tone: "text" }, lineHeight: 1.4 }]),
-      ph("stat.0.note", "body", 4, r(96, 521, 528, 24), [{ size: FIGURE.note, font: "body", color: { tone: "muted" }, lineHeight: 1.5 }]),
+      mid(ph("kicker", "body", 1, r(KX, 175, 1044, 20), [KICKER])),
+      mid(ph("title", "title", 0, r(96, 214, 1088, 51), [heading(52)], "Title")),
+      mid(ph("stat.0", "body", 2, r(96, 313, 528, 160), [{ size: FIGURE.value, font: "heading", bold: true, color: { tone: "primary" }, lineHeight: 1, tracking: -0.03 }])),
+      mid(ph("stat.0.label", "body", 3, r(96, 489, 528, 28), [{ size: FIGURE.label, font: "body", color: { tone: "text" }, lineHeight: 1.4 }])),
+      mid(ph("stat.0.note", "body", 4, r(96, 521, 528, 24), [{ size: FIGURE.note, font: "body", color: { tone: "muted" }, lineHeight: 1.5 }])),
       ph("aside", "chart", 5, r(688, 339, 496, 180), [lede(20)]),
     ],
   },
   ChartSlide: {
     type: "obj",
     placeholders: [
-      ph("kicker", "body", 1, r(KX, 219, 315, 20), [KICKER]),
-      ph("title", "title", 0, r(96, 259, 359, 160), [heading(52)], "Title"),
-      ph("insight", "body", 2, r(96, 436, 359, 132), [lede(20)], "The one thing the chart shows"),
+      mid(ph("kicker", "body", 1, r(KX, 219, 315, 20), [KICKER])),
+      mid(ph("title", "title", 0, r(96, 259, 359, 153), [heading(52)], "Title")),
+      mid(ph("insight", "body", 2, r(96, 436, 359, 65), [lede(20)], "The one thing the chart shows")),
       ph("chart", "chart", 3, r(527, 139, 633, 442), [lede(20)]),
     ],
   },
@@ -128,9 +135,9 @@ export const LAYOUTS: Record<string, { type: LayoutType; placeholders: Placehold
   ClosingSlide: {
     type: "cust",
     placeholders: [
-      ph("title", "title", 0, r(96, 248, 1088, 110), [heading(112)], "Thank you"),
-      ph("subtitle", "body", 1, r(96, 390, 672, 78), [lede(24)]),
-      ph("contact", "body", 2, r(96, 485, 1088, 20), [MONO_SMALL("accent")]),
+      mid(ph("title", "title", 0, r(96, 248, 1088, 110), [heading(112)], "Thank you")),
+      mid(ph("subtitle", "body", 1, r(96, 390, 672, 39), [lede(24)])),
+      mid(ph("contact", "body", 2, r(96, 485, 1088, 20), [MONO_SMALL("accent")])),
     ],
   },
 };
@@ -155,6 +162,7 @@ export function layoutGraphics(name: string, theme: Theme, slides: ReadonlyArray
     out.push(rule("kicker-rule", 96, y, 32));
   }
   if (name === "SectionSlide") out.push(rule("rule", 96, 260, 96));
+  if (name === "ClosingSlide") out.push(rule("rule", 96, 215, 96));
   if (name === "QuoteSlide" && slides.some((s) => s.parts.some((p) => p.part === "attribution"))) out.push(rule("attribution-rule", 96, 485, 32));
   if (name === "ChartSlide") {
     const colors = theme.colors as Record<string, string | undefined>;
@@ -170,6 +178,37 @@ export function layoutModel(name: string, theme?: Theme, slides: ReadonlyArray<{
   if (!l) return null;
   const graphics = theme ? layoutGraphics(name, theme, slides) : [];
   return { name, type: l.type, placeholders: l.placeholders.map((p) => ({ ...p, levels: p.levels.map((s) => ({ ...s })) as PlaceholderModel["levels"] })), ...(graphics.length ? { graphics } : {}) };
+}
+
+/** Where a part is measured on a drawn slide when it is not its own marked element: the
+ *  element and its top on the typical slide. A columns' heading and points move with their
+ *  column; a list of points is marked as `list`; a figure is measured from its top (its
+ *  label and note are inside its element). */
+const MEASURED_AS: Record<string, Record<string, { el: string; top: number }>> = {
+  BulletsSlide: { bullets: { el: "list", top: 356 } },
+  TwoColumnSlide: { "left.heading": { el: "left", top: 336 }, left: { el: "left", top: 336 }, "right.heading": { el: "right", top: 336 }, right: { el: "right", top: 336 } },
+  BigStatSlide: { "stat.0": { el: "stat.0", top: 313 } },
+};
+
+/** Each part's shift on this slide from its place on the slide layout, from where the drawn
+ *  slide shows it (`measured`, canvas pixels): a part anchored at its middle by its middle,
+ *  any other by its top. A part placed by hand keeps its own place; a shift under a pixel is
+ *  noise and left out. */
+export function partOffsets(layout: string, parts: PartValue[], measured: Readonly<Record<string, { y: number; h: number }>>): void {
+  const spec = LAYOUTS[layout];
+  if (!spec) return;
+  for (const v of parts) {
+    const p = spec.placeholders.find((x) => x.part === v.part);
+    if (!p || v.frame || p.type === "chart" || p.type === "pic") continue;
+    const as = MEASURED_AS[layout]?.[v.part];
+    const m = measured[as?.el ?? v.part];
+    if (!m) continue;
+    const y = p.frame.y / EMU_PER_PX;
+    const h = p.frame.h / EMU_PER_PX;
+    const shift = as ? m.y - as.top : p.anchor === "ctr" ? m.y + m.h / 2 - (y + h / 2) : m.y - y;
+    const rounded = Math.round(shift * 2) / 2;
+    if (Math.abs(rounded) >= 1) v.offset = rounded;
+  }
 }
 
 /** Why a slide stays outside the core, in the report's terms. */

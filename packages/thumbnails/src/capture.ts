@@ -310,7 +310,7 @@ export function thumbnailsEnabled(
 /** Inject a static-mode flag as a classic (non-deferred) inline script so it runs
  *  before the deck's deferred module bundle boots → Present renders the matching
  *  static view (CaptureView / PrintView) instead of the live deck. */
-function injectFlag(html: string, global: string, value: unknown): string {
+export function injectFlag(html: string, global: string, value: unknown): string {
   const tag = `<script>window.${global}=${JSON.stringify(value)};</script>`;
   const head = html.match(/<head[^>]*>/i);
   if (head) return html.replace(head[0], head[0] + tag);

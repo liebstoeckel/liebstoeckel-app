@@ -15,19 +15,25 @@ import type { CarriedEntry, CarriedReason, ReportSlide, ReportWarning } from "..
 import { brandModel } from "./brand";
 import type { DeckSource, SourceSlide } from "./deck";
 import { layerItems, layerOnlySlide, layoutLayer } from "./layer";
-import { layoutModel, layoutSlide } from "./layouts";
+import { layoutModel, layoutSlide, partOffsets } from "./layouts";
 import { notesText } from "./text";
 
-/** What a renderer draws for one slide: the slide as it shows, and the backdrop alone. */
+/** What a renderer draws for one slide: the slide as it shows, and the backdrop alone; and
+ *  where it measures the slide's layout parts. */
 export interface RenderRequest {
   /** 0-based slide of the deck. */
   index: number;
   slide: boolean;
   backdrop: boolean;
+  /** Measure the places of the slide's layout parts. */
+  parts?: boolean;
 }
 export interface Rendered {
   slide?: Uint8Array;
   backdrop?: Uint8Array;
+  /** Each layout part's place on the slide, in canvas pixels (top and height), by the part
+   *  name the layouts mark their elements with (`kicker`, `title`, `list`, `left`). */
+  parts?: Record<string, { y: number; h: number }>;
 }
 
 /** Draws slides of the deck as 1280x720 PNGs (the PNG export does, in headless Chromium). */
@@ -180,7 +186,7 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
 
   // Pictures: every carried slide, the backdrop once (unless it is the brand's ground
   // alone), and the backdrop of each slide that sets its own.
-  const requests = new Map<number, { index: number; slide: boolean; backdrop: boolean }>();
+  const requests = new Map<number, RenderRequest>();
   for (const p of planned) {
     if (p.needsPicture) requests.set(p.source.index, { index: p.source.index, slide: true, backdrop: false });
     if (p.ownBackdrop) requests.set(p.source.index, { ...(requests.get(p.source.index) ?? { index: p.source.index, slide: false }), backdrop: true });
@@ -188,10 +194,19 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
   const masterSlide = planned.find((p) => !p.ownBackdrop)?.source.index ?? planned[0]?.source.index ?? 0;
   if (deck.backdrop !== "none" && planned.length) requests.set(masterSlide, { ...(requests.get(masterSlide) ?? { index: masterSlide, slide: false }), backdrop: true });
 
+  // With a renderer, every layout slide's parts are measured: the layouts centre their
+  // column, so how high a part sits depends on the slide's text (see partOffsets).
+  const measuring = !!opts.renderer && planned.some((p) => p.model.layout && !p.model.carried);
+  if (measuring) for (const p of planned) if (p.model.layout && !p.model.carried) requests.set(p.source.index, { ...(requests.get(p.source.index) ?? { index: p.source.index, slide: false, backdrop: false }), parts: true });
+
   const needsSlides = planned.filter((p) => p.needsPicture).map((p) => p.report.n);
   let pictures = new Map<number, Rendered>();
   if (requests.size && opts.renderer) pictures = await opts.renderer.render([...requests.values()].sort((a, b) => a.index - b.index));
   else if (needsSlides.length) throw new RendererMissing(needsSlides);
+  for (const p of planned) {
+    const measured = pictures.get(p.source.index)?.parts;
+    if (p.model.layout && measured) partOffsets(p.model.layout, p.model.parts, measured);
+  }
 
   for (const p of planned) {
     const got = pictures.get(p.source.index);
@@ -218,5 +233,5 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
     slides: planned.map((p) => p.model),
     sections: sectionsOf(deck, planned),
   };
-  return { deck: model, slides: planned.map((p, k) => ({ ...p.report, n: keep ? k + 1 : p.report.n })), warnings, rendered: pictures.size > 0 };
+  return { deck: model, slides: planned.map((p, k) => ({ ...p.report, n: keep ? k + 1 : p.report.n })), warnings, rendered: [...pictures.values()].some((r) => r.slide || r.backdrop) };
 }

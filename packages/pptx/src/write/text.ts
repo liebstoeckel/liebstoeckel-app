@@ -31,9 +31,13 @@ function fontXml(font: TextStyle["font"], brand: BrandModel): string {
   return `<a:latin typeface="${esc(brand.fonts.mono)}"/>`;
 }
 
-/** A style as `a:defRPr` (with the given element name). */
-export function charStyleXml(s: Partial<TextStyle>, brand: BrandModel, name = "a:defRPr"): string {
-  const at = [s.size !== undefined ? ` sz="${pxToSz(s.size)}"` : "", s.tracking && s.size ? ` spc="${trackingSpc(s.size, s.tracking)}"` : "", s.bold !== undefined ? ` b="${s.bold ? 1 : 0}"` : "", s.italic !== undefined ? ` i="${s.italic ? 1 : 0}"` : "", s.caps !== undefined ? ` cap="${s.caps ? "all" : "none"}"` : ""].join("");
+/** Pair kerning from this size on, in hundredths of a point: every size, as a browser kerns. */
+export const KERN_FROM = 100;
+
+/** A style as `a:defRPr` (with the given element name); `kern` states pair kerning (the
+ *  master's styles state it once for every text). */
+export function charStyleXml(s: Partial<TextStyle>, brand: BrandModel, name = "a:defRPr", kern = false): string {
+  const at = [kern ? ` kern="${KERN_FROM}"` : "", s.size !== undefined ? ` sz="${pxToSz(s.size)}"` : "", s.tracking && s.size ? ` spc="${trackingSpc(s.size, s.tracking)}"` : "", s.bold !== undefined ? ` b="${s.bold ? 1 : 0}"` : "", s.italic !== undefined ? ` i="${s.italic ? 1 : 0}"` : "", s.caps !== undefined ? ` cap="${s.caps ? "all" : "none"}"` : ""].join("");
   const inner = (s.color ? `<a:solidFill>${colorXml(s.color, brand)}</a:solidFill>` : "") + (s.font ? fontXml(s.font, brand) : "");
   return inner ? `<${name}${at}>${inner}</${name}>` : `<${name}${at}/>`;
 }
@@ -48,7 +52,7 @@ export const trackingOf = (spc: number, size: number): number => Math.round((spc
 export const lineHeightOf = (spcPts: number, size: number): number => Math.round((spcPts / 75 / size) * 1000) / 1000;
 
 /** A level's paragraph properties (`a:lvl1pPr`): alignment, the bullet, the type. */
-export function levelXml(level: number, s: Partial<TextStyle>, brand: BrandModel): string {
+export function levelXml(level: number, s: Partial<TextStyle>, brand: BrandModel, kern = false): string {
   const name = `a:lvl${level + 1}pPr`;
   const indent = s.size ?? 24;
   const bullet = s.bullet === undefined ? "" : s.bullet ? '<a:buFontTx/><a:buChar char="&#8226;"/>' : "<a:buNone/>";
@@ -57,7 +61,7 @@ export function levelXml(level: number, s: Partial<TextStyle>, brand: BrandModel
   // A line height as exact spacing in hundredths of a point, from the level's own size.
   const ln = s.lineHeight && s.size ? `<a:lnSpc><a:spcPts val="${lineSpacing(s.size, s.lineHeight)}"/></a:lnSpc>` : "";
   const bef = s.spaceBefore ? `<a:spcBef><a:spcPts val="${Math.round(s.spaceBefore * 75)}"/></a:spcBef>` : "";
-  return `<${name}${marg}${algn}>${ln}${bef}${bullet}${charStyleXml(s, brand)}</${name}>`;
+  return `<${name}${marg}${algn}>${ln}${bef}${bullet}${charStyleXml(s, brand, "a:defRPr", kern)}</${name}>`;
 }
 
 /** A list style of the given levels. */
