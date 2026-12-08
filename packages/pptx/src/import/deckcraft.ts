@@ -58,7 +58,7 @@ function drawAll(bin: string, deck: DeckModel, timeoutMs: number): Map<CarriedIt
     const file = join(dir, "carried.pptx");
     writeFileSync(file, writePptx(model).bytes);
     const outDir = join(dir, "png");
-    const p = Bun.spawnSync([bin, "render", file, "--all", "--scale", String(CANVAS_PX.w / 960), outDir], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+    const p = Bun.spawnSync([bin, "render", file, "--all", "--transparent", "--scale", String(CANVAS_PX.w / 960), outDir], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
     if (p.exitCode !== 0) return out;
     const pngs = readdirSync(outDir).filter((f) => /\.png$/i.test(f)).sort((a, b) => Number(/(\d+)/.exec(a)?.[1] ?? 0) - Number(/(\d+)/.exec(b)?.[1] ?? 0));
     items.forEach((it, k) => {

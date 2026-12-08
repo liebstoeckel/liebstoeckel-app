@@ -649,9 +649,10 @@ describe("a file from elsewhere", () => {
     const bare = (t: string) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>${t}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
     const styled = frame(91, "Styled", 2286000, `<a:tblPr firstRow="1"><a:tableStyleId>${styleId}</a:tableStyleId></a:tblPr>${grid}<a:tr h="370000">${bare("Seat")}${bare("Count")}</a:tr><a:tr h="370000">${bare("Free")}${bare("1")}</a:tr>`);
     const offTone = frame(92, "Orange", 3657600, `<a:tblPr/>${grid}<a:tr h="370000">${cell("A", off)}${cell("B", off)}</a:tr>`);
+    const bulleted = frame(94, "Bulleted", 6400800, `<a:tblPr/>${grid}<a:tr h="370000">${cell("A", scheme).replace("<a:p>", '<a:p><a:pPr marL="342900" indent="-342900"><a:buChar char="•"/></a:pPr>')}${cell("B", scheme)}</a:tr>`);
     const unknown = frame(93, "Unknown", 5029200, `<a:tblPr><a:tableStyleId>{99999999-2222-4333-8444-555555555555}</a:tableStyleId></a:tblPr>${grid}<a:tr h="370000">${bare("C")}${bare("D")}</a:tr>`);
     const { file, bytes } = await edited({
-      "ppt/slides/slide2.xml": (x) => x.replace("</p:spTree>", `${explicit}${styled}${offTone}${unknown}</p:spTree>`),
+      "ppt/slides/slide2.xml": (x) => x.replace("</p:spTree>", `${explicit}${styled}${offTone}${unknown}${bulleted}</p:spTree>`),
       "ppt/tableStyles.xml": (x) => x.replace(/<a:tblStyleLst([^>]*)\/>/, `<a:tblStyleLst$1>${style}</a:tblStyleLst>`),
     });
     const first = readPptx(bytes).deck.slides[1]!.items;
@@ -663,11 +664,12 @@ describe("a file from elsewhere", () => {
     expect(a!.rows[1]!.cells[1]).toBeNull();
     expect(b!.fills.head).toEqual(a!.fills.head);
     expect(b!.rows[0]!.cells[0]!.paragraphs[0]!.runs[0]!.text).toBe("Seat");
-    expect(first.filter((i) => i.kind === "carried").map((i) => (i.kind === "carried" ? i.why : ""))).toEqual(["a table in colours between the brand's tones", "a table in a style the file does not hold"]);
+    expect(first.filter((i) => i.kind === "carried").map((i) => (i.kind === "carried" ? i.why : ""))).toEqual(["a table in colours between the brand's tones", "a table in a style the file does not hold", "a table with bullets or indented levels in a cell"]);
     const { dir, plan } = await importNew(file, "foreign");
     expect(plan.report.slides[1]!.carried.filter((c) => c.reason.startsWith("unsupported")).map((c) => [c.reason, c.detail])).toEqual([
       ["unsupported-element:table", "a table in colours between the brand's tones"],
       ["unsupported-element:table", "a table in a style the file does not hold"],
+      ["unsupported-element:table", "a table with bullets or indented levels in a cell"],
     ]);
     const id = plan.report.slides[1]!.id;
     const src = String(plan.write.get(`slides/${id}.tsx`));
