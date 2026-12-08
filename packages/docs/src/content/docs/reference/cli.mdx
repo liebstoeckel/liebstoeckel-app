@@ -719,7 +719,9 @@ XML files, such as PowerPoint, Keynote, LibreOffice Impress or Google Slides:
   slides written `{ slide: X, skip: true }` become hidden slides.
 - **Text.** Points with a `detail` become a second paragraph level; bold, italic, links and
   tones stay runs of the text.
-- **The free layer** (`<Layer>` items) is placed at its exact positions.
+- **The free layer** (`<Layer>` items) is placed at its exact positions. A table becomes a
+  native table, editable as one: every cell states its own fill, lines and type, so it
+  needs no table style and looks the same wherever it opens.
 - **Charts.** Bar, horizontal bar, line, area and donut charts from the registry, and
   sparklines, become native charts with their data in an embedded workbook, coloured
   with the brand's tones.
@@ -809,6 +811,16 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   its items are as the import wrote them, [`export --format pptx`](#export) writes the
   element back as it came (a group whole), with its theme style and turn; change one and
   the export writes the items as they are now.
+- **Tables** become `table` items when every cell's fill, every line and every word is in
+  the brand's tones as they are, the lines are one colour and width throughout, and the
+  cells hold plain paragraphs (no bullets or levels): header and banded rows, merged
+  cells, column widths and row heights come with them, and cells whose look differs from
+  their row's keep it as their own. A table's look from a table style the file holds is
+  read too. Any other table (lines that differ from edge to edge, colours between the
+  tones, a style the file does not hold, bullets in a cell, more than 30 rows or 12
+  columns) is carried, with the reason in the report. A table that came in as an item
+  goes back as it came while it is unchanged, and the file's table styles that kept or
+  carried tables name are kept in `.liebstoeckel/pptx/deck.json` and written back.
 - **Slide numbers.** A slide-number field the layout places (in its slide-number, date,
   footer or header place) is drawn by the backdrop in that place, with each slide's own
   number and the words around it (`Page 3`); the slide asks for it with

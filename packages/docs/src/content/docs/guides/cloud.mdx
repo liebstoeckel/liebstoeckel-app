@@ -915,7 +915,9 @@ pixels down and to the right of the originals. In the slide's source the items a
 list, `layer={[ ... ]}` on a layout slide or one `<Layer items={[...]} />` block at the end of
 an MDX slide, with one line per item (`{ id: "t1", kind: "text", x: 480, y: 344, w: 320, text:
 "Text" }`): each change by hand is one change of that line, and one Undo takes it back. A
-picture is imported as the slide's other pictures are. The fields and what they draw are in
+picture is imported as the slide's other pictures are. A table, a turned item, words in a
+shape, a block arrow and a brace are locked to hand editing: ask the assistant to change
+them. The fields and what they draw are in
 [Free layer](/reference/components/#free-layer).
 
 ![The toolbar with a rectangle selected on the slide: its fill and outline colours, line weight, corners and Order come first, then Delete, Align and the clipboard](../../../assets/editing/shape.png)

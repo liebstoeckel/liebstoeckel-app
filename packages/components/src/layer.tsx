@@ -593,7 +593,9 @@ function TableItem({ item }: { item: LayerTable }) {
   const heights = scaled(item.heights ?? rows.map(() => 1), item.h ?? rows.length * tableRowPx(item.step ?? 0));
   const border = sw ? `${sw}px solid ${color(stroke)}` : "none";
   return (
-    <table className="font-body" style={{ width: item.w, tableLayout: "fixed", borderCollapse: "collapse", borderSpacing: 0, fontSize: px, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"] }}>
+    // Bold keeps its cell's colour (the theme draws bold in the accent elsewhere), as a
+    // table's file states every word's colour.
+    <table className="font-body" data-text-tone={item.tone ?? "text"} style={{ width: item.w, tableLayout: "fixed", borderCollapse: "collapse", borderSpacing: 0, fontSize: px, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"] }}>
       <colgroup>
         {cols.map((c, i) => (
           <col key={i} style={{ width: c }} />
