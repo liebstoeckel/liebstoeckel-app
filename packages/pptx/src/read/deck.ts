@@ -1,0 +1,763 @@
+// Reading a .pptx into the deck model: the core both sides share (layouts and their
+// placeholders, text, pictures, shapes, charts, notes, the theme, the master's styles and
+// background, sections and hidden slides), the ids from their four carriers, and every
+// element outside the core carried with its relationship closure. Nothing here follows an
+// outside link, writes a file or runs anything a file says; the manifest is data, read
+// through the same fixed character sets as everything else.
+
+import { stepPx, TEXT_SIZE_PX, TEXT_STEPS, TEXT_TONES, type CharMarks, type PartAlign, type TextSize, type TextStep, type TextTone } from "@liebstoeckel/components/markup";
+import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type TextStyle } from "../model";
+import { hex6, toneOfHex, toneOfSlot } from "../colors";
+import { emuToPx, szToPx } from "../emu";
+import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
+import { REL } from "../opc";
+import { attr, intAttr, kid, kids, path, rawElement, textOf, type XmlEl } from "../xml";
+import { openPackage, PptxError, safeHref, type PackageReader, type Rel } from "./package";
+import type { ZipLimits } from "../zip";
+
+/** What reading found that the model does not show: how each id was matched, what was
+ *  carried and why, and what was left out. */
+export interface ReadReport {
+  /** The file's slide size in EMU (the canvas is 12192000x6858000). */
+  size: { w: number; h: number };
+  /** Whether the file carries a manifest of ours. */
+  manifest: { deck: string } | null;
+  slides: Array<{
+    id: string;
+    /** How the slide's id was found; null: a new slide. */
+    match: IdMatch<SlideCarrier>;
+    items: Array<{ id: string; match: IdMatch<ItemCarrier> }>;
+    carried: Array<{ id: string; why: string }>;
+  }>;
+  /** Things read in a simpler form or left out, in words. */
+  notes: string[];
+}
+
+export interface ReadResult {
+  deck: DeckModel;
+  report: ReadReport;
+}
+
+/** The manifest's own record of a slide, as read (all of it untrusted). */
+interface ManifestSlide {
+  id: string;
+  sldId: number | null;
+  layout: string;
+  items: Map<number, string>;
+  carried: { why: string; file: string; sha256: string; text: string } | null;
+}
+
+interface Manifest {
+  deck: string;
+  title: string;
+  brand: { name: string | null; bg: string | null; surface: string | null; mono: string | null; kicker: number | null; tones: Partial<Record<TextTone, string>> };
+  slides: ManifestSlide[];
+  sections: SectionModel[];
+}
+
+const TONES = new Set<string>(TEXT_TONES);
+const CARRIED_TEXT_MAX = 2 * 2 ** 20;
+const NAME_MAX = 200;
+const ALIGN: Record<string, PartAlign> = { l: "start", ctr: "center", r: "end" };
+const cap = (s: string | undefined, n = NAME_MAX): string => (s ?? "").slice(0, n);
+
+function readManifest(root: XmlEl): Manifest | null {
+  if (root.name !== "lst:deck") return null;
+  const deck = slideId(attr(root, "id"));
+  if (!deck) return null;
+  const b = kid(root, "lst:brand");
+  const tones: Partial<Record<TextTone, string>> = {};
+  for (const t of kids(b, "lst:tone")) {
+    const name = attr(t, "name");
+    const rgb = hex6(attr(t, "rgb"));
+    if (name && TONES.has(name) && rgb) tones[name as TextTone] = rgb;
+  }
+  const kicker = Number(attr(b, "kicker"));
+  const slides: ManifestSlide[] = [];
+  for (const s of kids(root, "lst:slide")) {
+    const id = slideId(attr(s, "id"));
+    if (!id) continue;
+    const items = new Map<number, string>();
+    for (const it of kids(s, "lst:item")) {
+      const iid = itemId(attr(it, "id"));
+      const shape = intAttr(it, "shape");
+      if (iid && shape !== undefined && shape > 0) items.set(shape, iid);
+    }
+    const c = kid(s, "lst:carried");
+    const sum = attr(c, "sha256") ?? "";
+    slides.push({
+      id,
+      sldId: intAttr(s, "sldId") ?? null,
+      layout: cap(attr(s, "layout"), 64),
+      items,
+      carried: c ? { why: cap(attr(c, "why"), 500), file: cap(attr(c, "file"), 300), sha256: /^[0-9a-f]{64}$/.test(sum) ? sum : "", text: textOf(c).slice(0, CARRIED_TEXT_MAX) } : null,
+    });
+  }
+  const sections: SectionModel[] = kids(root, "lst:section").map((sec) => ({ name: cap(attr(sec, "name")), slides: kids(sec, "lst:in").flatMap((x) => slideId(attr(x, "slide")) ?? []) }));
+  const fontName = (v: string | undefined) => (v && v.length <= 128 ? v : null);
+  return {
+    deck,
+    title: cap(attr(root, "title"), 500),
+    brand: { name: slideId(attr(b, "name")), bg: hex6(attr(b, "bg")), surface: hex6(attr(b, "surface")), mono: fontName(attr(b, "mono")), kicker: Number.isFinite(kicker) && kicker > 0 && kicker < 400 ? kicker : null, tones },
+    slides,
+    sections,
+  };
+}
+
+const relOf = (rels: readonly Rel[], id: string | undefined): Rel | undefined => (id ? rels.find((r) => r.id === id) : undefined);
+const relByType = (rels: readonly Rel[], type: string): Rel | undefined => rels.find((r) => r.type === type && r.part);
+
+function rectOf(xfrm: XmlEl | undefined): Rect | null {
+  const off = kid(xfrm, "a:off");
+  const ext = kid(xfrm, "a:ext");
+  const x = intAttr(off, "x");
+  const y = intAttr(off, "y");
+  const w = intAttr(ext, "cx");
+  const h = intAttr(ext, "cy");
+  if (x === undefined || y === undefined || w === undefined || h === undefined) return null;
+  const fh = attr(xfrm, "flipH") === "1";
+  const fv = attr(xfrm, "flipV") === "1";
+  return { x: fh ? x + w : x, y: fv ? y + h : y, w: fh ? -w : w, h: fv ? -h : h };
+}
+
+/** Everything the reader needs while reading one deck. */
+interface Ctx {
+  pkg: PackageReader;
+  brand: BrandModel;
+  clrMap: Record<string, string>;
+  notes: string[];
+}
+
+function colorOf(fill: XmlEl | undefined, c: Ctx): Color | null {
+  const sch = kid(fill, "a:schemeClr");
+  if (sch) return toneOfSlot(attr(sch, "val") ?? "", c.brand, c.clrMap);
+  const rgb = kid(fill, "a:srgbClr");
+  if (rgb) return toneOfHex(attr(rgb, "val") ?? "", c.brand);
+  const sys = kid(fill, "a:sysClr");
+  if (sys) return toneOfHex(attr(sys, "lastClr") ?? "", c.brand);
+  return null;
+}
+
+/** A style read from `a:lvlNpPr` (or `a:defRPr` alone). */
+function styleOf(ppr: XmlEl | undefined, c: Ctx): Partial<TextStyle> {
+  const d = kid(ppr, "a:defRPr");
+  const s: Partial<TextStyle> = {};
+  const sz = intAttr(d, "sz");
+  if (sz !== undefined) s.size = szToPx(sz);
+  const face = attr(kid(d, "a:latin"), "typeface");
+  if (face !== undefined) s.font = face === "+mj-lt" ? "heading" : face === "+mn-lt" ? "body" : face === c.brand.fonts.mono ? "mono" : "body";
+  const b = attr(d, "b");
+  if (b !== undefined) s.bold = b === "1" || b === "true";
+  const i = attr(d, "i");
+  if (i !== undefined) s.italic = i === "1" || i === "true";
+  const capv = attr(d, "cap");
+  if (capv !== undefined) s.caps = capv === "all";
+  const col = colorOf(kid(d, "a:solidFill"), c);
+  if (col) s.color = col;
+  const algn = attr(ppr, "algn");
+  if (algn && ALIGN[algn]) s.align = ALIGN[algn];
+  if (kid(ppr, "a:buChar") || kid(ppr, "a:buAutoNum")) s.bullet = true;
+  else if (kid(ppr, "a:buNone")) s.bullet = false;
+  return s;
+}
+
+const full = (s: Partial<TextStyle>, fallback: TextStyle): TextStyle => ({ ...s, size: s.size ?? fallback.size, font: s.font ?? fallback.font });
+
+function levelsOf(lst: XmlEl | undefined, c: Ctx): Array<Partial<TextStyle> | undefined> {
+  return [kid(lst, "a:lvl1pPr"), kid(lst, "a:lvl2pPr")].map((p) => (p ? styleOf(p, c) : undefined));
+}
+
+/** A size read back as the mark that draws it over `base`: nothing, a step, or a size. */
+export function sizeMarks(px: number, base: number): Pick<CharMarks, "size" | "step"> {
+  if (Math.round(px) === Math.round(base)) return {};
+  for (const st of TEXT_STEPS) if (st !== 0 && stepPx(base, st) === Math.round(px)) return { step: st as TextStep };
+  for (const [k, v] of Object.entries(TEXT_SIZE_PX)) if (v === Math.round(px)) return { size: k as TextSize };
+  let best: TextStep = 0;
+  for (const st of TEXT_STEPS) if (Math.abs(stepPx(base, st) - px) < Math.abs(stepPx(base, best) - px)) best = st as TextStep;
+  return best ? { step: best } : {};
+}
+
+function marksOf(rpr: XmlEl | undefined, base: number, rels: readonly Rel[], c: Ctx): CharMarks {
+  const m: CharMarks = {};
+  if (!rpr) return m;
+  const on = (v: string | undefined) => v === "1" || v === "true";
+  if (on(attr(rpr, "b"))) m.bold = true;
+  if (on(attr(rpr, "i"))) m.italic = true;
+  const u = attr(rpr, "u");
+  if (u && u !== "none") m.underline = true;
+  const st = attr(rpr, "strike");
+  if (st && st !== "noStrike") m.strike = true;
+  const sz = intAttr(rpr, "sz");
+  if (sz !== undefined) Object.assign(m, sizeMarks(szToPx(sz), base));
+  const col = colorOf(kid(rpr, "a:solidFill"), c);
+  if (col) {
+    if ("tone" in col) m.tone = col.tone;
+    else c.notes.push(`a text colour (#${col.rgb}) that is no brand tone was left out`);
+  }
+  const hl = colorOf(kid(rpr, "a:highlight"), c);
+  if (hl && "tone" in hl) {
+    const t = hl.tone.replace(/-soft$/, "");
+    if (t === "primary" || t === "accent" || t === "accent2") m.highlight = t;
+  }
+  const link = relOf(rels, attr(kid(rpr, "a:hlinkClick"), "r:id"));
+  if (link) {
+    const href = safeHref(link.external);
+    if (href) m.href = href;
+    else if (link.external) c.notes.push("a link that is not a web or mail address was left out");
+  }
+  return m;
+}
+
+const sameMarks = (a: CharMarks, b: CharMarks) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+function paragraphsOf(tx: XmlEl | undefined, base: (lvl: number) => number, rels: readonly Rel[], c: Ctx): Paragraph[] {
+  const out: Paragraph[] = [];
+  const ps = kids(tx, "a:p");
+  for (const p of ps) {
+    const ppr = kid(p, "a:pPr");
+    const level = (intAttr(ppr, "lvl") ?? 0) > 0 ? 1 : 0;
+    const runs: Run[] = [];
+    const push = (text: string, marks: CharMarks) => {
+      if (!text) return;
+      const last = runs[runs.length - 1];
+      if (last && sameMarks(last.marks, marks)) last.text += text;
+      else runs.push({ text, marks });
+    };
+    for (const k of kids(p)) {
+      if (k.name === "a:r" || k.name === "a:fld") push(textOf(kid(k, "a:t")), marksOf(kid(k, "a:rPr"), base(level), rels, c));
+      else if (k.name === "a:br") {
+        const last = runs[runs.length - 1];
+        if (last) last.text += "\n";
+        else push("\n", marksOf(kid(k, "a:rPr"), base(level), rels, c));
+      }
+    }
+    const para: Paragraph = { level, runs };
+    const algn = attr(ppr, "algn");
+    if (algn && ALIGN[algn]) para.align = ALIGN[algn];
+    out.push(para);
+  }
+  // An empty body is one empty paragraph in the file and none in the model.
+  if (out.length === 1 && out[0]!.runs.length === 0 && !out[0]!.align && out[0]!.level === 0) return [];
+  return out;
+}
+
+// ---- carried parts ----
+
+function rIdsIn(el: XmlEl, out = new Set<string>()): Set<string> {
+  for (const [k, v] of Object.entries(el.attrs)) if (k.startsWith("r:")) out.add(v);
+  for (const ch of el.children) if (typeof ch !== "string") rIdsIn(ch, out);
+  return out;
+}
+
+function closure(pkg: PackageReader, rels: readonly Rel[], ids: Iterable<string>, seen: Map<string, CarriedFile>): CarriedRel[] {
+  const out: CarriedRel[] = [];
+  for (const id of ids) {
+    const r = relOf(rels, id);
+    if (!r) continue;
+    if (r.external !== null) {
+      out.push({ id, type: r.type, target: { external: r.external } });
+      continue;
+    }
+    if (!r.part) continue;
+    let f = seen.get(r.part);
+    if (!f) {
+      f = { name: r.part, contentType: pkg.contentType(r.part) ?? "application/octet-stream", data: pkg.bytes(r.part), rels: [] };
+      seen.set(r.part, f);
+      const own = pkg.rels(r.part);
+      f.rels = closure(pkg, own, own.map((x) => x.id), seen);
+    }
+    out.push({ id, type: r.type, target: { part: f } });
+  }
+  return out;
+}
+
+function carry(c: Ctx, src: string, el: XmlEl, rels: readonly Rel[]): CarriedPart {
+  return { xml: rawElement(src, el), rels: closure(c.pkg, rels, rIdsIn(el), new Map()) };
+}
+
+// ---- charts ----
+
+function chartOf(c: Ctx, part: string): ChartModel | null {
+  const { root } = c.pkg.xml(part);
+  const plot = path(root, "c:chart", "c:plotArea");
+  const kinds = kids(plot).filter((k) => k.name.endsWith("Chart"));
+  if (kinds.length !== 1) return null;
+  const k = kinds[0]!;
+  let kind: ChartModel["kind"];
+  if (k.name === "c:barChart") kind = attr(kid(k, "c:barDir"), "val") === "bar" ? "horizontal-bar" : "bar";
+  else if (k.name === "c:lineChart") kind = "line";
+  else if (k.name === "c:areaChart") kind = "area";
+  else if (k.name === "c:doughnutChart") kind = "donut";
+  else return null;
+  const cache = (el: XmlEl | undefined) => kid(el, "c:strRef")?.children.find((x): x is XmlEl => typeof x !== "string" && x.name === "c:strCache") ?? kid(kid(el, "c:numRef"), "c:numCache") ?? kid(el, "c:strLit") ?? kid(el, "c:numLit");
+  const pts = (cc: XmlEl | undefined) => {
+    const n = Math.min(intAttr(kid(cc, "c:ptCount"), "val") ?? 0, 10_000);
+    const vals: Array<string | null> = Array.from({ length: n }, () => null);
+    for (const p of kids(cc, "c:pt")) {
+      const i = intAttr(p, "idx");
+      if (i !== undefined && i >= 0 && i < n) vals[i] = textOf(kid(p, "c:v"));
+    }
+    return vals;
+  };
+  const sers = kids(k, "c:ser");
+  if (!sers.length) return null;
+  const categories = pts(cache(kid(sers[0], "c:cat"))).map((v) => v ?? "");
+  const fillOf = (sp: XmlEl | undefined) => colorOf(kid(sp, "a:solidFill") ?? kid(kid(sp, "a:ln"), "a:solidFill"), c) ?? undefined;
+  const series = sers.map((s) => {
+    const name = pts(cache(kid(s, "c:tx")))[0] ?? textOf(path(s, "c:tx", "c:v"));
+    const values = pts(cache(kid(s, "c:val"))).map((v) => (v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v)));
+    const color = fillOf(kid(s, "c:spPr"));
+    return { name: name ?? "", values, ...(color ? { color } : {}) };
+  });
+  const out: ChartModel = { kind, categories, series, axes: false, legend: !!path(root, "c:chart", "c:legend") };
+  if (kind === "donut") {
+    const pcs = kids(sers[0], "c:dPt").map((d) => fillOf(kid(d, "c:spPr")));
+    if (pcs.length && pcs.every((x) => x)) out.pointColors = pcs as Color[];
+  } else {
+    const cat = kid(plot, "c:catAx") ?? kid(plot, "c:dateAx");
+    out.axes = !!cat && attr(kid(cat, "c:delete"), "val") !== "1";
+    if (kind === "line" && !out.axes) out.kind = "sparkline";
+  }
+  return out;
+}
+
+// ---- slides ----
+
+const PICTURE_TYPES = new Set(["image/png", "image/jpeg", "image/gif"]);
+
+function pictureOf(c: Ctx, rels: readonly Rel[], blip: XmlEl | undefined): Picture | null {
+  const r = relOf(rels, attr(blip, "r:embed"));
+  if (!r?.part) return null;
+  const ct = c.pkg.contentType(r.part) ?? "";
+  if (!PICTURE_TYPES.has(ct)) return null;
+  return { contentType: ct as Picture["contentType"], data: c.pkg.bytes(r.part) };
+}
+
+function geomOf(sp: XmlEl): { prst: string | null; custom: boolean } {
+  const spPr = kid(sp, "p:spPr");
+  return { prst: attr(kid(spPr, "a:prstGeom"), "prst") ?? null, custom: !!kid(spPr, "a:custGeom") };
+}
+
+/** Why a shape's look is outside the core, if it is. */
+function outsideLook(sp: XmlEl): string | null {
+  const spPr = kid(sp, "p:spPr");
+  for (const k of ["a:gradFill", "a:pattFill", "a:blipFill", "a:grpFill"]) if (kid(spPr, k) || kid(kid(spPr, "a:ln"), k)) return "a fill the core does not draw";
+  if (kids(kid(spPr, "a:effectLst")).length || kid(spPr, "a:effectDag")) return "an effect";
+  if (kid(spPr, "a:scene3d") || kid(spPr, "a:sp3d")) return "3-D";
+  const xf = kid(spPr, "a:xfrm") ?? kid(sp, "p:xfrm");
+  if (xf && (intAttr(xf, "rot") ?? 0) !== 0) return "a rotation";
+  return null;
+}
+
+interface Found {
+  el: XmlEl;
+  name: string;
+  shape: number;
+  item?: Item;
+  part?: PartValue;
+}
+
+function readSlide(c: Ctx, part: string, layout: LayoutModel | null) {
+  const { root, src } = c.pkg.xml(part);
+  const rels = c.pkg.rels(part);
+  const cSld = kid(root, "p:cSld");
+  const tree = kid(cSld, "p:spTree");
+  const found: Found[] = [];
+  const carriedWhy: Array<{ el: XmlEl; why: string }> = [];
+  const bodyStyle: TextStyle = { size: c.brand.typeScale.body, font: "body" };
+
+  for (const el of kids(tree)) {
+    if (el.name === "p:nvGrpSpPr" || el.name === "p:grpSpPr" || el.name === "p:extLst") continue;
+    const nvEl = kids(el).find((k) => k.name.startsWith("p:nv"));
+    const cNvPr = kid(nvEl, "p:cNvPr");
+    const name = attr(cNvPr, "name") ?? "";
+    const shape = intAttr(cNvPr, "id") ?? 0;
+    const ph = kid(kid(nvEl, "p:nvPr"), "p:ph");
+    const holder = ph && layout ? layout.placeholders.find((p) => (attr(ph, "type") === "title" || attr(ph, "type") === "ctrTitle" ? p.type === attr(ph, "type") : p.idx === (intAttr(ph, "idx") ?? -1) && p.type !== "title" && p.type !== "ctrTitle")) : undefined;
+    const frameEl = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
+    const frame = rectOf(frameEl);
+    const out = (why: string) => carriedWhy.push({ el, why });
+
+    if (el.name === "p:sp") {
+      const look = outsideLook(el);
+      if (look) {
+        out(look);
+        continue;
+      }
+      const tx = kid(el, "p:txBody");
+      const lst = kid(tx, "a:lstStyle");
+      if (holder) {
+        const own = levelsOf(lst, c);
+        const base = (l: number) => (l === 0 ? own[0]?.size : undefined) ?? holder.levels[l]?.size ?? holder.levels[0].size;
+        const v: PartValue = { part: holder.part, content: { paragraphs: paragraphsOf(tx, base, rels, c) } };
+        if (frame) v.frame = frame;
+        if (own[0] && Object.keys(own[0]).length) v.style = own[0];
+        found.push({ el, name, shape, part: v });
+        continue;
+      }
+      const { prst, custom } = geomOf(el);
+      const text = paragraphsOf(tx, () => 0, rels, c);
+      const hasText = text.some((p) => p.runs.some((r) => r.text.trim()));
+      const txBox = attr(kid(nvEl, "p:cNvSpPr"), "txBox") === "1";
+      if (!frame) {
+        out("a shape without a place of its own");
+        continue;
+      }
+      if (txBox || (hasText && (prst === "rect" || prst === null) && !kid(kid(el, "p:spPr"), "a:solidFill"))) {
+        const style = full(levelsOf(lst, c)[0] ?? {}, bodyStyle);
+        found.push({ el, name, shape, item: { kind: "text", id: "", frame, style, paragraphs: paragraphsOf(tx, () => style.size, rels, c) } });
+        continue;
+      }
+      if (hasText || custom || !prst || !["rect", "roundRect", "ellipse", "line"].includes(prst)) {
+        out(hasText ? "a shape with text in it" : `a shape the core does not draw (${prst ?? "custom"})`);
+        continue;
+      }
+      found.push({ el, name, shape, item: shapeOf(c, el, prst, frame) });
+      continue;
+    }
+    if (el.name === "p:cxnSp") {
+      const look = outsideLook(el);
+      const { prst } = geomOf(el);
+      if (look || !frame || (prst !== "line" && prst !== "straightConnector1")) {
+        out(look ?? "a connector the core does not draw");
+        continue;
+      }
+      found.push({ el, name, shape, item: shapeOf(c, el, "line", frame) });
+      continue;
+    }
+    if (el.name === "p:pic") {
+      const blipFill = kid(el, "p:blipFill");
+      const pic = pictureOf(c, rels, kid(blipFill, "a:blip"));
+      const look = outsideLook(el);
+      const media = kid(kid(nvEl, "p:nvPr"), "a:videoFile") ?? kid(kid(nvEl, "p:nvPr"), "a:audioFile");
+      if (!pic || look || media) {
+        out(media ? "a video or sound" : look ?? "a picture in a format the core does not take");
+        continue;
+      }
+      const alt = attr(cNvPr, "descr") ?? "";
+      if (holder) {
+        const v: PartValue = { part: holder.part, content: { picture: pic, alt } };
+        if (frame) v.frame = frame;
+        found.push({ el, name, shape, part: v });
+        continue;
+      }
+      if (!frame) {
+        out("a picture without a place of its own");
+        continue;
+      }
+      const sr = kid(blipFill, "a:srcRect");
+      const crop = { l: intAttr(sr, "l") ?? 0, t: intAttr(sr, "t") ?? 0, r: intAttr(sr, "r") ?? 0, b: intAttr(sr, "b") ?? 0 };
+      const item: Item = { kind: "picture", id: "", frame, picture: pic, alt };
+      if (crop.l || crop.t || crop.r || crop.b) item.crop = crop;
+      found.push({ el, name, shape, item });
+      continue;
+    }
+    if (el.name === "p:graphicFrame") {
+      const gd = path(el, "a:graphic", "a:graphicData");
+      const chartRel = relOf(rels, attr(kid(gd, "c:chart"), "r:id"));
+      const chart = chartRel?.part ? chartOf(c, chartRel.part) : null;
+      if (!chart || !frame) {
+        out(chartRel ? "a chart of a kind the core does not draw" : `an object the core does not draw (${(attr(gd, "uri") ?? "").split("/").pop()})`);
+        continue;
+      }
+      if (holder) {
+        const v: PartValue = { part: holder.part, content: { chart } };
+        if (frame.x !== holder.frame.x || frame.y !== holder.frame.y || frame.w !== holder.frame.w || frame.h !== holder.frame.h) v.frame = frame;
+        found.push({ el, name, shape, part: v });
+      } else found.push({ el, name, shape, item: { kind: "chart", id: "", frame, chart } });
+      continue;
+    }
+    out(el.name === "p:grpSp" ? "a group" : `an element the core does not read (${el.name})`);
+  }
+
+  // Carried elements become items too, in their place in the drawing order.
+  const all: Found[] = [];
+  for (const el of kids(tree)) {
+    const f = found.find((x) => x.el === el);
+    if (f) {
+      all.push(f);
+      continue;
+    }
+    const cw = carriedWhy.find((x) => x.el === el);
+    if (!cw) continue;
+    const nvEl = kids(el).find((k) => k.name.startsWith("p:nv"));
+    const cNvPr = kid(nvEl, "p:cNvPr");
+    const frame = rectOf(kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm") ?? kid(kid(el, "p:grpSpPr"), "a:xfrm")) ?? { x: 0, y: 0, w: 0, h: 0 };
+    all.push({ el, name: attr(cNvPr, "name") ?? "", shape: intAttr(cNvPr, "id") ?? 0, item: { kind: "carried", id: "", frame, picture: null, why: cw.why, part: carry(c, src, el, rels) } });
+  }
+  return { root, src, rels, cSld, found: all };
+}
+
+function shapeOf(c: Ctx, el: XmlEl, prst: string, frame: Rect): Item {
+  const spPr = kid(el, "p:spPr");
+  const ln = kid(spPr, "a:ln");
+  const fill = kid(spPr, "a:solidFill") ? colorOf(kid(spPr, "a:solidFill"), c) : null;
+  const stroke = ln && !kid(ln, "a:noFill") ? colorOf(kid(ln, "a:solidFill"), c) : null;
+  const weight = ln ? emuToPx(intAttr(ln, "w") ?? 12700) : 0;
+  const head = attr(kid(ln, "a:tailEnd"), "type");
+  if (prst === "line") return { kind: "shape", id: "", frame, shape: head && head !== "none" ? "arrow" : "line", fill: null, stroke, weight, radius: 0 };
+  let radius = 0;
+  if (prst === "roundRect") {
+    const gd = kid(kid(kid(spPr, "a:prstGeom"), "a:avLst"), "a:gd");
+    const adj = Number(/^val (\d+)$/.exec(attr(gd, "fmla") ?? "")?.[1] ?? 16667);
+    radius = emuToPx(Math.round((Math.min(Math.abs(frame.w), Math.abs(frame.h)) * adj) / 100000));
+    radius = Math.round(radius);
+  }
+  return { kind: "shape", id: "", frame, shape: prst === "ellipse" ? "ellipse" : "rect", fill, stroke, weight, radius };
+}
+
+function notesOf(c: Ctx, rels: readonly Rel[]): string {
+  const r = relByType(rels, REL.notesSlide);
+  if (!r?.part) return "";
+  const { root } = c.pkg.xml(r.part);
+  for (const sp of kids(path(root, "p:cSld", "p:spTree"), "p:sp")) {
+    const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
+    if (ph && attr(ph, "type") === "body") return kids(kid(sp, "p:txBody"), "a:p").map((p) => kids(p).map((k) => (k.name === "a:br" ? "\n" : k.name === "a:r" || k.name === "a:fld" ? textOf(kid(k, "a:t")) : "")).join("")).join("\n");
+  }
+  return "";
+}
+
+function backgroundOf(c: Ctx, bg: XmlEl | undefined, rels: readonly Rel[]): { color?: Color; picture?: Picture } | "carry" | null {
+  if (!bg) return null;
+  const pr = kid(bg, "p:bgPr");
+  if (!pr) return "carry";
+  const solid = kid(pr, "a:solidFill");
+  if (solid) {
+    const col = colorOf(solid, c);
+    return col ? { color: col } : "carry";
+  }
+  const blip = kid(pr, "a:blipFill");
+  if (blip) {
+    const pic = pictureOf(c, rels, kid(blip, "a:blip"));
+    return pic ? { picture: pic } : "carry";
+  }
+  return "carry";
+}
+
+// ---- the deck ----
+
+/** Read a .pptx into the deck model. Throws PptxError for a file it will not read. */
+export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSlides?: ReadonlySet<string> } = {}): ReadResult {
+  const pkg = openPackage(bytes, opts.limits);
+  const main = pkg.rootRels().find((r) => r.type === REL.officeDocument && r.part);
+  if (!main?.part || !/presentationml\.(presentation|slideshow|template)\.main\+xml$/.test(pkg.contentType(main.part) ?? "")) throw new PptxError("not a presentation");
+  const presPart = main.part;
+  const { root: pres } = pkg.xml(presPart);
+  const presRels = pkg.rels(presPart);
+  const sz = kid(pres, "p:sldSz");
+  const notes: string[] = [];
+
+  // The manifest: a custom XML part of ours, if the file kept one.
+  let manifest: Manifest | null = null;
+  for (const r of presRels) {
+    if (r.type !== REL.customXml || !r.part) continue;
+    try {
+      manifest = readManifest(pkg.xml(r.part).root);
+    } catch (e) {
+      if (!(e instanceof PptxError)) throw e;
+      notes.push("a custom XML part that could not be read was left out");
+    }
+    if (manifest) break;
+  }
+
+  // The master: its theme, colour map, styles and background.
+  const masterRel = relOf(presRels, attr(path(pres, "p:sldMasterIdLst", "p:sldMasterId"), "r:id"));
+  if (!masterRel?.part) throw new PptxError("the presentation has no slide master");
+  if (kids(kid(pres, "p:sldMasterIdLst"), "p:sldMasterId").length > 1) notes.push("the file has more than one slide master; the first is read as the deck's");
+  const masterPart = masterRel.part;
+  const { root: master } = pkg.xml(masterPart);
+  const masterRels = pkg.rels(masterPart);
+  const themeRel = relByType(masterRels, REL.theme);
+  const theme = themeRel?.part ? pkg.xml(themeRel.part).root : null;
+  const scheme: Record<string, string> = {};
+  for (const slot of kids(path(theme, "a:themeElements", "a:clrScheme"))) {
+    const v = hex6(attr(kid(slot, "a:srgbClr"), "val")) ?? hex6(attr(kid(slot, "a:sysClr"), "lastClr"));
+    if (v) scheme[slot.name.replace(/^a:/, "")] = v;
+  }
+  const clrMap: Record<string, string> = { ...kid(master, "p:clrMap")?.attrs };
+  const via = (role: string) => scheme[clrMap[role] ?? role] ?? null;
+  const fonts = path(theme, "a:themeElements", "a:fontScheme");
+  const heading = attr(path(fonts, "a:majorFont", "a:latin"), "typeface") || "sans-serif";
+  const body = attr(path(fonts, "a:minorFont", "a:latin"), "typeface") || heading;
+  const mt = manifest?.brand;
+  const tones = {} as Record<TextTone, string>;
+  const fallback = via("accent1") ?? "000000";
+  for (const t of TEXT_TONES) tones[t] = mt?.tones[t] ?? fallback;
+  // The theme wins for every tone it holds: a colour changed in the theme is the deck's.
+  const fromTheme: Array<[TextTone, string | null]> = [
+    ["text", via("tx1")],
+    ["muted", via("tx2")],
+    ["primary", via("accent1")],
+    ["accent", via("accent2")],
+    ["accent2", via("accent3")],
+    ["viz-3", via("accent4")],
+    ["viz-4", via("accent5")],
+    ["viz-5", via("accent6")],
+  ];
+  for (const [t, v] of fromTheme) if (v) tones[t] = v;
+  if (!mt) {
+    tones["viz-0"] = tones.primary;
+    tones["viz-1"] = tones.accent2;
+    tones["viz-2"] = tones.accent;
+  }
+  const ts = kid(master, "p:txStyles");
+  const pxOf = (...p: string[]) => {
+    const v = intAttr(path(ts, ...p, "a:defRPr"), "sz");
+    return v === undefined ? undefined : szToPx(v);
+  };
+  const bodyPx = pxOf("p:bodyStyle", "a:lvl1pPr") ?? 24;
+  const brand: BrandModel = {
+    name: mt?.name ?? (slideId(attr(theme, "name")) || "imported"),
+    tones,
+    bg: via("bg1") ?? mt?.bg ?? "FFFFFF",
+    surface: via("bg2") ?? mt?.surface ?? "F0F0F0",
+    fonts: { heading, body, mono: mt?.mono ?? "monospace" },
+    typeScale: { title: pxOf("p:titleStyle", "a:lvl1pPr") ?? 44, body: bodyPx, detail: pxOf("p:bodyStyle", "a:lvl2pPr") ?? bodyPx, kicker: mt?.kicker ?? Math.round(bodyPx * 0.6) },
+  };
+  const c: Ctx = { pkg, brand, clrMap, notes };
+  const mbg = backgroundOf(c, kid(kid(master, "p:cSld"), "p:bg"), masterRels);
+  const backdrop: DeckModel["backdrop"] = { color: mbg && mbg !== "carry" && mbg.color ? mbg.color : { rgb: brand.bg } };
+  if (mbg && mbg !== "carry" && mbg.picture) backdrop.picture = mbg.picture;
+  if (mbg === "carry") notes.push("the master's background is drawn in a way the core does not read; its colour is the brand's ground");
+
+  // Layouts, in the master's order.
+  const layouts: LayoutModel[] = [];
+  const layoutByPart = new Map<string, LayoutModel | null>();
+  for (const lid of kids(kid(master, "p:sldLayoutIdLst"), "p:sldLayoutId")) {
+    const r = relOf(masterRels, attr(lid, "r:id"));
+    if (!r?.part) continue;
+    const { root: lay } = pkg.xml(r.part);
+    const name = cap(attr(kid(lay, "p:cSld"), "name"), 64) || "Layout";
+    if (name === BLANK_LAYOUT) {
+      layoutByPart.set(r.part, null);
+      continue;
+    }
+    const placeholders: PlaceholderModel[] = [];
+    for (const sp of kids(path(lay, "p:cSld", "p:spTree"), "p:sp")) {
+      const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
+      const frame = rectOf(path(sp, "p:spPr", "a:xfrm"));
+      if (!ph || !frame) continue;
+      const type = (attr(ph, "type") ?? "body") as PlaceholderModel["type"];
+      if (!["title", "ctrTitle", "subTitle", "body", "pic", "chart"].includes(type)) continue;
+      const lv = levelsOf(path(sp, "p:txBody", "a:lstStyle"), c);
+      const l0 = full(lv[0] ?? {}, { size: bodyPx, font: "body" });
+      const levels: PlaceholderModel["levels"] = lv[1] ? [l0, full(lv[1], { size: l0.size, font: l0.font })] : [l0];
+      const prompt = textOf(path(sp, "p:txBody", "a:p"));
+      const p: PlaceholderModel = { part: itemId(attr(path(sp, "p:nvSpPr", "p:cNvPr"), "name")) ?? `${type}${intAttr(ph, "idx") ?? 0}`, type, idx: type === "title" || type === "ctrTitle" ? 0 : (intAttr(ph, "idx") ?? 0), frame, levels };
+      if (prompt) p.prompt = prompt;
+      placeholders.push(p);
+    }
+    const lt = attr(lay, "type") ?? "";
+    const model: LayoutModel = { name, type: (LAYOUT_TYPES as readonly string[]).includes(lt) ? (lt as LayoutType) : lt === "tx" ? "obj" : "cust", placeholders };
+    layouts.push(model);
+    layoutByPart.set(r.part, model);
+  }
+
+  // Slides: their carriers first, then their ids, then their content.
+  const sldIds = kids(kid(pres, "p:sldIdLst"), "p:sldId").map((s) => ({ sldId: intAttr(s, "id") ?? 0, rel: relOf(presRels, attr(s, "r:id")) }));
+  const raw = sldIds.flatMap(({ sldId, rel }) => {
+    if (!rel?.part) return [];
+    const part = rel.part;
+    const rels = pkg.rels(part);
+    const { root } = pkg.xml(part);
+    const cSld = kid(root, "p:cSld");
+    let tag: string | null = null;
+    const tagRel = relOf(rels, attr(path(cSld, "p:custDataLst", "p:tags"), "r:id"));
+    if (tagRel?.part) for (const t of kids(pkg.xml(tagRel.part).root, "p:tag")) if (attr(t, "name") === SLIDE_TAG) tag = attr(t, "val") ?? null;
+    const m = manifest?.slides.find((s) => s.sldId === sldId) ?? null;
+    return [{ sldId, part, rels, root, claims: { tag, name: parseSlideName(attr(cSld, "name")), manifest: m?.id ?? null }, m }];
+  });
+  const matches = matchSlides(raw.map((r) => r.claims), { known: opts.knownSlides });
+  const taken = new Set(matches.flatMap((m) => (m.id ? [m.id] : [])));
+  let fresh = 0;
+  const newSlideId = () => {
+    let id: string;
+    do id = `new-${++fresh}`;
+    while (taken.has(id));
+    taken.add(id);
+    return id;
+  };
+
+  const report: ReadReport = { size: { w: intAttr(sz, "cx") ?? 0, h: intAttr(sz, "cy") ?? 0 }, manifest: manifest ? { deck: manifest.deck } : null, slides: [], notes };
+  const slides: SlideModel[] = raw.map((r, i) => {
+    const match = matches[i]!;
+    const id = match.id ?? newSlideId();
+    const m = match.id ? manifest?.slides.find((s) => s.id === match.id) ?? r.m : r.m;
+    const layoutRel = relByType(r.rels, REL.slideLayout);
+    const layout = layoutRel?.part ? (layoutByPart.get(layoutRel.part) ?? null) : null;
+    const read = readSlide(c, r.part, layout);
+    const itemMatches = matchItems(
+      match.id,
+      read.found.map((f) => {
+        const named = parseShapeName(f.name);
+        return { name: named?.item ?? null, nameSlide: named?.slide ?? null, manifest: m?.items.get(f.shape) ?? null };
+      }),
+    );
+    const usedItems = new Set<string>();
+    let freshItem = 0;
+    const parts: PartValue[] = [];
+    const items: Item[] = [];
+    const itemReport: ReadReport["slides"][number]["items"] = [];
+    const carriedReport: Array<{ id: string; why: string }> = [];
+    read.found.forEach((f, k) => {
+      const im = itemMatches[k]!;
+      if (f.part) {
+        parts.push(f.part);
+        itemReport.push({ id: f.part.part, match: im });
+        return;
+      }
+      let iid = im.id && !usedItems.has(im.id) ? im.id : null;
+      if (!iid) {
+        do iid = `layer.n${++freshItem}`;
+        while (usedItems.has(iid) || read.found.some((g, j) => j !== k && itemMatches[j]!.id === iid));
+      }
+      usedItems.add(iid);
+      const item = { ...f.item!, id: iid } as Item;
+      items.push(item);
+      itemReport.push({ id: iid, match: im });
+      if (item.kind === "carried") carriedReport.push({ id: iid, why: item.why });
+    });
+    const slide: SlideModel = { id, layout: layout?.name ?? null, parts, items, hidden: attr(r.root, "show") === "0" || attr(r.root, "show") === "false", notes: notesOf(c, r.rels) };
+    const bg = backgroundOf(c, kid(read.cSld, "p:bg"), r.rels);
+    const slideXml: NonNullable<SlideModel["slideXml"]> = {};
+    if (bg === "carry") slideXml.bg = carry(c, read.src, kid(read.cSld, "p:bg")!, r.rels);
+    else if (bg) slide.background = bg;
+    const tr = kid(r.root, "p:transition") ?? kids(r.root).find((k) => k.name.endsWith(":AlternateContent") && rawElement(read.src, k).includes("transition"));
+    if (tr) slideXml.transition = carry(c, read.src, tr, r.rels);
+    const timing = kid(r.root, "p:timing");
+    if (timing) slideXml.timing = carry(c, read.src, timing, r.rels);
+    if (Object.keys(slideXml).length) slide.slideXml = slideXml;
+    if (m?.carried && match.id) {
+      const pic = items.find((x) => x.id === "carried" && x.kind === "picture");
+      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}) };
+      slide.items = items.filter((x) => x !== pic);
+      slide.layout = m.layout || null;
+    }
+    report.slides.push({ id, match, items: itemReport, carried: carriedReport });
+    return slide;
+  });
+
+  // Sections: the file's list, else the manifest's.
+  const idBySld = new Map(raw.map((r, i) => [r.sldId, slides[i]!.id]));
+  let sections: SectionModel[] = [];
+  for (const ext of kids(kid(pres, "p:extLst"), "p:ext")) {
+    const lst = kid(ext, "p14:sectionLst");
+    if (!lst) continue;
+    sections = kids(lst, "p14:section").map((s) => ({ name: cap(attr(s, "name")), slides: kids(kid(s, "p14:sldIdLst"), "p14:sldId").flatMap((x) => idBySld.get(intAttr(x, "id") ?? -1) ?? []) }));
+  }
+  if (!sections.length && manifest?.sections.length) {
+    const ids = new Set(slides.map((s) => s.id));
+    sections = manifest.sections.map((s) => ({ name: s.name, slides: s.slides.filter((x) => ids.has(x)) }));
+  }
+
+  const deck: DeckModel = {
+    id: manifest?.deck ?? "imported",
+    title: manifest?.title || textOf(kid(pkg.has("docProps/core.xml") ? pkg.xml("docProps/core.xml").root : null, "dc:title")) || "Untitled",
+    brand,
+    backdrop,
+    layouts,
+    slides,
+    sections,
+  };
+  return { deck, report };
+}
