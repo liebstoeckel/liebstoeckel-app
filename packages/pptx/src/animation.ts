@@ -48,7 +48,7 @@ export function transitionXml(t: SlideTransitionModel | undefined): string {
  *  show. `el` is the slide's `p:transition`, or the markup-compatibility block holding one
  *  (another application writes its duration in an extension that way; the transition in
  *  it is the same). */
-export function readTransition(el: XmlEl): { model: SlideTransitionModel } | { other: string } {
+export function readTransition(el: XmlEl): { model: SlideTransitionModel | undefined } | { other: string } {
   let tr: XmlEl | undefined = el;
   if (el.name !== "p:transition") {
     const choice = kids(el).find((k) => k.name.endsWith(":Choice"));
@@ -61,6 +61,8 @@ export function readTransition(el: XmlEl): { model: SlideTransitionModel } | { o
   const label = `the ${name} transition`;
   // A slide that moves on by itself (a timing) or not on a click is more than a transition.
   if (attr(tr, "advTm") !== undefined || attr(tr, "advClick") === "0" || attr(tr, "advClick") === "false") return { other: `${label} that moves on by itself` };
+  // No effect, on a click: a cut, the deck's "none".
+  if (effects.length === 0) return { model: undefined };
   if (effects.length !== 1) return { other: effects.some((e) => e.name === "p:sndAc") ? `${label} with a sound` : label };
   const e = effects[0]!;
   if (e.name === "p:fade" && attr(e, "thruBlk") !== "1" && attr(e, "thruBlk") !== "true") return { model: { kind: "fade" } };

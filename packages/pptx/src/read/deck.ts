@@ -1484,7 +1484,9 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     const tr = kid(r.root, "p:transition") ?? kids(r.root).find((k) => k.name.endsWith(":AlternateContent") && rawElement(read.src, k).includes("transition"));
     if (tr) {
       const t = readTransition(tr);
-      if ("model" in t) slide.transition = t.model;
+      if ("model" in t) {
+        if (t.model) slide.transition = t.model;
+      }
       else {
         slideXml.transition = carry(c, read.src, tr, r.rels);
         dropped.push(t.other);

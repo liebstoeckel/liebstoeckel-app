@@ -38,6 +38,8 @@ describe("transitions", () => {
     const alt = parseXml(`<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ${P}><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14"><p:transition spd="slow" p14:dur="1000"><p:push dir="l"/></p:transition></mc:Choice><mc:Fallback><p:transition spd="slow"><p:push dir="l"/></p:transition></mc:Fallback></mc:AlternateContent>`);
     expect(readTransition(alt)).toEqual({ model: { kind: "push" } });
     expect(readTransition(el('<p:transition><p:push/></p:transition>'))).toEqual({ model: { kind: "push" } });
+    // A transition element without an effect is a cut.
+    expect(readTransition(el('<p:transition spd="slow"/>'))).toEqual({ model: undefined });
   });
 
   test("the others are named, to be kept and reported", () => {
@@ -46,7 +48,6 @@ describe("transitions", () => {
       ['<p:transition><p:push dir="u"/></p:transition>', "the push transition from another side"],
       ['<p:transition><p:fade thruBlk="1"/></p:transition>', "the fade transition through black"],
       ['<p:transition advTm="3000"><p:fade/></p:transition>', "the fade transition that moves on by itself"],
-      ["<p:transition/>", "the cut transition"],
     ] as const) expect(readTransition(el(xml))).toEqual({ other: words });
   });
 });
