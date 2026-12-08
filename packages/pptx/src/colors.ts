@@ -70,13 +70,22 @@ export const clrMapAttrs = (dark: boolean): string =>
 
 /** A colour as DrawingML (`a:schemeClr` for a slotted tone, else `a:srgbClr`). */
 export function colorXml(c: Color, brand: BrandModel): string {
+  // Opacity as a colour transform, in thousandths of a percent.
+  const a = c.alpha !== undefined && c.alpha >= 0 && c.alpha < 1 ? Math.round(c.alpha * 100000) : null;
+  const el = (name: string, val: string) => (a === null ? `<a:${name} val="${val}"/>` : `<a:${name} val="${val}"><a:alpha val="${a}"/></a:${name}>`);
   if ("tone" in c) {
     const slot = TONE_SLOT[c.tone];
-    if (slot) return `<a:schemeClr val="${slot}"/>`;
-    return `<a:srgbClr val="${hex6(brand.tones[c.tone]) ?? "000000"}"/>`;
+    if (slot) return el("schemeClr", slot);
+    return el("srgbClr", hex6(brand.tones[c.tone]) ?? "000000");
   }
-  if (hex6(c.rgb) === hex6(brand.bg)) return '<a:schemeClr val="bg1"/>';
-  return `<a:srgbClr val="${hex6(c.rgb) ?? "000000"}"/>`;
+  if (hex6(c.rgb) === hex6(brand.bg)) return el("schemeClr", "bg1");
+  return el("srgbClr", hex6(c.rgb) ?? "000000");
+}
+
+/** A colour element's opacity (`a:alpha`), from 0 to 1; undefined when opaque. */
+export function alphaOf(val: string | undefined): number | undefined {
+  const n = Number(val);
+  return val !== undefined && Number.isFinite(n) && n >= 0 && n < 100000 ? Math.round(n / 100) / 1000 : undefined;
 }
 
 const UNSLOTTED = TEXT_TONES.filter((t) => !TONE_SLOT[t]);

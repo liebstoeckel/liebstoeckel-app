@@ -287,7 +287,9 @@ export function writePptx(deck: DeckModel): Written {
   const layoutIds: string[] = [];
   layouts.forEach((l, i) => {
     const part = `ppt/slideLayouts/slideLayout${i + 1}.xml`;
-    const sps = l.placeholders.map((p, k) => layoutPlaceholderXml(p, k + 2, brand)).join("");
+    const layoutCtx: SlideCtx = { pkg, deck, slideId: `layout.${l.name}`, part, nextId: 2 + l.placeholders.length, media, shapes: [] };
+    const drawn = (l.graphics ?? []).map((g) => itemXml(layoutCtx, g)).join("");
+    const sps = drawn + l.placeholders.map((p, k) => layoutPlaceholderXml(p, k + 2, brand)).join("");
     pkg.add(part, CT.slideLayout, `${XML_HEAD}<p:sldLayout ${NS_PML} type="${l.type}" preserve="1"><p:cSld name="${esc(l.name)}"><p:spTree>${GRP}${sps}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`);
     pkg.relate(part, REL.slideMaster, master);
     layoutIds.push(`<p:sldLayoutId id="${MASTER_ID + 1 + i}" r:id="${pkg.relate(master, REL.slideLayout, part)}"/>`);
@@ -347,8 +349,10 @@ export function writePptx(deck: DeckModel): Written {
     if (s.carried) {
       if (s.carried.picture) body += itemXml(c, { kind: "picture", id: "carried", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: s.carried.picture, alt: s.carried.why });
     } else {
+      // Items behind go under the parts, the rest in front, each group in list order.
+      for (const it of s.items) if (it.behind) body += itemXml(c, it);
       for (const v of s.parts) body += partXml(c, layout, v);
-      for (const it of s.items) body += itemXml(c, it);
+      for (const it of s.items) if (!it.behind) body += itemXml(c, it);
     }
     const bg = s.slideXml?.bg ? writeCarried(c, s.slideXml.bg) : s.background ? bgXml(c, s.background) : "";
     const tags = `ppt/tags/tag${i + 1}.xml`;

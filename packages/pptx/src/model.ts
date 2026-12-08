@@ -35,7 +35,10 @@ export interface Rect {
 /** A colour: a brand tone by name (resolved through the brand's table), or a plain
  *  `RRGGBB` (upper case, no `#`) a foreign file used that matches no tone. Every colour in
  *  the model is written that way. */
-export type Color = { tone: TextTone } | { rgb: string };
+export type Color = ({ tone: TextTone } | { rgb: string }) & {
+  /** Opacity from 0 to 1 (unset: opaque). */
+  alpha?: number;
+};
 
 /** A picture's bytes. */
 export interface Picture {
@@ -94,6 +97,13 @@ export interface TextStyle {
   align?: PartAlign;
   /** A bullet before each paragraph. */
   bullet?: boolean;
+  /** The height of a line as a multiple of the size (CSS `line-height`); unset: the
+   *  application's own single spacing. */
+  lineHeight?: number;
+  /** Space between letters as a fraction of the size (CSS `letter-spacing` in em). */
+  tracking?: number;
+  /** Space above each paragraph but the first, in canvas pixels. */
+  spaceBefore?: number;
 }
 
 /** One run of equally marked text. `\n` in `text` is a line break inside the paragraph. */
@@ -122,7 +132,7 @@ export interface ChartModel {
   categories: string[];
   /** One series per line, or one for bars, areas and a donut. A missing value is null. */
   series: Array<{ name: string; values: Array<number | null>; color?: Color }>;
-  /** A donut's segment colours, by category. */
+  /** A donut's segment colours, or a bar chart's bar colours, by category. */
   pointColors?: Color[];
   /** Axes and a legend are drawn (a sparkline has neither). */
   axes: boolean;
@@ -136,6 +146,8 @@ interface ItemBase {
    *  placed freely. */
   id: string;
   frame: Rect;
+  /** Drawn under the layout's parts (the free layer's `behind`), not in front of them. */
+  behind?: boolean;
 }
 
 export interface TextItem extends ItemBase {
@@ -236,6 +248,9 @@ export interface LayoutModel {
    *  a save there (others come back as `obj` or `cust`). */
   type: LayoutType;
   placeholders: PlaceholderModel[];
+  /** The layout's own drawing, under its placeholders on every slide that uses it (a
+   *  section's rule, a chart's card). Written, not read back: the layout draws it anew. */
+  graphics?: ShapeItem[];
 }
 
 /** A part's value on a slide: its text, picture or chart, and what the slide overrides. */

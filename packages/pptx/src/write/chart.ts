@@ -31,10 +31,27 @@ function numCache(ref: string, values: ReadonlyArray<number | null>): string {
     .join("")}</c:numCache></c:numRef>`;
 }
 
+// The registry charts' strokes: 2.5 px lines, 2 px gaps between donut segments.
+const LINE_EMU = 23813;
+const GAP_EMU = 19050;
+
 function fill(c: Color | undefined, brand: BrandModel, line: boolean): string {
   if (!c) return "";
   const f = `<a:solidFill>${colorXml(c, brand)}</a:solidFill>`;
-  return line ? `<c:spPr><a:ln w="28575" cap="rnd">${f}<a:round/></a:ln></c:spPr>` : `<c:spPr>${f}</c:spPr>`;
+  return line ? `<c:spPr><a:ln w="${LINE_EMU}" cap="rnd">${f}<a:round/></a:ln></c:spPr>` : `<c:spPr>${f}</c:spPr>`;
+}
+
+/** An area as the registry draws it: its colour fading downwards under a line of it. */
+function areaFill(c: Color | undefined, brand: BrandModel): string {
+  if (!c) return "";
+  const stop = (pos: number, alpha: number) => `<a:gs pos="${pos}">${colorXml({ ...c, alpha }, brand)}</a:gs>`;
+  return `<c:spPr><a:gradFill rotWithShape="1"><a:gsLst>${stop(0, 0.45)}${stop(100000, 0)}</a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill><a:ln w="${LINE_EMU}" cap="rnd"><a:solidFill>${colorXml(c, brand)}</a:solidFill><a:round/></a:ln></c:spPr>`;
+}
+
+/** A donut segment: its colour, parted from the next by a line of the ground. */
+function segmentFill(c: Color | undefined, brand: BrandModel): string {
+  if (!c) return "";
+  return `<c:spPr><a:solidFill>${colorXml(c, brand)}</a:solidFill><a:ln w="${GAP_EMU}"><a:solidFill>${colorXml({ rgb: brand.bg }, brand)}</a:solidFill></a:ln></c:spPr>`;
 }
 
 const SHEET = "Sheet1";
@@ -52,15 +69,19 @@ export function chartXml(chart: ChartModel, brand: BrandModel, workbookRel: stri
       const head = `<c:idx val="${k}"/><c:order val="${k}"/>${tx}`;
       switch (chart.kind) {
         case "bar":
-        case "horizontal-bar":
-          return `<c:ser>${head}${fill(s.color, brand, false)}<c:invertIfNegative val="0"/>${cat}${val}</c:ser>`;
+        case "horizontal-bar": {
+          // A bar of its own colour (each bar the next chart colour) as a data point.
+          const pts = k === 0 ? (chart.pointColors ?? []).map((pc, i) => `<c:dPt><c:idx val="${i}"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/>${fill(pc, brand, false)}</c:dPt>`).join("") : "";
+          return `<c:ser>${head}${fill(s.color, brand, false)}<c:invertIfNegative val="0"/>${pts}${cat}${val}</c:ser>`;
+        }
         case "line":
+          return `<c:ser>${head}${fill(s.color, brand, true)}<c:marker><c:symbol val="none"/></c:marker>${cat}${val}<c:smooth val="1"/></c:ser>`;
+        // A sparkline is drawn as the registry draws it: a line over its fading area.
         case "sparkline":
-          return `<c:ser>${head}${fill(s.color, brand, true)}<c:marker><c:symbol val="none"/></c:marker>${cat}${val}<c:smooth val="0"/></c:ser>`;
         case "area":
-          return `<c:ser>${head}${fill(s.color, brand, false)}${cat}${val}</c:ser>`;
+          return `<c:ser>${head}${areaFill(s.color, brand)}${cat}${val}</c:ser>`;
         case "donut": {
-          const pts = (chart.pointColors ?? []).map((pc, i) => `<c:dPt><c:idx val="${i}"/><c:bubble3D val="0"/>${fill(pc, brand, false)}</c:dPt>`).join("");
+          const pts = (chart.pointColors ?? []).map((pc, i) => `<c:dPt><c:idx val="${i}"/><c:bubble3D val="0"/>${segmentFill(pc, brand)}</c:dPt>`).join("");
           return `<c:ser>${head}${fill(s.color, brand, false)}${pts}${cat}${val}</c:ser>`;
         }
       }
@@ -71,28 +92,33 @@ export function chartXml(chart: ChartModel, brand: BrandModel, workbookRel: stri
   switch (chart.kind) {
     case "bar":
     case "horizontal-bar":
-      plot = `<c:barChart><c:barDir val="${chart.kind === "bar" ? "col" : "bar"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="60"/>${ax}</c:barChart>`;
+      plot = `<c:barChart><c:barDir val="${chart.kind === "bar" ? "col" : "bar"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="40"/>${ax}</c:barChart>`;
       break;
     case "line":
-    case "sparkline":
       plot = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${ax}</c:lineChart>`;
       break;
     case "area":
+    case "sparkline":
       plot = `<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}${ax}</c:areaChart>`;
       break;
     case "donut":
-      plot = `<c:doughnutChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/><c:holeSize val="60"/></c:doughnutChart>`;
+      plot = `<c:doughnutChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/><c:holeSize val="62"/></c:doughnutChart>`;
       break;
   }
   const hide = chart.axes ? 0 : 1;
+  // Axes as the registry draws them: small muted mono ticks, a faint base line, no grid.
+  const tick = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${pxToSz(10)}"><a:solidFill>${colorXml({ tone: "muted" }, brand)}</a:solidFill><a:latin typeface="${esc(brand.fonts.mono)}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
+  const baseLine = `<c:spPr><a:ln w="9525"><a:solidFill>${colorXml({ tone: "muted", alpha: 0.4 }, brand)}</a:solidFill></a:ln></c:spPr>`;
+  const noLine = '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>';
   const catPos = chart.kind === "horizontal-bar" ? "l" : "b";
   const valPos = chart.kind === "horizontal-bar" ? "b" : "l";
   const axes =
     chart.kind === "donut"
       ? ""
-      : `<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="${chart.kind === "horizontal-bar" ? "maxMin" : "minMax"}"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${catPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
-        `<c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${valPos}"/>${chart.axes ? '<c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>' : ""}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="${chart.kind === "area" || chart.kind === "line" || chart.kind === "sparkline" ? "midCat" : "between"}"/></c:valAx>`;
-  const legend = chart.legend ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' : "";
+      : `<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="${chart.kind === "horizontal-bar" ? "maxMin" : "minMax"}"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${catPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${baseLine}${tick}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
+        `<c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${hide}"/><c:axPos val="${valPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${noLine}${tick}<c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="${chart.kind === "area" || chart.kind === "line" || chart.kind === "sparkline" ? "midCat" : "between"}"/></c:valAx>`;
+  // The donut's legend stands at its right, as the registry's does; a line chart's below.
+  const legend = chart.legend ? `<c:legend><c:legendPos val="${chart.kind === "donut" ? "r" : "b"}"/><c:overlay val="0"/></c:legend>` : "";
   const txPr = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${pxToSz(textPx)}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
   return (
     `${XML_HEAD}<c:chartSpace ${C_NS}><c:date1904 val="0"/><c:roundedCorners val="0"/>` +

@@ -7,12 +7,13 @@
 
 import { stepPx, TEXT_SIZE_PX, TEXT_STEPS, TEXT_TONES, type CharMarks, type PartAlign, type TextSize, type TextStep, type TextTone } from "@liebstoeckel/components/markup";
 import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type TextStyle } from "../model";
-import { hex6, toneOfHex, toneOfSlot } from "../colors";
+import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { emuToPx, szToPx } from "../emu";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
 import { REL } from "../opc";
 import { attr, intAttr, kid, kids, path, rawElement, textOf, type XmlEl } from "../xml";
 import { openPackage, PptxError, safeHref, type PackageReader, type Rel } from "./package";
+import { lineHeightOf, trackingOf } from "../write/text";
 import type { ZipLimits } from "../zip";
 
 /** What reading found that the model does not show: how each id was matched, what was
@@ -129,12 +130,16 @@ interface Ctx {
 }
 
 function colorOf(fill: XmlEl | undefined, c: Ctx): Color | null {
+  const withAlpha = (col: Color, el: XmlEl): Color => {
+    const a = alphaOf(attr(kid(el, "a:alpha"), "val"));
+    return a === undefined ? col : { ...col, alpha: a };
+  };
   const sch = kid(fill, "a:schemeClr");
-  if (sch) return toneOfSlot(attr(sch, "val") ?? "", c.brand, c.clrMap);
+  if (sch) return withAlpha(toneOfSlot(attr(sch, "val") ?? "", c.brand, c.clrMap), sch);
   const rgb = kid(fill, "a:srgbClr");
-  if (rgb) return toneOfHex(attr(rgb, "val") ?? "", c.brand);
+  if (rgb) return withAlpha(toneOfHex(attr(rgb, "val") ?? "", c.brand), rgb);
   const sys = kid(fill, "a:sysClr");
-  if (sys) return toneOfHex(attr(sys, "lastClr") ?? "", c.brand);
+  if (sys) return withAlpha(toneOfHex(attr(sys, "lastClr") ?? "", c.brand), sys);
   return null;
 }
 
@@ -158,6 +163,12 @@ function styleOf(ppr: XmlEl | undefined, c: Ctx): Partial<TextStyle> {
   if (algn && ALIGN[algn]) s.align = ALIGN[algn];
   if (kid(ppr, "a:buChar") || kid(ppr, "a:buAutoNum")) s.bullet = true;
   else if (kid(ppr, "a:buNone")) s.bullet = false;
+  const pts = intAttr(kid(kid(ppr, "a:lnSpc"), "a:spcPts"), "val");
+  if (pts !== undefined && pts > 0 && s.size) s.lineHeight = lineHeightOf(pts, s.size);
+  const spc = intAttr(d, "spc");
+  if (spc && s.size) s.tracking = trackingOf(spc, s.size);
+  const bef = intAttr(kid(kid(ppr, "a:spcBef"), "a:spcPts"), "val");
+  if (bef) s.spaceBefore = Math.round((bef / 75) * 100) / 100;
   return s;
 }
 
@@ -310,13 +321,15 @@ function chartOf(c: Ctx, part: string): ChartModel | null {
     return { name: name ?? "", values, ...(color ? { color } : {}) };
   });
   const out: ChartModel = { kind, categories, series, axes: false, legend: !!path(root, "c:chart", "c:legend") };
-  if (kind === "donut") {
+  if (kind === "donut" || kind === "bar" || kind === "horizontal-bar") {
     const pcs = kids(sers[0], "c:dPt").map((d) => fillOf(kid(d, "c:spPr")));
     if (pcs.length && pcs.every((x) => x)) out.pointColors = pcs as Color[];
-  } else {
+  }
+  if (kind !== "donut") {
     const cat = kid(plot, "c:catAx") ?? kid(plot, "c:dateAx");
     out.axes = !!cat && attr(kid(cat, "c:delete"), "val") !== "1";
-    if (kind === "line" && !out.axes) out.kind = "sparkline";
+    // A line or area without axes is a sparkline (written as an area under its line).
+    if ((kind === "line" || kind === "area") && !out.axes) out.kind = "sparkline";
   }
   return out;
 }
@@ -699,6 +712,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     const items: Item[] = [];
     const itemReport: ReadReport["slides"][number]["items"] = [];
     const carriedReport: Array<{ id: string; why: string }> = [];
+    // Items before the first part are drawn under the parts: the free layer's items behind.
+    const firstPart = read.found.findIndex((f) => !!f.part);
     read.found.forEach((f, k) => {
       const im = itemMatches[k]!;
       if (f.part) {
@@ -712,7 +727,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
         while (usedItems.has(iid) || read.found.some((g, j) => j !== k && itemMatches[j]!.id === iid));
       }
       usedItems.add(iid);
-      const item = { ...f.item!, id: iid } as Item;
+      const item = { ...f.item!, id: iid, ...(firstPart >= 0 && k < firstPart ? { behind: true } : {}) } as Item;
       items.push(item);
       itemReport.push({ id: iid, match: im });
       if (item.kind === "carried") carriedReport.push({ id: iid, why: item.why });
