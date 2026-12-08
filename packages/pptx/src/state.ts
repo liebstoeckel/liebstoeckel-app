@@ -7,7 +7,7 @@
 // one can only make an import see a change or refuse with a conflict.
 
 import { createHash } from "node:crypto";
-import type { SlideModel } from "./model";
+import type { Paragraph, PartValue, SlideModel } from "./model";
 
 /** A value as text with its keys in a fixed order and its bytes as their digest. */
 function stable(v: unknown): string {
@@ -25,13 +25,32 @@ function stable(v: unknown): string {
 /** A short hash of a value of the model. */
 export const stateHash = (v: unknown): string => createHash("sha256").update(stable(v)).digest("hex").slice(0, 32);
 
+/** Paragraphs with neighbouring runs of the same marks joined: another application may
+ *  split or join them without changing what they say. */
+function merged(paras: readonly Paragraph[]): Paragraph[] {
+  return paras.map((p) => {
+    const runs: Paragraph["runs"] = [];
+    for (const r of p.runs) {
+      const last = runs[runs.length - 1];
+      if (last && stable(last.marks) === stable(r.marks)) runs[runs.length - 1] = { ...last, text: last.text + r.text };
+      else if (r.text) runs.push(r);
+    }
+    return { ...p, runs };
+  });
+}
+
 /** The pieces of a slide by key: `slide` (its layout, hidden, notes and background),
  *  `part:<name>`, `item:<id>`, and `carried` (a carried slide's picture). */
 export function slidePieces(s: SlideModel): Map<string, unknown> {
   const out = new Map<string, unknown>();
   out.set("slide", { layout: s.layout, hidden: s.hidden, notes: s.notes, background: s.background ?? null });
-  for (const p of s.parts) out.set(`part:${p.part}`, p);
-  for (const i of s.items) out.set(`item:${i.id}`, i);
+  // A part's offset is measured on the drawn slide, not written in the deck: a deck read
+  // without drawing it must not look changed.
+  for (const p of s.parts) {
+    const { offset: _measured, ...piece } = p as PartValue & { offset?: number };
+    out.set(`part:${p.part}`, "paragraphs" in piece.content ? { ...piece, content: { paragraphs: merged(piece.content.paragraphs) } } : piece);
+  }
+  for (const i of s.items) out.set(`item:${i.id}`, i.kind === "text" ? { ...i, paragraphs: merged(i.paragraphs) } : i);
   if (s.carried) out.set("carried", { picture: s.carried.picture?.data ?? null });
   return out;
 }

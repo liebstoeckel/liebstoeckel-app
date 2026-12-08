@@ -416,6 +416,18 @@ function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
 
 // ---- layout slides ----
 
+/** The runs with the first `sep` a run of its own (another application may have merged it
+ *  into the words before or after it). */
+function sepRuns(runs: Paragraph["runs"], sep: string): Paragraph["runs"] {
+  if (runs.some((r) => r.text === sep)) return runs;
+  const k = runs.findIndex((r) => r.text.includes(sep));
+  if (k < 0) return runs;
+  const r = runs[k]!;
+  const at = r.text.indexOf(sep);
+  const parts = [r.text.slice(0, at), sep, r.text.slice(at + sep.length)].map((text, i) => ({ text, marks: i === 1 ? {} : r.marks })).filter((x) => x.text);
+  return [...runs.slice(0, k), ...parts, ...runs.slice(k + 1)];
+}
+
 type Value = unknown | { code: string };
 const code = (c: string): { code: string } => ({ code: c });
 const isCode = (v: unknown): v is { code: string } => !!v && typeof v === "object" && "code" in (v as object) && Object.keys(v as object).length === 1;
@@ -441,7 +453,7 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
   const split = (n: string, sepText: string): [string | undefined, string | undefined] => {
     const p = paras(n);
     if (!p?.length) return [undefined, undefined];
-    const runs = p[0]!.runs;
+    const runs = sepRuns(p[0]!.runs, sepText);
     const at = runs.findIndex((r) => r.text === sepText);
     if (at < 0) return [textOf(p), undefined];
     return [markupOf({ level: 0, runs: runs.slice(0, at) }) || undefined, markupOf({ level: 0, runs: runs.slice(at + 1) }) || undefined];
@@ -500,7 +512,7 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
       const [by, role] = split("attribution", "  ");
       put("attribution", by);
       if (role !== undefined) {
-        const runs = paras("attribution")![0]!.runs;
+        const runs = sepRuns(paras("attribution")![0]!.runs, "  ");
         const at = runs.findIndex((r) => r.text === "  ");
         const plainRole = runs.slice(at + 1).map((r) => {
           const { tone, step, ...marks } = r.marks;
