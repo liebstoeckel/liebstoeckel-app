@@ -195,6 +195,9 @@ dev's startup line (`{ ok, url, port }`). Then tell the user the folder and the 
 - **`not_found`**: none of the user's workspaces holds the deck (the CLI looks in all of
   them); check the deck id with the user.
 - Attaching runs the deck's code (dev builds it): attach decks the user asked for.
+- In the deck's workspace you show as "<user>'s <agent>" (e.g. "Dana's Claude Code"), on
+  the slides whose files you change. If your harness sets no agent marker, pass
+  `--as "<your name>"` to attach or `dev --live`; `liebstoeckel doctor` shows what it sees.
 
 The deck id lives in the folder's `package.json` (`"liebstoeckel": { "deck": "<id>",
 "server": "<api>" }`); `pull`, `push --source` and `dev --live` find the deck from it.

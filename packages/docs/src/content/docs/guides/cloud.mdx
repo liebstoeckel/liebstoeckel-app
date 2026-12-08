@@ -572,6 +572,53 @@ Assistant tab, `/decks/<id>/source` on the Code tab. `?slide=3` opens it on slid
 yourself, the page keeps your choice. When the page first asks you to sign in, the address
 keeps it for after.
 
+### Who works where
+
+Everyone else working on the deck right now shows as a face in the workspace header: their
+initial on their colour. A deck can have three kinds of workers, and a small mark in the
+corner of the face tells them apart:
+
+- **A person** (no mark), such as *Dana*.
+- **A hosted assistant** (sparkles): someone's assistant in the dashboard, shown as *Dana's
+  assistant* while it works on a request of theirs.
+- **A local agent** (a robot): a coding agent such as Claude Code, Codex, Cursor or Gemini CLI,
+  working in a folder on someone's computer, shown as *Dana's Claude Code*.
+
+Each works **in the dashboard** or **in a folder** on someone's computer: a folder attached
+with `liebstoeckel attach` or running `liebstoeckel dev --live` (see
+[Working locally](#working-locally)), whether a person edits it or their agent does. A
+folder shows by its name only (*in Dana's folder q3-deck*), never its path or the computer's
+name, and every member who can open the deck sees that name, those who may only view it
+included. The name before the kind is the account signed in where the folder runs.
+
+**In the header.** Point at a face to read who it is, what they are doing and where: *Dana's
+Claude Code · editing slide 5 · in Dana's folder q3-deck*. Up to five faces fit; in a narrow
+window the header shows how many there are instead. A click lists everyone on the deck with
+their name, kind, place and slide; choose a row to go to that slide. You do not see yourself
+in the dashboard, but your own folders, your agents and your assistant are listed like
+anyone else's.
+
+**On the slides.** The slide list puts the same faces on the slide each worker is on (three
+at most, then the count of the rest), and they move as the workers do. Hover a slide, or
+read it with a screen reader, for who is there. Your own assistant gets no face there: the
+*Writing* mark already shows where it writes.
+
+**Which slide.** A person in the dashboard is on the slide on their stage, or in the Code tab
+on the slide of the file they have open. A hosted assistant is on the slides it is writing. A
+folder is on the slides behind the files that changed there in the last minute (a part that
+up to three slides share counts for each of them): a local agent shows from what it changes,
+so an agent that only reads the deck shows without a slide until it edits something.
+
+**How an agent is recognised.** The CLI tells an agent from a person by the markers coding
+agents set in the shells they start (for example `CLAUDECODE` for Claude Code). An agent that
+sets none shows as a person; give its name with `--as "<name>"`, or set it as
+`LIEBSTOECKEL_AGENT`. If you are named as an agent while you type yourself (some editors set
+the marker in their own terminal), `--as person` corrects it. `liebstoeckel doctor` shows
+which one the CLI sees. Details in the
+[CLI reference](/reference/cli/#who-runs-the-cli-a-person-or-an-agent). The marker is a hint
+for the others, not a permission: what a folder may do depends on the account signed in,
+whoever runs it.
+
 ## Editing by hand
 
 In Edit mode you change the slides yourself, free of credits. A *part* is one thing on a slide
@@ -1495,6 +1542,8 @@ put the folder), it does not pick one: it returns the question and the choices, 
 asks you, and runs it again with your answer. Signing in stays with you: the agent shows
 you the link. The `liebstoeckel-deck` skill explains the steps to it; install it once with
 `liebstoeckel skill install --global` (see the [CLI reference](/reference/cli/#skill)).
+While the agent works in the folder, the others in the workspace see it as *your Claude
+Code* (with your name), and the slides it changes (see [Who works where](#who-works-where)).
 
 **Your own GitHub or GitLab.** The folder is yours. Put it in your own repository and
 commit, push and review it on GitHub, GitLab or wherever you keep code, beside the deck's

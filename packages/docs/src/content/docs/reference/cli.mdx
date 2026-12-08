@@ -13,10 +13,13 @@ liebstoeckel <deck>            # shorthand for: liebstoeckel live <deck>
 liebstoeckel --help            # the command surface
 liebstoeckel <command> --help  # arguments and options for one command
 liebstoeckel --version         # the CLI, and the Bun and esbuild it runs on
+liebstoeckel <command> --as "<name>"   # an agent's name (or person), any command
 ```
 
 Every command has its own `--help` listing its arguments, options, and defaults.
 The short alias `lst` is interchangeable with `liebstoeckel` (e.g. `lst build`).
+`--as` tells the CLI who runs it when the environment does not (see
+[Who runs the CLI](#who-runs-the-cli-a-person-or-an-agent)).
 
 The command runs on the CLI's own Bun, one exact version installed from npm with it, never
 on a `bun` you have installed. Everything it starts (dependency installs, the dev server,
@@ -114,6 +117,47 @@ for every one of them.
 | `failed` | any command | an unexpected error; `error` has the message |
 | `no_dev_server`, `unauthorized`, `forbidden_host`, `poll_failed`, `invalid_reply`, `invalid_data_json`, and the dev server's reply codes | `dev poll` | see [`dev poll`](#dev-poll) |
 | `port_in_use`, `live_failed` | `dev --json` | the port is taken; the live mirror could not start |
+
+## Who runs the CLI: a person or an agent
+
+The CLI tells whether a person runs it or a coding agent does on their behalf. Today the
+deck workspace uses it: a folder running [`dev --live`](#dev) shows there as *Dana's Claude
+Code* instead of *Dana* (see
+[Who works where](/guides/cloud/#who-works-where)).
+
+It reads the markers coding agents set in the shells they start, in this order; the first
+that decides wins:
+
+1. **`--as "<name>"`**, a global flag that every command takes, anywhere before a `--`
+   (`liebstoeckel dev --live --as "Aider"`). Then the `LIEBSTOECKEL_AGENT` environment
+   variable, which works the same way and suits a shell profile or an agent's settings. A
+   name makes it an agent of that name; `person` makes it a person. The CLI passes `--as` on
+   as `LIEBSTOECKEL_AGENT` to the processes it starts, so they see the same choice.
+2. **An opt-out**: `AI_AGENT` or `AGENT` set to `0`, `false`, `no` or `off` means a person,
+   whatever else is set.
+3. **An agent's own marker**:
+
+   | Variable | Agent |
+   | --- | --- |
+   | `CLAUDECODE` | Claude Code |
+   | `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_SANDBOX` | Codex |
+   | `CURSOR_AGENT` | Cursor |
+   | `GEMINI_CLI` | Gemini CLI |
+
+4. **The generic markers** `AI_AGENT`, then `AGENT`, which many agents set to their name
+   (`AI_AGENT=claude-code_2-1-337_agent`, `AGENT=amp`). Known names are shown as the
+   agent's own (*Claude Code*, *GitHub Copilot*, *OpenCode*, *Amp*, ...), any other value as
+   it is, and a bare `1` or `true` as *Agent*.
+
+No marker means a person. An agent that sets none passes `--as "<its name>"`. Some editors
+set an agent's marker in their own built-in terminal too (Claude Code's IDE extensions set
+`CLAUDECODE`), so a person typing there reads as the agent; `--as person`, or
+`AI_AGENT=0` in that terminal, corrects it. `--as` without a name fails with code `usage`
+(exit 2).
+
+This is a hint for the others in the workspace, not an identity: anything on your machine can
+set these variables, and nothing the CLI may do depends on them. What a folder may change
+depends on the account signed in. [`doctor`](#doctor) shows what the CLI sees.
 
 ## `new`
 
@@ -487,7 +531,7 @@ liebstoeckel dev poll --reply <batchId> done --data '{"applied":["<id>"],"files"
 | `--dir <deck>` | deck directory (default: current directory) |
 | `--port N` | port (default: 3000) |
 | `--host <addr>` | bind hostname (default `127.0.0.1`) |
-| `--live` | mirror the folder with its cloud deck's live sources while the server runs (coming soon, see [`pull` and `sync`](#pull-and-sync)). The deck is the one the folder's `package.json` names, else the one `push --source` linked on this machine |
+| `--live` | mirror the folder with its cloud deck's live sources while the server runs (coming soon, see [`pull` and `sync`](#pull-and-sync)). The deck is the one the folder's `package.json` names, else the one `push --source` linked on this machine. The deck's workspace shows the folder by its name (never its path), whose account it runs under, a person or [an agent](#who-runs-the-cli-a-person-or-an-agent), and the slides of the files changed there in the last minute ([Who works where](/guides/cloud/#who-works-where)) |
 | `--org <slug>` | with `--live`: the workspace the deck is in (default: the one that holds it, among yours) |
 | `--json` | machine-readable startup info: `{ ok, url, port, pluginProblems? }`, or the error object (`not_a_deck`, `port_in_use`, `live_failed`, …) |
 
@@ -742,7 +786,7 @@ prints the affected packages and the clean reinstall
 Check the build environment: the Bun and esbuild the CLI runs on and where they came from, and whether a Chrome/Chromium was found for thumbnails and PNG/PDF export. Optionally install one.
 
 ```bash
-liebstoeckel doctor                     # human summary (Bun, esbuild, Chromium, config path)
+liebstoeckel doctor                     # human summary (Bun, esbuild, Chromium, who runs it, config path)
 liebstoeckel doctor --json              # machine-readable (default when piped)
 liebstoeckel doctor --install-chromium  # download Playwright's Chromium, record its path
 ```
@@ -768,6 +812,15 @@ Inside a deck, `--json` carries `skill: { installed, cli, deckEngine, held }`. `
 minor than the CLI (say engine 0.3.10 under CLI 0.4.0): the CLI then leaves the installed
 agent skill as it is, since the newer skill describes features the deck's engine lacks.
 Run [`liebstoeckel update`](#update) in the deck; the skill follows.
+
+Both outputs say who runs the CLI, a person or an agent (see
+[Who runs the CLI](#who-runs-the-cli-a-person-or-an-agent)). The human output has one line,
+such as ``run by Claude Code (detected from CLAUDECODE; `--as person` if that is wrong)``
+or `run by a person (no agent marker; ...)`. `--json` carries
+`agent: { agent: true, name, via }` for an agent, where `via` names what decided it (the
+variable, or `--as`), and `agent: { agent: false }` for a person, with `via` only when
+something said so (`--as`, `LIEBSTOECKEL_AGENT`, or the `AI_AGENT`/`AGENT` that opted out).
+Run `liebstoeckel doctor --as person` to see a correction take effect.
 
 The report also includes CLI staleness from the cached registry check (never a live
 lookup, so `doctor` stays network-free): `--json` carries
