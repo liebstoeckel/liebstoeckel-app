@@ -795,9 +795,25 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   pictures and charts become the layout's parts; any other placeholder joins the slide's
   free layer. A slide without a title becomes a slide of free layer items.
 - **Free layer items.** Text boxes, pictures (with their cut as `focus` and `zoom`),
-  rectangles, ellipses, lines and arrows keep their places. A colour that is not one of
-  the brand's tones becomes the nearest tone, and a size, stroke or corner between the
-  deck's steps the nearest step; the report lists each as `simplified`.
+  rectangles, ellipses, lines and arrows keep their places, and so do block arrows and
+  curly braces. Words centred in a rectangle, an ellipse or a block arrow stay in it as
+  the shape's `text`. A turned shape or text box keeps its turn as `rotate`; a turned line
+  becomes the line between its turned ends. A group becomes its members, each at its
+  place on the slide. A shape's colours from the theme's shape styles are read as well.
+  Words in a shape and a group come in this way only in the brand's tones as they are; in
+  other colours (or a tint or shade of a tone) they are carried, so their picture keeps
+  their look. A
+  colour that is not one of the brand's tones becomes the nearest tone, and a size, stroke
+  or corner between the deck's steps the nearest step; the report lists each as
+  `simplified`. Such an element keeps its XML in `.liebstoeckel/pptx/<slide>/` too: while
+  its items are as the import wrote them, [`export --format pptx`](#export) writes the
+  element back as it came (a group whole), with its theme style and turn; change one and
+  the export writes the items as they are now.
+- **Slide numbers.** A slide-number field the layout places (in its slide-number, date,
+  footer or header place) is drawn by the backdrop in that place, with each slide's own
+  number and the words around it (`Page 3`); the slide asks for it with
+  `export const backdropProps = { number: ... }`, and the export writes the field back as
+  it came.
 - **Text** keeps its bold, italic, strikethrough, underline, colour, size and links as the
   deck's inline markup. Characters the markup uses (`*`, `~`, `[`, `]`, `\`) are escaped,
   so they stay text; bold or italic on nothing but spaces or tabs is dropped.
@@ -841,8 +857,10 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   the text holds a U+2028 (line separator), which the layouts draw as a break.
 - **Notes** become each slide's `notes`, hidden slides `{ slide: X, skip: true }`.
 
-**Carried elements.** An element the deck cannot express (a group, a table, a SmartArt
-graphic, a rotated or 3-D shape, a video, a transition) keeps its XML in
+**Carried elements.** An element the deck cannot express (a table, a SmartArt graphic, a
+group holding a picture, a chart or something carried, a preset shape the layer has no
+shape for, words placed in a shape other than centred or in colours between the brand's
+tones, a 3-D shape, a video, a transition) keeps its XML in
 `.liebstoeckel/pptx/<slide>/`, which the new deck's `.gitignore` keeps tracked. On the
 slide a picture of it stands in, drawn by [DeckCraft](https://github.com/storytold/deckcraft)'s
 command line (`deckcraft-cli`) when it is on the `PATH` (or named by

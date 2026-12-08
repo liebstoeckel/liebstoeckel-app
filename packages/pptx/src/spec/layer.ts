@@ -15,6 +15,8 @@ interface ItemBase {
   w: number;
   h?: number;
   behind?: boolean;
+  /** Degrees clockwise about its middle (not a line's or an arrow's). */
+  rotate?: number;
 }
 
 /** One item of a slide's free layer, values only. `src` and `chart` name the binding of
@@ -22,7 +24,7 @@ interface ItemBase {
 export type LayerItemSpec =
   | (ItemBase & { kind: "text"; text: string; look?: string; tone?: string; step?: number; align?: string; bold?: boolean; italic?: boolean })
   | (ItemBase & { kind: "image"; src: { binding: string }; alt: string; fit?: string; focus?: string; zoom?: number })
-  | (ItemBase & { kind: "shape"; shape: string; fill?: string; stroke?: string; weight?: string; radius?: string })
+  | (ItemBase & { kind: "shape"; shape: string; fill?: string; stroke?: string; weight?: string; radius?: string; text?: string; tone?: string; step?: number; align?: string })
   | (ItemBase & { kind: "chart"; chart: { binding: string }; data: Array<Record<string, unknown>> });
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
@@ -36,7 +38,7 @@ const ORDER: Readonly<Record<LayerItemSpec["kind"], readonly string[]>> = {
   shape: Object.keys(LAYER_ITEM_FIELDS.shape),
   chart: ["chart", "data"],
 };
-const COMMON = ["id", "kind", "x", "y", "w", "h", "behind"] as const;
+const COMMON = ["id", "kind", "x", "y", "w", "h", "rotate", "behind"] as const;
 
 /** Thrown for an item the writer will not write: the reason in words. */
 export class LayerWriteError extends Error {}

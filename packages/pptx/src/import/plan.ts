@@ -337,6 +337,7 @@ function writeSlide(out: SlideOut, n: number, env: WriteEnv, became: ReportSlide
       for (const [path, text] of Object.entries(keptFiles(out.id, key, c.item.part, meta))) env.files.set(path, text);
     }
   }
+  for (const k of w.sourced) for (const [path, text] of Object.entries(keptFiles(out.id, k.id, k.part, { why: "", frame: k.frame, members: k.members }))) env.files.set(path, text);
   if (Object.keys(w.chartNames).length) for (const [path, text] of Object.entries(chartNamesFile(out.id, w.chartNames))) env.files.set(path, text);
   const title = out.parts.find((p) => p.part === "title" || p.part === "quote");
   const titleText = title && "paragraphs" in title.content ? plainText(title.content.paragraphs.map((p) => p.runs.map((r) => r.text).join("")).join(" ")) : "";

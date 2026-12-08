@@ -156,6 +156,18 @@ interface ItemBase {
   frame: Rect;
   /** Drawn under the layout's parts (the free layer's `behind`), not in front of them. */
   behind?: boolean;
+  /** Turned about its middle, in degrees clockwise (-180 to 180; never a line's: its ends
+   *  say where it points). */
+  rotate?: number;
+  /** The element the item came from in another application's file, written back as it was
+   *  while the item is still what the import made of it (its look beyond the core, such as
+   *  a theme style, kept). On a group's members: the group, on the first one only. */
+  source?: CarriedPart;
+  /** A later member of a group the first member's `source` writes: nothing of its own. */
+  sourceOf?: string;
+  /** While reading: the group the item was flattened out of (the group's element, kept
+   *  whole), shared by its members. */
+  group?: { key: number; part: CarriedPart };
 }
 
 export interface TextItem extends ItemBase {
@@ -173,9 +185,15 @@ export interface PictureItem extends ItemBase {
   crop?: { l: number; t: number; r: number; b: number };
 }
 
+/** The free layer's shapes: block arrows and curly braces beside the rectangle, the
+ *  ellipse, the line and the arrow (a line with a head). */
+export type ShapeKind = "rect" | "ellipse" | "line" | "arrow" | "right-arrow" | "left-arrow" | "left-brace" | "right-brace";
+
 export interface ShapeItem extends ItemBase {
   kind: "shape";
-  shape: "rect" | "ellipse" | "line" | "arrow";
+  shape: ShapeKind;
+  /** Words inside a rectangle, an ellipse or a block arrow, centred top to bottom. */
+  text?: { style: TextStyle; paragraphs: Paragraph[] };
   fill: Color | null;
   stroke: Color | null;
   /** Stroke width in canvas pixels. */

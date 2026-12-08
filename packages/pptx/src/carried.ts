@@ -37,6 +37,16 @@ export interface KeptMeta {
   frame: Rect;
   /** The stand-in, for an element on the slide; none for slide-level XML. */
   stand?: StandIn;
+  /** For an element converted into free items (a group into its members): each item by
+   *  its key and the digest of its model (`itemDigest`), the first item's key the file's. */
+  members?: Array<{ id: string; model: string }>;
+}
+
+/** A digest of a free item's model as the export reads it from the slide: what it is,
+ *  where, and how it looks, its name and anything kept beside it left out. */
+export function itemDigest(item: Item): string {
+  const { id: _id, source: _s, sourceOf: _o, group: _g, ...rest } = item as Item & { source?: unknown; sourceOf?: unknown; group?: unknown };
+  return sha256(JSON.stringify(rest));
 }
 
 export interface Kept {
@@ -128,7 +138,7 @@ export function readKept(deckDir: string, slide: string, key: string): Kept | nu
   const xml = readSmall(xmlPath, MAX_XML);
   const text = readSmall(jsonPath, MAX_JSON);
   if (xml === null || text === null) return null;
-  let raw: { version?: unknown; why?: unknown; frame?: unknown; stand?: unknown; rels?: unknown; files?: unknown };
+  let raw: { version?: unknown; why?: unknown; frame?: unknown; stand?: unknown; members?: unknown; rels?: unknown; files?: unknown };
   try {
     raw = JSON.parse(text);
   } catch {
@@ -165,8 +175,14 @@ export function readKept(deckDir: string, slide: string, key: string): Kept | nu
   if (s && (s.kind === "image" || s.kind === "shape") && [s.x, s.y, s.w, s.h].every((n) => typeof n === "number" && Number.isFinite(n))) {
     meta.stand = { kind: s.kind, x: s.x, y: s.y, w: s.w, h: s.h, ...(typeof s.picture === "string" && /^[0-9a-f]{64}$/.test(s.picture) ? { picture: s.picture } : {}) };
   }
+  if (Array.isArray(raw.members) && raw.members.length > 0 && raw.members.length <= MAX_MEMBERS) {
+    const members = (raw.members as Array<{ id?: unknown; model?: unknown }>).filter((m) => m && typeof m.id === "string" && !!itemId(m.id) && typeof m.model === "string" && /^[0-9a-f]{64}$/.test(m.model));
+    if (members.length === raw.members.length) meta.members = members.map((m) => ({ id: m.id as string, model: m.model as string }));
+  }
   return { part: { xml, rels: top }, meta };
 }
+
+const MAX_MEMBERS = 200;
 
 /** What a deck keeps of an imported file beyond its slides (`.liebstoeckel/pptx/deck.json`):
  *  the file's sections when no section slide starts them, and the theme's link colours when
@@ -330,9 +346,21 @@ export function restoreKept(deckDir: string, given: SlideModel): SlideModel {
     if (it.behind) back.behind = true;
     return back;
   });
+  // Elements converted into free items go out as they came while every item is unchanged
+  // and in its place: a group's members one after another, as the import wrote them.
+  for (const [, v] of kept) {
+    const m = v.meta.members;
+    if (!m) continue;
+    const at = items.findIndex((i) => i.id === m[0]!.id);
+    if (at < 0) continue;
+    const run = items.slice(at, at + m.length);
+    if (run.length !== m.length || run.some((it, j) => it.kind === "carried" || it.id !== m[j]!.id || itemDigest(it) !== m[j]!.model)) continue;
+    items[at] = { ...run[0]!, source: v.part } as Item;
+    for (let j = 1; j < m.length; j++) items[at + j] = { ...run[j]!, sourceOf: m[0]!.id } as Item;
+  }
   // An element with no place of its own (a slide number, a hidden part) has no stand-in.
   for (const [k, v] of kept) {
-    if (v.meta.stand || !k.startsWith("layer.") || items.some((i) => i.id === k)) continue;
+    if (v.meta.stand || v.meta.members || !k.startsWith("layer.") || items.some((i) => i.id === k)) continue;
     items.push({ kind: "carried", id: k, frame: v.meta.frame, picture: null, why: v.meta.why, part: v.part });
   }
   const out: SlideModel = { ...slide, items };

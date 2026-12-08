@@ -416,8 +416,8 @@ describe("a file from elsewhere", () => {
     bytes = editPart(bytes, "ppt/theme/theme1.xml", (x) => x.replace(/(<a:(?:major|minor)Font><a:latin typeface=")[^"]*"/g, '$1Calibri"'));
     const band = '<p:sp><p:nvSpPr><p:cNvPr id="90" name="band"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="6400800"/><a:ext cx="9144000" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="E07020"/></a:solidFill></p:spPr></p:sp>';
     bytes = editPart(bytes, "ppt/slideMasters/slideMaster1.xml", (x) => x.replace("</p:spTree>", `${band}</p:spTree>`));
-    // A group (carried: the deck has no groups) one inch in from the slide's top left.
-    const rect = '<p:sp><p:nvSpPr><p:cNvPr id="92" name="r"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp>';
+    // A group (carried: a star is no shape of the core's) one inch in from the slide's top left.
+    const rect = '<p:sp><p:nvSpPr><p:cNvPr id="92" name="r"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="star5"><a:avLst/></a:prstGeom></p:spPr></p:sp>';
     const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="91" name="grp"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/><a:chOff x="914400" y="914400"/><a:chExt cx="914400" cy="914400"/></a:xfrm></p:grpSpPr>${rect}</p:grpSp>`;
     bytes = editPart(bytes, slidePart(bytes, 2), (x) => x.replace("</p:spTree>", `${group}</p:spTree>`));
     bytes = editPart(bytes, slidePart(bytes, 1), (x) => x.replace("</a:r>", '</a:r><a:br><a:rPr lang="en-US"/></a:br><a:r><a:rPr lang="en-US"/><a:t>second line</a:t></a:r>'));
@@ -568,6 +568,73 @@ describe("a file from elsewhere", () => {
     const back = await again(dir);
     expect(back.deck.slides[1]!.number).toEqual({ place: "sldNum", before: "Page ", after: "" });
     expect(back.deck.slides[1]!.slideXml?.number?.xml.replace(/ id="\d+"/g, "")).toBe(first.deck.slides[1]!.slideXml?.number?.xml.replace(/ id="\d+"/g, ""));
+  });
+
+  test("words in a shape, a turn, block arrows and braces, and a group come in as items and go out as they came", async () => {
+    const sp = (id: number, name: string, xfrm: string, prst: string, rest: string) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm}<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${rest}</p:spPr>`;
+    const at = (x: number, y: number, w: number, h: number, more = "") => `<a:xfrm${more}><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm>`;
+    // A theme colour: words in a shape and a group come in only in the brand's tones as they are.
+    const fill = '<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>';
+    const words = (t: string) => `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1800"/><a:t>${t}</a:t></a:r></a:p></p:txBody></p:sp>`;
+    const empty = "<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>";
+    // A themed ellipse holding words (its fill, outline and words' colour from the theme's style).
+    const styled = `<p:sp><p:nvSpPr><p:cNvPr id="94" name="Oval"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${at(4572000, 3200400, 1828800, 914400)}<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></p:spPr><p:style><a:lnRef idx="2"><a:schemeClr val="accent2"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></p:style>${words("Themed")}`;
+    const tree = [
+      sp(90, "Boxed", at(914400, 914400, 1828800, 914400), "rect", fill) + words("Inside"),
+      sp(91, "Turned", at(3657600, 914400, 1828800, 914400, ' rot="1800000"'), "rect", fill) + empty,
+      sp(92, "Arrow", at(6400800, 914400, 1371600, 914400), "rightArrow", fill) + words("Go"),
+      sp(93, "Brace", at(8229600, 914400, 457200, 1828800), "leftBrace", '<a:noFill/><a:ln w="19050"><a:solidFill><a:srgbClr val="202020"/></a:solidFill></a:ln>') + empty,
+      styled,
+      `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="95" name="Pair"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="914400" y="4572000"/><a:ext cx="1828800" cy="914400"/><a:chOff x="0" y="0"/><a:chExt cx="3657600" cy="1828800"/></a:xfrm></p:grpSpPr>${sp(96, "One", at(0, 0, 1828800, 1828800), "rect", fill)}${empty}${sp(97, "Two", at(1828800, 0, 1828800, 1828800), "ellipse", fill)}${empty}</p:grpSp>`,
+    ].join("");
+    const { file, bytes } = await edited({ "ppt/slides/slide2.xml": (x) => x.replace("</p:spTree>", `${tree}</p:spTree>`) });
+    const first = readPptx(bytes);
+    const own = first.deck.slides[1]!.items;
+    expect(own.some((i) => i.kind === "carried")).toBe(false);
+    const { dir, plan } = await importNew(file, "foreign");
+    expect(plan.report.slides[1]!.carried).toEqual([]);
+    const src = String(plan.write.get(`slides/${plan.report.slides[1]!.id}.tsx`));
+    expect(src).toMatch(/shape: "rect", fill: "[^"]+", text: "Inside"/);
+    expect(src).toContain("rotate: 30");
+    expect(src).toMatch(/shape: "right-arrow"[^}]*text: "Go"/);
+    expect(src).toContain('shape: "left-brace"');
+    expect(src).toMatch(/shape: "ellipse"[^}]*text: "Themed"/);
+    // The group's members at their places on the slide: half size, one inch in.
+    expect(src).toContain('x: 96, y: 480, w: 96, shape: "rect"');
+    expect(src).toContain('x: 192, y: 480, w: 96, shape: "ellipse"');
+    // Untouched, every element goes out as it came; the group whole.
+    const back = await again(dir);
+    // Read again, each element is its items once more, with the element kept beside them.
+    const xmlOf = (d: DeckModel) => [...new Set(d.slides[1]!.items.flatMap((i) => (i.kind === "carried" ? [] : [i.source?.xml ?? i.group?.part.xml ?? ""])))];
+    expect(back.deck.slides[1]!.items.map((i) => i.kind)).toEqual(own.map((i) => i.kind));
+    const xml = xmlOf(back.deck).join("");
+    for (const name of ["Boxed", "Turned", "Arrow", "Brace", "Oval", "Pair"]) expect(xml).toContain(`name="${name}"`);
+    expect(xml).toContain('rot="1800000"');
+    expect(xml).toContain("<p:grpSp ");
+    // One item changed by hand: written as it is now; the group's other member keeps the group from going out whole.
+    const path = join(dir, `slides/${plan.report.slides[1]!.id}.tsx`);
+    writeFileSync(path, readFileSync(path, "utf8").replace('text: "Inside"', 'text: "Changed"').replace('x: 96, y: 480', 'x: 100, y: 480'));
+    const edited2 = await again(dir);
+    const xml2 = xmlOf(edited2.deck).join("");
+    expect(xml2).not.toContain('name="Boxed"');
+    expect(xml2).not.toContain('name="Pair"');
+    const shapes = edited2.deck.slides[1]!.items.filter((i) => i.kind === "shape");
+    expect(shapes.some((i) => i.kind === "shape" && i.text?.paragraphs[0]?.runs[0]?.text === "Changed")).toBe(true);
+    expect(shapes.filter((i) => i.kind === "shape" && i.shape === "ellipse").length).toBeGreaterThan(0);
+  });
+
+  test("words in a shape or a group in colours between the brand's tones stay carried", async () => {
+    const off = '<a:solidFill><a:srgbClr val="E07021"/></a:solidFill>';
+    const xf = (x: number) => `<a:xfrm><a:off x="${x}" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm>`;
+    const words = '<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Words</a:t></a:r></a:p></p:txBody>';
+    const sp = (id: number, x: number, body: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="S${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(x)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${off}</p:spPr>${body}</p:sp>`;
+    // A theme colour made darker is only near the tone it is read as.
+    const shaded = `<p:sp><p:nvSpPr><p:cNvPr id="93" name="Shaded"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(5486400)}<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr></a:solidFill></p:spPr>${words}</p:sp>`;
+    const tree = shaded + sp(90, 914400, words) + `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="91" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="914400" y="3657600"/><a:ext cx="1828800" cy="914400"/><a:chOff x="914400" y="914400"/><a:chExt cx="1828800" cy="914400"/></a:xfrm></p:grpSpPr>${sp(92, 914400, '<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>')}</p:grpSp>`;
+    const { bytes } = await edited({ "ppt/slides/slide2.xml": (x) => x.replace("</p:spTree>", `${tree}</p:spTree>`) });
+    const carried = readPptx(bytes).deck.slides[1]!.items.filter((i) => i.kind === "carried");
+    expect(carried.length).toBe(3);
   });
 
   test("a soft return stays a line break in its paragraph", async () => {

@@ -11,7 +11,7 @@
 // Microsoft Open Specifications Promise. The manifest keeps the sections too, so a reader
 // that drops the extension loses nothing of ours.
 
-import { BLANK_LAYOUT, type Background, type BrandModel, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type SlideModel, type TextStyle } from "../model";
+import { BLANK_LAYOUT, type Background, type BrandModel, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type ShapeItem, type SlideModel, type TextStyle } from "../model";
 import { clrMapAttrs, colorXml, schemeOf } from "../colors";
 import { CANVAS_EMU, NOTES_EMU, pxToEmu } from "../emu";
 import { DECK_TAG, MANIFEST_NS, SLIDE_TAG, sha256, shapeName, slideName } from "../ids";
@@ -41,12 +41,13 @@ export interface Written {
 }
 
 /** A rectangle as `a:xfrm`; a line's signs become flips. */
-export function xfrmXml(r: Rect, tag = "a:xfrm"): string {
+export function xfrmXml(r: Rect, tag = "a:xfrm", rotate?: number): string {
+  const rot = rotate ? ` rot="${Math.round(((rotate % 360) + 360) % 360 * 60000)}"` : "";
   const flipH = r.w < 0 ? ' flipH="1"' : "";
   const flipV = r.h < 0 ? ' flipV="1"' : "";
   const x = r.w < 0 ? r.x + r.w : r.x;
   const y = r.h < 0 ? r.y + r.h : r.y;
-  return `<${tag}${flipH}${flipV}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(Math.abs(r.w))}" cy="${Math.round(Math.abs(r.h))}"/></${tag}>`;
+  return `<${tag}${rot}${flipH}${flipV}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(Math.abs(r.w))}" cy="${Math.round(Math.abs(r.h))}"/></${tag}>`;
 }
 
 const fillXml = (c: Color | null, brand: BrandModel): string => (c ? `<a:solidFill>${colorXml(c, brand)}</a:solidFill>` : "<a:noFill/>");
@@ -165,13 +166,31 @@ function textBodyXml(paras: readonly Paragraph[], levels: ReadonlyArray<Partial<
   return `<p:txBody>${bodyPr}${listStyleXml(levels, c.deck.brand)}${paragraphsXml(paras, base, textCtx(c))}</p:txBody>`;
 }
 
+/** The format's presets for the free layer's shapes beyond the rectangle and the ellipse. */
+const PRESET: Partial<Record<ShapeItem["shape"], string>> = { "right-arrow": "rightArrow", "left-arrow": "leftArrow", "left-brace": "leftBrace", "right-brace": "rightBrace" };
+
+/** A carried part's XML on this slide: its shapes take fresh ids, the first one the item's. */
+function carriedXml(c: SlideCtx, id: string, part: CarriedPart): string {
+  let first = true;
+  return writeCarried(c, part).replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid\s*=\s*)(["'])\d+\2/g, (_m, head: string, q: string) => {
+    const n = c.nextId++;
+    if (first) c.shapes.push({ item: id, shape: n });
+    first = false;
+    return `${head}${q}${n}${q}`;
+  });
+}
+
 function itemXml(c: SlideCtx, it: Item): string {
   const brand = c.deck.brand;
+  // An item still as the import made it goes out as the element it came from; a group's
+  // later members are in their first member's.
+  if (it.kind !== "carried" && it.sourceOf) return "";
+  if (it.kind !== "carried" && it.source) return carriedXml(c, it.id, it.source);
   switch (it.kind) {
     case "text":
       return (
         `<p:sp><p:nvSpPr>${nv(c, it.id, "p:cNvSpPr", "", undefined)}</p:nvSpPr>`.replace("<p:cNvSpPr/>", '<p:cNvSpPr txBox="1"/>') +
-        `<p:spPr>${xfrmXml(it.frame)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+        `<p:spPr>${xfrmXml(it.frame, "a:xfrm", it.rotate)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
         textBodyXml(it.paragraphs, [it.style], () => it.style.size, c, `<a:bodyPr wrap="square" ${insetsAttrs(it.style, brand)} anchor="t"><a:spAutoFit/></a:bodyPr>`) +
         "</p:sp>"
       );
@@ -181,7 +200,7 @@ function itemXml(c: SlideCtx, it: Item): string {
       return (
         `<p:pic><p:nvPicPr>${nv(c, it.id, "p:cNvPicPr", '<a:picLocks noChangeAspect="1"/>', it.alt)}</p:nvPicPr>` +
         `<p:blipFill><a:blip r:embed="${rid}"/>${crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-        `<p:spPr>${xfrmXml(it.frame)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`
+        `<p:spPr>${xfrmXml(it.frame, "a:xfrm", it.rotate)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`
       );
     }
     case "shape": {
@@ -190,37 +209,32 @@ function itemXml(c: SlideCtx, it: Item): string {
         return `<p:cxnSp><p:nvCxnSpPr>${nv(c, it.id, "p:cNvCxnSpPr")}</p:nvCxnSpPr><p:spPr>${xfrmXml(it.frame)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom>${ln(true)}</p:spPr></p:cxnSp>`;
       }
       const side = Math.min(Math.abs(it.frame.w), Math.abs(it.frame.h));
-      const geom =
-        it.shape === "ellipse"
+      const preset = PRESET[it.shape];
+      const geom = preset
+        ? `<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>`
+        : it.shape === "ellipse"
           ? '<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>'
           : it.radius > 0 && side > 0
             ? `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${Math.min(50000, Math.round((pxToEmu(it.radius) / side) * 100000))}"/></a:avLst></a:prstGeom>`
             : '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
-      return `<p:sp><p:nvSpPr>${nv(c, it.id, "p:cNvSpPr")}</p:nvSpPr><p:spPr>${xfrmXml(it.frame)}${geom}${fillXml(it.fill, brand)}${ln(false)}</p:spPr><p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p/></p:txBody></p:sp>`;
+      // Words inside, centred top to bottom at the format's own insets for a shape.
+      const t = it.text;
+      const body = t ? textBodyXml(t.paragraphs, [t.style], () => t.style.size, c, '<a:bodyPr rtlCol="0" anchor="ctr"><a:noAutofit/></a:bodyPr>') : '<p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p/></p:txBody>';
+      return `<p:sp><p:nvSpPr>${nv(c, it.id, "p:cNvSpPr")}</p:nvSpPr><p:spPr>${xfrmXml(it.frame, "a:xfrm", it.rotate)}${geom}${fillXml(it.fill, brand)}${ln(false)}</p:spPr>${body}</p:sp>`;
     }
     case "chart":
-      return chartFrameXml(c, it.id, it.frame, it.chart);
+      return chartFrameXml(c, it.id, it.frame, it.chart, undefined, it.rotate);
     case "carried":
-      if (it.part) {
-        // Its shapes take fresh ids on this slide; the first is the item's.
-        let first = true;
-        const xml = writeCarried(c, it.part).replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid\s*=\s*)(["'])\d+\2/g, (_m, head: string, q: string) => {
-          const id = c.nextId++;
-          if (first) c.shapes.push({ item: it.id, shape: id });
-          first = false;
-          return `${head}${q}${id}${q}`;
-        });
-        return xml;
-      }
+      if (it.part) return carriedXml(c, it.id, it.part);
       if (!it.picture) return "";
       return itemXml(c, { kind: "picture", id: it.id, frame: it.frame, picture: it.picture, alt: it.why });
   }
 }
 
-function chartFrameXml(c: SlideCtx, item: string, frame: Rect, chart: ChartModel, ph?: string): string {
+function chartFrameXml(c: SlideCtx, item: string, frame: Rect, chart: ChartModel, ph?: string, rotate?: number): string {
   const rid = chartRel(c, chart);
   return (
-    `<p:graphicFrame><p:nvGraphicFramePr>${nv(c, item, "p:cNvGraphicFramePr", ph ? '<a:graphicFrameLocks noGrp="1"/>' : "", undefined, ph)}</p:nvGraphicFramePr>${xfrmXml(frame, "p:xfrm")}` +
+    `<p:graphicFrame><p:nvGraphicFramePr>${nv(c, item, "p:cNvGraphicFramePr", ph ? '<a:graphicFrameLocks noGrp="1"/>' : "", undefined, ph)}</p:nvGraphicFramePr>${xfrmXml(frame, "p:xfrm", rotate)}` +
     `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`
   );
 }

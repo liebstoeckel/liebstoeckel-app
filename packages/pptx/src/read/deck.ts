@@ -5,8 +5,8 @@
 // outside link, writes a file or runs anything a file says; the manifest is data, read
 // through the same fixed character sets as everything else.
 
-import { stepPx, TEXT_SIZE_PX, TEXT_STEPS, TEXT_TONES, type CharMarks, type PartAlign, type TextSize, type TextStep, type TextTone } from "@liebstoeckel/components/markup";
-import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type TextStyle } from "../model";
+import { rotateOf, stepPx, TEXT_SIZE_PX, TEXT_STEPS, TEXT_TONES, type CharMarks, type PartAlign, type TextSize, type TextStep, type TextTone } from "@liebstoeckel/components/markup";
+import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TextStyle } from "../model";
 import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { emuToPx, szToPx } from "../emu";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
@@ -142,15 +142,28 @@ interface Ctx {
   scheme?: Record<string, string>;
   /** The theme's background fills (`a:bgFillStyleLst`), for a background by reference. */
   bgFills?: XmlEl[];
+  /** The theme's shape fills and lines (`a:fillStyleLst`, `a:lnStyleLst`), for a shape's
+   *  theme style. */
+  fills?: XmlEl[];
+  lines?: XmlEl[];
+  /** The size of words in a shape that states none: the presentation's default text. */
+  wordsPx?: number;
   notes: string[];
   /** Whether a chart is one the reader's caller keeps as a chart (else it is carried). */
   coreChart?: (chart: ChartModel) => boolean;
 }
 
+/** Colours read from an element that changes them (a tint, a shade, a lighter or darker
+ *  step of a theme colour): the colour they are read as is only near the one drawn. */
+const NEAR = new WeakSet<Color>();
+const changed = (el: XmlEl | undefined): boolean => kids(el).some((k) => k.name !== "a:alpha");
+
 function colorOf(fill: XmlEl | undefined, c: Ctx): Color | null {
   const withAlpha = (col: Color, el: XmlEl): Color => {
     const a = alphaOf(attr(kid(el, "a:alpha"), "val"));
-    return a === undefined ? col : { ...col, alpha: a };
+    const out = a === undefined ? col : { ...col, alpha: a };
+    if (changed(el)) NEAR.add(out);
+    return out;
   };
   const sch = kid(fill, "a:schemeClr");
   if (sch && c.scheme) {
@@ -383,9 +396,297 @@ function outsideLook(sp: XmlEl): string | null {
   for (const k of ["a:gradFill", "a:pattFill", "a:blipFill", "a:grpFill"]) if (kid(spPr, k) || kid(kid(spPr, "a:ln"), k)) return "a fill the core does not draw";
   if (kids(kid(spPr, "a:effectLst")).length || kid(spPr, "a:effectDag")) return "an effect";
   if (kid(spPr, "a:scene3d") || kid(spPr, "a:sp3d")) return "3-D";
-  const xf = kid(spPr, "a:xfrm") ?? kid(sp, "p:xfrm");
-  if (xf && (intAttr(xf, "rot") ?? 0) !== 0) return "a rotation";
   return null;
+}
+
+/** Why an element's turn keeps it out of the core: a placeholder's or a picture's. */
+function turned(el: XmlEl): string | null {
+  const xf = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
+  return (intAttr(xf, "rot") ?? 0) !== 0 ? "a rotation" : null;
+}
+
+/** A group's map from its children's space to the slide's: a scale and an offset. */
+interface Xform {
+  sx: number;
+  sy: number;
+  dx: number;
+  dy: number;
+}
+
+const applyX = (t: Xform | null, r: Rect): Rect => (t ? { x: r.x * t.sx + t.dx, y: r.y * t.sy + t.dy, w: r.w * t.sx, h: r.h * t.sy } : r);
+
+/** The presets the core draws, by the free layer's shape (their adjustments left at the
+ *  format's defaults, or written as them). */
+const PRESETS: Record<string, { shape: ShapeKind; defaults: Record<string, number> }> = {
+  rect: { shape: "rect", defaults: {} },
+  roundRect: { shape: "rect", defaults: { adj: 16667 } },
+  ellipse: { shape: "ellipse", defaults: {} },
+  rightArrow: { shape: "right-arrow", defaults: { adj1: 50000, adj2: 50000 } },
+  leftArrow: { shape: "left-arrow", defaults: { adj1: 50000, adj2: 50000 } },
+  leftBrace: { shape: "left-brace", defaults: { adj1: 8333, adj2: 50000 } },
+  rightBrace: { shape: "right-brace", defaults: { adj1: 8333, adj2: 50000 } },
+};
+
+/** The presets that hold words in the core. */
+const WORDS_PRESETS = new Set(["rect", "roundRect", "ellipse", "rightArrow", "leftArrow"]);
+
+/** Whether a preset's adjustments are its defaults (a rounded rectangle's radius is read). */
+function defaultAdjust(sp: XmlEl, prst: string): boolean {
+  const d = PRESETS[prst]?.defaults ?? {};
+  for (const gd of kids(kid(path(sp, "p:spPr", "a:prstGeom"), "a:avLst"), "a:gd")) {
+    const name = attr(gd, "name") ?? "";
+    if (prst === "roundRect" && name === "adj") continue;
+    const v = Number(/^val (-?\d+)$/.exec(attr(gd, "fmla") ?? "")?.[1]);
+    if (!(name in d) || v !== d[name]) return false;
+  }
+  return true;
+}
+
+/** A theme style's colour (`a:fillRef`, `a:lnRef`, `a:fontRef`), when it names one. */
+function refColor(ref: XmlEl | undefined, c: Ctx): Color | null {
+  if (!ref) return null;
+  const k = kids(ref).find((x) => /Clr$/.test(x.name));
+  return k ? colorOf(ref, c) : null;
+}
+
+/** A shape's fill: its own, else its theme style's (a plain colour only); "outside" when
+ *  that style fills in a way the core does not draw. */
+function fillOf(sp: XmlEl, c: Ctx): Color | null | "outside" {
+  const spPr = kid(sp, "p:spPr");
+  if (kid(spPr, "a:solidFill")) return colorOf(kid(spPr, "a:solidFill"), c);
+  if (kid(spPr, "a:noFill")) return null;
+  const ref = path(sp, "p:style", "a:fillRef");
+  const idx = intAttr(ref, "idx") ?? 0;
+  if (!ref || idx === 0) return null;
+  const style = c.fills?.[idx - 1];
+  if (style && style.name !== "a:solidFill") return "outside";
+  const col = refColor(ref, c);
+  // The theme's style may change the colour it is given (a tint of it, a shade).
+  if (col && changed(kids(style)[0])) NEAR.add(col);
+  return col;
+}
+
+/** A shape's outline: its colour and width in canvas pixels, from its own line or its
+ *  theme style's. */
+function strokeOf(sp: XmlEl, c: Ctx): { color: Color | null; weight: number } {
+  const ln = path(sp, "p:spPr", "a:ln");
+  const ref = path(sp, "p:style", "a:lnRef");
+  const idx = intAttr(ref, "idx") ?? 0;
+  const themed = idx > 0 ? c.lines?.[idx - 1] : undefined;
+  const w = intAttr(ln, "w") ?? intAttr(themed, "w") ?? 12700;
+  // The width as written stays with the shape, drawn or not.
+  const weight = ln || idx > 0 ? emuToPx(w) : 0;
+  if (kid(ln, "a:noFill")) return { color: null, weight };
+  if (kid(ln, "a:solidFill")) return { color: colorOf(kid(ln, "a:solidFill"), c), weight };
+  if (idx > 0 && !kid(themed, "a:noFill")) {
+    const col = refColor(ref, c);
+    if (col && changed(kids(kid(themed, "a:solidFill"))[0])) NEAR.add(col);
+    return { color: col, weight };
+  }
+  return { color: null, weight };
+}
+
+/** What makes a converted element's own XML worth keeping: what the core does not write
+ *  back as it was (a turn, a flip, a theme style, words in a shape, a preset of its own). */
+function keepsSource(el: XmlEl): boolean {
+  const xf = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
+  const prst = attr(path(el, "p:spPr", "a:prstGeom"), "prst");
+  // A line's flips are the ends it runs between, written back as they were.
+  const line = el.name === "p:cxnSp" || prst === "line";
+  if ((intAttr(xf, "rot") ?? 0) !== 0 || (!line && (attr(xf, "flipH") === "1" || attr(xf, "flipV") === "1"))) return true;
+  if (kid(el, "p:style")) return true;
+  if (el.name !== "p:sp" || attr(path(el, "p:nvSpPr", "p:cNvSpPr"), "txBox") === "1") return false;
+  if (kids(kid(el, "p:txBody"), "a:p").some((p) => kids(p).some((r) => (r.name === "a:r" || r.name === "a:fld") && textOf(kid(r, "a:t")).trim()))) return true;
+  return !!prst && prst !== "rect" && prst !== "roundRect" && prst !== "ellipse" && prst !== "line";
+}
+
+/** Whether a colour is one of the brand's tones as it is: the core draws it exactly. */
+const exactColor = (col: Color | null | undefined): boolean => !!col && "tone" in col && col.alpha === undefined && !NEAR.has(col);
+
+/** Whether a shape or a text box is drawn in the brand's tones as they are (a colour between
+ *  them would be drawn as the nearest, a worse likeness than the carried element's picture). */
+function exactLook(item: Item): boolean {
+  const opt = (col: Color | null | undefined) => !col || exactColor(col);
+  if (item.kind === "shape") return opt(item.fill) && opt(item.stroke) && opt(item.text?.style.color);
+  if (item.kind === "text") return opt(item.style.color);
+  return true;
+}
+
+function* under(el: XmlEl | undefined): Generator<XmlEl> {
+  for (const k of kids(el)) {
+    yield k;
+    yield* under(k);
+  }
+}
+
+/** Whether every colour the words under an element state is one of the brand's tones as it is
+ *  (a preset or computed colour is not read at all). */
+function wordsExact(el: XmlEl | undefined, c: Ctx): boolean {
+  for (const e of under(el)) {
+    if (e.name !== "a:rPr" && e.name !== "a:defRPr") continue;
+    const f = kid(e, "a:solidFill");
+    if (f && !exactColor(colorOf(f, c))) return false;
+  }
+  return true;
+}
+
+type FreeGot = { items: Array<{ name: string; shape: number; item: Item }> } | { why: string };
+
+/** The free items an element of the shape tree becomes, at its place on the slide (a group
+ *  flattened into its members, `at` mapping a group's space to the slide's), or why it is
+ *  carried. */
+function freeItems(c: Ctx, el: XmlEl, rels: readonly Rel[], src: string, bodyStyle: TextStyle, at: Xform | null, groups: { n: number }): FreeGot {
+  const nvEl = kids(el).find((k) => k.name.startsWith("p:nv"));
+  const cNvPr = kid(nvEl, "p:cNvPr");
+  const name = attr(cNvPr, "name") ?? "";
+  const shape = intAttr(cNvPr, "id") ?? 0;
+  const xf = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
+  const own = rectOf(xf);
+  const frame = own ? applyX(at, own) : null;
+  const rot = (intAttr(xf, "rot") ?? 0) / 60000;
+  const flipped = attr(xf, "flipH") === "1" || attr(xf, "flipV") === "1";
+  // Turning a member of a group stretched unevenly is no turn the core draws.
+  const uneven = at !== null && Math.abs(at.sx - at.sy) > 1e-6 * Math.max(Math.abs(at.sx), Math.abs(at.sy));
+  const one = (item: Item, turn = rot): FreeGot => {
+    const rotate = rotateOf(turn);
+    if (rotate !== null && !(item.kind === "shape" && (item.shape === "line" || item.shape === "arrow"))) item.rotate = rotate;
+    if (!at && keepsSource(el)) item.source = carry(c, src, el, rels);
+    return { items: [{ name, shape, item }] };
+  };
+
+  if (el.name === "p:grpSp") {
+    const gx = path(el, "p:grpSpPr", "a:xfrm");
+    if ((intAttr(gx, "rot") ?? 0) !== 0 || attr(gx, "flipH") === "1" || attr(gx, "flipV") === "1") return { why: "a group" };
+    const off = kid(gx, "a:off");
+    const ext = kid(gx, "a:ext");
+    const chOff = kid(gx, "a:chOff");
+    const chExt = kid(gx, "a:chExt");
+    const n = (e: XmlEl | undefined, k: string) => intAttr(e, k) ?? 0;
+    if (!off || !ext) return { why: "a group" };
+    const sx = n(chExt, "cx") ? n(ext, "cx") / n(chExt, "cx") : 1;
+    const sy = n(chExt, "cy") ? n(ext, "cy") / n(chExt, "cy") : 1;
+    const mine: Xform = { sx, sy, dx: n(off, "x") - n(chOff, "x") * sx, dy: n(off, "y") - n(chOff, "y") * sy };
+    const t: Xform = at ? { sx: mine.sx * at.sx, sy: mine.sy * at.sy, dx: mine.dx * at.sx + at.dx, dy: mine.dy * at.sy + at.dy } : mine;
+    const items: Array<{ name: string; shape: number; item: Item }> = [];
+    for (const k of kids(el)) {
+      if (k.name === "p:nvGrpSpPr" || k.name === "p:grpSpPr" || k.name === "p:extLst") continue;
+      const got = freeItems(c, k, rels, src, bodyStyle, t, groups);
+      if ("why" in got) return { why: "a group" };
+      items.push(...got.items);
+    }
+    // Pictures and charts in a group keep it whole: their models need the deck's files.
+    if (!items.length || items.some((m) => m.item.kind === "picture" || m.item.kind === "chart")) return { why: "a group" };
+    // A group in colours between the brand's tones keeps its likeness as a picture.
+    if (!items.every((m) => exactLook(m.item)) || !wordsExact(el, c)) return { why: "a group" };
+    // The group is kept whole, its members drawn each as an item: while all of them are as
+    // the import made them, the group goes out again as it came.
+    if (!at) {
+      const group = { key: ++groups.n, part: carry(c, src, el, rels) };
+      for (const m of items) m.item.group = group;
+    }
+    return { items };
+  }
+
+  if (el.name === "p:sp") {
+    const look = outsideLook(el);
+    if (look) return { why: look };
+    const tx = kid(el, "p:txBody");
+    const lst = kid(tx, "a:lstStyle");
+    const { prst, custom } = geomOf(el);
+    const text = paragraphsOf(tx, () => 0, rels, c);
+    const hasText = text.some((p) => p.runs.some((r) => r.text.trim()));
+    const txBox = attr(kid(nvEl, "p:cNvSpPr"), "txBox") === "1";
+    if (!frame) return { why: "a shape without a place of its own" };
+    if (rot && uneven) return { why: "a rotation" };
+    const fill = fillOf(el, c);
+    if (fill === "outside") return { why: "a fill the core does not draw" };
+    const stroke = strokeOf(el, c);
+    const textColor = refColor(path(el, "p:style", "a:fontRef"), c);
+    const textStyle = () => full(levelsOf(lst, c)[0] ?? {}, bodyStyle);
+    const body = kid(tx, "a:bodyPr");
+    const vert = attr(body, "vert");
+    const preset = prst && !custom ? PRESETS[prst] : undefined;
+    // Words a shape holds as the core draws them: centred top to bottom, across.
+    // Only in the brand's tones as they are: else the carried element's picture is the better likeness.
+    const inShape = hasText && (!txBox || fill !== null) && !!preset && WORDS_PRESETS.has(prst!) && attr(body, "anchor") === "ctr" && (!vert || vert === "horz") && !flipped && (fill !== null || stroke.color !== null) && (fill === null || exactColor(fill)) && (stroke.color === null || exactColor(stroke.color)) && (!textColor || exactColor(textColor)) && wordsExact(tx, c);
+    // A text box's fill is not drawn by a text item: in a group, the group keeps its likeness.
+    if (txBox && !inShape && fill !== null && at) return { why: "a text box with a fill" };
+    if ((txBox && !inShape) || (!inShape && hasText && (prst === "rect" || prst === null) && fill === null)) {
+      // A text box turned over: across, the words read as before; top to bottom, turned.
+      const box = { x: Math.min(frame.x, frame.x + frame.w), y: Math.min(frame.y, frame.y + frame.h), w: Math.abs(frame.w), h: Math.abs(frame.h) };
+      const style = textStyle();
+      return one({ kind: "text", id: "", frame: box, style, paragraphs: paragraphsOf(tx, () => style.size, rels, c) }, rot + (attr(xf, "flipV") === "1" ? 180 : 0));
+    }
+    if (!preset || !defaultAdjust(el, prst!)) {
+      if (prst === "line" && !custom && !hasText) return lineItem(c, el, frame, rot, one);
+      return { why: hasText ? "a shape with text in it" : `a shape the core does not draw (${prst ?? "custom"})` };
+    }
+    if (hasText && !inShape) return { why: "a shape with text in it" };
+    // A flip turns over what is not the same both ways: a block arrow, a brace.
+    let kind = preset.shape;
+    if (flipped) {
+      const fh = attr(xf, "flipH") === "1";
+      if (kind === "right-arrow" || kind === "left-arrow") kind = fh ? (kind === "right-arrow" ? "left-arrow" : "right-arrow") : kind;
+      else if (kind === "left-brace" || kind === "right-brace") kind = fh ? (kind === "left-brace" ? "right-brace" : "left-brace") : kind;
+    }
+    if ((kind === "left-brace" || kind === "right-brace") && fill) return { why: "a shape the core does not draw (a filled brace)" };
+    const box = { x: Math.min(frame.x, frame.x + frame.w), y: Math.min(frame.y, frame.y + frame.h), w: Math.abs(frame.w), h: Math.abs(frame.h) };
+    const item = shapeOf(el, prst!, box, fill, stroke) as Extract<Item, { kind: "shape" }>;
+    item.shape = kind;
+    if (hasText) {
+      // The words take the shape's theme colour and the presentation's default size, under what
+      // the shape's own list states.
+      const own = levelsOf(lst, c)[0] ?? {};
+      const style: TextStyle = { ...(textColor ? { color: textColor } : {}), ...full(own, { ...bodyStyle, size: c.wordsPx ?? bodyStyle.size }) };
+      item.text = { style, paragraphs: paragraphsOf(tx, () => style.size, rels, c) };
+    }
+    return one(item);
+  }
+  if (el.name === "p:cxnSp") {
+    const look = outsideLook(el);
+    const { prst } = geomOf(el);
+    if (look || !frame || (prst !== "line" && prst !== "straightConnector1")) return { why: look ?? "a connector the core does not draw" };
+    return lineItem(c, el, frame, rot, one);
+  }
+  if (el.name === "p:pic") {
+    const blipFill = kid(el, "p:blipFill");
+    const pic = pictureOf(c, rels, kid(blipFill, "a:blip"));
+    const look = outsideLook(el) ?? turned(el) ?? (flipped ? "a flip" : null);
+    const media = kid(kid(nvEl, "p:nvPr"), "a:videoFile") ?? kid(kid(nvEl, "p:nvPr"), "a:audioFile");
+    if (!pic || look || media) return { why: media ? "a video or sound" : look ?? "a picture in a format the core does not take" };
+    if (!frame) return { why: "a picture without a place of its own" };
+    const sr = kid(blipFill, "a:srcRect");
+    const crop = { l: intAttr(sr, "l") ?? 0, t: intAttr(sr, "t") ?? 0, r: intAttr(sr, "r") ?? 0, b: intAttr(sr, "b") ?? 0 };
+    const item: Item = { kind: "picture", id: "", frame, picture: pic, alt: attr(cNvPr, "descr") ?? "" };
+    if (crop.l || crop.t || crop.r || crop.b) item.crop = crop;
+    return { items: [{ name, shape, item }] };
+  }
+  if (el.name === "p:graphicFrame") {
+    const gd = path(el, "a:graphic", "a:graphicData");
+    const chartRel = relOf(rels, attr(kid(gd, "c:chart"), "r:id"));
+    const read = chartRel?.part ? chartOf(c, chartRel.part) : null;
+    const chart = read && (!c.coreChart || c.coreChart(read)) ? read : null;
+    if (!chart || !frame) return { why: chartRel ? "a chart of a kind the core does not draw" : `an object the core does not draw (${(attr(gd, "uri") ?? "").split("/").pop()})` };
+    return { items: [{ name, shape, item: { kind: "chart", id: "", frame, chart } }] };
+  }
+  return { why: `an element the core does not read (${el.name})` };
+}
+
+/** A line or an arrow from its ends: a turned one's ends turned about its middle. */
+function lineItem(c: Ctx, el: XmlEl, frame: Rect, rot: number, one: (item: Item) => FreeGot): FreeGot {
+  const { color, weight } = strokeOf(el, c);
+  const head = attr(path(el, "p:spPr", "a:ln", "a:tailEnd"), "type");
+  let f = frame;
+  if (rot) {
+    const cx = frame.x + frame.w / 2;
+    const cy = frame.y + frame.h / 2;
+    const a = (rot * Math.PI) / 180;
+    const turn = (x: number, y: number) => ({ x: cx + x * Math.cos(a) - y * Math.sin(a), y: cy + x * Math.sin(a) + y * Math.cos(a) });
+    const s = turn(-frame.w / 2, -frame.h / 2);
+    const e = turn(frame.w / 2, frame.h / 2);
+    f = { x: Math.round(s.x), y: Math.round(s.y), w: Math.round(e.x - s.x), h: Math.round(e.y - s.y) };
+  }
+  return one({ kind: "shape", id: "", frame: f, shape: head && head !== "none" ? "arrow" : "line", fill: null, stroke: color, weight, radius: 0 });
 }
 
 interface Found {
@@ -408,6 +709,7 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
   /** The slide's own slide-number field: it shows its layout's (no place of its own). */
   let number: { el: XmlEl; place: NumberPlace; before: string; after: string } | null = null;
   const bodyStyle: TextStyle = { size: c.brand.typeScale.body, font: "body" };
+  const groups = { n: 0 };
 
   for (const el of kids(tree)) {
     if (el.name === "p:nvGrpSpPr" || el.name === "p:grpSpPr" || el.name === "p:extLst") continue;
@@ -431,7 +733,7 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
       continue;
     }
 
-    if (el.name === "p:sp") {
+    if (el.name === "p:sp" && holder) {
       const look = outsideLook(el);
       if (look) {
         out(look);
@@ -439,86 +741,42 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
       }
       const tx = kid(el, "p:txBody");
       const lst = kid(tx, "a:lstStyle");
-      if (holder) {
-        const own = levelsOf(lst, c);
-        const base = (l: number) => (l === 0 ? own[0]?.size : undefined) ?? holder.levels[l]?.size ?? holder.levels[0].size;
-        const v: PartValue = { part: holder.part, content: { paragraphs: paragraphsOf(tx, base, rels, c) } };
-        if (frame) v.frame = frame;
-        // A line height or letter spacing restated only because the size changed (both are
-        // written in points) is the layout's own, not an override.
-        const st = own[0] ? { ...own[0] } : undefined;
-        const same = (a: number, b: number | undefined) => b !== undefined && Math.abs(a - b) < 0.002;
-        if (st?.lineHeight !== undefined && same(st.lineHeight, holder.levels[0].lineHeight)) delete st.lineHeight;
-        if (st?.tracking !== undefined && same(st.tracking, holder.levels[0].tracking)) delete st.tracking;
-        if (st && Object.keys(st).length) v.style = st;
-        // The part's text moved inside its inherited place: its top inset beyond what its
-        // type needs (see fonts.ts).
-        const tIns = intAttr(kid(tx, "a:bodyPr"), "tIns");
-        if (tIns !== undefined) {
-          const offset = Math.round((emuToPx(tIns) - textShift({ ...holder.levels[0], ...(own[0] ?? {}) }, c.brand)) * 2) / 2;
-          if (Math.abs(offset) >= 1) v.offset = offset;
-        }
-        found.push({ el, name, shape, part: v });
-        continue;
+      const own = levelsOf(lst, c);
+      const base = (l: number) => (l === 0 ? own[0]?.size : undefined) ?? holder.levels[l]?.size ?? holder.levels[0].size;
+      const v: PartValue = { part: holder.part, content: { paragraphs: paragraphsOf(tx, base, rels, c) } };
+      if (frame) v.frame = frame;
+      // A line height or letter spacing restated only because the size changed (both are
+      // written in points) is the layout's own, not an override.
+      const st = own[0] ? { ...own[0] } : undefined;
+      const same = (a: number, b: number | undefined) => b !== undefined && Math.abs(a - b) < 0.002;
+      if (st?.lineHeight !== undefined && same(st.lineHeight, holder.levels[0].lineHeight)) delete st.lineHeight;
+      if (st?.tracking !== undefined && same(st.tracking, holder.levels[0].tracking)) delete st.tracking;
+      if (st && Object.keys(st).length) v.style = st;
+      // The part's text moved inside its inherited place: its top inset beyond what its
+      // type needs (see fonts.ts).
+      const tIns = intAttr(kid(tx, "a:bodyPr"), "tIns");
+      if (tIns !== undefined) {
+        const offset = Math.round((emuToPx(tIns) - textShift({ ...holder.levels[0], ...(own[0] ?? {}) }, c.brand)) * 2) / 2;
+        if (Math.abs(offset) >= 1) v.offset = offset;
       }
-      const { prst, custom } = geomOf(el);
-      const text = paragraphsOf(tx, () => 0, rels, c);
-      const hasText = text.some((p) => p.runs.some((r) => r.text.trim()));
-      const txBox = attr(kid(nvEl, "p:cNvSpPr"), "txBox") === "1";
-      if (!frame) {
-        out("a shape without a place of its own");
-        continue;
-      }
-      if (txBox || (hasText && (prst === "rect" || prst === null) && !kid(kid(el, "p:spPr"), "a:solidFill"))) {
-        const style = full(levelsOf(lst, c)[0] ?? {}, bodyStyle);
-        found.push({ el, name, shape, item: { kind: "text", id: "", frame, style, paragraphs: paragraphsOf(tx, () => style.size, rels, c) } });
-        continue;
-      }
-      if (hasText || custom || !prst || !["rect", "roundRect", "ellipse", "line"].includes(prst)) {
-        out(hasText ? "a shape with text in it" : `a shape the core does not draw (${prst ?? "custom"})`);
-        continue;
-      }
-      found.push({ el, name, shape, item: shapeOf(c, el, prst, frame) });
+      found.push({ el, name, shape, part: v });
       continue;
     }
-    if (el.name === "p:cxnSp") {
-      const look = outsideLook(el);
-      const { prst } = geomOf(el);
-      if (look || !frame || (prst !== "line" && prst !== "straightConnector1")) {
-        out(look ?? "a connector the core does not draw");
-        continue;
-      }
-      found.push({ el, name, shape, item: shapeOf(c, el, "line", frame) });
-      continue;
-    }
-    if (el.name === "p:pic") {
+    if (el.name === "p:pic" && holder) {
       const blipFill = kid(el, "p:blipFill");
       const pic = pictureOf(c, rels, kid(blipFill, "a:blip"));
-      const look = outsideLook(el);
+      const look = outsideLook(el) ?? turned(el);
       const media = kid(kid(nvEl, "p:nvPr"), "a:videoFile") ?? kid(kid(nvEl, "p:nvPr"), "a:audioFile");
       if (!pic || look || media) {
         out(media ? "a video or sound" : look ?? "a picture in a format the core does not take");
         continue;
       }
-      const alt = attr(cNvPr, "descr") ?? "";
-      if (holder) {
-        const v: PartValue = { part: holder.part, content: { picture: pic, alt } };
-        if (frame) v.frame = frame;
-        found.push({ el, name, shape, part: v });
-        continue;
-      }
-      if (!frame) {
-        out("a picture without a place of its own");
-        continue;
-      }
-      const sr = kid(blipFill, "a:srcRect");
-      const crop = { l: intAttr(sr, "l") ?? 0, t: intAttr(sr, "t") ?? 0, r: intAttr(sr, "r") ?? 0, b: intAttr(sr, "b") ?? 0 };
-      const item: Item = { kind: "picture", id: "", frame, picture: pic, alt };
-      if (crop.l || crop.t || crop.r || crop.b) item.crop = crop;
-      found.push({ el, name, shape, item });
+      const v: PartValue = { part: holder.part, content: { picture: pic, alt: attr(cNvPr, "descr") ?? "" } };
+      if (frame) v.frame = frame;
+      found.push({ el, name, shape, part: v });
       continue;
     }
-    if (el.name === "p:graphicFrame") {
+    if (el.name === "p:graphicFrame" && holder) {
       const gd = path(el, "a:graphic", "a:graphicData");
       const chartRel = relOf(rels, attr(kid(gd, "c:chart"), "r:id"));
       const read = chartRel?.part ? chartOf(c, chartRel.part) : null;
@@ -527,22 +785,25 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
         out(chartRel ? "a chart of a kind the core does not draw" : `an object the core does not draw (${(attr(gd, "uri") ?? "").split("/").pop()})`);
         continue;
       }
-      if (holder) {
-        const v: PartValue = { part: holder.part, content: { chart } };
-        if (frame.x !== holder.frame.x || frame.y !== holder.frame.y || frame.w !== holder.frame.w || frame.h !== holder.frame.h) v.frame = frame;
-        found.push({ el, name, shape, part: v });
-      } else found.push({ el, name, shape, item: { kind: "chart", id: "", frame, chart } });
+      const v: PartValue = { part: holder.part, content: { chart } };
+      if (frame.x !== holder.frame.x || frame.y !== holder.frame.y || frame.w !== holder.frame.w || frame.h !== holder.frame.h) v.frame = frame;
+      found.push({ el, name, shape, part: v });
       continue;
     }
-    out(el.name === "p:grpSp" ? "a group" : `an element the core does not read (${el.name})`);
+    const got = freeItems(c, el, rels, src, bodyStyle, null, groups);
+    if ("why" in got) {
+      out(got.why);
+      continue;
+    }
+    for (const g of got.items) found.push({ el, name: g.name, shape: g.shape, item: g.item });
   }
 
   // Carried elements become items too, in their place in the drawing order.
   const all: Found[] = [];
   for (const el of kids(tree)) {
-    const f = found.find((x) => x.el === el);
-    if (f) {
-      all.push(f);
+    const f = found.filter((x) => x.el === el);
+    if (f.length) {
+      all.push(...f);
       continue;
     }
     const cw = carriedWhy.find((x) => x.el === el);
@@ -553,10 +814,33 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
     const frame = rectOf(kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm") ?? kid(kid(el, "p:grpSpPr"), "a:xfrm")) ?? { x: 0, y: 0, w: 0, h: 0 };
     all.push({ el, name: attr(cNvPr, "name") ?? "", shape: intAttr(cNvPr, "id") ?? 0, item: { kind: "carried", id: "", frame, picture: null, why: cw.why, part: carry(c, src, el, rels) } });
   }
+  // A master's or layout's drawing is drawn by the backdrop, never written back.
+  if (drawing) for (const f of all) if (f.item && f.item.kind !== "carried") {
+    delete f.item.source;
+    delete f.item.group;
+  }
+  // A slide whose groups would flatten into more items than a layer list is read with
+  // keeps its groups whole.
+  if (all.filter((f) => f.item).length > LAYER_ITEMS_MAX) {
+    for (let k = all.length - 1; k >= 0; k--) {
+      const g = all[k]!.item?.group;
+      if (!g) continue;
+      const first = all.findIndex((f) => f.item?.group === g);
+      const el = all[first]!.el;
+      const nvEl = kids(el).find((x) => x.name.startsWith("p:nv"));
+      const cNvPr = kid(nvEl, "p:cNvPr");
+      const frame = rectOf(path(el, "p:grpSpPr", "a:xfrm")) ?? { x: 0, y: 0, w: 0, h: 0 };
+      all.splice(first, k - first + 1, { el, name: attr(cNvPr, "name") ?? "", shape: intAttr(cNvPr, "id") ?? 0, item: { kind: "carried", id: "", frame, picture: null, why: "a group", part: g.part } });
+      k = first;
+    }
+  }
   return { root, src, rels, cSld, found: all, number };
 }
 
 const NUMBER_WORDS_MAX = 60;
+
+/** The most items a slide's free layer is read with (the editor's own limit). */
+const LAYER_ITEMS_MAX = 200;
 
 /** The words around the slide's number, when a placeholder holds one line with one number
  *  field in it ("Page 3"); null for anything else. */
@@ -601,22 +885,15 @@ function numberOf(sp: XmlEl, inherited: { frame: Rect | null; style: Partial<Tex
   return out;
 }
 
-function shapeOf(c: Ctx, el: XmlEl, prst: string, frame: Rect): Item {
-  const spPr = kid(el, "p:spPr");
-  const ln = kid(spPr, "a:ln");
-  const fill = kid(spPr, "a:solidFill") ? colorOf(kid(spPr, "a:solidFill"), c) : null;
-  const stroke = ln && !kid(ln, "a:noFill") ? colorOf(kid(ln, "a:solidFill"), c) : null;
-  const weight = ln ? emuToPx(intAttr(ln, "w") ?? 12700) : 0;
-  const head = attr(kid(ln, "a:tailEnd"), "type");
-  if (prst === "line") return { kind: "shape", id: "", frame, shape: head && head !== "none" ? "arrow" : "line", fill: null, stroke, weight, radius: 0 };
+function shapeOf(el: XmlEl, prst: string, frame: Rect, fill: Color | null, stroke: { color: Color | null; weight: number }): Item {
   let radius = 0;
   if (prst === "roundRect") {
-    const gd = kid(kid(kid(spPr, "a:prstGeom"), "a:avLst"), "a:gd");
+    const gd = kid(kid(path(el, "p:spPr", "a:prstGeom"), "a:avLst"), "a:gd");
     const adj = Number(/^val (\d+)$/.exec(attr(gd, "fmla") ?? "")?.[1] ?? 16667);
     radius = emuToPx(Math.round((Math.min(Math.abs(frame.w), Math.abs(frame.h)) * adj) / 100000));
     radius = Math.round(radius);
   }
-  return { kind: "shape", id: "", frame, shape: prst === "ellipse" ? "ellipse" : "rect", fill, stroke, weight, radius };
+  return { kind: "shape", id: "", frame, shape: prst === "ellipse" ? "ellipse" : "rect", fill, stroke: stroke.color, weight: stroke.weight, radius };
 }
 
 function notesOf(c: Ctx, rels: readonly Rel[]): string {
@@ -752,7 +1029,9 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     return out;
   };
   const bgFills = (th: XmlEl | null) => kids(path(th, "a:themeElements", "a:fmtScheme", "a:bgFillStyleLst"));
-  const c: Ctx = { pkg, brand, clrMap, bgFills: bgFills(theme), notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
+  const styles = (th: XmlEl | null) => ({ fills: kids(path(th, "a:themeElements", "a:fmtScheme", "a:fillStyleLst")), lines: kids(path(th, "a:themeElements", "a:fmtScheme", "a:lnStyleLst")) });
+  const c: Ctx = { pkg, brand, clrMap, bgFills: bgFills(theme), ...styles(theme), notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
+  c.wordsPx = styleOf(path(pres, "p:defaultTextStyle", "a:lvl1pPr"), c).size ?? szToPx(1800);
   const mbg = backgroundOf(c, kid(kid(master, "p:cSld"), "p:bg"), masterRels);
   const backdrop: DeckModel["backdrop"] = { color: mbg && mbg !== "carry" && mbg.color ? mbg.color : { rgb: brand.bg } };
   if (mbg && mbg !== "carry" && mbg.picture) backdrop.picture = mbg.picture;
@@ -777,7 +1056,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       const th = tRel?.part ? pkg.xml(tRel.part).root : null;
       const own = schemeOf(th);
       const map: Record<string, string> = { ...kid(mRoot, "p:clrMap")?.attrs };
-      mc = { ...c, clrMap: map, bgFills: bgFills(th), ...(JSON.stringify(own) !== JSON.stringify(scheme) || JSON.stringify(map) !== JSON.stringify(clrMap) ? { scheme: own } : {}) };
+      mc = { ...c, clrMap: map, bgFills: bgFills(th), ...styles(th), ...(JSON.stringify(own) !== JSON.stringify(scheme) || JSON.stringify(map) !== JSON.stringify(clrMap) ? { scheme: own } : {}) };
     }
     const mBg = mi === 0 ? mbg : backgroundOf(mc, kid(kid(mRoot, "p:cSld"), "p:bg"), mRels);
 

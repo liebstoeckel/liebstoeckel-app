@@ -2,7 +2,7 @@
 // the 1280x720 canvas, in EMU, with the closed values the layer draws (looks, steps, tones,
 // weights, radii) resolved to sizes and colours the way the components draw them.
 
-import { LAYER_LOOKS, stepPx, toneOf, type LayerLook, type TextTone } from "@liebstoeckel/components/markup";
+import { LAYER_LOOKS, LAYER_SHAPES, rotateOf, stepPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TextTone } from "@liebstoeckel/components/markup";
 import { elementsOf, namedImports, readLiteral, readLayer, resolveSpec, type Lit } from "@liebstoeckel/dev-server/edit";
 import type { Color, Item, Paragraph, TextStyle } from "../model";
 import { pxToEmu } from "../emu";
@@ -162,7 +162,8 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
     const x = num(v.x) ?? 0;
     const y = num(v.y) ?? 0;
     const w = Math.max(1, num(v.w) ?? 1);
-    const behind = v.behind === true ? { behind: true } : {};
+    const turn = rotateOf(v.rotate);
+    const behind = { ...(v.behind === true ? { behind: true } : {}), ...(turn !== null ? { rotate: turn } : {}) };
     if (v.kind === "text") {
       if (typeof v.text !== "string") return;
       const look = typeof v.look === "string" && (LAYER_LOOKS as readonly string[]).includes(v.look) ? LOOK_STYLE[v.look as LayerLook] : null;
@@ -198,17 +199,27 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
       return;
     }
     if (v.kind === "shape") {
-      const shape = v.shape === "ellipse" || v.shape === "line" || v.shape === "arrow" ? v.shape : "rect";
+      const shape: LayerShapeKind = typeof v.shape === "string" && (LAYER_SHAPES as readonly string[]).includes(v.shape) ? (v.shape as LayerShapeKind) : "rect";
       const weight = WEIGHT_PX[(typeof v.weight === "string" && Object.hasOwn(WEIGHT_PX, v.weight) ? v.weight : "regular") as keyof typeof WEIGHT_PX];
       if (shape === "line" || shape === "arrow") {
         const stroke = v.stroke === "none" ? null : (toneColor(v.stroke) ?? { tone: "accent" as TextTone });
-        items.push({ kind: "shape", id, shape, frame: { x: px(x), y: px(y), w: px(num(v.w) ?? 0), h: px(num(v.h) ?? 0) }, fill: null, stroke, weight, radius: 0, ...behind });
+        items.push({ kind: "shape", id, shape, frame: { x: px(x), y: px(y), w: px(num(v.w) ?? 0), h: px(num(v.h) ?? 0) }, fill: null, stroke, weight, radius: 0, ...(v.behind === true ? { behind: true } : {}) });
         return;
       }
       const fill = toneColor(v.fill);
       const stroke = v.stroke === "none" ? null : (toneColor(v.stroke) ?? (fill ? null : { tone: "accent" as TextTone }));
       const radius = shape === "rect" ? RADIUS_PX[(typeof v.radius === "string" && Object.hasOwn(RADIUS_PX, v.radius) ? v.radius : "none") as keyof typeof RADIUS_PX] : 0;
-      items.push({ kind: "shape", id, shape, frame: { x: px(x), y: px(y), w: px(w), h: px(num(v.h) ?? w) }, fill, stroke, weight: stroke ? weight : 0, radius, ...behind });
+      // Words inside: body text, centred unless the item says otherwise.
+      let text: { style: TextStyle; paragraphs: Paragraph[] } | undefined;
+      if (typeof v.text === "string" && v.text && TEXT_SHAPES.includes(shape)) {
+        const style: TextStyle = { ...PLAIN_STYLE, align: v.align === "start" || v.align === "end" ? v.align : "center" };
+        const step = num(v.step);
+        if (step) style.size = stepPx(TEXT_PX, step);
+        const tone = toneColor(v.tone);
+        if (tone) style.color = tone;
+        text = { style, paragraphs: paragraphsOf(v.text) };
+      }
+      items.push({ kind: "shape", id, shape, frame: { x: px(x), y: px(y), w: px(w), h: px(num(v.h) ?? w) }, fill, stroke, weight: stroke ? weight : 0, radius, ...(text ? { text } : {}), ...behind });
       return;
     }
     if (v.kind === "chart") {

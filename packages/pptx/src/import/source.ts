@@ -11,13 +11,14 @@
 // brand, a stroke between two weights) is rounded to the nearest it can and reported.
 
 import { LAYER_LOOKS, serialiseRich, stepPx, type LayerLook, type PartOverride, type TextTone } from "@liebstoeckel/components/markup";
-import type { BrandModel, CarriedItem, NumberPlace, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TextItem, TextStyle } from "../model";
+import type { BrandModel, CarriedItem, CarriedPart, NumberPlace, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TextItem, TextStyle } from "../model";
 import { EMU_PER_PX } from "../emu";
 import { sha256 } from "../ids";
 import { CHART_BINDINGS, SPARKLINE_BINDING, type ChartBinding } from "../spec/charts";
 import { layerItemLine, layerLiteral, visibleSeparators, type LayerItemSpec } from "../spec/layer";
 import { headingPx, LAYOUTS, quotePx } from "../source/layouts";
-import { LOOK_STYLE, RADIUS_PX, TEXT_PX, WEIGHT_PX, textHeight } from "../source/layer";
+import { layerItems, LOOK_STYLE, RADIUS_PX, TEXT_PX, WEIGHT_PX, textHeight } from "../source/layer";
+import { itemDigest } from "../carried";
 import { chartModel } from "../source/charts";
 import { pictureSize, placePicture } from "../source/pictures";
 import { paragraphsOf, plain } from "../source/text";
@@ -86,6 +87,19 @@ export interface SlideWritten {
    *  series is "value" in the deck), by the chart's key on the slide (`chart`, `aside`, a
    *  layer item's `layer.<id>`): kept beside the slide for the export. */
   chartNames: Record<string, string[]>;
+  /** Items converted from elements kept as they came (see `Sourced`). */
+  sourced: Sourced[];
+}
+
+/** An element the import converted into free items and keeps as it came: written back
+ *  while every item it became is still what the import wrote (each by a digest of its
+ *  model, as the export reads it from the slide). A group's members share one. */
+export interface Sourced {
+  /** The first item's key, `layer.<id>`. */
+  id: string;
+  part: CarriedPart;
+  frame: Rect;
+  members: Array<{ id: string; model: string }>;
 }
 
 /** EMU as canvas pixels, to four places (a whole EMU comes back from them). */
@@ -187,6 +201,7 @@ class SlideCtx {
   readonly charts = new Map<string, ChartBinding>();
   readonly simplified: string[] = [];
   readonly carried: StandInfo[] = [];
+  readonly sourced: Sourced[] = [];
   readonly chartNames: Record<string, string[]> = {};
   constructor(
     readonly slide: SlideOut,
@@ -325,6 +340,7 @@ function textItem(it: TextItem, id: string, ctx: SlideCtx): LayerItemSpec {
   const size = st.step ? stepPx(pick.base.size, st.step) : pick.base.size;
   const h = px(it.frame.h);
   if (h !== textHeight(paragraphsOf(text), size, Math.max(1, out.w))) out.h = h;
+  if (it.rotate) out.rotate = it.rotate;
   if (it.behind) out.behind = true;
   return out;
 }
@@ -402,8 +418,24 @@ function shapeItem(it: ShapeItem, id: string, ctx: SlideCtx): LayerItemSpec {
   }
   const h = px(it.frame.h);
   if (line ? h !== 0 : h !== out.w) out.h = h;
+  if (it.text) shapeText(it.text, out, ctx);
+  if (it.rotate && !line) out.rotate = it.rotate;
   if (it.behind) out.behind = true;
   return out;
+}
+
+/** The words inside a shape: body text at the nearest step, in a tone, across as given. */
+function shapeText(t: NonNullable<ShapeItem["text"]>, out: LayerItemSpec & { kind: "shape" }, ctx: SlideCtx): void {
+  if (t.paragraphs.some((p) => p.level === 1)) ctx.rounded("a shape's second level of text, written as plain lines");
+  if (t.style.font !== "body" || t.style.caps || t.style.bold || t.style.italic) ctx.rounded("the words in a shape in a face, weight or case of their own, drawn as body text");
+  out.text = textOf(t.paragraphs);
+  const st = stepFor(t.style.size, TEXT_PX);
+  if (!st.exact) ctx.rounded(`a text size (${t.style.size}px) between the deck's steps, drawn at the nearest`);
+  if (st.step) out.step = st.step;
+  const tone = ctx.tone(t.style.color);
+  if (tone && tone !== "text") out.tone = tone;
+  const align = t.style.align ?? (t.paragraphs.length && t.paragraphs.every((p) => p.align === t.paragraphs[0]!.align) ? t.paragraphs[0]!.align : undefined) ?? "start";
+  if (align !== "center") out.align = align;
 }
 
 function chartItem(it: ChartItem, id: string, ctx: SlideCtx): LayerItemSpec {
@@ -434,6 +466,14 @@ function carriedItem(it: CarriedItem, id: string, ctx: SlideCtx): LayerItemSpec 
   return { id, kind: "shape", shape: "rect", stroke: "muted", weight: "thin", x: info.stand.x, y: info.stand.y, w: info.stand.w, h: info.stand.h, ...(it.behind ? { behind: true } : {}) };
 }
 
+/** The digest of the model the export reads from an item as written (null for a picture
+ *  or a chart, whose models need the deck's files). */
+function specModel(spec: LayerItemSpec): string | null {
+  if (spec.kind === "image" || spec.kind === "chart") return null;
+  const m = layerItems("", [{ value: spec as unknown as Record<string, unknown> }]).items[0];
+  return m ? itemDigest(m) : null;
+}
+
 function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
   const ids = layerIds(items);
   const out: LayerItemSpec[] = [];
@@ -457,6 +497,24 @@ function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
         if (s) out.push(s);
       }
     }
+  });
+  // Elements kept as they came, by the items they became.
+  const groups = new Map<number, Sourced>();
+  items.forEach((it, k) => {
+    if (it.kind === "carried" || (!it.source && !it.group)) return;
+    const spec = out.find((x) => x.id === ids[k]);
+    const model = spec ? specModel(spec) : null;
+    if (!spec || !model) return;
+    const member = { id: `layer.${spec.id}`, model };
+    if (it.group) {
+      const g = groups.get(it.group.key);
+      if (g) g.members.push(member);
+      else {
+        const first: Sourced = { id: member.id, part: it.group.part, frame: it.frame, members: [member] };
+        groups.set(it.group.key, first);
+        ctx.sourced.push(first);
+      }
+    } else if (it.source) ctx.sourced.push({ id: member.id, part: it.source, frame: it.frame, members: [member] });
   });
   // Behind items first: the layer draws them in list order under the layout's parts.
   return [...out.filter((x) => x.behind), ...out.filter((x) => !x.behind)];
@@ -714,7 +772,7 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
   const notes = s.notes ? `export const notes = ${JSON.stringify(s.notes)};\n\n` : "";
   const look = asks.length ? `export const backdropProps = { ${asks.join(", ")} };\n\n` : "";
   const text = `${imports.join("\n")}\n\n${notes}${look}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
-  return { file, text, simplified: ctx.simplified, carried: ctx.carried, chartNames: ctx.chartNames };
+  return { file, text, simplified: ctx.simplified, carried: ctx.carried, chartNames: ctx.chartNames, sourced: ctx.sourced };
 }
 
 // ---- the backdrop ----
