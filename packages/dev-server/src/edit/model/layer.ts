@@ -16,7 +16,7 @@
 // way (model/layer-chart.ts). Items keep at least 8 px of themselves on the canvas. Pure
 // and browser-safe.
 
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_TONES, plainText, stepOf } from "@liebstoeckel/components/markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_SHAPES, TEXT_TONES, plainText, rotateOf, stepOf, type LayerShapeKind } from "@liebstoeckel/components/markup";
 import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
 import { literalText, quoteString, readLiteral, type Lit } from "../literal-value";
 import { layoutElement, MAX_RICH } from "../rich";
@@ -64,7 +64,7 @@ export const LAYER_WORDS = {
 } as const;
 
 export type LayerKind = "text" | "image" | "shape" | "chart";
-export type ShapeKind = "rect" | "ellipse" | "line" | "arrow";
+export type ShapeKind = LayerShapeKind;
 
 /** One item as the file writes it. */
 export interface LayerEntry {
@@ -215,6 +215,18 @@ export function deckPicture(v: unknown): string | null {
   return v;
 }
 
+/** The shapes hand editing draws and changes; the others (block arrows, braces) only the
+ *  code or the assistant changes. */
+const HAND_SHAPES: readonly string[] = ["rect", "ellipse", "line", "arrow"];
+
+/** Whether hand editing leaves an item alone: turned, words inside a shape, or a shape it
+ *  does not draw (an imported file brings these; the assistant keeps them). */
+export function notByHand(v: Record<string, unknown>): boolean {
+  if (rotateOf(v.rotate) !== null) return true;
+  if (v.kind !== "shape") return false;
+  return (typeof v.text === "string" && v.text !== "") || !HAND_SHAPES.includes(String(v.shape));
+}
+
 /** The fields of a new item, read from whatever brought it (a menu, a paste, a
  *  duplicate) through the item schema's closed sets: null when it is no item. A
  *  picture's `src` is a deck path here (`path`), imported when it is written. */
@@ -240,6 +252,8 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   const line = f.shape === "line" || f.shape === "arrow";
   f.w = line ? (w ?? 200) : Math.max(MIN_SIZE, w ?? (kind === "text" ? 400 : kind === "image" ? 320 : kind === "chart" ? CHART_SIZE.w : 200));
   if (h !== null && kind !== "text") f.h = line ? h : Math.max(MIN_SIZE, h);
+  const rotate = line ? null : rotateOf(o.rotate);
+  if (rotate !== null) f.rotate = rotate;
   if (kind === "chart") {
     // A registry chart by its item's name, its rows as that chart's row schema takes them.
     const chart = freeChart(o.chart);
@@ -287,6 +301,16 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   if (weight) f.weight = weight;
   const radius = enumOf(o.radius, LAYER_ITEM_FIELDS.shape.radius.values);
   if (radius && f.shape === "rect") f.radius = radius;
+  // Words inside a rectangle, an ellipse or a block arrow, with their tone, size and side.
+  if (typeof o.text === "string" && o.text && o.text.length <= MAX_RICH && TEXT_SHAPES.includes(f.shape as LayerShapeKind)) {
+    f.text = o.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/g, "");
+    const tone = enumOf(o.tone, TONES);
+    if (tone) f.tone = tone;
+    const step = stepOf(o.step);
+    if (step) f.step = step;
+    const align = enumOf(o.align, LAYER_ITEM_FIELDS.shape.align.values);
+    if (align) f.align = align;
+  }
   if (o.behind === true) f.behind = true;
   return { kind, fields: f };
 }
@@ -329,7 +353,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "text", "src", "alt", "fit", "focus", "zoom", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "data", "behind"];
+const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "rotate", "text", "src", "alt", "fit", "focus", "zoom", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "data", "behind"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source and a chart's component as the name of its import. */
@@ -875,7 +899,7 @@ export interface LayerView {
   chart?: string | null;
 }
 
-const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", chart: "the chart", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow" };
+const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", chart: "the chart", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow", "right-arrow": "the block arrow", "left-arrow": "the block arrow", "left-brace": "the brace", "right-brace": "the brace" };
 
 /** An item's name in words: "the text box", "the arrow". */
 export function layerNoun(kind: LayerKind, shape: string | null): string {

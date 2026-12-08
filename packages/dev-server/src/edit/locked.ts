@@ -11,7 +11,7 @@ import { LOCK_WORDS, type LockKey } from "./lock-words";
 import type { EditBox, HitWhat } from "./messages";
 import type { RefusalCode } from "./plan";
 
-const REFUSALS = new Set<string>(["stale", "not-on-slide", "from-code", "ambiguous", "no-marks", "invalid", "too-much"]);
+const REFUSALS = new Set<string>(["stale", "not-on-slide", "from-code", "ambiguous", "no-marks", "invalid", "too-much", "not-by-hand"]);
 
 /** Whether a value is a refusal code (an answer read off the wire). */
 export const isRefusalCode = (v: unknown): v is RefusalCode => typeof v === "string" && REFUSALS.has(v);

@@ -1,6 +1,6 @@
 import { Component, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, stepOf, stepPx, type LayerLook, type PartAlign, type Parts, type TextStep } from "./markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, rotateOf, stepOf, stepPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage, zoomOf } from "./layouts/image-place";
@@ -34,6 +34,9 @@ interface LayerItemBase {
    *  On an MDX slide the layer cannot reach under the slide's text: such an item is drawn
    *  at the back of the layer. */
   behind?: boolean;
+  /** Turned about its middle, in degrees clockwise from -180 to 180. A line or an arrow
+   *  takes none: its ends say where it points. */
+  rotate?: number;
 }
 
 /** A text box: the layouts' inline markup (`**bold**`, `[words]{tone=accent}`), 24 px
@@ -68,10 +71,11 @@ export interface LayerImage extends LayerItemBase {
   zoom?: number;
 }
 
-export type LayerShapeKind = "rect" | "ellipse" | "line" | "arrow";
+export type { LayerShapeKind };
 
 /** A shape drawn in brand tones: a rectangle, an ellipse, a line or an arrow (its head
- *  at the end, `x + w`, `y + h`). */
+ *  at the end, `x + w`, `y + h`), a block arrow pointing right or left, or a curly brace
+ *  opening right (`left-brace`, `{`) or left (`right-brace`, `}`). */
 export interface LayerShape extends LayerItemBase {
   kind: "shape";
   shape: LayerShapeKind;
@@ -83,6 +87,13 @@ export interface LayerShape extends LayerItemBase {
   weight?: "thin" | "regular" | "bold";
   /** A rectangle's corners: `none` (default), `soft` 12 px, `round` 32 px. */
   radius?: "none" | "soft" | "round";
+  /** Words inside a rectangle, an ellipse or a block arrow (the inline markup), centred in
+   *  it: 24 px body text unless `step` sizes it, in `tone` (default `text`). */
+  text?: string;
+  tone?: TextTone;
+  step?: TextStep;
+  /** How the words sit across the shape. Default: centred. */
+  align?: PartAlign;
 }
 
 /** A plain value of a chart's row: a string, a number, a boolean. */
@@ -227,6 +238,7 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
     const id = typeof o.id === "string" && ID.test(o.id) ? o.id : "";
     const marker = id ? `layer.${id}` : null;
     const behind = o.behind === true;
+    const rotate = rotateOf(o.rotate);
     const len = out.length;
     if (o.kind === "text") {
       if (typeof o.text !== "string") continue;
@@ -268,6 +280,14 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       if (weight) item.weight = weight;
       const radius = pick(o.radius, RADIUS_PX);
       if (radius && shape === "rect") item.radius = radius;
+      if (typeof o.text === "string" && o.text && TEXT_SHAPES.includes(shape)) {
+        item.text = o.text;
+        const t = tone(o.tone);
+        if (t) item.tone = t;
+        const st = stepOf(o.step);
+        if (st) item.step = st;
+        if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
+      }
       out.push({ item, marker });
     } else if (o.kind === "chart") {
       // A chart is the deck's own component (its import), never a name looked up here.
@@ -277,6 +297,8 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       out.push({ item, marker });
     }
     if (behind && out.length > len) out[len]!.item.behind = true;
+    const it = out[len]?.item;
+    if (rotate !== null && it && !(it.kind === "shape" && (it.shape === "line" || it.shape === "arrow"))) it.rotate = rotate;
   }
   return out;
 }
@@ -315,6 +337,62 @@ function TextItem({ item, editable, looks }: { item: LayerText; editable: boolea
   );
 }
 
+/** A block arrow's outline and the box its words sit in, as the format's preset with its
+ *  default proportions draws them: the shaft half the height, the head as long as half the
+ *  shorter side. `left` points it the other way. */
+function blockArrow(w: number, h: number, left: boolean): { d: string; text: { x: number; y: number; w: number; h: number } } {
+  const ss = Math.min(w, h);
+  const head = Math.min(ss / 2, w);
+  const y1 = h / 4;
+  const y2 = (h * 3) / 4;
+  // Where the shaft's edge meets the head's slope, the words' box ends.
+  const inner = h > 0 ? head - (y1 * head) / (h / 2) : 0;
+  if (!left) {
+    const x1 = w - head;
+    return { d: `M0 ${y1} L${x1} ${y1} L${x1} 0 L${w} ${h / 2} L${x1} ${h} L${x1} ${y2} L0 ${y2} Z`, text: { x: 0, y: y1, w: x1 + inner, h: y2 - y1 } };
+  }
+  return { d: `M0 ${h / 2} L${head} 0 L${head} ${y1} L${w} ${y1} L${w} ${y2} L${head} ${y2} L${head} ${h} Z`, text: { x: head - inner, y: y1, w: w - head + inner, h: y2 - y1 } };
+}
+
+/** An opening curly brace (`{`) in its box, as the format's preset with its default
+ *  proportions draws it: its curls a twelfth of the shorter side, its point in the middle. */
+function brace(w: number, h: number): string {
+  const r = Math.min(Math.min(w, h) * 0.08333, h / 4);
+  const m = h / 2;
+  const hw = w / 2;
+  return `M${w} 0 A${hw} ${r} 0 0 0 ${hw} ${r} L${hw} ${m - r} A${hw} ${r} 0 0 1 0 ${m} A${hw} ${r} 0 0 1 ${hw} ${m + r} L${hw} ${h - r} A${hw} ${r} 0 0 0 ${w} ${h}`;
+}
+
+/** The words inside a shape: centred in the part of it that holds words, inset as the
+ *  format insets a shape's text (0.1 in at the sides, 0.05 in above and below). */
+function ShapeText({ item, box }: { item: LayerShape; box: { x: number; y: number; w: number; h: number } }) {
+  const style: CSSProperties = {
+    position: "absolute",
+    left: box.x,
+    top: box.y,
+    width: Math.max(0, box.w),
+    height: Math.max(0, box.h),
+    padding: "4.8px 9.6px",
+    boxSizing: "border-box",
+    display: "flex",
+    flexDirection: "column",
+    justifyContent: "center",
+    textAlign: item.align ?? "center",
+    whiteSpace: "pre-line",
+    overflowWrap: "anywhere",
+    fontSize: item.step ? stepPx(TEXT_PX, item.step) : TEXT_PX,
+    lineHeight: 1.3,
+    color: TONE_VAR[item.tone ?? "text"],
+  };
+  return (
+    <div className="font-body" style={style}>
+      <div>
+        <RichText text={item.text ?? ""} />
+      </div>
+    </div>
+  );
+}
+
 function ShapeItem({ item }: { item: LayerShape }) {
   const sw = WEIGHT_PX[item.weight ?? "regular"];
   const fill = item.fill ?? "none";
@@ -324,14 +402,44 @@ function ShapeItem({ item }: { item: LayerShape }) {
   const h = item.h ?? item.w;
   const inset = stroke === "none" ? 0 : sw / 2;
   const common = { fill: color(fill), stroke, strokeWidth: stroke === "none" ? undefined : sw };
-  return (
+  let body: ReactNode;
+  let words = { x: 0, y: 0, w, h };
+  if (item.shape === "ellipse") {
+    body = <ellipse cx={w / 2} cy={h / 2} rx={Math.max(0, w / 2 - inset)} ry={Math.max(0, h / 2 - inset)} {...common} />;
+    // The rectangle inside the ellipse, as the format places an ellipse's words.
+    const k = 1 - Math.SQRT1_2;
+    words = { x: (w * k) / 2, y: (h * k) / 2, w: w - w * k, h: h - h * k };
+  } else if (item.shape === "right-arrow" || item.shape === "left-arrow") {
+    const a = blockArrow(w, h, item.shape === "left-arrow");
+    body = <path d={a.d} strokeLinejoin="miter" {...common} />;
+    words = a.text;
+  } else if (item.shape === "left-brace" || item.shape === "right-brace") {
+    const d = brace(w, h);
+    // A closing brace is the opening one turned over.
+    body = (
+      <g transform={item.shape === "right-brace" ? `translate(${w} 0) scale(-1 1)` : undefined}>
+        {fill !== "none" && <path d={`${d} Z`} fill={color(fill)} stroke="none" />}
+        <path d={d} fill="none" stroke={stroke} strokeWidth={stroke === "none" ? undefined : sw} />
+      </g>
+    );
+  } else {
+    const r = Math.min(RADIUS_PX[item.radius ?? "none"], w / 2, h / 2);
+    body = <rect x={inset} y={inset} width={Math.max(0, w - 2 * inset)} height={Math.max(0, h - 2 * inset)} rx={r} {...common} />;
+    // A rounded rectangle's words keep clear of its corners.
+    const c = r * (1 - Math.SQRT1_2);
+    words = { x: c, y: c, w: w - 2 * c, h: h - 2 * c };
+  }
+  const svg = (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", overflow: "visible" }} aria-hidden="true">
-      {item.shape === "ellipse" ? (
-        <ellipse cx={w / 2} cy={h / 2} rx={Math.max(0, w / 2 - inset)} ry={Math.max(0, h / 2 - inset)} {...common} />
-      ) : (
-        <rect x={inset} y={inset} width={Math.max(0, w - 2 * inset)} height={Math.max(0, h - 2 * inset)} rx={Math.min(RADIUS_PX[item.radius ?? "none"], w / 2, h / 2)} {...common} />
-      )}
+      {body}
     </svg>
+  );
+  if (!item.text) return svg;
+  return (
+    <div style={{ position: "relative", width: w, height: h }}>
+      {svg}
+      <ShapeText item={item} box={words} />
+    </div>
   );
 }
 
@@ -407,6 +515,13 @@ function ChartItem({ item }: { item: LayerChart }) {
 }
 
 function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolean; looks?: LayerLooks }): ReactNode {
+  const body = <ItemDrawing item={item} editable={editable} looks={looks} />;
+  // Turned about its middle: the box keeps its place, its drawing turns inside it.
+  if (item.rotate) return <div style={{ transform: `rotate(${item.rotate}deg)`, transformOrigin: "50% 50%", height: "100%" }}>{body}</div>;
+  return body;
+}
+
+function ItemDrawing({ item, editable, looks }: { item: LayerItem; editable: boolean; looks?: LayerLooks }): ReactNode {
   if (item.kind === "text") return <TextItem item={item} editable={editable} looks={looks} />;
   if (item.kind === "chart") return <ChartItem item={item} />;
   // Without a height a picture keeps its own proportions at its width.

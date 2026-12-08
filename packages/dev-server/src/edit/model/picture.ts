@@ -28,7 +28,7 @@ export type SetOp = { op: "set"; path: string; value: unknown };
 /** The paths of a layout picture's settings. */
 export const PICTURE_PATH = /^image\.(alt|fit|focus|zoom|crop|src)$/;
 
-const CODE: Record<RefusalCode, OpRefusal> = { stale: "unknown", "not-on-slide": "unknown", "from-code": "code", ambiguous: "invalid", "no-marks": "invalid", invalid: "invalid", "too-much": "invalid" };
+const CODE: Record<RefusalCode, OpRefusal> = { stale: "unknown", "not-on-slide": "unknown", "from-code": "code", ambiguous: "invalid", "no-marks": "invalid", invalid: "invalid", "too-much": "invalid", "not-by-hand": "invalid" };
 const no = (code: RefusalCode, words: string): OpPlanned => refuse(CODE[code], words);
 
 /** The splice that sets a string prop of an element, as a JSX attribute. */

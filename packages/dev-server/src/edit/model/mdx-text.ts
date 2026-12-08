@@ -15,6 +15,7 @@ import { scanOpeningTag, setAttrSplice } from "../jsx-tag";
 import { minimalSplice, orderedSplices, splicesFit, type Splice } from "../splice";
 import { HIGHLIGHT_TONES, stepOf, TEXT_TONES, type CharMarks, type TextTone } from "@liebstoeckel/components/markup";
 import { refuse, type OpPlanned } from "./result";
+import { LOCK_WORDS } from "../lock-words";
 import { stepMarks, TEXT_WORDS, type MarkOp, type TextOp } from "./text";
 
 /** How a colour control groups the tones: the text colours, the brand's colours, their
@@ -519,4 +520,5 @@ export const PAGE_WORDS = {
   "no-marks": "Bold, italic, underline, links, colours, highlights and sizes work on the text of the slide's layout and on text written in MDX. This text is set in code: ask the assistant.",
   invalid: "This change cannot be made by hand. Ask the assistant.",
   "too-much": "This change is too large to make by hand. Ask the assistant.",
+  "not-by-hand": LOCK_WORDS.layerKind,
 } as const;

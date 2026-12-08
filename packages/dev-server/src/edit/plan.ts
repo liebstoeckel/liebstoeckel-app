@@ -89,7 +89,9 @@ export interface PlanContext {
   slide: SlideFiles;
 }
 
-export type RefusalCode = "stale" | "not-on-slide" | "from-code" | "ambiguous" | "no-marks" | "invalid" | "too-much";
+/** `not-by-hand`: a free layer item in a form hand editing leaves alone (turned, words in a
+ *  shape, a block arrow or a brace). */
+export type RefusalCode = "stale" | "not-on-slide" | "from-code" | "ambiguous" | "no-marks" | "invalid" | "too-much" | "not-by-hand";
 
 export interface Refusal {
   code: RefusalCode;

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { applySplices } from "../splice";
 import { planDrag } from "../page-ops";
 import { readLayoutChange } from "../messages";
-import { cleanLayerItem, deckPicture, keepOnCanvas, LAYER_WORDS, layerView, ORDER_LAYER_WORDS, planLayerPaste, readLayer, type LayerOrder } from "./layer";
+import { cleanLayerItem, deckPicture, keepOnCanvas, LAYER_WORDS, layerView, notByHand, ORDER_LAYER_WORDS, planLayerPaste, readLayer, type LayerOrder } from "./layer";
 import { planOp, planOps, type Op } from "./ops";
 
 const TSX = "slides/s.tsx";
@@ -105,6 +105,17 @@ describe("insert", () => {
     expect(c.fields).toEqual({ shape: "rect", x: 0, y: 0, w: 2560, stroke: "accent" });
     const t = cleanLayerItem({ kind: "text", text: "a\u0000b c", tone: "red", align: "middle", bold: "yes" })!;
     expect(t.fields).toEqual({ x: 0, y: 0, w: 400, text: "abc" });
+  });
+
+  test("a turn, words in a shape and the block arrows and braces are kept; on a line, no turn", () => {
+    expect(cleanLayerItem({ kind: "shape", shape: "right-arrow", x: 1, y: 2, w: 100, h: 50, fill: "accent", rotate: 390, text: "Go\u0000", tone: "muted", step: 2, align: "end" })!.fields).toEqual({ shape: "right-arrow", x: 1, y: 2, w: 100, h: 50, rotate: 30, fill: "accent", text: "Go", tone: "muted", step: 2, align: "end" });
+    expect(cleanLayerItem({ kind: "shape", shape: "left-brace", x: 1, y: 2, w: 40, h: 100, text: "No" })!.fields).toEqual({ shape: "left-brace", x: 1, y: 2, w: 40, h: 100 });
+    expect(cleanLayerItem({ kind: "shape", shape: "line", x: 1, y: 2, w: 40, rotate: 30 })!.fields).toEqual({ shape: "line", x: 1, y: 2, w: 40 });
+    expect(cleanLayerItem({ kind: "text", text: "Hi", rotate: "30" })!.fields).toEqual({ x: 0, y: 0, w: 400, text: "Hi" });
+    expect(notByHand({ kind: "shape", shape: "rect", text: "" })).toBe(false);
+    expect(notByHand({ kind: "shape", shape: "rect", text: "Hi" })).toBe(true);
+    expect(notByHand({ kind: "text", rotate: 12 })).toBe(true);
+    expect(notByHand({ kind: "shape", shape: "right-brace" })).toBe(true);
   });
 
   test("an item placed off the canvas is brought back to keep 8 px on it", () => {

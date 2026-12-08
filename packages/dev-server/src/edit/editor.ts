@@ -16,7 +16,8 @@ import { partHidden, partZ, plainText, stepOf } from "@liebstoeckel/components/m
 import { planBlockAction, planCommit, planDrag, planSlideOps } from "./page-ops";
 import { readBlockTarget, readCommit, readLayoutChange, readLayoutTarget, readPartChange, readPartName, type BarAction, type EditorEditMessage, type HitWhat, type TextSnapshot } from "./messages";
 import type { LayoutChange } from "./model/box";
-import { LAYER_PATH, layerItem, layerNoun, layerView, readLayer, type LayerView } from "./model/layer";
+import { LAYER_PATH, layerItem, layerNoun, layerView, notByHand, readLayer, type LayerView } from "./model/layer";
+import { LOCK_WORDS } from "./lock-words";
 import { freedOf, freeWhy } from "./model/free";
 import { orderWhy } from "./model/override";
 import type { PartCurrent } from "./commands";
@@ -140,6 +141,9 @@ export function answerHit(ctx: LayoutContext, what: HitWhat): HitAnswer {
     const src = file ? ctx.read(file) : null;
     const part = file && src !== null ? partView(file, src, what.part) : null;
     if (!part) return { kind: "part", ok: false, refusal: { code: "stale", words: WORDS.stale } };
+    const doc = part.layer && src !== null && file ? readLayer(file, src) : null;
+    const item = doc && !("why" in doc) ? layerItem(doc, what.part) : null;
+    if (item && notByHand(item.value)) return { kind: "part", ok: false, refusal: { code: "not-by-hand", words: LOCK_WORDS.layerKind } };
     return { kind: "part", ok: true, move: true, resize: true, part };
   }
   if (what.kind === "part") {

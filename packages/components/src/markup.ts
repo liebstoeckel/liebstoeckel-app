@@ -441,14 +441,35 @@ export type LayoutValue =
 export const LAYER_LOOKS = ["kicker", "title", "subtitle", "insight", "caption", "quote"] as const;
 export type LayerLook = (typeof LAYER_LOOKS)[number];
 
+/** The shapes of the free layer: a rectangle, an ellipse, a line and an arrow (a line with
+ *  a head), block arrows pointing right and left, and curly braces opening right and left. */
+export const LAYER_SHAPES = ["rect", "ellipse", "line", "arrow", "right-arrow", "left-arrow", "left-brace", "right-brace"] as const;
+export type LayerShapeKind = (typeof LAYER_SHAPES)[number];
+
+/** The shapes that hold words (`text`): a rectangle, an ellipse and the block arrows. */
+export const TEXT_SHAPES: readonly LayerShapeKind[] = ["rect", "ellipse", "right-arrow", "left-arrow"];
+
+/** A rotation as an item holds it: degrees clockwise from -180 to 180, to two places
+ *  (a whole turn more or less is the same turn); null for anything else or none. */
+export function rotateOf(v: unknown): number | null {
+  if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > 1e6) return null;
+  let d = v % 360;
+  if (d > 180) d -= 360;
+  if (d <= -180) d += 360;
+  d = Math.round(d * 100) / 100;
+  return d === 0 ? null : d;
+}
+
 /** The fields of the free layer's items, by kind, as editors read and write them: the
  *  closed sets the renderer draws from (anything else is not drawn). Geometry is in
  *  canvas pixels (the slide is 1280x720); `id` is a short name unique on the slide. */
 export const LAYER_ITEM_FIELDS = {
   /** Every item. */
   /** `behind`: drawn under the layout's content (above the slide's background) instead of
-   *  in front of it. The list puts such items first, so a later item is in front. */
-  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" }, behind: { kind: "boolean" } },
+   *  in front of it. The list puts such items first, so a later item is in front.
+   *  `rotate`: turned about its middle, in degrees clockwise from -180 to 180 (not a line or
+   *  an arrow, whose ends say where they point). */
+  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" }, behind: { kind: "boolean" }, rotate: { kind: "angle", min: -180, max: 180 } },
   /** `step`: a size in steps from the text box's own, a whole number from -4 to 8.
    *  `look`: the type of one of the layout's texts (a text placed freely from the
    *  layout keeps the look it had there); without it, body text. */
@@ -456,12 +477,20 @@ export const LAYER_ITEM_FIELDS = {
   /** `src`: the binding of an imported picture of the deck. `zoom`: how far the picture
    *  is enlarged in its frame around `focus`, from 1 to 4 (with `fit: "cover"`). */
   image: { src: { kind: "picture" }, alt: { kind: "text" }, fit: { kind: "enum", values: ["cover", "contain"] }, focus: { kind: "focus" }, zoom: { kind: "zoom", min: 1, max: 4 } },
+  /** `right-arrow` and `left-arrow` are block arrows (a filled shape), `left-brace` and
+   *  `right-brace` curly braces; `arrow` is a line with a head. `text`: words inside a
+   *  rectangle, an ellipse or a block arrow, centred in it, in body text of `tone`, `step`
+   *  and `align` (default centred). */
   shape: {
-    shape: { kind: "enum", values: ["rect", "ellipse", "line", "arrow"] },
+    shape: { kind: "enum", values: LAYER_SHAPES },
     fill: { kind: "enum", values: [...TEXT_TONES, "none"] },
     stroke: { kind: "enum", values: [...TEXT_TONES, "none"] },
     weight: { kind: "enum", values: ["thin", "regular", "bold"] },
     radius: { kind: "enum", values: ["none", "soft", "round"] },
+    text: { kind: "text" },
+    tone: { kind: "enum", values: TEXT_TONES },
+    step: { kind: "step", min: -4, max: 8 },
+    align: { kind: "enum", values: ["start", "center", "end"] },
   },
   /** `chart`: the binding of a named import of one of the deck's registry charts
    *  (`import { BarChart } from "../charts/BarChart"`, then `chart: BarChart`). `data`: its

@@ -83,8 +83,27 @@ describe("Layer", () => {
       { id: "s", kind: "shape", shape: "star", x: 0, y: 0, w: 100 },
     ]);
     expect(odd).toBe(plain);
-    const shape = render([{ id: "s", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 100, fill: "url(#x)", stroke: "#f00", weight: "huge", radius: "pill", rotate: 45, opacity: 0.2 }]);
+    const shape = render([{ id: "s", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 100, fill: "url(#x)", stroke: "#f00", weight: "huge", radius: "pill", rotate: "45deg", opacity: 0.2 }]);
     expect(shape).toBe(render([{ id: "s", kind: "shape", shape: "rect", x: 0, y: 0, w: 100, h: 100 }]));
+  });
+
+  test("a shape holds words, turns about its middle, and the new presets draw", () => {
+    const html = render([
+      { id: "r", kind: "shape", shape: "rect", x: 0, y: 0, w: 200, h: 100, fill: "accent", text: "In **here**", tone: "muted", align: "start" },
+      { id: "a", kind: "shape", shape: "right-arrow", x: 0, y: 200, w: 200, h: 100, fill: "primary", rotate: 405 },
+      { id: "b", kind: "shape", shape: "left-brace", x: 300, y: 0, w: 40, h: 200, stroke: "text" },
+      { id: "c", kind: "shape", shape: "right-brace", x: 400, y: 0, w: 40, h: 200, stroke: "text" },
+      { id: "l", kind: "shape", shape: "line", x: 0, y: 400, w: 200, rotate: 30, text: "no words on a line" },
+    ]);
+    expect(html).toContain("In <strong class=\"font-semibold text-accent\">here</strong>");
+    expect(html).toContain("text-align:start");
+    expect(html).toContain("var(--brand-muted)");
+    // 405 is 45 once round.
+    expect(html).toContain("rotate(45deg)");
+    expect(html).not.toContain("rotate(30deg)");
+    expect(html).not.toContain("no words on a line");
+    expect(html).toContain("M0 25 L150 25 L150 0 L200 50 L150 100 L150 75 L0 75 Z");
+    expect(html).toContain("scale(-1 1)");
   });
 
   test("a hostile item is harmless", () => {

@@ -22,6 +22,8 @@ const files: Record<string, string> = {
   "slides/chart.tsx": 'import { Revenue } from "./revenue";\nexport default () => <Revenue />;\n',
   "slides/charts.tsx": 'const w = 300;\nexport default () => <div><svg width={300} height={200} /><svg width={w} height={200} /></div>;\n',
   "slides/page.mdx": "# Hello\n\nFirst paragraph.\n",
+  // Free layer items: a plain box, a turned one, words in a shape, a brace.
+  "slides/layer.tsx": 'import { BulletsSlide } from "@liebstoeckel/components";\nexport default () => <BulletsSlide title="Plan" bullets={["One"]} layer={[\n  { id: "box", kind: "shape", shape: "rect", x: 10, y: 10, w: 100, h: 50 },\n  { id: "turn", kind: "shape", shape: "rect", x: 10, y: 100, w: 100, h: 50, rotate: 15 },\n  { id: "words", kind: "shape", shape: "ellipse", x: 200, y: 10, w: 100, h: 50, text: "Hi" },\n  { id: "brace", kind: "shape", shape: "left-brace", x: 400, y: 10, w: 30, h: 100 },\n]} />;\n',
 };
 const ctx = (file: string | null, uses: string[] = []) => ({ read: (f: string) => files[f] ?? null, slide: { file, uses } });
 const text = (original: string, nth = 0, of = 1): HitWhat => ({ kind: "text", target: { kind: "literal", original, nth, of } });
@@ -70,7 +72,12 @@ describe("one lock per reason, with the words the click gives", () => {
     const j = judged(ctx("slides/code.tsx"), text("x".repeat(4001)));
     expect(j.why).toBe("invalid");
   });
+  test("a free layer item turned, holding words, or a block arrow or brace", () => {
+    for (const id of ["turn", "words", "brace"]) expect(judged(ctx("slides/layer.tsx"), { kind: "part", part: `layer.${id}` })).toEqual({ why: "layerKind", words: LOCK_WORDS.layerKind });
+    expect(judged(ctx("slides/layer.tsx"), { kind: "part", part: "layer.box" }).why).toBeNull();
+  });
   test("every key's words are the words the editor gives for it", () => {
+    expect(LOCK_WORDS.layerKind).toBe(PAGE_WORDS["not-by-hand"]);
     expect(LOCK_WORDS.code).toBe(PAGE_WORDS["from-code"]);
     expect(LOCK_WORDS.elsewhere).toBe(PAGE_WORDS["not-on-slide"]);
     expect(LOCK_WORDS.shared).toBe(PAGE_WORDS.ambiguous);

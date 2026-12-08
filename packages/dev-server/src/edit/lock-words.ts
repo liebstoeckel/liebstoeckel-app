@@ -23,6 +23,9 @@ export const LOCK_WORDS = {
   sameSize: "Another part on this slide has the same size, so this one cannot be told apart. Ask the assistant to change it.",
   /** A block of an MDX slide that is built in code. */
   blockInCode: "This part is built in code. Ask the assistant to move or remove it.",
+  /** A free layer item hand editing leaves alone: turned, words inside a shape, a block
+   *  arrow or a brace (as an imported file brings them). */
+  layerKind: "This item is turned, holds words, or is a block arrow or a brace, so it cannot be changed by hand. Ask the assistant to change it.",
   /** Anything else the click refuses. */
   invalid: "This change cannot be made by hand. Ask the assistant.",
 } as const;

@@ -53,6 +53,7 @@ export function lockOf(what: HitWhat, a: HitAnswer, again = false): LockKey | "k
   }
   if (code === "stale" || code === "no-marks") return null;
   if (code === "from-code") return "partInCode";
+  if (code === "not-by-hand") return "layerKind";
   if (code === "not-on-slide") return "partElsewhere";
   return "invalid";
 }
