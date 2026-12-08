@@ -31,7 +31,7 @@ afterAll(() => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-async function exportPdf(name: string, args: string[]): Promise<{ code: number; stderr: string; pdf: Uint8Array; text: string }> {
+async function exportPdf(name: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string; pdf: Uint8Array; text: string }> {
   const out = join(dir, name);
   const proc = Bun.spawnSync([BUN, CLI, "export", deck, "--format", "pdf", "-o", out, ...args], {
     cwd: REPO,
@@ -39,7 +39,7 @@ async function exportPdf(name: string, args: string[]): Promise<{ code: number; 
     stderr: "pipe",
   });
   const pdf = proc.success ? new Uint8Array(await Bun.file(out).arrayBuffer()) : new Uint8Array();
-  return { code: proc.exitCode, stderr: proc.stderr.toString(), pdf, text: new TextDecoder("latin1").decode(pdf) };
+  return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString(), pdf, text: new TextDecoder("latin1").decode(pdf) };
 }
 
 /** MediaBox of the first page, in points. */
@@ -128,12 +128,15 @@ describe.skipIf(!hasChromium)(`export --page-size (paper PDF, real deck through 
     expect(r.text).toContain("q 540 0 0 303.75 36 244.13 cm /Im0 Do Q");
   }, 120_000);
 
-  test("the invalid combinations fail loudly", async () => {
+  test("the invalid combinations fail loudly, as usage errors", async () => {
+    // Piped, export answers with one JSON document; a bad argument is exit 2.
     const a = await exportPdf("bad1.pdf", ["--page-size", "a4", "--width", "1920"]);
-    expect(a.code).toBe(1);
-    expect(a.stderr).toContain("exclusive");
+    expect(a.code).toBe(2);
+    expect(JSON.parse(a.stdout)).toMatchObject({ ok: false, code: "usage" });
+    expect(a.stdout).toContain("exclusive");
     const b = await exportPdf("bad2.pdf", ["--page-size", "tabloid"]);
-    expect(b.code).toBe(1);
-    expect(b.stderr).toContain("unknown page size");
+    expect(b.code).toBe(2);
+    expect(JSON.parse(b.stdout)).toMatchObject({ ok: false, code: "usage" });
+    expect(b.stdout).toContain("unknown page size");
   }, 60_000);
 });
