@@ -1,22 +1,12 @@
 import { createContext, useContext, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
+import { StepsContext as StepsCtx, type StepsApi } from "@liebstoeckel/components";
 import { resolveStep, type StepPos } from "./delivery";
 
 interface Entry {
   id: string;
   weight: number;
 }
-
-interface StepsApi {
-  step: number;
-  /** Claim `weight` consecutive reveal slots (default 1). Idempotent per id. */
-  register(id: string, weight?: number): void;
-  unregister(id: string): void;
-  /** 1-based index of the first slot this id occupies, or 0 until registered. */
-  startOf(id: string): number;
-}
-
-const StepsCtx = createContext<StepsApi | null>(null);
 
 /** The index of the slide a subtree belongs to. During the AnimatePresence overlap
  *  the exiting slide still carries its own (old) index here, so descendants, e.g.

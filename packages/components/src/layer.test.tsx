@@ -3,7 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chartRows, Layer, layerSrc, type LayerChartRow, type LayerItem } from "./layer";
 import { mdxComponents } from "./mdx";
-import { LAYER_ITEM_FIELDS, tableOf, TEXT_TONES } from "./markup";
+import { LAYER_ITEM_FIELDS, revealOf, revealRanks, tableOf, TEXT_TONES } from "./markup";
+import { StepsContext, type StepsApi } from "./steps";
+import { BulletsSlide } from "./layouts";
 
 const render = (items: unknown) => renderToStaticMarkup(createElement(Layer, { items: items as LayerItem[] }));
 const marks = (on: boolean) => {
@@ -329,5 +331,49 @@ describe("Layer: a table", () => {
   test("its field schema", () => {
     expect(LAYER_ITEM_FIELDS.table.rows).toEqual({ kind: "cells", rows: 30, cols: 12 });
     expect([...LAYER_ITEM_FIELDS.table.weight.values]).toEqual(["hair", "thin", "regular"]);
+  });
+});
+
+describe("reveals", () => {
+  // A slide at `step` whose reveal slots start at the first: what the engine provides.
+  const at = (step: number, node: ReturnType<typeof createElement>) => {
+    const api: StepsApi = { step, register: () => {}, unregister: () => {}, startOf: () => 1 };
+    return renderToStaticMarkup(createElement(StepsContext.Provider, { value: api }, node));
+  };
+  const items: LayerItem[] = [
+    { id: "a", kind: "text", x: 0, y: 0, w: 100, text: "First", reveal: 2 },
+    { id: "b", kind: "shape", shape: "arrow", x: 0, y: 100, w: 100, reveal: 2 },
+    { id: "c", kind: "text", x: 0, y: 200, w: 100, text: "Second", reveal: 7 },
+    { id: "d", kind: "text", x: 0, y: 300, w: 100, text: "Always" },
+  ];
+  const hidden = (html: string) => (html.match(/<div [^>]*aria-hidden="true" style="[^"]*pointer-events:none/g) ?? []).length;
+
+  test("a reveal is a whole number from 1 to 20; the numbers count by their order", () => {
+    expect([1, 20, 0, 21, 2.5, "3", null].map(revealOf)).toEqual([1, 20, null, null, null, null, null]);
+    expect([...revealRanks([7, 2, undefined, 2, null, 9])]).toEqual([[2, 1], [7, 2], [9, 3]]);
+  });
+
+  test("items show one reveal number per step, those of one number together", () => {
+    expect(hidden(at(0, createElement(Layer, { items })))).toBe(3);
+    expect(hidden(at(1, createElement(Layer, { items })))).toBe(1);
+    expect(hidden(at(2, createElement(Layer, { items })))).toBe(0);
+  });
+
+  test("outside a deck's steps (a still, a thumbnail) every item shows", () => {
+    expect(hidden(render(items))).toBe(0);
+  });
+
+  test("a layout's layer reveals too; a layer without reveals draws as before", () => {
+    const slide = (layer: LayerItem[]) => createElement(BulletsSlide, { title: "T", bullets: ["One"], layer });
+    expect(hidden(at(0, slide(items)))).toBe(3);
+    expect(at(0, slide([items[3]!]))).toBe(renderToStaticMarkup(slide([items[3]!])));
+  });
+
+  test("a reveal that is not a whole number from 1 to 20 is left out", () => {
+    for (const reveal of [0, 21, 1.5, "1", -1]) expect(hidden(at(0, createElement(Layer, { items: [{ id: "x", kind: "text", x: 0, y: 0, w: 100, text: "X", reveal } as unknown as LayerItem] })))).toBe(0);
+  });
+
+  test("the field is in the layer's closed sets", () => {
+    expect(LAYER_ITEM_FIELDS.common.reveal).toEqual({ kind: "reveal", min: 1, max: 20 });
   });
 });

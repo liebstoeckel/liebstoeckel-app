@@ -16,7 +16,7 @@
 // way (model/layer-chart.ts). Items keep at least 8 px of themselves on the canvas. Pure
 // and browser-safe.
 
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_SHAPES, TEXT_TONES, plainText, rotateOf, stepOf, tableOf, tableRowPx, tableRowsOut, type LayerShapeKind } from "@liebstoeckel/components/markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_SHAPES, TEXT_TONES, plainText, revealOf, rotateOf, stepOf, tableOf, tableRowPx, tableRowsOut, type LayerShapeKind } from "@liebstoeckel/components/markup";
 import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
 import { literalText, quoteString, readLiteral, type Lit } from "../literal-value";
 import { layoutElement, MAX_RICH } from "../rich";
@@ -255,6 +255,8 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   if (h !== null && kind !== "text") f.h = line ? h : Math.max(MIN_SIZE, h);
   const rotate = line ? null : rotateOf(o.rotate);
   if (rotate !== null) f.rotate = rotate;
+  const reveal = revealOf(o.reveal);
+  if (reveal !== null) f.reveal = reveal;
   if (kind === "table") {
     // Its cells through the table's own limits (rows, columns, words per cell, spans that
     // stay inside it); its shares only where it states them.
@@ -378,7 +380,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "rotate", "text", "src", "alt", "fit", "focus", "zoom", "rows", "cols", "heights", "header", "head", "tone", "step", "align", "bold", "italic", "fill", "band", "stroke", "weight", "radius", "data", "behind"];
+const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "rotate", "text", "src", "alt", "fit", "focus", "zoom", "rows", "cols", "heights", "header", "head", "tone", "step", "align", "bold", "italic", "fill", "band", "stroke", "weight", "radius", "data", "behind", "reveal"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source and a chart's component as the name of its import. */

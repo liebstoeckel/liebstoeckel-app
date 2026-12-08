@@ -460,6 +460,23 @@ export function rotateOf(v: unknown): number | null {
   return d === 0 ? null : d;
 }
 
+/** The most reveals a slide's free layer counts: an item's `reveal` is a whole number from
+ *  1 to this. */
+export const REVEAL_MAX = 20;
+
+/** An item's reveal as it holds it: a whole number from 1 to `REVEAL_MAX`; null for
+ *  anything else or none. */
+export function revealOf(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= REVEAL_MAX ? v : null;
+}
+
+/** The reveals of a slide's items in the order they come: each distinct number's place
+ *  among them (1 for the smallest), so `[2, 5, 5]` reveal in two steps. */
+export function revealRanks(values: ReadonlyArray<number | null | undefined>): Map<number, number> {
+  const distinct = [...new Set(values.filter((v): v is number => typeof v === "number"))].sort((a, b) => a - b);
+  return new Map(distinct.map((v, i) => [v, i + 1]));
+}
+
 /** The most rows and columns a table holds, and the most characters of one cell. */
 export const TABLE_MAX = { rows: 30, cols: 12, text: 2000 } as const;
 
@@ -477,8 +494,12 @@ export const LAYER_ITEM_FIELDS = {
   /** `behind`: drawn under the layout's content (above the slide's background) instead of
    *  in front of it. The list puts such items first, so a later item is in front.
    *  `rotate`: turned about its middle, in degrees clockwise from -180 to 180 (not a line or
-   *  an arrow, whose ends say where they point). */
-  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" }, behind: { kind: "boolean" }, rotate: { kind: "angle", min: -180, max: 180 } },
+   *  an arrow, whose ends say where they point).
+   *  `reveal`: hidden until the slide's steps reach it, a whole number from 1 to 20: the
+   *  items with the smallest number show on the first press of next, those with the next
+   *  number on the second, and so on (items of one number together). Without it, shown
+   *  with the slide. */
+  common: { id: { kind: "id", max: 32 }, x: { kind: "number" }, y: { kind: "number" }, w: { kind: "number" }, h: { kind: "number" }, behind: { kind: "boolean" }, rotate: { kind: "angle", min: -180, max: 180 }, reveal: { kind: "reveal", min: 1, max: 20 } },
   /** `step`: a size in steps from the text box's own, a whole number from -4 to 8.
    *  `look`: the type of one of the layout's texts (a text placed freely from the
    *  layout keeps the look it had there); without it, body text. */

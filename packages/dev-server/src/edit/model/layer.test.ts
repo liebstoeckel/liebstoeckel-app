@@ -118,6 +118,11 @@ describe("insert", () => {
     expect(notByHand({ kind: "shape", shape: "right-brace" })).toBe(true);
   });
 
+  test("a reveal is kept as a whole number from 1 to 20, after the item's other fields", () => {
+    expect(cleanLayerItem({ kind: "text", text: "Hi", reveal: 3 })!.fields).toEqual({ x: 0, y: 0, w: 400, text: "Hi", reveal: 3 });
+    for (const reveal of [0, 21, 1.5, "2"]) expect(cleanLayerItem({ kind: "text", text: "Hi", reveal })!.fields).toEqual({ x: 0, y: 0, w: 400, text: "Hi" });
+  });
+
   test("an item placed off the canvas is brought back to keep 8 px on it", () => {
     const { text } = run(TSX, BULLETS, { op: "insert", list: "layer", value: { ...RECT, x: 5000, y: -900 } });
     expect(text).toContain(`x: 1272, y: -112`);

@@ -1,10 +1,11 @@
-import { Component, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { Component, createContext, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, rotateOf, stepOf, stepPx, TABLE_INSET, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TableCellValue, type TableWeight, type TextStep } from "./markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, revealOf, revealRanks, rotateOf, stepOf, stepPx, TABLE_INSET, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TableCellValue, type TableWeight, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage, zoomOf } from "./layouts/image-place";
 import { CAPTION_LOOK, headingLook, KICKER_LOOK, layoutEase, ledeLook, quoteLook } from "./layouts/primitives";
+import { useRevealSlots } from "./steps";
 
 // The free layer: text boxes, pictures, shapes, charts and tables placed on the slide's canvas by
 // numbers, in front of the layout's own content or (`behind`) under it. A literal list, so an editor or an
@@ -37,6 +38,11 @@ interface LayerItemBase {
   /** Turned about its middle, in degrees clockwise from -180 to 180. A line or an arrow
    *  takes none: its ends say where it points. */
   rotate?: number;
+  /** Hidden until the slide's steps reach it, a whole number from 1 to 20: the items with
+   *  the smallest number show on the first press of next, those with the next number on
+   *  the second, and so on; items of one number show together. They fade in. Without it,
+   *  the item shows with the slide. The slide's own `<Step>`s count on after them. */
+  reveal?: number;
 }
 
 /** A text box: the layouts' inline markup (`**bold**`, `[words]{tone=accent}`), 24 px
@@ -275,6 +281,7 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
     const marker = id ? `layer.${id}` : null;
     const behind = o.behind === true;
     const rotate = rotateOf(o.rotate);
+    const reveal = revealOf(o.reveal);
     const len = out.length;
     if (o.kind === "text") {
       if (typeof o.text !== "string") continue;
@@ -354,6 +361,7 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
     if (behind && out.length > len) out[len]!.item.behind = true;
     const it = out[len]?.item;
     if (rotate !== null && it && !(it.kind === "shape" && (it.shape === "line" || it.shape === "arrow"))) it.rotate = rotate;
+    if (reveal !== null && it) it.reveal = reveal;
   }
   return out;
 }
@@ -363,6 +371,40 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
  *  read so too). */
 function splitItems<T extends { item: LayerItem }>(read: readonly T[]): { behind: T[]; front: T[] } {
   return { behind: read.filter((r) => r.item.behind), front: read.filter((r) => !r.item.behind) };
+}
+
+// ---- revealing items ----
+
+/** How far the slide's steps have revealed its layer: the item reveals shown so far, and
+ *  each reveal number's place among the layer's. Absent: nothing is hidden. */
+const RevealShown = createContext<{ shown: number; rank: ReadonlyMap<number, number> } | null>(null);
+
+/** Whether an item shows at the slide's current step. */
+function useShown(item: LayerItem): boolean {
+  const r = useContext(RevealShown);
+  if (!r || item.reveal === undefined) return true;
+  return (r.rank.get(item.reveal) ?? 0) <= r.shown;
+}
+
+/** The layer's items with reveals claim one step of the slide per distinct reveal number;
+ *  a layer without any renders as it always has. */
+function Reveals({ items, children }: { items: ReadonlyArray<{ item: LayerItem }>; children: ReactNode }) {
+  const rank = revealRanks(items.map((r) => r.item.reveal));
+  const shown = useRevealSlots(rank.size);
+  return <RevealShown.Provider value={{ shown, rank }}>{children}</RevealShown.Provider>;
+}
+
+const hasReveals = (items: ReadonlyArray<{ item: LayerItem }>): boolean => items.some((r) => r.item.reveal !== undefined);
+
+/** An item's box: it fades in with the slide, or with its reveal; while hidden, it takes
+ *  no pointer and screen readers skip it. */
+function ItemBox({ item, place, style, children }: { item: LayerItem; place: Record<string, string | undefined>; style: CSSProperties; children: ReactNode }) {
+  const shown = useShown(item);
+  return (
+    <motion.div {...place} aria-hidden={shown ? undefined : true} initial={{ opacity: 0 }} animate={{ opacity: shown ? 1 : 0 }} transition={{ duration: item.reveal !== undefined ? 0.35 : 0.5, ease: layoutEase }} style={shown ? style : { ...style, pointerEvents: "none" }}>
+      {children}
+    </motion.div>
+  );
 }
 
 // ---- drawing an item ----
@@ -530,20 +572,14 @@ function LineItem({ item, place }: { item: LayerShape; place: Record<string, str
   return (
     // The place on a plain element (an SVG's position updates late under motion), the
     // drawing inside it.
-    <motion.div
-      {...place}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.5, ease: layoutEase }}
-      style={{ position: "absolute", left: item.x + left, top: item.y + top, width: W, height: H, pointerEvents: "none" }}
-    >
+    <ItemBox item={item} place={place} style={{ position: "absolute", left: item.x + left, top: item.y + top, width: W, height: H, pointerEvents: "none" }}>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ display: "block", overflow: "visible", pointerEvents: "none" }}>
         {stroke !== "none" && <line x1={sx} y1={sy} {...line} stroke={stroke} strokeWidth={sw} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
         {/* In an editor's preview a wider, unseen stroke makes a thin line easy to pick. */}
         {place["data-lst-part"] && <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="transparent" strokeWidth={Math.max(16, sw)} strokeLinecap="round" style={{ pointerEvents: "stroke" }} />}
         {stroke !== "none" && tip && <polygon points={tip} fill={stroke} strokeLinejoin="round" style={{ pointerEvents: "fill" }} />}
       </svg>
-    </motion.div>
+    </ItemBox>
   );
 }
 
@@ -653,7 +689,7 @@ function ItemDrawing({ item, editable, looks }: { item: LayerItem; editable: boo
  * content, or under it with `behind: true` (those come first in the list). Every layout
  * takes the list as its `layer` prop; an MDX slide writes
  * `<Layer items={[...]} />` (no import), at the top level of the slide so it covers the
- * whole canvas. Items fade in with the slide. On an MDX slide the layer cannot reach
+ * whole canvas. Items fade in with the slide, or (`reveal`) step by step after it. On an MDX slide the layer cannot reach
  * under the slide's text: items behind are drawn at the back of the layer.
  *
  * ```tsx
@@ -671,7 +707,8 @@ function ItemDrawing({ item, editable, looks }: { item: LayerItem; editable: boo
 export function Layer({ items }: { items?: readonly LayerItem[] | null }) {
   const read = readItems(items);
   const { behind, front } = splitItems(read);
-  return <DrawLayer read={[...behind, ...front]} group="front" />;
+  const drawn = <DrawLayer read={[...behind, ...front]} group="front" />;
+  return hasReveals(read) ? <Reveals items={read}>{drawn}</Reveals> : drawn;
 }
 
 /** One group of the layer as a layout draws it, with the looks of its own texts. */
@@ -691,9 +728,9 @@ function DrawLayer({ read, looks, group }: { read: ReadonlyArray<{ item: LayerIt
         const style: CSSProperties = { position: "absolute", left: item.x, top: item.y, width: item.w, pointerEvents: "auto" };
         if ((item.kind === "image" || item.kind === "chart") && item.h !== undefined) style.height = item.h;
         return (
-          <motion.div key={key} {...place} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5, ease: layoutEase }} style={style}>
+          <ItemBox key={key} item={item} place={place} style={style}>
             <ItemBody item={item} editable={!!place["data-lst-part"]} looks={looks} />
-          </motion.div>
+          </ItemBox>
         );
       })}
     </div>
@@ -720,6 +757,11 @@ const CONTENT_BOX: CSSProperties = { position: "relative", zIndex: 0, display: "
  *  box of its own between the items behind and the items in front. */
 export function withLayer(layer: readonly LayerItem[] | null | undefined, content: ReactNode, looks?: LayerLooks, parts?: Parts): ReactNode {
   const read = readItems(layer);
+  const drawn = drawWithLayer(read, content, looks, parts);
+  return hasReveals(read) ? <Reveals items={read}>{drawn}</Reveals> : drawn;
+}
+
+function drawWithLayer(read: ReadonlyArray<{ item: LayerItem; marker: string | null }>, content: ReactNode, looks?: LayerLooks, parts?: Parts): ReactNode {
   const { behind, front } = splitItems(read);
   if (behind.length === 0 && !partsOrdered(parts)) {
     if (front.length === 0) return content;
