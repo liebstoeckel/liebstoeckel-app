@@ -11,7 +11,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { carriedXmlPath, itemId, sha256, slideId, under } from "./ids";
 import { EMU_PER_PX } from "./emu";
-import type { CarriedFile, CarriedItem, CarriedPart, CarriedRel, Item, Rect, SlideModel } from "./model";
+import { hex6 } from "./colors";
+import type { CarriedFile, CarriedItem, CarriedPart, CarriedRel, Item, Rect, SectionModel, SlideModel } from "./model";
 
 /** The folder of carried parts, deck-relative. */
 export const KEPT_DIR = ".liebstoeckel/pptx";
@@ -166,8 +167,113 @@ export function readKept(deckDir: string, slide: string, key: string): Kept | nu
   return { part: { xml, rels: top }, meta };
 }
 
+/** What a deck keeps of an imported file beyond its slides (`.liebstoeckel/pptx/deck.json`):
+ *  the file's sections when no section slide starts them, and the theme's link colours when
+ *  they are not the brand's accent. */
+export interface KeptDeck {
+  sections?: SectionModel[];
+  links?: { hlink: string; folHlink: string };
+}
+
+/** The deck-level file, deck-relative to `KEPT_DIR`. */
+export const KEPT_DECK = "deck.json";
+
+export const keptDeckFile = (kept: KeptDeck): string => `${JSON.stringify({ version: 1, ...kept }, null, 1)}\n`;
+
+/** What a deck keeps of an imported file, or nothing (none, or not a file this reader takes). */
+export function readKeptDeck(deckDir: string): KeptDeck {
+  let path: string;
+  try {
+    path = under(deckDir, ".liebstoeckel", "pptx", KEPT_DECK);
+  } catch {
+    return {};
+  }
+  if (!existsSync(path)) return {};
+  const text = readSmall(path, 2 ** 20);
+  if (text === null) return {};
+  let raw: { version?: unknown; sections?: unknown; links?: unknown };
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  if (!raw || raw.version !== 1) return {};
+  const out: KeptDeck = {};
+  if (Array.isArray(raw.sections) && raw.sections.length <= MAX_FILES) {
+    const sections = raw.sections.flatMap((s): SectionModel[] => {
+      const v = s as { name?: unknown; slides?: unknown };
+      if (!v || typeof v.name !== "string" || !Array.isArray(v.slides)) return [];
+      return [{ name: v.name.slice(0, 500), slides: v.slides.flatMap((x) => (slideId(x) ? [x as string] : [])).slice(0, MAX_FILES) }];
+    });
+    if (sections.length) out.sections = sections;
+  }
+  const l = raw.links as { hlink?: unknown; folHlink?: unknown } | undefined;
+  const hlink = hex6(l?.hlink);
+  const folHlink = hex6(l?.folHlink);
+  if (hlink && folHlink) out.links = { hlink, folHlink };
+  return out;
+}
+
 /** The keys of slide-level XML a deck may keep for a slide. */
 export const SLIDE_XML_KEYS = { bg: "slide.bg", transition: "slide.transition", timing: "slide.timing" } as const;
+
+/** The key of the names a slide's chart series had in the file (`<slide>/slide.charts.json`):
+ *  a registry chart's rows hold one series without a name (a bar chart's is "value" in the
+ *  deck), so the name the file gave it is kept beside the slide. */
+export const CHART_NAMES_KEY = "slide.charts";
+
+const MAX_SERIES = 64;
+const MAX_NAME = 500;
+
+/** The deck-relative file keeping a slide's chart series names, by the chart's key on the
+ *  slide (`chart`, `aside`, `layer.<id>`). */
+export function chartNamesFile(slide: string, names: Record<string, string[]>): Record<string, string> {
+  return { [`${keptBase(slide, CHART_NAMES_KEY)}.json`]: `${JSON.stringify({ version: 1, charts: names }, null, 1)}\n` };
+}
+
+/** A slide's kept chart series names, or an empty record (none, or not a file this reader
+ *  takes: too large, the wrong shape). */
+export function readChartNames(deckDir: string, slide: string): Record<string, string[]> {
+  if (!slideId(slide)) return {};
+  let path: string;
+  try {
+    path = under(deckDir, ".liebstoeckel", "pptx", slide, `${CHART_NAMES_KEY}.json`);
+  } catch {
+    return {};
+  }
+  if (!existsSync(path)) return {};
+  const text = readSmall(path, 2 ** 20);
+  if (text === null) return {};
+  let raw: { version?: unknown; charts?: unknown };
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  if (raw?.version !== 1 || !raw.charts || typeof raw.charts !== "object" || Array.isArray(raw.charts)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw.charts as Record<string, unknown>)) {
+    if (!itemId(k) || !Array.isArray(v) || v.length > MAX_SERIES || !v.every((n) => typeof n === "string")) continue;
+    out[k] = (v as string[]).map((n) => n.slice(0, MAX_NAME));
+  }
+  return out;
+}
+
+/** The slide's charts with the series names the deck kept for them, where a chart still has
+ *  as many series as names (rows rewritten since with more or fewer series keep their own). */
+function withChartNames(deckDir: string, slide: SlideModel): SlideModel {
+  const names = readChartNames(deckDir, slide.id);
+  if (!Object.keys(names).length) return slide;
+  const named = <C extends { series: Array<{ name: string }> }>(c: C, key: string): C => {
+    const n = Object.hasOwn(names, key) ? names[key]! : null;
+    return n && n.length === c.series.length ? { ...c, series: c.series.map((x, i) => ({ ...x, name: n[i]! })) } : c;
+  };
+  return {
+    ...slide,
+    parts: slide.parts.map((p) => ("chart" in p.content ? { ...p, content: { chart: named(p.content.chart, p.part) } } : p)),
+    items: slide.items.map((it) => (it.kind === "chart" ? { ...it, chart: named(it.chart, it.id) } : it)),
+  };
+}
 
 const pxOf = (emu: number) => Math.round((emu / EMU_PER_PX) * 10000) / 10000;
 
@@ -194,15 +300,17 @@ function keptKeys(deckDir: string, slide: string): string[] {
   return readdirSync(dir)
     .filter((f) => f.endsWith(".json"))
     .map((f) => f.slice(0, -5))
-    .filter((k) => !!itemId(k))
+    .filter((k) => !!itemId(k) && k !== CHART_NAMES_KEY)
     .sort()
     .slice(0, MAX_FILES);
 }
 
 /** A slide of the deck with its carried parts put back: a stand-in still untouched becomes
  *  the element it stands for, an element with no place of its own and the slide's own XML
- *  (its background, transition, timing) come back as they were. */
-export function restoreKept(deckDir: string, slide: SlideModel): SlideModel {
+ *  (its background, transition, timing) come back as they were, and its charts' series
+ *  the names the file gave them. */
+export function restoreKept(deckDir: string, given: SlideModel): SlideModel {
+  const slide = withChartNames(deckDir, given);
   const keys = keptKeys(deckDir, slide.id);
   if (!keys.length) return slide;
   const kept = new Map(keys.flatMap((k) => {

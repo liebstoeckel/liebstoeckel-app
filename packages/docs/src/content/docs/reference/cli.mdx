@@ -798,12 +798,21 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   rectangles, ellipses, lines and arrows keep their places. A colour that is not one of
   the brand's tones becomes the nearest tone, and a size, stroke or corner between the
   deck's steps the nearest step; the report lists each as `simplified`.
+- **Text** keeps its bold, italic, strikethrough, underline, colour, size and links as the
+  deck's inline markup. Characters the markup uses (`*`, `~`, `[`, `]`, `\`) are escaped,
+  so they stay text; bold or italic on nothing but spaces or tabs is dropped.
 - **Charts.** Bar, horizontal bar, line, area and donut charts (one series; a line chart
   any number) and sparklines become the registry's charts, added to `charts/` as
-  [`add`](#add) would.
+  [`add`](#add) would. The name of a chart's one series, which the registry's rows have no
+  field for, is kept in `.liebstoeckel/pptx/<slide>/slide.charts.json` for the next
+  export. A chart of another kind (a pie, 3-D, several series of bars or areas) is carried
+  (below); a slide on a chart layout whose chart is carried becomes a slide of free layer
+  items, its text boxes still text.
 - **The theme** becomes a brand proposal, `brands/<name>.ts`, applied through
   `<Present brandThemes>`; adjust its tokens freely. A file exported from a deck in a
-  bundled brand gets that brand back.
+  bundled brand gets that brand back. The theme's hyperlink colours, which a brand has no
+  token for, are kept in `.liebstoeckel/pptx/deck.json` and written into the theme again
+  by the next export.
 - **Fonts.** A font the deck does not bundle stays named first, so it shows where it is
   installed. Behind it comes an open font with the same widths where one exists (Carlito
   for Calibri, Caladea for Cambria, Arimo for Arial and Helvetica, Tinos for Times New
@@ -820,8 +829,11 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   file with several masters keeps each master's colours and text styles. A slide that
   hides its master's graphics gets a look with the background alone. When the whole file has one plain
   coloured background, it becomes the brand's ground and there is no backdrop file.
-- **Sections** that start with a section header slide become `SectionSlide`s; other
-  section names are kept for the next export.
+- **Sections** that start with a section header slide become `SectionSlide`s. Otherwise
+  the file's sections are kept in `.liebstoeckel/pptx/deck.json`, and the next export
+  writes them instead of sections from the deck's `SectionSlide`s (a slide added since
+  joins the section of the slide before it). Delete the file to take sections from the
+  `SectionSlide`s again.
 - **Slides of a different size** (4:3, for example) are fitted onto the 16:9 slide and
   centred; the backdrop's ground fills the whole canvas and its pictures and graphics stay
   within the slide's place.

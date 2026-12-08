@@ -359,6 +359,18 @@ describe("the markup", () => {
     const s = serialiseRich([{ text: "5 * [x] ~~ \\", marks: {} }]);
     expect(plainText(s)).toBe("5 * [x] ~~ \\");
   });
+  test("marked words ending in a literal star read back as written", () => {
+    // Titles of an imported file: a footnote star at the end of bold italic words.
+    for (const runs of [
+      [{ text: "What They Service**", marks: { bold: true, italic: true } }],
+      [{ text: "Copied From Bill Burr)*", marks: { bold: true, italic: true } }],
+      [{ text: "ends in a star*", marks: { italic: true } }],
+      [{ text: "two**", marks: { bold: true } }],
+      [{ text: "a \\ and a *", marks: { italic: true } }],
+    ]) {
+      expect(parseRich(serialiseRich(runs))).toEqual(runs);
+    }
+  });
   test("deep nesting stops being read as markup instead of recursing without end", () => {
     const deep = "**".repeat(2000) + "x" + "**".repeat(2000);
     expect(() => parseRich(deep)).not.toThrow();

@@ -15,7 +15,7 @@ import type { CarriedEntry, CarriedReason, ReportSlide, ReportWarning } from "..
 import { brandModel } from "./brand";
 import type { DeckSource, SourceSlide } from "./deck";
 import { layerItems, layerOnlySlide, layoutLayer } from "./layer";
-import { restoreKept } from "../carried";
+import { readKeptDeck, restoreKept } from "../carried";
 import { layoutModel, layoutSlide, partOffsets } from "./layouts";
 import { notesText } from "./text";
 
@@ -140,8 +140,10 @@ function plan(deck: DeckSource): Planned[] {
 }
 
 /** Sections: a section slide starts one named after its title; slides before the first
- *  are in a section named after the deck, since a file's sections hold every slide. */
-function sectionsOf(deck: DeckSource, planned: readonly Planned[]): SectionModel[] {
+ *  are in a section named after the deck, since a file's sections hold every slide. A deck
+ *  imported from a file whose sections no section slide starts keeps the file's own. */
+function sectionsOf(deck: DeckSource, planned: readonly Planned[], kept: readonly SectionModel[] = []): SectionModel[] {
+  if (kept.length) return keptSections(planned, kept);
   if (!planned.some((p) => p.report.became === "section")) return [];
   const out: SectionModel[] = [];
   for (const p of planned) {
@@ -149,6 +151,25 @@ function sectionsOf(deck: DeckSource, planned: readonly Planned[]): SectionModel
     out[out.length - 1]!.slides.push(p.model.id);
   }
   return out;
+}
+
+/** The sections an imported file had (no section slide starts them), over the deck's slides
+ *  as they are now, in their order: a slide added since joins the section of the slide
+ *  before it, a slide removed leaves its section, a section left without slides goes, and
+ *  slides moved apart make a section of each run (a file's sections hold runs of slides). */
+function keptSections(planned: readonly Planned[], kept: readonly SectionModel[]): SectionModel[] {
+  if (!kept.length) return [];
+  const of = new Map<string, number>();
+  kept.forEach((s, k) => s.slides.forEach((id) => of.has(id) || of.set(id, k)));
+  const out: Array<SectionModel & { k: number }> = [];
+  let at = 0;
+  for (const p of planned) {
+    at = of.get(p.model.id) ?? at;
+    const last = out[out.length - 1];
+    if (last?.k === at) last.slides.push(p.model.id);
+    else out.push({ k: at, name: kept[at]!.name, slides: [p.model.id] });
+  }
+  return out.map(({ k: _k, ...s }) => s);
 }
 
 export interface ModelResult {
@@ -174,7 +195,9 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
   const warnings: ReportWarning[] = [];
   const theme = deck.brand.theme ?? defaultTheme;
   if (!deck.brand.theme) warnings.push({ code: "brand-unknown", message: `the brand "${deck.brand.name}" was not found; the file uses the ${defaultTheme.name} brand` });
-  const brand = brandModel(theme);
+  const kept = readKeptDeck(deck.dir);
+  // Link colours an imported file's theme gave its links, kept beside the deck's brand.
+  const brand = { ...brandModel(theme), ...(kept.links ? { links: kept.links } : {}) };
 
   // A slide list built in code: the slides are known only by drawing the deck.
   if (!deck.listed) {
@@ -257,7 +280,7 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
     backdrop: { color: { rgb: brand.bg }, ...(backdropPic ? { picture: png(backdropPic) } : {}) },
     layouts: layouts.filter((l) => l.name !== BLANK_LAYOUT),
     slides: planned.map((p) => p.model),
-    sections: sectionsOf(deck, planned),
+    sections: sectionsOf(deck, planned, kept.sections),
   };
   return { deck: model, slides: planned.map((p, k) => ({ ...p.report, n: keep ? k + 1 : p.report.n })), warnings, rendered: [...pictures.values()].some((r) => r.slide || r.backdrop) };
 }

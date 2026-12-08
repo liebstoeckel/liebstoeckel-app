@@ -5,7 +5,7 @@
 //   dk2 / lt2   the muted text and the raised surface, the same way round (tx2 is muted)
 //   accent1-3   primary, accent, accent2
 //   accent4-6   the chart colours viz-3 to viz-5
-//   hlink       accent
+//   hlink       accent (and folHlink), unless the brand keeps a file's own link colours
 //
 // A tone with a slot is written as that scheme colour, so changing the theme changes every
 // text in it. The other tones (soft tints, deep shades, chart colours) are written as
@@ -57,8 +57,8 @@ export function schemeOf(brand: BrandModel) {
     accent4: t["viz-3"],
     accent5: t["viz-4"],
     accent6: t["viz-5"],
-    hlink: t.accent,
-    folHlink: t.accent,
+    hlink: brand.links?.hlink ?? t.accent,
+    folHlink: brand.links?.folHlink ?? t.accent,
   };
 }
 

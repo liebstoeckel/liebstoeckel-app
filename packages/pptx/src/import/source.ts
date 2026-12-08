@@ -18,6 +18,7 @@ import { CHART_BINDINGS, SPARKLINE_BINDING, type ChartBinding } from "../spec/ch
 import { layerLiteral, visibleSeparators, type LayerItemSpec } from "../spec/layer";
 import { headingPx, LAYOUTS, quotePx } from "../source/layouts";
 import { LOOK_STYLE, RADIUS_PX, TEXT_PX, WEIGHT_PX, textHeight } from "../source/layer";
+import { chartModel } from "../source/charts";
 import { pictureSize, placePicture } from "../source/pictures";
 import { paragraphsOf, plain } from "../source/text";
 import { sizeMarks } from "../read/deck";
@@ -77,6 +78,10 @@ export interface SlideWritten {
   /** Values rounded to what the deck can hold, in words. */
   simplified: string[];
   carried: StandInfo[];
+  /** The names of chart series the rows the slide writes do not hold (a bar chart's one
+   *  series is "value" in the deck), by the chart's key on the slide (`chart`, `aside`, a
+   *  layer item's `layer.<id>`): kept beside the slide for the export. */
+  chartNames: Record<string, string[]>;
 }
 
 /** EMU as canvas pixels, to four places (a whole EMU comes back from them). */
@@ -84,21 +89,34 @@ export const px = (emu: number): number => Math.round((emu / EMU_PER_PX) * 10000
 
 const EXT: Record<Picture["contentType"], string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
 
+/** Marks as they may sit on white space: without bold, italic and strike, whose markers
+ *  read back only against words (`** **` is two stars and a space). */
+function spaceMarks(marks: Paragraph["runs"][number]["marks"]): Record<string, unknown> {
+  const { bold: _b, italic: _i, strike: _s, ...rest } = marks;
+  return rest;
+}
+
 /** A paragraph's runs as the inline markup. Spaces at the edges of a marked run move out
- *  of it, so the markup's delimiters sit against words (`**Note:** *this*`, where
- *  `**Note: ***this*` would not read back). */
+ *  of its emphasis, so the markup's delimiters sit against words (`**Note:** *this*`,
+ *  where `**Note: ***this*` would not read back); a run of white space alone loses its
+ *  emphasis (a bold tab is a tab). Its other marks (a tone, a size step, an underline, a
+ *  link) stay on the spaces. Characters that would start markup are escaped. */
 export function markupOf(p: Paragraph): string {
   const runs: Array<{ text: string; marks: Record<string, unknown> }> = [];
   for (const r of p.runs) {
     const marked = Object.keys(r.marks).length > 0;
     const m = marked ? /^(\s*)([\s\S]*?)(\s*)$/.exec(r.text) : null;
-    if (!m || !m[2]) {
+    if (!m) {
       runs.push({ text: r.text, marks: { ...r.marks } });
       continue;
     }
-    if (m[1]) runs.push({ text: m[1], marks: {} });
+    if (!m[2]) {
+      runs.push({ text: r.text, marks: spaceMarks(r.marks) });
+      continue;
+    }
+    if (m[1]) runs.push({ text: m[1], marks: spaceMarks(r.marks) });
     runs.push({ text: m[2], marks: { ...r.marks } });
-    if (m[3]) runs.push({ text: m[3], marks: {} });
+    if (m[3]) runs.push({ text: m[3], marks: spaceMarks(r.marks) });
   }
   // A line break inside the paragraph is the markup's U+2028, so it stays one (a "\n" is
   // the next paragraph).
@@ -165,6 +183,7 @@ class SlideCtx {
   readonly charts = new Map<string, ChartBinding>();
   readonly simplified: string[] = [];
   readonly carried: StandInfo[] = [];
+  readonly chartNames: Record<string, string[]> = {};
   constructor(
     readonly slide: SlideOut,
     readonly env: WriteEnv,
@@ -195,6 +214,13 @@ class SlideCtx {
     this.charts.set(b.component, b);
     this.env.chartItems.add(b.item);
     return b.component;
+  }
+
+  /** Keeps a chart's series names when the rows written for it would read back with others. */
+  names(key: string, c: ChartModel, rows: unknown): void {
+    const back = chartModel(c.kind, rows)?.series.map((x) => x.name);
+    const want = c.series.map((x) => x.name);
+    if (back && back.length === want.length && back.some((n, i) => n !== want[i])) this.chartNames[key] = want;
   }
 
   rounded(what: string): void {
@@ -378,6 +404,7 @@ function shapeItem(it: ShapeItem, id: string, ctx: SlideCtx): LayerItemSpec {
 
 function chartItem(it: ChartItem, id: string, ctx: SlideCtx): LayerItemSpec {
   const out: LayerItemSpec & { kind: "chart" } = { id, kind: "chart", chart: { binding: ctx.chart(it.chart.kind) }, data: chartRows(it.chart) as Array<Record<string, unknown>>, ...box(it.frame) };
+  ctx.names(`layer.${id}`, it.chart, out.data);
   if (it.frame.h !== Math.round(it.frame.w * 0.7) && Math.round(px(it.frame.h)) !== Math.round(out.w * 0.7)) out.h = px(it.frame.h);
   else if (px(it.frame.h) !== Math.round(out.w * 0.7)) out.h = px(it.frame.h);
   if (it.behind) out.behind = true;
@@ -556,7 +583,9 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
       const aside = part("aside")?.content;
       if (aside && "chart" in aside && chartFits(aside.chart)) {
         const comp = ctx.chart("sparkline");
-        put("aside", code(`<${comp} data={${JSON.stringify(chartRows({ ...aside.chart, kind: "sparkline" }))}} width={${SPARKLINE_BINDING.width}} height={${SPARKLINE_BINDING.height}} />`));
+        const spark: ChartModel = { ...aside.chart, kind: "sparkline" };
+        ctx.names("aside", spark, chartRows(spark));
+        put("aside", code(`<${comp} data={${JSON.stringify(chartRows(spark))}} width={${SPARKLINE_BINDING.width}} height={${SPARKLINE_BINDING.height}} />`));
       }
       auto.set("title", headingPx(titleText, "medium"));
       break;
@@ -569,6 +598,7 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
       if (c && "chart" in c && chartFits(c.chart)) {
         const comp = ctx.chart(c.chart.kind);
         const b = c.chart.kind === "sparkline" ? SPARKLINE_BINDING : CHART_BINDINGS[c.chart.kind];
+        ctx.names("chart", c.chart, chartRows(c.chart));
         children = `<${comp} data={${JSON.stringify(chartRows(c.chart))}} width={${b.width}} height={${b.height}} />`;
       }
       break;
@@ -679,7 +709,7 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
   const notes = s.notes ? `export const notes = ${JSON.stringify(s.notes)};\n\n` : "";
   const look = asks.length ? `export const backdropProps = { ${asks.join(", ")} };\n\n` : "";
   const text = `${imports.join("\n")}\n\n${notes}${look}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
-  return { file, text, simplified: ctx.simplified, carried: ctx.carried };
+  return { file, text, simplified: ctx.simplified, carried: ctx.carried, chartNames: ctx.chartNames };
 }
 
 // ---- the backdrop ----

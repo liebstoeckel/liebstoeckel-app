@@ -210,16 +210,19 @@ function parseAt(src: string, outer: CharMarks, depth: number): RichRun[] {
 }
 
 function findCloser(src: string, from: number, marker: string): number {
+  // The character a backslash made text: an escaped `\*` is a star of the words, never one
+  // of a marker's (`*a \**` is italic words ending in a star).
+  let escaped = -1;
   for (let j = from; j < src.length; j++) {
     if (src[j] === "\\") {
-      j++;
+      escaped = ++j;
       continue;
     }
     if (src.startsWith(marker, j) && !isSpace(src[j - 1])) {
       // `***` closing `**`: the inner `*` closes first (`**bold *and italic***`).
       if (marker === "**" && src[j + 2] === "*") return j + 1;
       // A `*` is not the first star of a `**`.
-      if (marker === "*" && (src[j + 1] === "*" || src[j - 1] === "*")) continue;
+      if (marker === "*" && (src[j + 1] === "*" || (src[j - 1] === "*" && escaped !== j - 1))) continue;
       return j;
     }
   }

@@ -66,6 +66,10 @@ export interface BrandModel {
    *  markup's sizes (`TEXT_SIZE_PX`, `stepPx` in the components' markup); the theme tokens
    *  hold no type scale. */
   typeScale: TypeScale;
+  /** The theme's hyperlink colours (`hlink`, `folHlink`) as `RRGGBB`, when a file gave them
+   *  others than the accent the deck draws links in: no tone of the deck, so an imported
+   *  deck keeps them beside its brand (`.liebstoeckel/pptx/deck.json`) for the export. */
+  links?: { hlink: string; folHlink: string };
 }
 
 /** The type sizes the master's styles carry, in canvas pixels. */

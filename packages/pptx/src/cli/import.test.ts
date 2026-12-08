@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyPlan, exportPptx, planImport, PptxImportError, readDeckSource, deckModel, type ImportPlan } from ".";
 import { readPptx } from "../read";
@@ -11,6 +11,7 @@ import { writePptx } from "../write/deck";
 import { sampleModel } from "../fixtures/model";
 import type { DeckModel } from "../model";
 import { carriedKind } from "../import/plan";
+import { chartFits } from "../import/source";
 import { readKept } from "../carried";
 
 let root: string;
@@ -213,6 +214,40 @@ describe("export(import(file)) keeps the file's core and every carried part", ()
     const words = (d: DeckModel) => d.slides.map((s) => [...s.parts.flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : [])), ...s.items.flatMap((i) => (i.kind === "text" ? i.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : []))].join(" ").split(/\s+/).filter(Boolean).sort());
     expect(words(back.deck)).toEqual(words(first.deck));
   });
+});
+
+/** A file of the bench's third-party corpus (Apache POI's test presentations), where the bench
+ *  fetched it: the corpus is never committed, so these cases skip where it is not cached. */
+function corpusFile(name: string): string | null {
+  const cache = process.env.LIEBSTOECKEL_BENCH_CACHE || join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "liebstoeckel-pptx-bench");
+  const dir = join(cache, "corpus");
+  if (!existsSync(dir)) return null;
+  for (const commit of readdirSync(dir)) if (existsSync(join(dir, commit, name))) return join(dir, commit, name);
+  return null;
+}
+
+describe("export(import(file)) on files from other applications (the bench's corpus, where cached)", () => {
+  // Charts of kinds the deck draws and of others, 4:3 slides, groups, footers and slide
+  // numbers, timings, bold tabs and literal stars in marked titles.
+  for (const name of ["bar-chart.pptx", "aascu.org_workarea_downloadasset.aspx_id=5864.pptx", "alterman_security.pptx", "ae.ac.uaeu.faculty_nafaachbili_GeomLec1.pptx", "ca.ubc.cs.people_~emhill_presentations_HowWeRefactor.pptx", "aascu.org_hbcu_leadershipsummit_cooper_.pptx"]) {
+    const path = corpusFile(name);
+    test.skipIf(!path)(name, async () => {
+      const first = readPptx(new Uint8Array(readFileSync(path!)), { coreChart: chartFits });
+      const { dir } = await importNew(path!, "corpus");
+      const back = readPptx((await exportPptx({ dir, out: join(root, `corpus-${++n}.pptx`), renderer: null })).bytes, { coreChart: chartFits });
+      expect(back.deck.slides.length).toBe(first.deck.slides.length);
+      // Every carried part's XML on its slide (the writer numbers shapes and relationships).
+      const carried = (d: DeckModel) => d.slides.map((s) => s.items.flatMap((i) => (i.kind === "carried" && i.part ? [i.part.xml.replace(/ id="\d+"/g, ' id="N"').replace(/"rId\d+"/g, '"rIdN"')] : [])).sort());
+      expect(carried(back.deck)).toEqual(carried(first.deck));
+      // The words on each slide, no markup character added or lost.
+      const words = (d: DeckModel) => d.slides.map((s) => [...s.parts.flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs : [])), ...s.items.flatMap((i) => (i.kind === "text" ? i.paragraphs : []))].map((p) => p.runs.map((r) => r.text).join("")).join(" ").split(/\s+/).filter(Boolean).sort().join(" "));
+      expect(words(back.deck)).toEqual(words(first.deck));
+      // The theme's link colours and each chart's series names.
+      expect(back.deck.brand.links).toEqual(first.deck.brand.links);
+      const series = (d: DeckModel) => d.slides.map((s) => [...s.parts.flatMap((p) => ("chart" in p.content ? [p.content.chart] : [])), ...s.items.flatMap((i) => (i.kind === "chart" ? [i.chart] : []))].map((c) => c.series.map((x) => x.name)));
+      expect(series(back.deck)).toEqual(series(first.deck));
+    });
+  }
 });
 
 describe("import into the deck it came from", () => {
@@ -429,6 +464,79 @@ describe("a file from elsewhere", () => {
     expect(String(plan.write.get("main.tsx"))).toContain('import "./fonts.css";');
     const calibri = plan.report.fonts?.find((f) => f.family === "Calibri");
     expect(calibri?.fallback?.family).toBe("Carlito");
+  });
+
+  /** The sample file without its manifest, its parts edited as another application would. */
+  async function edited(edits: Record<string, (xml: string) => string>): Promise<{ file: string; bytes: Uint8Array }> {
+    let bytes = stripManifest(writePptx(sampleModel()).bytes);
+    for (const [part, edit] of Object.entries(edits)) bytes = editPart(bytes, part, edit);
+    const file = join(root, `foreign-${++n}.pptx`);
+    writeFileSync(file, bytes);
+    return { file, bytes };
+  }
+  const again = async (dir: string) => readPptx((await exportPptx({ dir, out: join(root, `again-${++n}.pptx`), renderer: null })).bytes);
+  const wordsOf = (s: DeckModel["slides"][number]) => [...s.parts.flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs : [])), ...s.items.flatMap((i) => (i.kind === "text" ? i.paragraphs : []))].map((p) => p.runs.map((r) => r.text).join("")).join(" ").split(/\s+/).filter(Boolean).sort();
+
+  test("a chart slide whose chart the deck does not draw comes in as a free layer slide and goes out with the chart's XML", async () => {
+    // A 3-D bar chart: carried, as no registry chart draws it.
+    const { file, bytes } = await edited({ "ppt/charts/chart1.xml": (x) => x.replace(/c:barChart>/g, "c:bar3DChart>") });
+    const first = readPptx(bytes);
+    const { dir, plan } = await importNew(file, "foreign");
+    const slide = plan.report.slides[3]!;
+    expect(slide.became).toBe("free");
+    expect(String(plan.write.get(`slides/${slide.id}.tsx`))).toContain("<Layer items={[");
+    const back = await again(dir);
+    const out = back.deck.slides[3]!;
+    // Not a chart slide without a chart, carried whole as a picture: its words stay words and
+    // the chart's XML comes back.
+    expect(out.carried).toBeUndefined();
+    const xml = (s: DeckModel["slides"][number]) => s.items.flatMap((i) => (i.kind === "carried" && i.part ? [i.part.xml.replace(/ id="\d+"/g, "").replace(/"rId\d+"/g, "")] : []));
+    expect(xml(out)).toEqual(xml(first.deck.slides[3]!));
+    expect(xml(out)[0]).toContain("<p:graphicFrame");
+    expect(wordsOf(out)).toEqual(wordsOf(first.deck.slides[3]!));
+  });
+
+  test("what deck source has no place for goes out again: a series name, the theme's link colours, the file's sections", async () => {
+    const { file, bytes } = await edited({
+      "ppt/charts/chart1.xml": (x) => x.replace("<c:v>value</c:v>", "<c:v>Sales</c:v>"),
+      "ppt/theme/theme1.xml": (x) => x.replace(/<a:hlink>.*?<\/a:hlink>/, '<a:hlink><a:srgbClr val="0563C1"/></a:hlink>').replace(/<a:folHlink>.*?<\/a:folHlink>/, '<a:folHlink><a:srgbClr val="954F72"/></a:folHlink>'),
+    });
+    const first = readPptx(bytes);
+    expect(first.deck.brand.links).toEqual({ hlink: "0563C1", folHlink: "954F72" });
+    const { dir, plan } = await importNew(file, "foreign");
+    // Kept beside the deck: the names with the slide, the colours and sections with the deck.
+    const kept = JSON.parse(String(plan.write.get(".liebstoeckel/pptx/deck.json")));
+    expect(kept.links).toEqual({ hlink: "0563C1", folHlink: "954F72" });
+    expect(kept.sections.map((s: { name: string }) => s.name)).toEqual(["Opening", "Numbers", "Close"]);
+    expect(JSON.parse(String(plan.write.get(`.liebstoeckel/pptx/${plan.report.slides[3]!.id}/slide.charts.json`)))).toEqual({ version: 1, charts: { chart: ["Sales"] } });
+    const back = await again(dir);
+    expect(back.deck.brand.links).toEqual({ hlink: "0563C1", folHlink: "954F72" });
+    const chart = back.deck.slides[3]!.parts.find((p) => p.part === "chart")!.content;
+    expect("chart" in chart && chart.chart.series.map((x) => x.name)).toEqual(["Sales"]);
+    const sections = (d: DeckModel) => d.sections.map((x) => [x.name, x.slides.length]);
+    expect(sections(back.deck)).toEqual(sections(first.deck));
+  });
+
+  test("a date placeholder kept from the file goes out as itself, not into the content placeholder of its index", async () => {
+    // Another application's date placeholder on the bullets slide, with the index of our
+    // bullets placeholder: no place of its own, so it is carried and put back as it was.
+    let idx = "";
+    const { file, bytes } = await edited({
+      "ppt/slides/slide2.xml": (x) => {
+        idx = /<p:ph type="body"[^>]*idx="(\d+)"/.exec(x)![1]!;
+        const dt = `<p:sp><p:nvSpPr><p:cNvPr id="95" name="Date Placeholder 4"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="dt" sz="half" idx="${idx}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>23 May</a:t></a:r></a:p></p:txBody></p:sp>`;
+        return x.replace("</p:spTree>", `${dt}</p:spTree>`);
+      },
+    });
+    const bulletsOf = (d: DeckModel) => d.slides[1]!.parts.filter((p) => p.part === "bullets").length;
+    const dateOf = (d: DeckModel) => d.slides[1]!.items.filter((i) => i.kind === "carried" && i.part?.xml.includes("Date Placeholder 4")).length;
+    const first = readPptx(bytes);
+    expect(idx).not.toBe("");
+    expect([bulletsOf(first.deck), dateOf(first.deck)]).toEqual([1, 1]);
+    const { dir } = await importNew(file, "foreign");
+    const back = await again(dir);
+    expect([bulletsOf(back.deck), dateOf(back.deck)]).toEqual([1, 1]);
+    expect(wordsOf(back.deck.slides[1]!)).toEqual(wordsOf(first.deck.slides[1]!));
   });
 
   test("a soft return stays a line break in its paragraph", async () => {

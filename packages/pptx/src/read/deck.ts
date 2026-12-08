@@ -415,7 +415,11 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
     const shape = intAttr(cNvPr, "id") ?? 0;
     const ph = kid(kid(nvEl, "p:nvPr"), "p:ph");
     if (drawing && ph) continue;
-    const holder = ph && layout ? layout.placeholders.find((p) => (attr(ph, "type") === "title" || attr(ph, "type") === "ctrTitle" ? p.type === attr(ph, "type") : p.idx === (intAttr(ph, "idx") ?? -1) && p.type !== "title" && p.type !== "ctrTitle")) : undefined;
+    // A date, footer, slide number or header placeholder never fills a content place, even
+    // where its index is one of the layout's (a kept footer of another application's layout
+    // put back on a slide of ours).
+    const meta = ph && ["dt", "ftr", "sldNum", "hdr"].includes(attr(ph, "type") ?? "");
+    const holder = ph && layout && !meta ? layout.placeholders.find((p) => (attr(ph, "type") === "title" || attr(ph, "type") === "ctrTitle" ? p.type === attr(ph, "type") : p.idx === (intAttr(ph, "idx") ?? -1) && p.type !== "title" && p.type !== "ctrTitle")) : undefined;
     const frameEl = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
     const frame = rectOf(frameEl);
     const out = (why: string) => carriedWhy.push({ el, why });
@@ -681,6 +685,10 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     fonts: { heading, body, mono: mt?.mono ?? "monospace" },
     typeScale: { title: pxOf("p:titleStyle", "a:lvl1pPr") ?? 44, body: bodyPx, detail: pxOf("p:bodyStyle", "a:lvl2pPr") ?? bodyPx, kicker: mt?.kicker ?? Math.round(bodyPx * 0.6) },
   };
+  // Link colours of the theme's own, when they are not the accent the deck draws links in.
+  const hlink = scheme.hlink;
+  const folHlink = scheme.folHlink ?? hlink;
+  if (hlink && folHlink && (hlink !== tones.accent || folHlink !== tones.accent)) brand.links = { hlink, folHlink };
   const foreign = !manifest;
   const schemeOf = (th: XmlEl | null) => {
     const out: Record<string, string> = {};

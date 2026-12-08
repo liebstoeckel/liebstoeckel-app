@@ -8,7 +8,7 @@ import { plainText } from "@liebstoeckel/components/markup";
 import type { BrandModel, CarriedItem, Color, DeckModel, Item, LayoutModel, PartValue, Picture, SlideModel } from "../model";
 import { CANVAS_EMU, EMU_PER_PX } from "../emu";
 import { restoreCarried, sha256, slideId } from "../ids";
-import { keptFiles, KEPT_DIR, SLIDE_XML_KEYS } from "../carried";
+import { chartNamesFile, KEPT_DECK, keptDeckFile, keptFiles, KEPT_DIR, SLIDE_XML_KEYS, type KeptDeck } from "../carried";
 import type { CarriedEntry, CarriedReason, PptxReport, ReportFont, ReportSlide, ReportWarning } from "../report";
 import { countSlides } from "../report";
 import type { ReadResult } from "../read/deck";
@@ -155,7 +155,12 @@ function scaleItems(items: Item[], fit: Fit): Item[] {
 /** The slide as ours: our layout and parts, the rest on its free layer. */
 function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit, ground: string | null = null, brand?: BrandModel, size: { w: number; h: number } = CANVAS_EMU, under = false): SlideOut {
   const layout = s.layout ? (layouts.get(s.layout) ?? null) : null;
-  const map = layout ? (maps.get(layout.name) ?? null) : null;
+  let map = layout ? (maps.get(layout.name) ?? null) : null;
+  // A chart slide is its chart: when the file's chart is not one the deck draws (it is
+  // carried) or the slide has none in the chart's place, the slide is a free layer slide,
+  // its text boxes text and the carried chart in its own place, not a chart slide without
+  // a chart (which the export could only carry whole, as a picture).
+  if (map?.layout === "ChartSlide" && !s.parts.some((v) => map!.parts.get(v.part) === "chart" && "chart" in v.content)) map = null;
   const parts: PartValue[] = [];
   const extra: Item[] = [];
   const used = new Set(s.items.map((i) => i.id));
@@ -324,6 +329,7 @@ function writeSlide(out: SlideOut, n: number, env: WriteEnv, became: ReportSlide
       for (const [path, text] of Object.entries(keptFiles(out.id, key, c.item.part, meta))) env.files.set(path, text);
     }
   }
+  if (Object.keys(w.chartNames).length) for (const [path, text] of Object.entries(chartNamesFile(out.id, w.chartNames))) env.files.set(path, text);
   const title = out.parts.find((p) => p.part === "title" || p.part === "quote");
   const titleText = title && "paragraphs" in title.content ? plainText(title.content.paragraphs.map((p) => p.runs.map((r) => r.text).join("")).join(" ")) : "";
   return {
@@ -464,10 +470,15 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     return k >= 0 ? reportSlides[k] : undefined;
   });
   const byStart = deck.sections.length > 0 && sectionSlides.every((r, k) => r?.became === "section" && r.title === deck.sections[k]!.name);
+  // What the deck's own source cannot hold, kept beside it for the export: the section
+  // names (when no section slide starts them) and a proposed brand's link colours.
+  const kept: KeptDeck = {};
   if (deck.sections.length && !byStart) {
     const idOf = new Map(deck.slides.map((s, i) => [s.id, ids[i]!]));
-    files.set(`${KEPT_DIR}/deck.json`, `${JSON.stringify({ version: 1, sections: deck.sections.map((sec) => ({ name: sec.name, slides: sec.slides.flatMap((x) => idOf.get(x) ?? []) })) }, null, 1)}\n`);
+    kept.sections = deck.sections.map((sec) => ({ name: sec.name, slides: sec.slides.flatMap((x) => idOf.get(x) ?? []) }));
   }
+  if (brand.proposed && deck.brand.links) kept.links = deck.brand.links;
+  if (Object.keys(kept).length) files.set(`${KEPT_DIR}/${KEPT_DECK}`, keptDeckFile(kept));
 
   const { fonts, warnings: fontWarnings } = fontsOf(brand.model, fontList);
   const report: PptxReport = {
