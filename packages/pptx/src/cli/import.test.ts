@@ -354,6 +354,14 @@ describe("hostile and wrong input", () => {
   });
 });
 
+describe("piece hashes", () => {
+  test("a part's measured offset and how its runs are split do not count as a change", () => {
+    const slide = { id: "s", layout: "QuoteSlide", hidden: false, notes: "", items: [], parts: [{ part: "attribution", content: { paragraphs: [{ level: 0 as const, runs: [{ text: "Elder", marks: {} }, { text: " Forager", marks: {} }] }] } }] };
+    const other = { ...slide, parts: [{ part: "attribution", offset: 12, content: { paragraphs: [{ level: 0 as const, runs: [{ text: "Elder Forager", marks: {} }] }] } }] };
+    expect(slideState(other)).toEqual(slideState(slide));
+  });
+});
+
 describe("carried reasons", () => {
   test("the reader's words name the element kind", () => {
     expect(carriedKind("a group of shapes")).toBe("group");
