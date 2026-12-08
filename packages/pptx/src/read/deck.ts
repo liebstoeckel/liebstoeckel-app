@@ -706,6 +706,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     }
     const lt = attr(lay, "type") ?? "";
     const model: LayoutModel = { name, type: (LAYOUT_TYPES as readonly string[]).includes(lt) ? (lt as LayoutType) : lt === "tx" ? "obj" : "cust", placeholders };
+    const lbg = backgroundOf(c, kid(kid(lay, "p:cSld"), "p:bg"), pkg.rels(r.part));
+    if (lbg && lbg !== "carry") model.background = lbg;
     layouts.push(model);
     layoutByPart.set(r.part, model);
   }

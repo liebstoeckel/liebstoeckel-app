@@ -255,6 +255,9 @@ export interface LayoutModel {
   /** The layout's own drawing, under its placeholders on every slide that uses it (a
    *  section's rule, a chart's card). Written, not read back: the layout draws it anew. */
   graphics?: ShapeItem[];
+  /** The layout's own background, read from another application's file (never written:
+   *  our layouts take the master's). */
+  background?: Background;
 }
 
 /** A part's value on a slide: its text, picture or chart, and what the slide overrides. */

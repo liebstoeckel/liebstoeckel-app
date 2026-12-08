@@ -45,7 +45,10 @@ export function mapLayout(l: LayoutModel): LayoutMap | null {
     put(text[0], "subtitle");
     return { layout: "SectionSlide", own: false, parts };
   }
-  if (title.type === "ctrTitle" || l.type === "title") {
+  // A title slide: its layout says so, or it has a centred title and no room for content
+  // (some files put a centred title on their content layouts too).
+  const content = ["obj", "twoObj", "picTx"].includes(l.type) || /content|text|bullet|list|inhalt/i.test(l.name);
+  if (l.type === "title" || (title.type === "ctrTitle" && !content)) {
     put(text[0], "subtitle");
     return { layout: "TitleSlide", own: false, parts };
   }

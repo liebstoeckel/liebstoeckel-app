@@ -139,7 +139,7 @@ function scaleItems(items: Item[], fit: Fit): Item[] {
 }
 
 /** The slide as ours: our layout and parts, the rest on its free layer. */
-function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit): SlideOut {
+function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit, ground: string | null = null): SlideOut {
   const layout = s.layout ? (layouts.get(s.layout) ?? null) : null;
   const map = layout ? (maps.get(layout.name) ?? null) : null;
   const parts: PartValue[] = [];
@@ -173,6 +173,10 @@ function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, ma
     const it = partAsItem(v, layout, iid);
     if (it) extra.push(it);
   }
+  // A foreign slide's or layout's own background, behind everything on the free layer.
+  const bg = ground !== null ? (s.background ?? layout?.background) : undefined;
+  if (bg?.picture) extra.unshift({ kind: "picture", id: "layer.background", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: bg.picture, alt: "", behind: true });
+  else if (bg?.color && !("rgb" in bg.color && bg.color.rgb.toUpperCase() === ground!.toUpperCase())) extra.unshift({ kind: "shape", id: "layer.background", shape: "rect", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, fill: bg.color, stroke: null, weight: 0, radius: 0, behind: true });
   return { id, layout: map?.layout ?? null, own: !!map, ...(map && !map.own ? { foreign: true } : {}), parts, items: scaleItems([...extra, ...s.items], scale), notes: s.notes, hidden: s.hidden };
 }
 
@@ -320,7 +324,8 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
   const layouts = new Map(deck.layouts.map((l) => [l.name, l]));
   const maps = new Map(deck.layouts.map((l) => [l.name, mapLayout(l)]));
   const own = (s: SlideModel) => !!read.report.manifest && read.report.slides.find((r) => r.id === s.id)?.match.id === s.id;
-  const mapped = deck.slides.map((s) => (s.carried ? null : asOurs(s, "", layouts, maps, scale)));
+  const ground = read.report.manifest ? null : deck.brand.bg;
+  const mapped = deck.slides.map((s) => (s.carried ? null : asOurs(s, "", layouts, maps, scale, ground)));
   const ids = newIds(deck, own, mapped.map((o) => o?.parts ?? []));
   const reportSlides: ReportSlide[] = [];
   const planned: PlannedSlide[] = [];

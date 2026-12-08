@@ -204,7 +204,8 @@ describe("export(import(file)) keeps the file's core and every carried part", ()
     // Exported again, the file holds each carried part's XML unchanged.
     const again = await exportPptx({ dir, out: join(root, "sample-again.pptx"), renderer: null });
     const back = readPptx(again.bytes);
-    const xmlOf = (d: DeckModel) => d.slides.flatMap((s) => s.items.flatMap((i) => (i.kind === "carried" && i.part ? [i.part.xml] : []))).sort();
+    // The writer numbers shapes and relationships per slide; the rest is byte for byte.
+    const xmlOf = (d: DeckModel) => d.slides.flatMap((s) => s.items.flatMap((i) => (i.kind === "carried" && i.part ? [i.part.xml.replace(/ id="\d+"/g, ' id="N"').replace(/"rId\d+"/g, '"rIdN"')] : []))).sort();
     expect(xmlOf(back.deck)).toEqual(xmlOf(first.deck));
     expect(back.deck.slides[0]!.slideXml?.transition?.xml).toContain("<p:fade/>");
     // And the core: the same words on each slide (a line break inside a paragraph may come
