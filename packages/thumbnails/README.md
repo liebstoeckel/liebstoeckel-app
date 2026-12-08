@@ -42,7 +42,7 @@ await addThumbnailsToFile("dist/index.html");
 |---|---|
 | `@liebstoeckel/thumbnails` | `captureThumbnails`, `addThumbnailsToFile`, `resolveChromium`, `hasChromium`, `thumbnailsEnabled`, the manifest re-exports, and the `CaptureOptions` / `ThumbnailFormat` / `ThumbnailManifest` types |
 | `@liebstoeckel/thumbnails/build` | `buildDeck(build?, capture?)`: `bundleDeck` from `@liebstoeckel/build` plus thumbnails, what `liebstoeckel build` runs |
-| `@liebstoeckel/thumbnails/cli` | `thumbsCommand` / `exportCommand` (citty commands; `thumbsCommand` powers the `liebstoeckel-thumbnails` bin) |
+| `@liebstoeckel/thumbnails/cli` | `thumbsCommand` / `exportCommand` (citty commands; `thumbsCommand` powers the `liebstoeckel-thumbnails` bin). `exportCommandWith({ pptx })` takes the PPTX step, which the `liebstoeckel` CLI hands in; `chromiumRenderer` draws the pictures that step asks for |
 
 `CaptureOptions` defaults: `width` 640, `format` `webp`, `quality` 80, `scale` 2, `settleMs` 250, `timeoutMs` 15000.
 

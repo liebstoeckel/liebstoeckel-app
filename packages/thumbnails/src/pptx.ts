@@ -3,9 +3,34 @@
 // behind every slide is left); and where each layout part of a slide sits (the layouts
 // centre their column, so that depends on the slide's text). The pptx package asks for
 // them through its renderer seam and never launches a browser itself.
+//
+// The seam's shape is spelled out here rather than imported: the pptx package builds on
+// the dev server, which sits above this package, so this one must not depend on it.
 
-import type { RenderRequest, Rendered, SlideRenderer } from "@liebstoeckel/pptx/cli";
 import { hasChromium, injectFlag, renderDeckSlides, type CaptureOptions } from "./capture";
+
+/** One slide's pictures to draw, by its 0-based index in the deck. */
+export interface RenderRequest {
+  index: number;
+  slide: boolean;
+  backdrop: boolean;
+  /** Measure the places of the slide's layout parts. */
+  parts?: boolean;
+}
+
+/** What was drawn for a slide: PNGs, and each layout part's top and height in canvas pixels. */
+export interface Rendered {
+  slide?: Uint8Array;
+  backdrop?: Uint8Array;
+  parts?: Record<string, { y: number; h: number }>;
+}
+
+/** Draws slides of a deck as 1280x720 PNGs. */
+export interface SlideRenderer {
+  render(requests: readonly RenderRequest[]): Promise<Map<number, Rendered>>;
+  /** How many slides the deck shows. */
+  count(): Promise<number>;
+}
 
 /** The global that makes the layouts mark their parts (`data-lst-part`), as in Edit mode. */
 const EDIT_MARKS = "__lstEditMarks";

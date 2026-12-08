@@ -7,10 +7,12 @@ import { DEFAULT_PAPER_MARGIN, addThumbnailsToFile, exportDeck, resolveExportPag
 import type { ExportFormat, ExportPage, ThumbnailFormat } from "./index";
 import { parseSlideRange } from "./export";
 import { CliError, fail, usageError, wantsJson, withLogToStderr } from "./output";
-import { chromiumRenderer } from "./pptx";
+
+export { chromiumRenderer, type RenderRequest, type Rendered, type SlideRenderer } from "./pptx";
 
 // The machine-output contract as this package states it, for the CLI's test that pins it to its own.
 export * as exportOutput from "./output";
+export { CliError, withLogToStderr } from "./output";
 
 /** Parse a numeric flag value; undefined when absent or non-numeric (mirrors the
  *  previous CLI's lenient handling). */
@@ -114,7 +116,7 @@ function deckBaseName(target: string): string {
 /** Resolve the export input to a built deck HTML string. A `.html` file is read
  *  directly; a deck source directory is bundled to a temp dir first (thumbnails
  *  skipped, export does its own rendering), so `export <dir>` works in one shot. */
-async function resolveDeckHtml(target: string): Promise<{ html: string; base: string }> {
+export async function resolveDeckHtml(target: string): Promise<{ html: string; base: string }> {
   const abs = resolve(target);
   let isFile = false;
   try {
@@ -141,7 +143,7 @@ async function resolveDeckHtml(target: string): Promise<{ html: string; base: st
 }
 
 /** A `--slides` spec resolved against the deck's count; a bad spec is a usage error. */
-function slideSpec(spec: string | undefined): ((count: number) => number[]) | undefined {
+export function slideSpec(spec: string | undefined): ((count: number) => number[]) | undefined {
   if (spec == null || spec.trim() === "") return undefined;
   return (count) => {
     try {
@@ -161,86 +163,70 @@ function exportFailure(e: unknown): CliError {
   return new CliError(`export failed: ${message}`, { code: "export_failed" });
 }
 
-export const exportCommand = defineCommand({
-  meta: {
-    name: "export",
-    description: "export slides to PNG, PDF or PPTX",
-  },
-  args: {
-    deck: {
-      type: "positional",
-      required: false,
-      description: "deck .html or deck source dir (default: cwd); PPTX needs the source dir",
-      valueHint: "deck.html|deck-dir",
+/** Writes a deck folder to a .pptx. The PPTX writer lives in a package that builds on the
+ *  dev server, which already sits above this one, so the CLI hands the step in. */
+export type PptxExport = (target: string, out: string | undefined, args: ExportArgs, json: boolean) => Promise<void>;
+
+/** The `export` command, with the PPTX step the CLI hands in; without one, a PPTX export
+ *  is refused with a coded error. */
+export function exportCommandWith(opts: { pptx?: PptxExport } = {}) {
+  return defineCommand({
+    meta: {
+      name: "export",
+      description: "export slides to PNG, PDF or PPTX",
     },
-    dir: { type: "string", description: "deck directory (alternative to the positional)", valueHint: "deck" },
-    format: { type: "string", description: "output format (default: from -o's extension, else png)", valueHint: "png|pdf|pptx" },
-    slides: { type: "string", description: "slide selection, e.g. 1,3,5-7", valueHint: "1,3,5-7" },
-    out: {
-      type: "string",
-      alias: "o",
-      description: "PNG: output directory (one file per slide); PDF, PPTX: the file",
-      valueHint: "path",
+    args: {
+      deck: {
+        type: "positional",
+        required: false,
+        description: "deck .html or deck source dir (default: cwd); PPTX needs the source dir",
+        valueHint: "deck.html|deck-dir",
+      },
+      dir: { type: "string", description: "deck directory (alternative to the positional)", valueHint: "deck" },
+      format: { type: "string", description: "output format (default: from -o's extension, else png)", valueHint: "png|pdf|pptx" },
+      slides: { type: "string", description: "slide selection, e.g. 1,3,5-7", valueHint: "1,3,5-7" },
+      out: {
+        type: "string",
+        alias: "o",
+        description: "PNG: output directory (one file per slide); PDF, PPTX: the file",
+        valueHint: "path",
+      },
+      scale: { type: "string", description: "PNG, PDF: device scale factor", valueHint: "2" },
+      width: { type: "string", description: "PNG, PDF: render width in px", valueHint: "1280" },
+      quality: { type: "string", description: "PNG, PDF: image quality", valueHint: "92" },
+      raster: { type: "boolean", description: "PDF: rasterize pages instead of vector (selectable) text" },
+      "page-size": {
+        type: "string",
+        description: "PDF: paper page, slide (default, the 16:9 canvas), a3|a4|a5|letter|legal, or <w>x<h><mm|in> like 210x297mm",
+        valueHint: "a4",
+      },
+      orientation: { type: "string", description: "PDF: paper orientation (default landscape)", valueHint: "landscape|portrait" },
+      margin: { type: "string", description: `PDF: paper margin on every side (default ${DEFAULT_PAPER_MARGIN})`, valueHint: "10mm" },
+      json: { type: "boolean", description: "machine-readable JSON output (default when piped)" },
     },
-    scale: { type: "string", description: "PNG, PDF: device scale factor", valueHint: "2" },
-    width: { type: "string", description: "PNG, PDF: render width in px", valueHint: "1280" },
-    quality: { type: "string", description: "PNG, PDF: image quality", valueHint: "92" },
-    raster: { type: "boolean", description: "PDF: rasterize pages instead of vector (selectable) text" },
-    "page-size": {
-      type: "string",
-      description: "PDF: paper page, slide (default, the 16:9 canvas), a3|a4|a5|letter|legal, or <w>x<h><mm|in> like 210x297mm",
-      valueHint: "a4",
-    },
-    orientation: { type: "string", description: "PDF: paper orientation (default landscape)", valueHint: "landscape|portrait" },
-    margin: { type: "string", description: `PDF: paper margin on every side (default ${DEFAULT_PAPER_MARGIN})`, valueHint: "10mm" },
-    json: { type: "boolean", description: "machine-readable JSON output (default when piped)" },
-  },
-  async run({ args }) {
-    const json = wantsJson(args.json);
-    try {
-      // Deck targeting: a leading positional, else --dir, else cwd.
-      const target = args.deck ?? args.dir ?? ".";
-      const out = args.out;
-      const format = inferFormat(args.format, out);
-      if (format === "pptx") {
-        await exportPptxCommand(target, out, args, json);
-        return;
+    async run({ args }) {
+      const json = wantsJson(args.json);
+      try {
+        // Deck targeting: a leading positional, else --dir, else cwd.
+        const target = args.deck ?? args.dir ?? ".";
+        const out = args.out;
+        const format = inferFormat(args.format, out);
+        if (format === "pptx") {
+          if (!opts.pptx) throw new CliError("this export command cannot write PPTX", { code: "pptx_unavailable", hint: "run the export through the liebstoeckel CLI: liebstoeckel export --dir <deck> --format pptx" });
+          await opts.pptx(target, out, args, json);
+          return;
+        }
+        await exportPicturesCommand(target, out, format, args, json);
+      } catch (e) {
+        fail(json, exportFailure(e));
       }
-      await exportPicturesCommand(target, out, format, args, json);
-    } catch (e) {
-      fail(json, exportFailure(e));
-    }
-  },
-});
-
-type ExportArgs = Record<string, unknown> & { slides?: string; scale?: string; width?: string; quality?: string; raster?: boolean; "page-size"?: string; orientation?: string; margin?: string };
-
-async function exportPptxCommand(target: string, out: string | undefined, args: ExportArgs, json: boolean): Promise<void> {
-  const flag = pptxFlagError(args);
-  if (flag) throw flag;
-  const { exportPptx, isBuiltDeck, PptxExportError, reportLines } = await import("@liebstoeckel/pptx/cli");
-  if (isBuiltDeck(target)) {
-    throw new CliError(`${target} is a built deck; the PPTX export reads the deck's source (its layouts, parts, ids and notes)`, { code: "pptx_needs_source", hint: "pass the deck folder: liebstoeckel export --dir <deck> --format pptx" });
-  }
-  const dir = resolve(target);
-  process.stderr.write(`▶  exporting ${basename(dir)} → PPTX\n`);
-  let drew = false;
-  const renderer = chromiumRenderer(async () => (await withLogToStderr(true, () => resolveDeckHtml(dir))).html, {
-    onSlide: (i, n) => {
-      drew = true;
-      process.stderr.write(`\r   picture ${i + 1}/${n}   `);
     },
   });
-  try {
-    const result = await withLogToStderr(json, () => exportPptx({ dir, ...(out ? { out } : {}), ...(args.slides ? { slides: slideSpec(args.slides)! } : {}), renderer }));
-    if (drew) process.stderr.write("\n");
-    if (json) console.log(JSON.stringify(result.report));
-    else for (const line of reportLines(result.report)) console.log(line);
-  } catch (e) {
-    if (e instanceof PptxExportError) throw new CliError(e.message, { code: e.code, hint: e.hint, exit: e.code === "no_slides_matched" ? 2 : 1 });
-    throw e;
-  }
 }
+
+export const exportCommand = exportCommandWith();
+
+export type ExportArgs = Record<string, unknown> & { slides?: string; scale?: string; width?: string; quality?: string; raster?: boolean; "page-size"?: string; orientation?: string; margin?: string };
 
 async function exportPicturesCommand(target: string, out: string | undefined, format: ExportFormat, args: ExportArgs, json: boolean): Promise<void> {
   // PNG writes one file per slide into a directory; a `.png`-looking `-o` is almost

@@ -48,7 +48,6 @@
   "dependencies": {
     "@liebstoeckel/build": "workspace:^",
     "@liebstoeckel/engine": "workspace:^",
-    "@liebstoeckel/pptx": "workspace:^",
     "citty": "^0.2.2",
     "playwright-core": "1.60.0"
   }
