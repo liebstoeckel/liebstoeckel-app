@@ -318,7 +318,36 @@ function closure(pkg: PackageReader, rels: readonly Rel[], ids: Iterable<string>
 }
 
 function carry(c: Ctx, src: string, el: XmlEl, rels: readonly Rel[]): CarriedPart {
-  return { xml: rawElement(src, el), rels: closure(c.pkg, rels, rIdsIn(el), new Map()) };
+  const ids = rIdsIn(el);
+  for (const id of diagramDrawingIds(c.pkg, rels, ids)) ids.add(id);
+  return { xml: rawElement(src, el), rels: closure(c.pkg, rels, ids, new Map()) };
+}
+
+/** The relationships of the holding part that a SmartArt graphic's data reaches outside the
+ *  relationships namespace: its data part names the drawing that caches the graphic's shapes
+ *  by a plain `relId` on its `dataModelExt`, an id of the part that holds the graphic frame.
+ *  Without it, a carried graphic goes out with nothing for an application to draw. */
+function diagramDrawingIds(pkg: PackageReader, rels: readonly Rel[], ids: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (const id of ids) {
+    const r = relOf(rels, id);
+    if (r?.type !== REL.diagramData || !r.part) continue;
+    let root: XmlEl;
+    try {
+      root = pkg.xml(r.part).root;
+    } catch {
+      continue;
+    }
+    const walk = (e: XmlEl) => {
+      if (/(^|:)dataModelExt$/.test(e.name)) {
+        const v = attr(e, "relId");
+        if (v && relOf(rels, v)) out.push(v);
+      }
+      for (const ch of e.children) if (typeof ch !== "string") walk(ch);
+    };
+    walk(root);
+  }
+  return out;
 }
 
 // ---- charts ----

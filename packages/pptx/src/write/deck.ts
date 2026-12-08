@@ -106,7 +106,23 @@ function chartRel(c: SlideCtx, chart: ChartModel): string {
 function writeCarried(c: SlideCtx, cp: CarriedPart, written = new Map<object, string>()): string {
   const ids = new Map<string, string>();
   for (const rel of cp.rels) ids.set(rel.id, relateCarried(c.pkg, c.part, rel, written, null));
+  // A SmartArt graphic's data names its drawing by an id of this slide's relationships (a
+  // plain `relId`, outside the relationships namespace): its copy here names the new one.
+  for (const rel of cp.rels) {
+    if (rel.type !== REL.diagramData || "external" in rel.target) continue;
+    const name = written.get(rel.target.part);
+    const part = name ? c.pkg.parts.get(name) : undefined;
+    if (!part) continue;
+    const xml = typeof part.data === "string" ? part.data : new TextDecoder().decode(part.data);
+    const next = renumberDrawingRef(xml, ids);
+    if (next !== xml) part.data = next;
+  }
   return renumber(cp.xml, ids);
+}
+
+/** A diagram data part's `relId` on its `dataModelExt` renamed by `ids`. */
+export function renumberDrawingRef(xml: string, ids: ReadonlyMap<string, string>): string {
+  return xml.replace(/(<(?:[\w.-]+:)?dataModelExt\b[^>]*?\srelId\s*=\s*)(["'])([^"']*)\2/g, (m, head: string, q: string, v: string) => (ids.has(v) ? `${head}${q}${ids.get(v)}${q}` : m));
 }
 
 function relateCarried(pkg: PackageWriter, from: string, rel: CarriedRel, written: Map<object, string>, keepId: string | null): string {

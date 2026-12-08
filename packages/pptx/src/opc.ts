@@ -26,6 +26,7 @@ export const REL = {
   hyperlink: `${R}/hyperlink`,
   customXml: `${R}/customXml`,
   customXmlProps: `${R}/customXmlProps`,
+  diagramData: `${R}/diagramData`,
 } as const;
 
 const PML = "application/vnd.openxmlformats-officedocument.presentationml";
