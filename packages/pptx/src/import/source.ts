@@ -15,7 +15,7 @@ import type { BrandModel, CarriedItem, ChartItem, ChartModel, Color, Item, Parag
 import { EMU_PER_PX } from "../emu";
 import { sha256 } from "../ids";
 import { CHART_BINDINGS, SPARKLINE_BINDING, type ChartBinding } from "../spec/charts";
-import { layerLiteral, type LayerItemSpec } from "../spec/layer";
+import { layerLiteral, visibleSeparators, type LayerItemSpec } from "../spec/layer";
 import { headingPx, LAYOUTS, quotePx } from "../source/layouts";
 import { LOOK_STYLE, RADIUS_PX, TEXT_PX, WEIGHT_PX, textHeight } from "../source/layer";
 import { pictureSize, placePicture } from "../source/pictures";
@@ -37,6 +37,8 @@ export interface SlideOut {
   items: Item[];
   notes: string;
   hidden: boolean;
+  /** The backdrop look it shows, when it is not the deck's first (`backdropProps`). */
+  look?: string;
 }
 
 /** What the slides of one import share: the brand (for the nearest tone), the pictures
@@ -92,19 +94,27 @@ export function markupOf(p: Paragraph): string {
     runs.push({ text: m[2], marks: { ...r.marks } });
     if (m[3]) runs.push({ text: m[3], marks: {} });
   }
-  return serialiseRich(runs as Parameters<typeof serialiseRich>[0]);
+  // A line break inside the paragraph is the markup's U+2028, so it stays one (a "\n" is
+  // the next paragraph).
+  return serialiseRich(runs.map((r) => ({ ...r, text: r.text.replace(/\n/g, LINE_BREAK) })) as Parameters<typeof serialiseRich>[0]);
 }
+
+/** U+2028 (LINE SEPARATOR), the markup's line break inside a paragraph. */
+const LINE_BREAK = "\u2028";
 /** Paragraphs as a text value, one line each. */
 export const textOf = (paras: readonly Paragraph[]): string => paras.map(markupOf).join("\n");
 
 /** Points and their detail lines as a layout's bullets. */
 export function bulletsOf(paras: readonly Paragraph[], dropEmpty: boolean): Array<string | { text: string; detail?: string }> {
   const out: Array<string | { text: string; detail?: string }> = [];
+  // A list whose points all sit one level in (a foreign file's content placeholder often
+  // starts there) is a list of points, not one point and its details.
+  const top = dropEmpty && paras.length && paras.every((p) => p.level === 1) ? 1 : 0;
   for (const p of paras) {
     const t = markupOf(p);
     if (dropEmpty && !plain(t).trim()) continue;
     const last = out[out.length - 1];
-    if (p.level === 1 && last !== undefined) {
+    if (p.level > top && last !== undefined) {
       if (typeof last === "string") out[out.length - 1] = { text: last, detail: t };
       else last.detail = last.detail ? `${last.detail}\n${t}` : t;
     } else out.push(t);
@@ -609,7 +619,15 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
       if (st.align) o.align = st.align;
       if (st.bold !== undefined) o.bold = st.bold;
       if (st.italic !== undefined) o.italic = st.italic;
-      if (Object.keys(o).length) parts[v.part] = o;
+      if (!Object.keys(o).length) continue;
+      if (s.foreign && layout === "BulletsSlide" && v.part === "bullets") {
+        // The layout places its list as `list` and styles each point's text on its own.
+        const { x, y, w, h, ...text } = o;
+        const place = Object.fromEntries(Object.entries({ x, y, w, h }).filter(([, n]) => n !== undefined));
+        if (Object.keys(place).length) parts.list = place;
+        const count = (props.find(([n]) => n === "bullets")?.[1] as unknown[] | undefined)?.length ?? 0;
+        if (Object.keys(text).length) for (let i = 0; i < count; i++) parts[`bullets.${i}`] = { ...text };
+      } else parts[v.part] = o;
     }
     if (Object.keys(parts).length) put("parts", parts);
   }
@@ -623,7 +641,7 @@ const componentName = (id: string) => `Slide${id.replace(/[^A-Za-z0-9]+(.)?/g, (
 /** A value as a JSX attribute: a JSON literal, or our own code. */
 function attrLine(name: string, v: Value, indent: string): string {
   if (isCode(v)) return `${indent}${name}={${v.code}}\n`;
-  return `${indent}${name}={${JSON.stringify(v, null, 2)!.split("\n").join(`\n${indent}`)}}\n`;
+  return `${indent}${name}={${visibleSeparators(JSON.stringify(v, null, 2)!).split("\n").join(`\n${indent}`)}}\n`;
 }
 
 /** One slide as its deck source. */
@@ -647,6 +665,76 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
   for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
   for (const b of ctx.charts.values()) imports.push(`import { ${b.component} } from "${b.module}";`);
   const notes = s.notes ? `export const notes = ${JSON.stringify(s.notes)};\n\n` : "";
-  const text = `${imports.join("\n")}\n\n${notes}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
+  const look = s.look ? `export const backdropProps = { look: ${JSON.stringify(s.look)} };\n\n` : "";
+  const text = `${imports.join("\n")}\n\n${notes}${look}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
   return { file, text, simplified: ctx.simplified, carried: ctx.carried };
+}
+
+// ---- the backdrop ----
+
+/** One look of an imported deck's backdrop: what a slide layout of the file (with its
+ *  master) draws under its slides' content. */
+export interface BackdropLook {
+  /** The name slides pick it by (`backdropProps`), letters, digits and hyphens. */
+  name: string;
+  /** The ground, `#rrggbb`, over the whole canvas. */
+  ground: string;
+  /** A background picture, stretched over the slide's area. */
+  picture?: Picture;
+  /** The drawing, on the canvas (EMU), in drawing order. */
+  items: Item[];
+}
+
+export interface BackdropWritten {
+  text: string;
+  simplified: string[];
+  /** Elements of the drawing nothing could draw, left out of the backdrop. */
+  left: string[];
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** The backdrop component of an imported deck: one look per slide layout of the file that
+ *  draws something of its own, the first the one a slide without `backdropProps` shows.
+ *  `area`: where the file's slide sits on the canvas (a 4:3 slide is fitted and centred),
+ *  in canvas pixels. Values from the file are written as JSON literals only. */
+export function backdropSource(looks: readonly BackdropLook[], area: { x: number; y: number; w: number; h: number }, env: WriteEnv): BackdropWritten {
+  const ctx = new SlideCtx({ id: "backdrop", layout: null, own: false, parts: [], items: [], notes: "", hidden: false }, env);
+  const left: string[] = [];
+  const bodies = looks.map((l, k) => {
+    // What only DeckCraft draws comes in as its picture, or stays out: a marked box has no
+    // place in a backdrop.
+    const items = l.items.flatMap((it): Item[] => {
+      if (it.kind !== "carried") return [it];
+      const pic = it.picture ?? env.drawCarried?.("backdrop", it) ?? null;
+      if (!pic) {
+        left.push(it.why);
+        return [];
+      }
+      return [{ ...it, picture: pic }];
+    });
+    const layer = layerSpecs(items, ctx).map((x) => ({ ...x, behind: undefined }));
+    const pic = l.picture ? ctx.picture(l.picture, `${l.name}-background`) : null;
+    const lines = [`    <div style={{ position: "absolute", inset: 0, background: ${JSON.stringify(l.ground)} }}>`];
+    if (pic) lines.push(`      <img src={${pic}} alt="" style={{ position: "absolute", left: ${r2(area.x)}, top: ${r2(area.y)}, width: ${r2(area.w)}, height: ${r2(area.h)} }} />`);
+    if (layer.length) lines.push(`      <Layer items={${layerLiteral(layer as LayerItemSpec[], "      ")}} />`);
+    lines.push("    </div>");
+    return `function Look${k + 1}() {\n  return (\n${lines.join("\n")}\n  );\n}\n`;
+  });
+  const imports = [`import { Layer } from "@liebstoeckel/components";`];
+  for (const [path, binding] of ctx.pictures) imports.push(`import ${binding} from "../${path}";`);
+  for (const b of ctx.charts.values()) imports.push(`import { ${b.component} } from "${b.module}";`);
+  const map = looks.map((l, k) => `  ${JSON.stringify(l.name)}: Look${k + 1},`).join("\n");
+  const text =
+    `${imports.join("\n")}\n\n` +
+    `// The imported presentation's masters and slide layouts: the ground and the drawing each\n` +
+    `// layout shows under its slides, drawn once for every slide that uses it. A slide shows the\n` +
+    `// first look unless it names another: export const backdropProps = { look: "<name>" }.\n\n` +
+    `${bodies.join("\n")}\n` +
+    `const LOOKS: Record<string, typeof Look1> = {\n${map}\n};\n\n` +
+    `export default function Backdrop({ look }: { look?: string; still?: boolean; slide?: number }) {\n` +
+    `  const Look = (look !== undefined && LOOKS[look]) || Look1;\n` +
+    `  return <Look />;\n` +
+    `}\n`;
+  return { text, simplified: ctx.simplified, left };
 }

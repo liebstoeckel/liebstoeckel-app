@@ -1,5 +1,6 @@
 // Pictures of carried elements, drawn by DeckCraft's headless CLI when it is on the PATH
-// (as Chromium draws carried slides on export). Every carried element of the file goes on a
+// (as Chromium draws carried slides on export). Every carried element of the file (on a slide,
+// or on a master or slide layout for the backdrop) goes on a
 // slide of its own in one file of ours, DeckCraft draws them all in one run, and each is
 // cut out where it sits. Without the CLI, or when it fails, an element has no picture and
 // the import marks its place instead.
@@ -7,7 +8,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CarriedItem, DeckModel, Picture, SlideModel } from "../model";
+import type { CarriedItem, DeckModel, Item, Picture, SlideModel } from "../model";
 import { CANVAS_PX, EMU_PER_PX } from "../emu";
 import { writePptx } from "../write/deck";
 import { cropRaster, readPng, writePng, type Raster } from "./png";
@@ -46,7 +47,9 @@ function uniform(r: Raster): boolean {
 
 function drawAll(bin: string, deck: DeckModel, timeoutMs: number): Map<CarriedItem, Picture | null> {
   const out = new Map<CarriedItem, Picture | null>();
-  const items = deck.slides.flatMap((s) => s.items.filter((i): i is CarriedItem => i.kind === "carried" && !!i.part && i.frame.w !== 0 && i.frame.h !== 0));
+  const drawable = (i: Item): i is CarriedItem => i.kind === "carried" && !!i.part && i.frame.w !== 0 && i.frame.h !== 0;
+  // The slides' carried elements, and those of the layouts' drawing (the backdrop's).
+  const items = [...deck.slides.flatMap((s) => s.items.filter(drawable)), ...deck.layouts.flatMap((l) => (l.drawing ?? []).filter(drawable))];
   if (!items.length) return out;
   const slides: SlideModel[] = items.map((it, k) => ({ id: `carried-${k + 1}`, layout: null, parts: [], items: [{ ...it, id: "part" }], hidden: false, notes: "" }));
   const model: DeckModel = { ...deck, layouts: [], sections: [], slides };

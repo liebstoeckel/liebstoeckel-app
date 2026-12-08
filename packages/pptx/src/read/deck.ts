@@ -137,6 +137,11 @@ interface Ctx {
   pkg: PackageReader;
   brand: BrandModel;
   clrMap: Record<string, string>;
+  /** Another master's own colour scheme (slot to `RRGGBB`), when its theme is not the
+   *  deck's: its scheme colours are read as their colours, not as the brand's tones. */
+  scheme?: Record<string, string>;
+  /** The theme's background fills (`a:bgFillStyleLst`), for a background by reference. */
+  bgFills?: XmlEl[];
   notes: string[];
   /** Whether a chart is one the reader's caller keeps as a chart (else it is carried). */
   coreChart?: (chart: ChartModel) => boolean;
@@ -148,6 +153,11 @@ function colorOf(fill: XmlEl | undefined, c: Ctx): Color | null {
     return a === undefined ? col : { ...col, alpha: a };
   };
   const sch = kid(fill, "a:schemeClr");
+  if (sch && c.scheme) {
+    const v = attr(sch, "val") ?? "";
+    const h = c.scheme[c.clrMap[v] ?? v] ?? c.scheme[v];
+    if (h) return withAlpha(toneOfHex(h, c.brand), sch);
+  }
   if (sch) return withAlpha(toneOfSlot(attr(sch, "val") ?? "", c.brand, c.clrMap), sch);
   const rgb = kid(fill, "a:srgbClr");
   if (rgb) return withAlpha(toneOfHex(attr(rgb, "val") ?? "", c.brand), rgb);
@@ -383,7 +393,9 @@ interface Found {
   part?: PartValue;
 }
 
-function readSlide(c: Ctx, part: string, layout: LayoutModel | null) {
+/** The elements of a slide's shape tree. `drawing`: a master's or layout's tree, read for
+ *  what it draws on its slides (its placeholders are left out: they hold no slide's text). */
+function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = false) {
   const { root, src } = c.pkg.xml(part);
   const rels = c.pkg.rels(part);
   const cSld = kid(root, "p:cSld");
@@ -399,6 +411,7 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null) {
     const name = attr(cNvPr, "name") ?? "";
     const shape = intAttr(cNvPr, "id") ?? 0;
     const ph = kid(kid(nvEl, "p:nvPr"), "p:ph");
+    if (drawing && ph) continue;
     const holder = ph && layout ? layout.placeholders.find((p) => (attr(ph, "type") === "title" || attr(ph, "type") === "ctrTitle" ? p.type === attr(ph, "type") : p.idx === (intAttr(ph, "idx") ?? -1) && p.type !== "title" && p.type !== "ctrTitle")) : undefined;
     const frameEl = kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm");
     const frame = rectOf(frameEl);
@@ -520,6 +533,7 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null) {
     }
     const cw = carriedWhy.find((x) => x.el === el);
     if (!cw) continue;
+    if (drawing && kid(kid(kids(el).find((k) => k.name.startsWith("p:nv")), "p:nvPr"), "p:ph")) continue;
     const nvEl = kids(el).find((k) => k.name.startsWith("p:nv"));
     const cNvPr = kid(nvEl, "p:cNvPr");
     const frame = rectOf(kid(kid(el, "p:spPr"), "a:xfrm") ?? kid(el, "p:xfrm") ?? kid(kid(el, "p:grpSpPr"), "a:xfrm")) ?? { x: 0, y: 0, w: 0, h: 0 };
@@ -560,6 +574,17 @@ function notesOf(c: Ctx, rels: readonly Rel[]): string {
 function backgroundOf(c: Ctx, bg: XmlEl | undefined, rels: readonly Rel[]): { color?: Color; picture?: Picture } | "carry" | null {
   if (!bg) return null;
   const pr = kid(bg, "p:bgPr");
+  const ref = kid(bg, "p:bgRef");
+  if (!pr && ref) {
+    // A fill of the theme's background styles (1001 and up) in the colour the reference
+    // names: read when that fill is a plain colour.
+    const fill = c.bgFills?.[(intAttr(ref, "idx") ?? 0) - 1001];
+    if (fill?.name === "a:solidFill") {
+      const col = colorOf(ref, c);
+      if (col) return { color: col };
+    }
+    return "carry";
+  }
   if (!pr) return "carry";
   const solid = kid(pr, "a:solidFill");
   if (solid) {
@@ -603,7 +628,6 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   // The master: its theme, colour map, styles and background.
   const masterRel = relOf(presRels, attr(path(pres, "p:sldMasterIdLst", "p:sldMasterId"), "r:id"));
   if (!masterRel?.part) throw new PptxError("the presentation has no slide master");
-  if (kids(kid(pres, "p:sldMasterIdLst"), "p:sldMasterId").length > 1) notes.push("the file has more than one slide master; the first is read as the deck's");
   const masterPart = masterRel.part;
   const { root: master } = pkg.xml(masterPart);
   const masterRels = pkg.rels(masterPart);
@@ -654,63 +678,122 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     fonts: { heading, body, mono: mt?.mono ?? "monospace" },
     typeScale: { title: pxOf("p:titleStyle", "a:lvl1pPr") ?? 44, body: bodyPx, detail: pxOf("p:bodyStyle", "a:lvl2pPr") ?? bodyPx, kicker: mt?.kicker ?? Math.round(bodyPx * 0.6) },
   };
-  const c: Ctx = { pkg, brand, clrMap, notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
+  const foreign = !manifest;
+  const schemeOf = (th: XmlEl | null) => {
+    const out: Record<string, string> = {};
+    for (const slot of kids(path(th, "a:themeElements", "a:clrScheme"))) {
+      const v = hex6(attr(kid(slot, "a:srgbClr"), "val")) ?? hex6(attr(kid(slot, "a:sysClr"), "lastClr"));
+      if (v) out[slot.name.replace(/^a:/, "")] = v;
+    }
+    return out;
+  };
+  const bgFills = (th: XmlEl | null) => kids(path(th, "a:themeElements", "a:fmtScheme", "a:bgFillStyleLst"));
+  const c: Ctx = { pkg, brand, clrMap, bgFills: bgFills(theme), notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
   const mbg = backgroundOf(c, kid(kid(master, "p:cSld"), "p:bg"), masterRels);
   const backdrop: DeckModel["backdrop"] = { color: mbg && mbg !== "carry" && mbg.color ? mbg.color : { rgb: brand.bg } };
   if (mbg && mbg !== "carry" && mbg.picture) backdrop.picture = mbg.picture;
   if (mbg === "carry") notes.push("the master's background is drawn in a way the core does not read; its colour is the brand's ground");
 
-  // The master's own places: a layout's placeholder without a frame of its own sits where
-  // the master's of its kind does.
-  const masterFrames = new Map<string, Rect>();
-  for (const sp of kids(path(master, "p:cSld", "p:spTree"), "p:sp")) {
-    const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
-    const frame = rectOf(path(sp, "p:spPr", "a:xfrm"));
-    if (!ph || !frame) continue;
-    const t = attr(ph, "type") ?? "body";
-    const kind = t === "ctrTitle" || t === "title" ? "title" : t === "obj" || t === "subTitle" || t === "pic" || t === "chart" ? "body" : t;
-    if (!masterFrames.has(kind)) masterFrames.set(kind, frame);
-  }
-
-  // Layouts, in the master's order.
+  // Layouts, in the order of their masters and of each master's list. A file of ours has
+  // one master; another application's may have several, each with its own theme, colour
+  // map, text styles, places, background and drawing, which its layouts inherit.
   const layouts: LayoutModel[] = [];
   const layoutByPart = new Map<string, LayoutModel | null>();
-  for (const lid of kids(kid(master, "p:sldLayoutIdLst"), "p:sldLayoutId")) {
-    const r = relOf(masterRels, attr(lid, "r:id"));
-    if (!r?.part) continue;
-    const { root: lay } = pkg.xml(r.part);
-    const name = cap(attr(kid(lay, "p:cSld"), "name"), 64) || "Layout";
-    if (name === BLANK_LAYOUT) {
-      layoutByPart.set(r.part, null);
-      continue;
+  /** Each layout's reading context: its master's colours. */
+  const layoutCtx = new Map<LayoutModel, Ctx>();
+  const names = new Set<string>();
+  const masterParts = kids(kid(pres, "p:sldMasterIdLst"), "p:sldMasterId").flatMap((m) => relOf(presRels, attr(m, "r:id"))?.part ?? []);
+  masterParts.forEach((mPart, mi) => {
+    if (mi > 0 && !foreign) return;
+    const mRoot = mi === 0 ? master : pkg.xml(mPart).root;
+    const mRels = mi === 0 ? masterRels : pkg.rels(mPart);
+    let mc = c;
+    if (mi > 0) {
+      const tRel = relByType(mRels, REL.theme);
+      const th = tRel?.part ? pkg.xml(tRel.part).root : null;
+      const own = schemeOf(th);
+      const map: Record<string, string> = { ...kid(mRoot, "p:clrMap")?.attrs };
+      mc = { ...c, clrMap: map, bgFills: bgFills(th), ...(JSON.stringify(own) !== JSON.stringify(scheme) || JSON.stringify(map) !== JSON.stringify(clrMap) ? { scheme: own } : {}) };
     }
-    const placeholders: PlaceholderModel[] = [];
-    for (const sp of kids(path(lay, "p:cSld", "p:spTree"), "p:sp")) {
+    const mBg = mi === 0 ? mbg : backgroundOf(mc, kid(kid(mRoot, "p:cSld"), "p:bg"), mRels);
+
+    // The master's text styles: what a layout's placeholder draws where it states nothing
+    // (read for another application's file; a file of ours states every level).
+    const mts = kid(mRoot, "p:txStyles");
+    const titleStyle = styleOf(path(mts, "p:titleStyle", "a:lvl1pPr"), mc);
+    const bodyStyles = [styleOf(path(mts, "p:bodyStyle", "a:lvl1pPr"), mc), styleOf(path(mts, "p:bodyStyle", "a:lvl2pPr"), mc)] as const;
+    const mBodyPx = bodyStyles[0].size ?? bodyPx;
+
+    // The master's own places: a layout's placeholder without a frame of its own sits where
+    // the master's of its kind does.
+    const masterFrames = new Map<string, Rect>();
+    const masterAnchors = new Map<string, string>();
+    for (const sp of kids(path(mRoot, "p:cSld", "p:spTree"), "p:sp")) {
       const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
-      if (!ph) continue;
-      // A content placeholder (`obj`, or no type) holds text like a body.
-      const raw = attr(ph, "type") ?? "body";
-      const frame = rectOf(path(sp, "p:spPr", "a:xfrm")) ?? masterFrames.get(raw === "ctrTitle" || raw === "title" ? "title" : "body");
-      if (!frame) continue;
-      const type = (raw === "obj" ? "body" : raw) as PlaceholderModel["type"];
-      if (!["title", "ctrTitle", "subTitle", "body", "pic", "chart"].includes(type)) continue;
-      const lv = levelsOf(path(sp, "p:txBody", "a:lstStyle"), c);
-      const l0 = full(lv[0] ?? {}, { size: bodyPx, font: "body" });
-      const levels: PlaceholderModel["levels"] = lv[1] ? [l0, full(lv[1], { size: l0.size, font: l0.font })] : [l0];
-      const prompt = textOf(path(sp, "p:txBody", "a:p"));
-      const p: PlaceholderModel = { part: itemId(attr(path(sp, "p:nvSpPr", "p:cNvPr"), "name")) ?? `${type}${intAttr(ph, "idx") ?? 0}`, type, idx: type === "title" || type === "ctrTitle" ? 0 : (intAttr(ph, "idx") ?? 0), frame, levels };
-      if (prompt) p.prompt = prompt;
+      const frame = rectOf(path(sp, "p:spPr", "a:xfrm"));
+      if (!ph || !frame) continue;
+      const t = attr(ph, "type") ?? "body";
+      const kind = t === "ctrTitle" || t === "title" ? "title" : t === "obj" || t === "subTitle" || t === "pic" || t === "chart" ? "body" : t;
+      if (!masterFrames.has(kind)) masterFrames.set(kind, frame);
       const anchor = attr(path(sp, "p:txBody", "a:bodyPr"), "anchor");
-      if (anchor === "ctr" || anchor === "b") p.anchor = anchor;
-      placeholders.push(p);
+      if (anchor && !masterAnchors.has(kind)) masterAnchors.set(kind, anchor);
     }
-    const lt = attr(lay, "type") ?? "";
-    const model: LayoutModel = { name, type: (LAYOUT_TYPES as readonly string[]).includes(lt) ? (lt as LayoutType) : lt === "tx" ? "obj" : "cust", placeholders };
-    const lbg = backgroundOf(c, kid(kid(lay, "p:cSld"), "p:bg"), pkg.rels(r.part));
-    if (lbg && lbg !== "carry") model.background = lbg;
-    layouts.push(model);
-    layoutByPart.set(r.part, model);
-  }
+    // What the master draws on every slide (another application's file).
+    const named = (items: Item[], prefix: string) => items.map((it, k) => ({ ...it, id: `layer.${prefix}${k + 1}` }) as Item);
+    const mDrawing = foreign ? named(readSlide(mc, mPart, null, true).found.flatMap((f) => (f.item ? [f.item] : [])), `m${mi + 1}-`) : [];
+
+    for (const lid of kids(kid(mRoot, "p:sldLayoutIdLst"), "p:sldLayoutId")) {
+      const r = relOf(mRels, attr(lid, "r:id"));
+      if (!r?.part || layoutByPart.has(r.part)) continue;
+      const { root: lay } = pkg.xml(r.part);
+      let name = cap(attr(kid(lay, "p:cSld"), "name"), 64) || "Layout";
+      if (name === BLANK_LAYOUT && !foreign) {
+        layoutByPart.set(r.part, null);
+        continue;
+      }
+      // Names are a layout's key: another master's layout of the same name is told apart.
+      if (names.has(name) || name === BLANK_LAYOUT) for (let k = 2; names.has(name) || name === BLANK_LAYOUT; k++) name = `${cap(attr(kid(lay, "p:cSld"), "name"), 58) || "Layout"} (${k})`;
+      names.add(name);
+      const placeholders: PlaceholderModel[] = [];
+      for (const sp of kids(path(lay, "p:cSld", "p:spTree"), "p:sp")) {
+        const ph = path(sp, "p:nvSpPr", "p:nvPr", "p:ph");
+        if (!ph) continue;
+        // A content placeholder (`obj`, or no type) holds text like a body.
+        const raw = attr(ph, "type") ?? "body";
+        const frame = rectOf(path(sp, "p:spPr", "a:xfrm")) ?? masterFrames.get(raw === "ctrTitle" || raw === "title" ? "title" : "body");
+        if (!frame) continue;
+        const type = (raw === "obj" ? "body" : raw) as PlaceholderModel["type"];
+        if (!["title", "ctrTitle", "subTitle", "body", "pic", "chart"].includes(type)) continue;
+        const lv = levelsOf(path(sp, "p:txBody", "a:lstStyle"), mc);
+        const isTitle = type === "title" || type === "ctrTitle";
+        // Another application's layout inherits what it leaves out from its master's styles.
+        const inherit = (k: 0 | 1): Partial<TextStyle> => (!foreign ? {} : isTitle ? (k === 0 ? titleStyle : {}) : { ...bodyStyles[k] });
+        const l0 = full({ ...inherit(0), ...(lv[0] ?? {}) }, { size: isTitle && foreign ? (titleStyle.size ?? 44) : mBodyPx, font: isTitle && foreign ? "heading" : "body" });
+        const l1 = lv[1] ?? (foreign && !isTitle && Object.keys(bodyStyles[1]).length ? {} : undefined);
+        const levels: PlaceholderModel["levels"] = l1 ? [l0, full({ ...inherit(1), ...l1 }, { size: l0.size, font: l0.font })] : [l0];
+        const prompt = textOf(path(sp, "p:txBody", "a:p"));
+        const p: PlaceholderModel = { part: itemId(attr(path(sp, "p:nvSpPr", "p:cNvPr"), "name")) ?? `${type}${intAttr(ph, "idx") ?? 0}`, type, idx: type === "title" || type === "ctrTitle" ? 0 : (intAttr(ph, "idx") ?? 0), frame, levels };
+        if (prompt) p.prompt = prompt;
+        const anchor = attr(path(sp, "p:txBody", "a:bodyPr"), "anchor") ?? (foreign ? masterAnchors.get(isTitle ? "title" : "body") : undefined);
+        if (anchor === "ctr" || anchor === "b") p.anchor = anchor;
+        placeholders.push(p);
+      }
+      const lt = attr(lay, "type") ?? "";
+      const model: LayoutModel = { name, type: (LAYOUT_TYPES as readonly string[]).includes(lt) ? (lt as LayoutType) : lt === "tx" ? "obj" : "cust", placeholders };
+      const lbg = backgroundOf(mc, kid(kid(lay, "p:cSld"), "p:bg"), pkg.rels(r.part));
+      if (lbg && lbg !== "carry") model.background = lbg;
+      else if (foreign && !lbg && mBg && mBg !== "carry") model.background = mBg;
+      if (foreign) {
+        const own = named(readSlide(mc, r.part, null, true).found.flatMap((f) => (f.item ? [f.item] : [])), `l${layouts.length + 1}-`);
+        const drawing = [...(attr(lay, "showMasterSp") === "0" || attr(lay, "showMasterSp") === "false" ? [] : mDrawing), ...own];
+        if (drawing.length) model.drawing = drawing;
+      }
+      layouts.push(model);
+      layoutByPart.set(r.part, model);
+      layoutCtx.set(model, mc);
+    }
+  });
+  if (masterParts.length > 1 && !foreign) notes.push("the file has more than one slide master; the first is read as the deck's");
 
   // Slides: their carriers first, then their ids, then their content.
   const sldIds = kids(kid(pres, "p:sldIdLst"), "p:sldId").map((s) => ({ sldId: intAttr(s, "id") ?? 0, rel: relOf(presRels, attr(s, "r:id")) }));
@@ -744,7 +827,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     const m = match.id ? manifest?.slides.find((s) => s.id === match.id) ?? r.m : r.m;
     const layoutRel = relByType(r.rels, REL.slideLayout);
     const layout = layoutRel?.part ? (layoutByPart.get(layoutRel.part) ?? null) : null;
-    const read = readSlide(c, r.part, layout);
+    const sc = (layout && layoutCtx.get(layout)) ?? c;
+    const read = readSlide(sc, r.part, layout);
     const itemMatches = matchItems(
       match.id,
       read.found.map((f) => {
@@ -779,9 +863,10 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       if (item.kind === "carried") carriedReport.push({ id: iid, why: item.why });
     });
     const slide: SlideModel = { id, layout: layout?.name ?? null, parts, items, hidden: attr(r.root, "show") === "0" || attr(r.root, "show") === "false", notes: notesOf(c, r.rels) };
-    const bg = backgroundOf(c, kid(read.cSld, "p:bg"), r.rels);
+    if (foreign && (attr(r.root, "showMasterSp") === "0" || attr(r.root, "showMasterSp") === "false")) slide.hidesDrawing = true;
+    const bg = backgroundOf(sc, kid(read.cSld, "p:bg"), r.rels);
     const slideXml: NonNullable<SlideModel["slideXml"]> = {};
-    if (bg === "carry") slideXml.bg = carry(c, read.src, kid(read.cSld, "p:bg")!, r.rels);
+    if (bg === "carry") slideXml.bg = carry(sc, read.src, kid(read.cSld, "p:bg")!, r.rels);
     else if (bg) slide.background = bg;
     const tr = kid(r.root, "p:transition") ?? kids(r.root).find((k) => k.name.endsWith(":AlternateContent") && rawElement(read.src, k).includes("transition"));
     if (tr) slideXml.transition = carry(c, read.src, tr, r.rels);

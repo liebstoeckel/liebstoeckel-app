@@ -802,15 +802,29 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   any number) and sparklines become the registry's charts, added to `charts/` as
   [`add`](#add) would.
 - **The theme** becomes a brand proposal, `brands/<name>.ts`, applied through
-  `<Present brandThemes>`; adjust its tokens freely. A font the deck does not bundle stays
-  named, shows in the system font, and is reported as `font-missing`. A file exported from
-  a deck in a bundled brand gets that brand back.
-- **The background** of the slide master becomes the deck's backdrop: a picture becomes
-  `components/backdrop.tsx`, a colour the brand's ground.
+  `<Present brandThemes>`; adjust its tokens freely. A file exported from a deck in a
+  bundled brand gets that brand back.
+- **Fonts.** A font the deck does not bundle stays named first, so it shows where it is
+  installed. Behind it comes an open font with the same widths where one exists (Carlito
+  for Calibri, Caladea for Cambria, Arimo for Arial and Helvetica, Tinos for Times New
+  Roman, Cousine for Courier New), otherwise Carlito; the new deck gets that font as a
+  dependency and a `fonts.css` that bundles it. The report lists each such font as
+  `font-missing`, naming the fallback.
+- **Masters and slide layouts.** What a file's slide masters and slide layouts show under
+  their slides (the background, logos, bands, lines, pictures; not their placeholders)
+  becomes `components/backdrop.tsx`, drawn once for every slide on that layout rather than
+  copied onto each slide. Each distinct look is one function in it; a slide on another
+  look than the first says so with `export const backdropProps = { look: "<name>" }`. A
+  file with several masters keeps each master's colours and text styles. A slide that
+  hides its master's graphics gets a look with the background alone. When the whole file has one plain
+  coloured background, it becomes the brand's ground and there is no backdrop file.
 - **Sections** that start with a section header slide become `SectionSlide`s; other
   section names are kept for the next export.
 - **Slides of a different size** (4:3, for example) are fitted onto the 16:9 slide and
-  centred.
+  centred; the backdrop's ground fills the whole canvas and its pictures and graphics stay
+  within the slide's place.
+- **Line breaks** inside a paragraph (a soft return) stay line breaks in their paragraph:
+  the text holds a U+2028 (line separator), which the layouts draw as a break.
 - **Notes** become each slide's `notes`, hidden slides `{ slide: X, skip: true }`.
 
 **Carried elements.** An element the deck cannot express (a group, a table, a SmartArt
@@ -819,7 +833,8 @@ graphic, a rotated or 3-D shape, a video, a transition) keeps its XML in
 slide a picture of it stands in, drawn by [DeckCraft](https://github.com/storytold/deckcraft)'s
 command line (`deckcraft-cli`) when it is on the `PATH` (or named by
 `LIEBSTOECKEL_DECKCRAFT`); without it a marked box stands in, and the report says
-`no-renderer`. While the stand-in stays where it is, [`export --format pptx`](#export) puts
+`no-renderer`. Such an element on a master or a slide layout is drawn into the backdrop by
+DeckCraft as well; without it, it is left out of the backdrop and reported. While the stand-in stays where it is, [`export --format pptx`](#export) puts
 the original XML back; move, resize or replace it and the export writes what is there now.
 
 **Back into its deck.** A file exported from a deck carries the deck's id and a hash of

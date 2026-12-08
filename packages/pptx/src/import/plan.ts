@@ -5,9 +5,9 @@
 // `--dry` can show it and the caller decides.
 
 import { plainText } from "@liebstoeckel/components/markup";
-import type { BrandModel, CarriedItem, DeckModel, Item, LayoutModel, PartValue, Picture, SlideModel } from "../model";
-import { CANVAS_EMU } from "../emu";
-import { restoreCarried, slideId } from "../ids";
+import type { BrandModel, CarriedItem, Color, DeckModel, Item, LayoutModel, PartValue, Picture, SlideModel } from "../model";
+import { CANVAS_EMU, EMU_PER_PX } from "../emu";
+import { restoreCarried, sha256, slideId } from "../ids";
 import { keptFiles, KEPT_DIR, SLIDE_XML_KEYS } from "../carried";
 import type { CarriedEntry, CarriedReason, PptxReport, ReportFont, ReportSlide, ReportWarning } from "../report";
 import { countSlides } from "../report";
@@ -15,9 +15,9 @@ import type { ReadResult } from "../read/deck";
 import { slidePieces, stateHash } from "../state";
 import type { DeckSource } from "../source/deck";
 import type { ModelResult } from "../source/model";
-import { brandId, brandSource, bundledBrand, nearestBrand, sameBrand } from "./brand";
+import { brandId, brandSource, bundledBrand, nearestBrand, sameBrand, twinsCss, type Twin } from "./brand";
 import { mapLayout, type LayoutMap } from "./layouts";
-import { slideSource, type SlideOut, type WriteEnv } from "./source";
+import { backdropSource, slideSource, type BackdropLook, type SlideOut, type WriteEnv } from "./source";
 
 /** Why an import stops, with a stable code. */
 export class PptxImportError extends Error {
@@ -48,6 +48,9 @@ export interface ImportPlan {
   slides: PlannedSlide[];
   /** Registry items the slides use (`bar-chart`); the caller vendors the missing ones. */
   chartItems: string[];
+  /** npm packages the deck's files import (the open faces its brand falls back to), with
+   *  their ranges; the caller adds them to the deck's package.json. */
+  dependencies: Record<string, string>;
 }
 
 export interface PlanOptions {
@@ -139,7 +142,7 @@ function scaleItems(items: Item[], fit: Fit): Item[] {
 }
 
 /** The slide as ours: our layout and parts, the rest on its free layer. */
-function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit, ground: string | null = null): SlideOut {
+function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, maps: Map<string, LayoutMap | null>, scale: Fit, ground: string | null = null, brand?: BrandModel, size: { w: number; h: number } = CANVAS_EMU): SlideOut {
   const layout = s.layout ? (layouts.get(s.layout) ?? null) : null;
   const map = layout ? (maps.get(layout.name) ?? null) : null;
   const parts: PartValue[] = [];
@@ -173,18 +176,84 @@ function asOurs(s: SlideModel, id: string, layouts: Map<string, LayoutModel>, ma
     const it = partAsItem(v, layout, iid);
     if (it) extra.push(it);
   }
-  // A foreign slide's or layout's own background, behind everything on the free layer.
-  const bg = ground !== null ? (s.background ?? layout?.background) : undefined;
-  if (bg?.picture) extra.unshift({ kind: "picture", id: "layer.background", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: bg.picture, alt: "", behind: true });
-  else if (bg?.color && !("rgb" in bg.color && bg.color.rgb.toUpperCase() === ground!.toUpperCase())) extra.unshift({ kind: "shape", id: "layer.background", shape: "rect", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, fill: bg.color, stroke: null, weight: 0, radius: 0, behind: true });
+  // A foreign slide's own background, behind everything on its free layer, where it is not
+  // the ground of its look (its layout's background is the backdrop's).
+  const bg = ground !== null ? s.background : undefined;
+  const whole = { x: 0, y: 0, w: size.w, h: size.h };
+  if (bg?.picture) extra.unshift({ kind: "picture", id: "layer.background", frame: whole, picture: bg.picture, alt: "", behind: true });
+  else if (bg?.color && brand && hexOf(bg.color, brand) !== ground) extra.unshift({ kind: "shape", id: "layer.background", shape: "rect", frame: whole, fill: bg.color, stroke: null, weight: 0, radius: 0, behind: true });
   return { id, layout: map?.layout ?? null, own: !!map, ...(map && !map.own ? { foreign: true } : {}), parts, items: scaleItems([...extra, ...s.items], scale), notes: s.notes, hidden: s.hidden };
+}
+
+// ---- the backdrop's looks ----
+
+/** A colour as `RRGGBB`. */
+const hexOf = (c: Color, brand: BrandModel): string => ("tone" in c ? brand.tones[c.tone] : c.rgb).toUpperCase();
+
+/** The looks of a foreign file's backdrop and the look of each slide. */
+interface Looks {
+  looks: BackdropLook[];
+  /** Per slide of the deck, its look's name (null: a slide carried as a picture). */
+  bySlide: Array<string | null>;
+  /** Per slide, its look's ground (`RRGGBB`). */
+  ground: Array<string | null>;
+}
+
+/** What each slide layout of another application's file draws under its slides (its own
+ *  background or its master's, its master's drawing and its own), as looks of the deck's
+ *  backdrop: one per distinct drawing, named after the first layout that draws it, the
+ *  look of the most slides first. Never a copy per slide. */
+function looksOf(deck: DeckModel, fit: Fit, draw?: (slide: string, item: CarriedItem) => Picture | null): Looks {
+  const layouts = new Map(deck.layouts.map((l) => [l.name, l]));
+  const toCanvas = (r: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(r.x * fit.k) + fit.dx, y: Math.round(r.y * fit.k) + fit.dy, w: Math.round(r.w * fit.k), h: Math.round(r.h * fit.k) });
+  const digest = (v: unknown) => JSON.stringify(v, (_, x) => (x instanceof Uint8Array ? sha256(x) : x));
+  const byKey = new Map<string, BackdropLook & { slides: number; first: number }>();
+  const pictures = new Map<CarriedItem, Picture | null>();
+  const drawn = (it: CarriedItem) => {
+    if (!pictures.has(it)) pictures.set(it, draw?.("backdrop", it) ?? null);
+    return pictures.get(it)!;
+  };
+  const keys: Array<string | null> = [];
+  const grounds: Array<string | null> = [];
+  deck.slides.forEach((s, i) => {
+    if (s.carried) {
+      keys.push(null);
+      grounds.push(null);
+      return;
+    }
+    const l = s.layout ? layouts.get(s.layout) : undefined;
+    const bg = l?.background ?? { color: deck.backdrop.color, ...(deck.backdrop.picture ? { picture: deck.backdrop.picture } : {}) };
+    const ground = bg.color ? hexOf(bg.color, deck.brand) : deck.brand.bg.toUpperCase();
+    // An element only DeckCraft draws is drawn where the file has it, then placed.
+    const items = s.hidesDrawing ? [] : (l?.drawing ?? []).map((it) => ({ ...it, frame: toCanvas(it.frame), ...(it.kind === "carried" ? { picture: it.picture ?? drawn(it) } : {}) }) as Item);
+    const key = digest({ ground, picture: bg.picture?.data ?? null, items });
+    let look = byKey.get(key);
+    if (!look) {
+      look = { name: "", ground, ...(bg.picture ? { picture: bg.picture } : {}), items, slides: 0, first: i };
+      byKey.set(key, look);
+      const base = norm(l?.name ?? "master").slice(0, 40).replace(/-+$/, "") || "look";
+      let name = base;
+      for (let n = 2; [...byKey.values()].some((x) => x.name === name); n++) name = `${base}-${n}`;
+      look.name = name;
+    }
+    look.slides++;
+    keys.push(key);
+    grounds.push(ground);
+  });
+  const looks = [...byKey.values()].sort((a, b) => b.slides - a.slides || a.first - b.first);
+  return {
+    looks: looks.map(({ slides: _s, first: _f, ...l }) => l),
+    bySlide: keys.map((k) => (k === null ? null : byKey.get(k)!.name)),
+    ground: grounds,
+  };
 }
 
 // ---- the entry ----
 
-function entrySource(title: string, brand: { id: string; file: string | null }, backdrop: "default" | "none" | "picture", slides: Array<{ id: string; hidden: boolean }>): string {
+function entrySource(title: string, brand: { id: string; file: string | null }, backdrop: "default" | "none" | "picture", slides: Array<{ id: string; hidden: boolean }>, styles: readonly string[] = []): string {
   const binding = (i: number) => `Slide${String(i + 1).padStart(2, "0")}`;
-  const imports = slides.map((s, i) => `import ${binding(i)} from "./slides/${s.id}";`).join("\n");
+  // Each slide as its module, so its `notes` and `backdropProps` reach the deck.
+  const imports = slides.map((s, i) => `import * as ${binding(i)} from "./slides/${s.id}";`).join("\n");
   const list = slides.map((s, i) => (s.hidden ? `{ slide: ${binding(i)}, skip: true }` : binding(i))).join(", ");
   const brandImport = brand.file ? `import importedBrand from "./brands/${brand.id}";\n` : "";
   const backdropImport = backdrop === "picture" ? `import Backdrop from "./components/backdrop";\n` : "";
@@ -193,7 +262,7 @@ function entrySource(title: string, brand: { id: string; file: string | null }, 
 import { createRoot } from "react-dom/client";
 import { Present } from "@liebstoeckel/engine";
 import "@liebstoeckel/theme/styles.css";
-${brandImport}${backdropImport}${imports}
+${styles.map((x) => `import ${JSON.stringify(x)};\n`).join("")}${brandImport}${backdropImport}${imports}
 
 // Hot-module boundary: a slide edit re-runs this entry into the SAME React root,
 // so the deck keeps its state (current slide, step) across dev-server hot
@@ -209,20 +278,20 @@ import.meta.hot.accept();
 `;
 }
 
-const BACKDROP_TSX = `import picture from "../assets/backdrop.png";
-
-// The imported presentation's background, behind every slide.
-export default function Backdrop() {
-  return <img src={picture} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />;
-}
-`;
 
 // ---- shared ----
 
-function fontsOf(brand: BrandModel, own: Array<{ family: string; inCatalog: boolean }> | null): { fonts: ReportFont[]; warnings: ReportWarning[] } {
-  const list = own ?? [...new Set([brand.fonts.heading, brand.fonts.body])].map((family) => ({ family, inCatalog: true }));
-  const fonts: ReportFont[] = list.map((f) => ({ family: f.family, needed: true, available: f.inCatalog }));
-  const warnings: ReportWarning[] = list.filter((f) => !f.inCatalog).map((f) => ({ code: "font-missing" as const, message: `${f.family} is not a font the deck bundles; it shows in the viewer's system font unless the deck adds a webfont for it` }));
+function fontsOf(brand: BrandModel, own: Array<{ family: string; inCatalog: boolean; twin?: string; exact?: boolean }> | null): { fonts: ReportFont[]; warnings: ReportWarning[] } {
+  const list = own ?? [...new Set([brand.fonts.heading, brand.fonts.body])].map((family) => ({ family, inCatalog: true }) as { family: string; inCatalog: boolean; twin?: string; exact?: boolean });
+  const fonts: ReportFont[] = list.map((f) => ({ family: f.family, needed: true, available: f.inCatalog, ...(f.twin ? { fallback: { family: f.twin, metric: !!f.exact } } : {}) }));
+  const warnings: ReportWarning[] = list
+    .filter((f) => !f.inCatalog)
+    .map((f) => ({
+      code: "font-missing" as const,
+      message: f.twin
+        ? `${f.family} is not a font the deck bundles; where a viewer lacks it, the deck draws ${f.twin}${f.exact ? `, an open face with its metrics (the same widths and line breaks)` : `, the open face of the format's default font (other widths: lines may break elsewhere)`}`
+        : `${f.family} is not a font the deck bundles; it shows in the viewer's system font unless the deck adds a webfont for it`,
+    }));
   return { fonts, warnings };
 }
 
@@ -284,7 +353,8 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
 
   // The brand.
   let brand: { id: string; file: string | null; model: BrandModel; proposed: boolean };
-  let fontList: Array<{ family: string; inCatalog: boolean }> | null = null;
+  let fontList: Array<{ family: string; inCatalog: boolean; twin?: string; exact?: boolean }> | null = null;
+  let twins: Twin[] = [];
   if (opts.brand && opts.brand !== "nearest") {
     const t = bundledBrand(opts.brand);
     if (!t) throw new PptxImportError("unknown_brand", `there is no bundled brand "${opts.brand}"`, `pass one of the bundled brands or --brand nearest, or leave --brand out for a proposal from the file's theme`);
@@ -299,33 +369,47 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
       if (bundledBrand(id)) id = `${id}-imported`;
       const src = brandSource(id, deck.brand);
       fontList = src.fonts;
+      twins = src.twins;
       brand = { id, file: `brands/${id}.ts`, model: deck.brand, proposed: true };
     }
   }
 
   const files = new Map<string, string | Uint8Array>();
   if (brand.file) files.set(brand.file, brandSource(brand.id, deck.brand).source);
+  // The open faces the brand falls back to, bundled with the deck.
+  const fontStyles = twins.length ? ["./fonts.css"] : [];
+  if (twins.length) files.set("fonts.css", twinsCss(twins));
+  const dependencies = Object.fromEntries(twins.map((t) => [t.pkg, t.range]));
   const env: WriteEnv = { brand: deck.brand, pictures: new Map(), files, chartItems: new Set(), ...(opts.drawCarried ? { drawCarried: (slide, item) => opts.drawCarried!(deck, slide, item) } : {}) };
 
-  // The backdrop: the default one for a file of ours, else the master's background.
+  // The backdrop: the default one for a file of ours; else the file's masters and layouts,
+  // each look once (see looksOf), or none when they draw nothing but the brand's ground.
   let backdrop: "default" | "none" | "picture" = "default";
-  if (!read.report.manifest) {
-    if (deck.backdrop.picture) {
+  const size = read.report.manifest || !read.report.size.w || !read.report.size.h ? CANVAS_EMU : read.report.size;
+  const looks = read.report.manifest ? null : looksOf(deck, scale, env.drawCarried);
+  if (looks) {
+    const plain = looks.looks.length === 1 && !looks.looks[0]!.picture && !looks.looks[0]!.items.length && looks.looks[0]!.ground === deck.brand.bg.toUpperCase();
+    if (plain) backdrop = "none";
+    else {
       backdrop = "picture";
-      files.set("assets/backdrop.png", deck.backdrop.picture.data);
-      files.set("components/backdrop.tsx", BACKDROP_TSX.replace("backdrop.png", `backdrop.${deck.backdrop.picture.contentType === "image/jpeg" ? "jpg" : deck.backdrop.picture.contentType.split("/")[1]}`));
-      if (deck.backdrop.picture.contentType !== "image/png") {
-        files.delete("assets/backdrop.png");
-        files.set(`assets/backdrop.${deck.backdrop.picture.contentType === "image/jpeg" ? "jpg" : "gif"}`, deck.backdrop.picture.data);
-      }
-    } else backdrop = "none";
+      const area = { x: scale.dx / EMU_PER_PX, y: scale.dy / EMU_PER_PX, w: (size.w * scale.k) / EMU_PER_PX, h: (size.h * scale.k) / EMU_PER_PX };
+      const b = backdropSource(looks.looks.map((l) => ({ ...l, ground: `#${l.ground.toLowerCase()}` })), area, env);
+      files.set("components/backdrop.tsx", b.text);
+      for (const m of b.simplified) warnings.push({ code: "simplified", message: `the backdrop: ${m}` });
+      for (const why of [...new Set(b.left)]) warnings.push({ code: "simplified", message: `the backdrop leaves out an element of a master or layout that nothing could draw (${why})${opts.rendererHint ? `; ${opts.rendererHint}` : ""}` });
+    }
   }
 
   const layouts = new Map(deck.layouts.map((l) => [l.name, l]));
   const maps = new Map(deck.layouts.map((l) => [l.name, mapLayout(l)]));
   const own = (s: SlideModel) => !!read.report.manifest && read.report.slides.find((r) => r.id === s.id)?.match.id === s.id;
-  const ground = read.report.manifest ? null : deck.brand.bg;
-  const mapped = deck.slides.map((s) => (s.carried ? null : asOurs(s, "", layouts, maps, scale, ground)));
+  const firstLook = looks?.looks[0]?.name;
+  const mapped = deck.slides.map((s, i) => {
+    if (s.carried) return null;
+    const out = asOurs(s, "", layouts, maps, scale, looks ? looks.ground[i]! : null, deck.brand, size);
+    const look = looks?.bySlide[i];
+    return backdrop === "picture" && look && look !== firstLook ? { ...out, look } : out;
+  });
   const ids = newIds(deck, own, mapped.map((o) => o?.parts ?? []));
   const reportSlides: ReportSlide[] = [];
   const planned: PlannedSlide[] = [];
@@ -354,7 +438,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     planned.push({ n, id, file: w.file, change: "add" });
   });
 
-  files.set("main.tsx", entrySource(deck.title, brand, backdrop, reportSlides.map((r) => ({ id: r.id, hidden: r.hidden }))));
+  files.set("main.tsx", entrySource(deck.title, brand, backdrop, reportSlides.map((r) => ({ id: r.id, hidden: r.hidden })), fontStyles));
 
   // Sections: a section slide starts each, or the names are kept for the export.
   const sectionSlides = deck.sections.map((sec) => {
@@ -379,7 +463,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     counts: countSlides(reportSlides),
     warnings: [...fontWarnings, ...dedupe(warnings)],
   };
-  return { report, write: files, remove: [], slides: planned, chartItems: [...env.chartItems].sort() };
+  return { report, write: files, remove: [], slides: planned, chartItems: [...env.chartItems].sort(), dependencies };
 }
 
 function dedupe(ws: ReportWarning[]): ReportWarning[] {
@@ -591,7 +675,7 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     counts: countSlides(reportSlides),
     warnings: dedupe(warnings),
   };
-  return { report, write: files, remove, slides: planned, chartItems: [...env.chartItems].sort() };
+  return { report, write: files, remove, slides: planned, chartItems: [...env.chartItems].sort(), dependencies: {} };
 }
 
 function reportOf(s: SlideModel, n: number): ReportSlide {
@@ -663,7 +747,7 @@ function editEntry(text: string, list: { from: number; to: number; elements: str
       for (let k = 2; taken.has(b); k++) b = `${name}${k}`;
       taken.add(b);
       const rel = relativeSpec(entryDir, o.file.replace(/\.tsx$/, ""));
-      fresh.push(`import ${b} from "${rel}";`);
+      fresh.push(`import * as ${b} from "${rel}";`);
     }
     return o.hidden ? `{ slide: ${b}, skip: true }` : b;
   });
@@ -679,12 +763,12 @@ function editEntry(text: string, list: { from: number; to: number; elements: str
   for (const b of before) {
     if (!b || kept.has(b)) continue;
     const uses = [...out.matchAll(new RegExp(`\\b${b.replace(/\$/g, "\\$")}\\b`, "g"))].length;
-    if (uses <= 1) out = out.replace(new RegExp(`^[ \\t]*import\\s+${b.replace(/\$/g, "\\$")}\\s+from\\s+["'][^"'\\n]+["'];?[ \\t]*\\n`, "m"), "");
+    if (uses <= 1) out = out.replace(new RegExp(`^[ \\t]*import\\s+(?:\\*\\s*as\\s+)?${b.replace(/\$/g, "\\$")}\\s+from\\s+["'][^"'\\n]+["'];?[ \\t]*\\n`, "m"), "");
   }
   // Imports of files replaced by a new one (an MDX slide rewritten as TSX).
   for (const f of removed) {
     const spec = relativeSpec(entryDir, f.replace(/\.(tsx|mdx?|jsx?)$/, ""));
-    out = out.replace(new RegExp(`^[ \\t]*import\\s+[A-Za-z_$][\\w$]*\\s+from\\s+["']${spec.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?:\\.(?:tsx|mdx?|jsx?))?["'];?[ \\t]*\\n`, "m"), "");
+    out = out.replace(new RegExp(`^[ \\t]*import\\s+(?:\\*\\s*as\\s+)?[A-Za-z_$][\\w$]*\\s+from\\s+["']${spec.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?:\\.(?:tsx|mdx?|jsx?))?["'];?[ \\t]*\\n`, "m"), "");
   }
   if (fresh.length) {
     const imports = [...out.matchAll(/^[ \t]*import\b[^\n]*\n/gm)];

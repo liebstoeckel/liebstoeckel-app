@@ -370,3 +370,58 @@ describe("carried reasons", () => {
     expect(carriedKind("an object the core does not draw (mc:AlternateContent)")).toBe("alternatecontent");
   });
 });
+
+describe("a file from elsewhere", () => {
+  // Our sample file without its manifest, made into another application's: a 4:3 slide, a
+  // band drawn on the slide master, Calibri as the theme's fonts, a soft return in a title.
+  async function foreignFile(): Promise<string> {
+    let bytes = stripManifest(writePptx(sampleModel()).bytes);
+    bytes = editPart(bytes, "ppt/presentation.xml", (x) => x.replace(/<p:sldSz[^>]*\/>/, '<p:sldSz cx="9144000" cy="6858000"/>'));
+    bytes = editPart(bytes, "ppt/theme/theme1.xml", (x) => x.replace(/(<a:(?:major|minor)Font><a:latin typeface=")[^"]*"/g, '$1Calibri"'));
+    const band = '<p:sp><p:nvSpPr><p:cNvPr id="90" name="band"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="6400800"/><a:ext cx="9144000" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="E07020"/></a:solidFill></p:spPr></p:sp>';
+    bytes = editPart(bytes, "ppt/slideMasters/slideMaster1.xml", (x) => x.replace("</p:spTree>", `${band}</p:spTree>`));
+    bytes = editPart(bytes, slidePart(bytes, 1), (x) => x.replace("</a:r>", '</a:r><a:br><a:rPr lang="en-US"/></a:br><a:r><a:rPr lang="en-US"/><a:t>second line</a:t></a:r>'));
+    const file = join(root, `foreign-${++n}.pptx`);
+    writeFileSync(file, bytes);
+    return file;
+  }
+
+  test("the master's drawing is the backdrop, once, and not a copy on every slide", async () => {
+    const { plan } = await importNew(await foreignFile(), "foreign");
+    const backdrop = plan.write.get("components/backdrop.tsx");
+    expect(typeof backdrop).toBe("string");
+    expect(backdrop as string).toContain("<Layer");
+    // The band along the master's foot, in canvas pixels within the 4:3 slide's place.
+    expect(backdrop as string).toContain('kind: "shape", x: 160, y: 672, w: 960, h: 48, shape: "rect"');
+    const slides = [...plan.write].filter(([p]) => p.startsWith("slides/")).map(([, v]) => String(v));
+    expect(slides.length).toBeGreaterThan(0);
+    for (const s of slides) expect(s).not.toContain("E07020");
+  });
+
+  test("a 4:3 file keeps its proportions: the backdrop's ground covers the canvas, the slide its middle", async () => {
+    const { plan } = await importNew(await foreignFile(), "foreign");
+    const backdrop = String(plan.write.get("components/backdrop.tsx"));
+    // 960 of the canvas's 1280 pixels, centred.
+    expect(backdrop).toMatch(/left: 160\b/);
+    expect(backdrop).toMatch(/width: 960\b/);
+  });
+
+  test("Calibri is set with its open twin, as a dependency, and the report names the fallback", async () => {
+    const { plan } = await importNew(await foreignFile(), "foreign");
+    expect(plan.dependencies["@fontsource/carlito"]).toBeDefined();
+    expect(String(plan.write.get("fonts.css"))).toContain("@fontsource/carlito/files/carlito-latin-400-normal.woff2");
+    expect(String(plan.write.get("main.tsx"))).toContain('import "./fonts.css";');
+    const calibri = plan.report.fonts?.find((f) => f.family === "Calibri");
+    expect(calibri?.fallback?.family).toBe("Carlito");
+  });
+
+  test("a soft return stays a line break in its paragraph", async () => {
+    const { dir, plan } = await importNew(await foreignFile(), "foreign");
+    const all = [...plan.write.values()].filter((v): v is string => typeof v === "string").join("\n");
+    expect(all).toContain("\\u2028second line");
+    const back = await modelOf(dir);
+    const runs = back.slides.flatMap((s) => s.items).flatMap((it) => ("content" in it && it.content && "paragraphs" in it.content ? it.content.paragraphs : [])).flatMap((p) => p.runs);
+    const parts = back.slides.flatMap((s) => s.parts ?? []).flatMap((p) => (p.content && "paragraphs" in p.content ? p.content.paragraphs : [])).flatMap((p) => p.runs);
+    expect([...runs, ...parts].some((r) => r.text.includes("\nsecond line"))).toBe(true);
+  });
+});

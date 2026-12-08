@@ -255,9 +255,14 @@ export interface LayoutModel {
   /** The layout's own drawing, under its placeholders on every slide that uses it (a
    *  section's rule, a chart's card). Written, not read back: the layout draws it anew. */
   graphics?: ShapeItem[];
-  /** The layout's own background, read from another application's file (never written:
-   *  our layouts take the master's). */
+  /** The background the layout draws, read from another application's file: its own, else
+   *  its master's (never written: our layouts take the master's). */
   background?: Background;
+  /** What the layout draws under its placeholders on every slide that uses it, read from
+   *  another application's file: its master's drawing first (unless the layout hides it),
+   *  then its own, in the file's own EMU. Never written: an import draws it in the deck's
+   *  backdrop, once for all the slides on the layout. */
+  drawing?: Item[];
 }
 
 /** A part's value on a slide: its text, picture or chart, and what the slide overrides. */
@@ -292,6 +297,9 @@ export interface SlideModel {
   /** Skipped in the deck (source: the entry), hidden in the file. */
   hidden: boolean;
   background?: Background;
+  /** The slide hides its layout's and master's drawing (read from another application's
+   *  file, where a slide can turn off its master's shapes). */
+  hidesDrawing?: boolean;
   notes: string;
   /** Slide-level XML outside the core (a background the core does not draw, a transition,
    *  animation timing), carried with its relationship closure and written back in place. */

@@ -1,12 +1,14 @@
 // Text from a deck's source into the model: the layouts' inline markup as runs with the
-// markup's own marks (the closed set the layouts draw), a line break as `\n` in a run.
+// markup's own marks (the closed set the layouts draw), a line break as `\n` in a run (the
+// markup writes it as U+2028; a `\n` there starts the next paragraph).
 
 import { parseRich, plainText } from "@liebstoeckel/components/markup";
 import type { Paragraph, Run } from "../model";
 
-/** A markup string as runs. */
+/** A markup string as runs. The markup's line break inside a paragraph (U+2028) is the
+ *  model's `\n` in a run. */
 export function runsOf(markup: string): Run[] {
-  return parseRich(markup).map((r) => ({ text: r.text, marks: { ...r.marks } }));
+  return parseRich(markup).map((r) => ({ text: r.text.replace(/\u2028/g, "\n"), marks: { ...r.marks } }));
 }
 
 /** A markup string as one paragraph of a level. */

@@ -139,6 +139,8 @@ export async function importDeck(file: string, target: Target, opts: { brand?: s
     const vendored = await vendorCharts(plan.chartItems, target.dir, false);
     for (const [path, content] of vendored.files) plan.write.set(path, content);
     for (const dep of vendored.dependencies) pkg.dependencies[dep] ??= rangeOf(dep, Bun.resolveSync("@liebstoeckel/components", import.meta.path), "latest");
+    // The open faces the imported brand falls back to.
+    for (const [dep, range] of Object.entries(plan.dependencies)) pkg.dependencies[dep] ??= range;
     base["package.json"] = `${JSON.stringify(pkg, null, 2)}\n`;
     for (const [path, content] of Object.entries(base)) if (!plan.write.has(path)) plan.write.set(path, content);
   } else {

@@ -82,6 +82,9 @@ export interface ReportFont {
   needed: true;
   /** Whether it is a font every machine has; null when that cannot be told. */
   available: boolean | null;
+  /** An import's open face the deck bundles and draws where this one is missing, and
+   *  whether it is drawn to this one's metrics (its text then keeps its widths). */
+  fallback?: { family: string; metric: boolean };
 }
 
 /** The report of one export or import. Carried parts are not failures: `ok` stays true. */
@@ -122,7 +125,8 @@ export function reportLines(r: PptxReport): string[] {
   for (const s of r.slides) {
     for (const c of s.carried) lines.push(`   slide ${s.n}${c.part === "slide" ? "" : ` ${c.part}`}: carried (${c.reason}) ${c.detail}`);
   }
-  if (r.fonts.length) lines.push(`   fonts it needs: ${r.fonts.map((f) => `${f.family}${f.available ? "" : " (install it where the file is opened)"}`).join(", ")}`);
+  if (r.fonts.length && r.action === "import") lines.push(`   fonts: ${r.fonts.map((f) => `${f.family}${f.available ? "" : f.fallback ? ` (where it is missing: ${f.fallback.family}, ${f.fallback.metric ? "same widths" : "other widths"})` : " (where it is missing: the system font)"}`).join(", ")}`);
+  else if (r.fonts.length) lines.push(`   fonts it needs: ${r.fonts.map((f) => `${f.family}${f.available ? "" : " (install it where the file is opened)"}`).join(", ")}`);
   // The fonts line already says which fonts to install.
   for (const w of r.warnings.filter((x) => x.code !== "font-missing")) lines.push(`   warning${w.slide ? ` (slide ${w.slide})` : ""}: ${w.message}`);
   return lines;

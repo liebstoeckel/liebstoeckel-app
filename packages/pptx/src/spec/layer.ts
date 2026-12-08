@@ -47,11 +47,15 @@ function binding(v: unknown, what: string): string {
   return b;
 }
 
+/** JSON with the line and paragraph separators (U+2028, U+2029) written as escapes: valid
+ *  JavaScript either way, but visible in the source. */
+export const visibleSeparators = (json: string): string => json.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
 function literal(v: unknown, what: string): string {
   if (typeof v === "number" && !Number.isFinite(v)) throw new LayerWriteError(`${what} is not a finite number`);
   const s = JSON.stringify(v);
   if (s === undefined) throw new LayerWriteError(`${what} is not plain data`);
-  return s;
+  return visibleSeparators(s);
 }
 
 /** One item as the line the layer list writes for it. */
