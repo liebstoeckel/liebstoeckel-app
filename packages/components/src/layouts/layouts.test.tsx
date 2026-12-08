@@ -363,6 +363,11 @@ describe("the markup", () => {
     const deep = "**".repeat(2000) + "x" + "**".repeat(2000);
     expect(() => parseRich(deep)).not.toThrow();
   });
+  test("a line separator (U+2028) is a line break inside the paragraph, marked or not", () => {
+    expect(renderToStaticMarkup(createElement(RichText, { text: "one\u2028two" }))).toBe("one<br/>two");
+    expect(renderToStaticMarkup(createElement(RichText, { text: "**one\u2028two**" }))).toContain("one<br/>two</strong>");
+  });
+
   test("RichText of a plain string is the string itself", () => {
     expect(renderToStaticMarkup(createElement(RichText, { text: "plain" }))).toBe("plain");
   });

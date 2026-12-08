@@ -27,8 +27,23 @@ export function richMark(on: boolean): { "data-lst-rich"?: string } {
   return on ? { "data-lst-rich": "" } : {};
 }
 
+/** A line break inside a paragraph (U+2028, LINE SEPARATOR): what a soft return in a
+ *  presentation file comes in as, so it stays a break in its paragraph and not a new one. */
+export const LINE_BREAK = "\u2028";
+
+/** A run's words with each line break drawn as one. */
+function withBreaks(text: string): ReactNode {
+  if (!text.includes(LINE_BREAK)) return text;
+  return text.split(LINE_BREAK).map((t, i) => (
+    <Fragment key={i}>
+      {i > 0 ? <br /> : null}
+      {t}
+    </Fragment>
+  ));
+}
+
 function renderRun(r: RichRun): ReactNode {
-  let node: ReactNode = r.text;
+  let node: ReactNode = withBreaks(r.text);
   const m = r.marks;
   if (m.strike) node = <s>{node}</s>;
   if (m.italic) node = <em>{node}</em>;
@@ -46,6 +61,7 @@ function renderRun(r: RichRun): ReactNode {
  * `**bold**`, `*italic*`, `~~strike~~`, `[text](https://...)`,
  * `[text]{tone=accent size=lg}`, `[text]{step=2}` (a size in steps from the text's
  * own), `[text]{u}` (underline) and `[text]{hl=accent}` (highlight), a backslash before a marker to keep it as it is.
+ * A U+2028 (LINE SEPARATOR) breaks the line inside its paragraph.
  * A string without markup renders as the string itself. Links other than http,
  * https and mailto show as their text.
  */
@@ -53,7 +69,7 @@ export function RichText({ text }: { text: string | undefined | null }): ReactNo
   if (typeof text !== "string") return null;
   const runs = parseRich(text);
   if (runs.length === 0) return text;
-  if (runs.length === 1 && Object.keys(runs[0]!.marks).length === 0) return runs[0]!.text;
+  if (runs.length === 1 && Object.keys(runs[0]!.marks).length === 0) return withBreaks(runs[0]!.text);
   return runs.map((r, i) => <Fragment key={i}>{renderRun(r)}</Fragment>);
 }
 
