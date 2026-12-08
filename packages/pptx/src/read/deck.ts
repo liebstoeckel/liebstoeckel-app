@@ -192,6 +192,9 @@ function styleOf(ppr: XmlEl | undefined, c: Ctx): Partial<TextStyle> {
   if (spc && s.size) s.tracking = trackingOf(spc, s.size);
   const bef = intAttr(kid(kid(ppr, "a:spcBef"), "a:spcPts"), "val");
   if (bef) s.spaceBefore = Math.round((bef / 75) * 100) / 100;
+  // A level's indent, when it is not the one its size gives (see levelIndent).
+  const hang = s.bullet ? -(intAttr(ppr, "indent") ?? 0) : s.bullet === false ? (intAttr(ppr, "marL") ?? 0) : 0;
+  if (hang > 0 && emuToPx(hang) !== Math.round((s.size ?? 24) * 1.25)) s.indent = emuToPx(hang);
   return s;
 }
 

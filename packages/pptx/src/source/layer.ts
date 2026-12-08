@@ -31,15 +31,20 @@ export const WEIGHT_PX = { thin: 2, regular: 4, bold: 8 } as const;
 export const RADIUS_PX = { none: 0, soft: 12, round: 32 } as const;
 export const TEXT_PX = 24;
 
-/** The type of each look where the layout gives it (the components' defaults). */
+/** The type of each look where the layout gives it (the components' defaults), with the
+ *  line height and letter spacing the look's classes set: a file draws a line where its
+ *  spacing puts it, so a title look set tight (0.98) sits higher than single spacing would. */
 export const LOOK_STYLE: Readonly<Record<LayerLook, TextStyle>> = {
-  kicker: { size: 13, font: "mono", caps: true, color: { tone: "accent" } },
-  title: { size: 56, font: "heading", bold: true, color: { tone: "text" } },
-  subtitle: { size: 24, font: "body", color: { tone: "muted" } },
-  insight: { size: 20, font: "body", color: { tone: "muted" } },
-  caption: { size: 18, font: "body", color: { tone: "muted" } },
-  quote: { size: 48, font: "heading", color: { tone: "text" } },
+  kicker: { size: 13, font: "mono", caps: true, color: { tone: "accent" }, lineHeight: 1.5, tracking: 0.35 },
+  title: { size: 56, font: "heading", bold: true, color: { tone: "text" }, lineHeight: 0.98, tracking: -0.02 },
+  subtitle: { size: 24, font: "body", color: { tone: "muted" }, lineHeight: 1.625 },
+  insight: { size: 20, font: "body", color: { tone: "muted" }, lineHeight: 1.625 },
+  caption: { size: 18, font: "body", color: { tone: "muted" }, lineHeight: 1.556 },
+  quote: { size: 48, font: "heading", color: { tone: "text" }, lineHeight: 1.15, tracking: -0.01 },
 };
+
+/** A text without a look: body type at the layer's own size and line height. */
+export const PLAIN_STYLE: Readonly<TextStyle> = { size: TEXT_PX, font: "body", color: { tone: "text" }, lineHeight: 1.3 };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const toneColor = (v: unknown): Color | null => {
@@ -163,7 +168,7 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
       const look = typeof v.look === "string" && (LAYER_LOOKS as readonly string[]).includes(v.look) ? LOOK_STYLE[v.look as LayerLook] : null;
       const base = look?.size ?? TEXT_PX;
       const step = num(v.step);
-      const style: TextStyle = { ...(look ?? { size: TEXT_PX, font: "body", color: { tone: "text" } }) };
+      const style: TextStyle = { ...(look ?? PLAIN_STYLE) };
       if (step) style.size = stepPx(base, step);
       const tone = toneColor(v.tone);
       if (tone) style.color = tone;

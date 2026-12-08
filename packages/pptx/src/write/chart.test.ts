@@ -39,4 +39,14 @@ describe("parts placed by the layouts' centred column", () => {
     partOffsets("TitleSlide", parts, { title: { y: 240, h: 172 }, kicker: { y: 224.4, h: 20 }, subtitle: { y: 500, h: 30 } });
     expect(parts.map((p) => p.offset)).toEqual([20, undefined, undefined]);
   });
+
+  test("a list longer than the typical one is placed by its middle, so it does not ride up over the title", () => {
+    const parts: PartValue[] = [{ part: "bullets", content: { paragraphs: [] } }];
+    // BulletsSlide: the list's placeholder is at 356, 143 high, middle-anchored. Drawn, a
+    // four-point list with details starts at 310 and is 270 high.
+    partOffsets("BulletsSlide", parts, { list: { y: 310, h: 270 } });
+    expect(parts[0]!.offset).toBe(17.5);
+    // Where the file draws its top: the middle (356 + 71.5 + 17.5) less half its height.
+    expect(356 + 143 / 2 + parts[0]!.offset! - 270 / 2).toBe(310);
+  });
 });

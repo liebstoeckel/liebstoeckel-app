@@ -31,8 +31,10 @@ const r = (x: number, y: number, w: number, h: number): Rect => ({ x: pxToEmu(x)
 const KICKER: TextStyle = { size: 13, font: "mono", caps: true, color: { tone: "accent" }, lineHeight: 1.5, tracking: 0.35 };
 const heading = (size: number): TextStyle => ({ size, font: "heading", bold: true, color: { tone: "text" }, lineHeight: 0.98, tracking: -0.02 });
 const lede = (size: number): TextStyle => ({ size, font: "body", color: { tone: "muted" }, lineHeight: 1.625 });
-const POINT = (size: number, gap: number): TextStyle => ({ size, font: "body", bullet: true, color: { tone: "text" }, lineHeight: 1.375, spaceBefore: gap });
-const DETAIL = (size: number): TextStyle => ({ size, font: "body", bullet: false, color: { tone: "muted" }, lineHeight: 1.375, spaceBefore: 4 });
+/** A point: `gap` above it, its text `indent` px in (the 6 px dot and the gap after it). */
+const POINT = (size: number, gap: number, indent: number): TextStyle => ({ size, font: "body", bullet: true, color: { tone: "text" }, lineHeight: 1.375, spaceBefore: gap, indent });
+/** A point's detail line, under the point's text. */
+const DETAIL = (size: number, indent: number, gap = 4): TextStyle => ({ size, font: "body", bullet: false, color: { tone: "muted" }, lineHeight: 1.375, spaceBefore: gap, indent });
 const MONO_SMALL = (tone: "muted" | "accent", tracking = 0.2): TextStyle => ({ size: 14, font: "mono", caps: true, color: { tone }, lineHeight: 1.43, tracking });
 
 /** A heading's size by the length of its words (the layouts' `headingSize`). */
@@ -81,7 +83,7 @@ export const LAYOUTS: Record<string, { type: LayoutType; placeholders: Placehold
     placeholders: [
       mid(ph("kicker", "body", 1, r(KX, 221, 1044, 20), [KICKER])),
       mid(ph("title", "title", 0, r(96, 261, 1088, 55), [heading(56)], "Title")),
-      mid(ph("bullets", "body", 2, r(96, 356, 768, 143), [POINT(20, 16), DETAIL(18)], "First point")),
+      mid(ph("bullets", "body", 2, r(96, 356, 768, 143), [POINT(20, 16, 22), DETAIL(18, 22)], "First point")),
     ],
   },
   TwoColumnSlide: {
@@ -91,9 +93,9 @@ export const LAYOUTS: Record<string, { type: LayoutType; placeholders: Placehold
       mid(ph("kicker", "body", 1, r(KX, 197, 1044, 20), [KICKER])),
       mid(ph("title", "title", 0, r(96, 237, 1088, 51), [heading(52)], "Title")),
       ph("left.heading", "body", 3, r(96, 361, 520, 20), [MONO_SMALL("accent", 0.25)]),
-      ph("left", "body", 4, r(96, 397, 520, 220), [POINT(20, 12), { ...DETAIL(16), spaceBefore: 0 }]),
+      ph("left", "body", 4, r(96, 397, 520, 220), [POINT(18, 14, 18), DETAIL(16, 18, 2)]),
       ph("right.heading", "body", 5, r(664, 361, 520, 20), [MONO_SMALL("accent", 0.25)]),
-      ph("right", "body", 6, r(664, 397, 520, 220), [POINT(20, 12), { ...DETAIL(16), spaceBefore: 0 }]),
+      ph("right", "body", 6, r(664, 397, 520, 220), [POINT(18, 14, 18), DETAIL(16, 18, 2)]),
     ],
   },
   QuoteSlide: {
@@ -162,6 +164,12 @@ export function layoutGraphics(name: string, theme: Theme, slides: ReadonlyArray
     out.push(rule("kicker-rule", 96, y, 32));
   }
   if (name === "SectionSlide") out.push(rule("rule", 96, 260, 96));
+  if (name === "TwoColumnSlide") {
+    // Each column opens with a hairline in the border colour.
+    const colors = theme.colors as Record<string, string | undefined>;
+    const stroke = themeColor(colors.border, { tone: "muted" }, colors.border ? undefined : 0.2);
+    for (const [id, x] of [["left-rule", 96], ["right-rule", 664]] as const) out.push({ ...rule(id, x, 336, 520), stroke });
+  }
   if (name === "ClosingSlide") out.push(rule("rule", 96, 215, 96));
   if (name === "QuoteSlide" && slides.some((s) => s.parts.some((p) => p.part === "attribution"))) out.push(rule("attribution-rule", 96, 485, 32));
   if (name === "ChartSlide") {
@@ -181,11 +189,13 @@ export function layoutModel(name: string, theme?: Theme, slides: ReadonlyArray<{
 }
 
 /** Where a part is measured on a drawn slide when it is not its own marked element: the
- *  element and its top on the typical slide. A columns' heading and points move with their
- *  column; a list of points is marked as `list`; a figure is measured from its top (its
- *  label and note are inside its element). */
-const MEASURED_AS: Record<string, Record<string, { el: string; top: number }>> = {
-  BulletsSlide: { bullets: { el: "list", top: 356 } },
+ *  element, and its top on the typical slide when the part follows that element's top. A
+ *  columns' heading and points move with their column; a figure is measured from its top
+ *  (its label and note are inside its element). A list of points is marked as `list` and is
+ *  the part's own box, so it is placed like any part: by its middle, as its placeholder is
+ *  anchored, so a list longer than the typical one grows both ways from where it sits. */
+const MEASURED_AS: Record<string, Record<string, { el: string; top?: number }>> = {
+  BulletsSlide: { bullets: { el: "list" } },
   TwoColumnSlide: { "left.heading": { el: "left", top: 336 }, left: { el: "left", top: 336 }, "right.heading": { el: "right", top: 336 }, right: { el: "right", top: 336 } },
   BigStatSlide: { "stat.0": { el: "stat.0", top: 313 } },
 };
@@ -205,7 +215,7 @@ export function partOffsets(layout: string, parts: PartValue[], measured: Readon
     if (!m) continue;
     const y = p.frame.y / EMU_PER_PX;
     const h = p.frame.h / EMU_PER_PX;
-    const shift = as ? m.y - as.top : p.anchor === "ctr" ? m.y + m.h / 2 - (y + h / 2) : m.y - y;
+    const shift = as?.top !== undefined ? m.y - as.top : p.anchor === "ctr" ? m.y + m.h / 2 - (y + h / 2) : m.y - y;
     const rounded = Math.round(shift * 2) / 2;
     if (Math.abs(rounded) >= 1) v.offset = rounded;
   }
@@ -441,7 +451,9 @@ export function layoutSlide(deckDir: string, file: string, src: string): LayoutS
         if (typeof col.text === "string") paras.push(...col.text.split("\n").map((l) => paragraphOf(l)));
         const b = bulletParagraphs(col.bullets ?? []);
         if (b) paras.push(...b);
-        if (paras.length) put(side, { paragraphs: paras });
+        // A column of text alone is set as the layout sets it: larger, looser, muted, no dots.
+        const textOnly = typeof col.text === "string" && !b;
+        if (paras.length) put(side, { paragraphs: paras }, textOnly ? { style: { size: 20, lineHeight: 1.625, bullet: false, color: { tone: "muted" }, spaceBefore: 0 } } : {});
         if (col.children !== undefined || node(`${side}.children`)?.range) problems.push({ part: side, kind: "custom-component", detail: "a column with elements of its own" });
       }
       break;

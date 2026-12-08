@@ -51,12 +51,15 @@ export const trackingOf = (spc: number, size: number): number => Math.round((spc
 /** Exact spacing back as a multiple of the size, to three places. */
 export const lineHeightOf = (spcPts: number, size: number): number => Math.round((spcPts / 75 / size) * 1000) / 1000;
 
+/** Where a level's text starts, in canvas pixels: its own indent, else 1.25 times its size. */
+export const levelIndent = (s: Partial<TextStyle>): number => s.indent ?? Math.round((s.size ?? 24) * 1.25);
+
 /** A level's paragraph properties (`a:lvl1pPr`): alignment, the bullet, the type. */
 export function levelXml(level: number, s: Partial<TextStyle>, brand: BrandModel, kern = false): string {
   const name = `a:lvl${level + 1}pPr`;
-  const indent = s.size ?? 24;
+  const hang = levelIndent(s);
   const bullet = s.bullet === undefined ? "" : s.bullet ? '<a:buFontTx/><a:buChar char="&#8226;"/>' : "<a:buNone/>";
-  const marg = s.bullet ? ` marL="${pxToEmu(Math.round(indent * 1.25) + level * Math.round(indent * 1.25))}" indent="${-pxToEmu(Math.round(indent * 1.25))}"` : s.bullet === false ? ` marL="${level ? pxToEmu(Math.round(indent * 1.25)) : 0}" indent="0"` : "";
+  const marg = s.bullet ? ` marL="${pxToEmu(hang + level * hang)}" indent="${-pxToEmu(hang)}"` : s.bullet === false ? ` marL="${level ? pxToEmu(hang) : 0}" indent="0"` : "";
   const algn = s.align ? ` algn="${ALGN[s.align]}"` : "";
   // A line height as exact spacing in hundredths of a point, from the level's own size.
   const ln = s.lineHeight && s.size ? `<a:lnSpc><a:spcPts val="${lineSpacing(s.size, s.lineHeight)}"/></a:lnSpc>` : "";

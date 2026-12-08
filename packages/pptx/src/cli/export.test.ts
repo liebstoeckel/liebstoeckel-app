@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readPptx } from "../read";
@@ -146,6 +146,25 @@ describe("exportPptx", () => {
     expect(err).toBeInstanceOf(PptxExportError);
     expect(err).toMatchObject({ code: "chromium_missing" });
     expect(err.hint).toContain("liebstoeckel doctor --install-chromium");
+  });
+
+  test("a backdrop of the deck's own that changes from slide to slide: a slide whose backdrop differs carries its own", async () => {
+    const dir = deck("sky", { "01-title.tsx": TITLE, "02-bullets.tsx": BULLETS, "03-section.tsx": SECTION }, ["$0", "$1", "$2"], "const Sky = () => null;");
+    writeFileSync(join(dir, "main.tsx"), readFileSync(join(dir, "main.tsx"), "utf8").replace("slides={", "backdrop={Sky} slides={"));
+    // The backdrop is drawn behind slides 1 and 3 alike, and otherwise behind slide 2.
+    const other = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+    const asked: RenderRequest[] = [];
+    const renderer: SlideRenderer = {
+      count: async () => 0,
+      async render(requests) {
+        asked.push(...requests);
+        return new Map(requests.map((r) => [r.index, r.backdrop ? { backdrop: r.index === 1 ? other : PNG } : {}]));
+      },
+    };
+    const { bytes } = await exportPptx({ dir, out: join(root, "sky.pptx"), renderer });
+    expect(asked.filter((r) => r.backdrop).map((r) => r.index)).toEqual([0, 1, 2]);
+    const back = readPptx(bytes).deck;
+    expect(back.slides.map((s) => !!s.background?.picture)).toEqual([false, true, false]);
   });
 
   test("--slides keeps a selection, numbered anew", async () => {

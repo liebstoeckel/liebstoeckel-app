@@ -167,6 +167,7 @@ export class RendererMissing extends Error {
 }
 
 const png = (data: Uint8Array): Picture => ({ contentType: "image/png", data });
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** The deck model of a deck folder. `only`: the 0-based slides to keep (`--slides`). */
 export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRenderer | null; only?: readonly number[] } = {}): Promise<ModelResult> {
@@ -186,11 +187,14 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
   const planned = keep ? all.filter((p) => keep.has(p.source.index)) : all;
 
   // Pictures: every carried slide, the backdrop once (unless it is the brand's ground
-  // alone), and the backdrop of each slide that sets its own.
+  // alone), and the backdrop of each slide that sets its own. A backdrop of the deck's own
+  // is drawn behind every slide: it is handed the slide it is drawn behind, so it may change
+  // from slide to slide without the slide saying so (a moon that climbs as the talk goes on).
+  const custom = deck.backdrop === "custom";
   const requests = new Map<number, RenderRequest>();
   for (const p of planned) {
     if (p.needsPicture) requests.set(p.source.index, { index: p.source.index, slide: true, backdrop: false });
-    if (p.ownBackdrop) requests.set(p.source.index, { ...(requests.get(p.source.index) ?? { index: p.source.index, slide: false }), backdrop: true });
+    if (p.ownBackdrop || custom) requests.set(p.source.index, { ...(requests.get(p.source.index) ?? { index: p.source.index, slide: false }), backdrop: true });
   }
   const masterSlide = planned.find((p) => !p.ownBackdrop)?.source.index ?? planned[0]?.source.index ?? 0;
   if (deck.backdrop !== "none" && planned.length) requests.set(masterSlide, { ...(requests.get(masterSlide) ?? { index: masterSlide, slide: false }), backdrop: true });
@@ -221,6 +225,16 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
     if (p.ownBackdrop && got?.backdrop) p.model.background = { picture: png(got.backdrop) };
   }
   const backdropPic = pictures.get(masterSlide)?.backdrop;
+  // A slide whose backdrop came out other than the master's carries its own; the slides it
+  // matches keep inheriting the master's.
+  if (custom && backdropPic) {
+    for (const p of planned) {
+      const own = pictures.get(p.source.index)?.backdrop;
+      if (p.ownBackdrop || p.source.index === masterSlide || !own || sameBytes(own, backdropPic)) continue;
+      p.ownBackdrop = true;
+      p.model.background = { picture: png(own) };
+    }
+  }
   if (deck.backdrop !== "none" && !backdropPic) warnings.push({ code: "backdrop-flat", message: "the backdrop could not be drawn without Chromium; the slides show the brand's ground colour instead" });
 
   // Parts an import kept (an element outside the core, a transition) go back in place.

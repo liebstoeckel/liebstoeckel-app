@@ -104,6 +104,10 @@ export interface TextStyle {
   tracking?: number;
   /** Space above each paragraph but the first, in canvas pixels. */
   spaceBefore?: number;
+  /** Where the level's text starts, in canvas pixels from the box's left edge: a bullet
+   *  hangs in that space, a level without one is indented by it on its second level. Unset:
+   *  1.25 times the size. */
+  indent?: number;
 }
 
 /** One run of equally marked text. `\n` in `text` is a line break inside the paragraph. */
