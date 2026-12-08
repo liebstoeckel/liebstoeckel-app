@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { CarriedItem, DeckModel, Picture, SlideModel } from "../model";
 import { CANVAS_PX, EMU_PER_PX } from "../emu";
 import { writePptx } from "../write/deck";
-import { cropRaster, readPng, writePng } from "./png";
+import { cropRaster, readPng, writePng, type Raster } from "./png";
 
 /** The names the CLI goes by. */
 const NAMES = ["deckcraft-cli", "deckcraft"];
@@ -38,6 +38,12 @@ export function deckcraftDrawer(bin: string, opts: { timeoutMs?: number } = {}):
   };
 }
 
+function uniform(r: Raster): boolean {
+  const c = r.channels;
+  for (let i = c; i < r.data.length; i += c) for (let k = 0; k < c; k++) if (r.data[i + k] !== r.data[k]) return false;
+  return true;
+}
+
 function drawAll(bin: string, deck: DeckModel, timeoutMs: number): Map<CarriedItem, Picture | null> {
   const out = new Map<CarriedItem, Picture | null>();
   const items = deck.slides.flatMap((s) => s.items.filter((i): i is CarriedItem => i.kind === "carried" && !!i.part && i.frame.w !== 0 && i.frame.h !== 0));
@@ -60,7 +66,8 @@ function drawAll(bin: string, deck: DeckModel, timeoutMs: number): Map<CarriedIt
       const x = Math.min(it.frame.x, it.frame.x + it.frame.w) / EMU_PER_PX;
       const y = Math.min(it.frame.y, it.frame.y + it.frame.h) / EMU_PER_PX;
       const cut = cropRaster(raster, x * scale, y * scale, (Math.abs(it.frame.w) / EMU_PER_PX) * scale, (Math.abs(it.frame.h) / EMU_PER_PX) * scale);
-      out.set(it, cut ? { contentType: "image/png", data: writePng(cut) } : null);
+      // A cut of one colour drew nothing (an element DeckCraft cannot draw): no picture.
+      out.set(it, cut && !uniform(cut) ? { contentType: "image/png", data: writePng(cut) } : null);
     });
     return out;
   } catch {
