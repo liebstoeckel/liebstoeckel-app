@@ -26,6 +26,22 @@ export interface SourceSlide {
   skip: boolean;
 }
 
+/** The transition a slide's own `transition` export sets: a preset's name, `code` for one set
+ *  in code, null when it sets none. */
+export function slideTransition(src: string): string | { code: true } | null {
+  const m = /^export\s+const\s+transition\b[^=\n]*=\s*(?:(["'])([\w-]{1,32})\1|(.))/m.exec(src);
+  if (!m) return null;
+  return m[2] ?? { code: true };
+}
+
+/** The transition `<Present transition>` sets. */
+function deckTransition(entry: string): DeckSource["transition"] {
+  const present = /<Present\b[\s\S]*?\/?>/.exec(entry)?.[0] ?? "";
+  if (!/\stransition=/.test(present)) return null;
+  const name = presentString(entry, "transition");
+  return name !== null && /^[\w-]{1,32}$/.test(name) ? name : { code: true };
+}
+
 export interface DeckSource {
   /** The deck folder, absolute. */
   dir: string;
@@ -38,6 +54,9 @@ export interface DeckSource {
   brand: { name: string; theme: Theme | null };
   /** The backdrop: the default one (the brand's atmosphere), none, or one of the deck's own. */
   backdrop: "default" | "none" | "custom";
+  /** The transition `<Present transition>` sets for every slide: a preset's name, `code`
+   *  for one set in code, null when it sets none (the engine's default). */
+  transition: string | { code: true } | null;
   /** False when the entry's slide list is not one the source can be read from (built in
    *  code): the slides are then known only by drawing the deck, and are all carried. */
   listed: boolean;
@@ -191,5 +210,5 @@ export async function readDeckSource(dirIn: string): Promise<DeckSource> {
     uses: s.uses,
     skip: s.skip,
   }));
-  return { dir, entry, entryText, title, brand: { name, theme }, backdrop: backdropOf(entryText), listed: !!map, slides };
+  return { dir, entry, entryText, title, brand: { name, theme }, backdrop: backdropOf(entryText), transition: deckTransition(entryText), listed: !!map, slides };
 }

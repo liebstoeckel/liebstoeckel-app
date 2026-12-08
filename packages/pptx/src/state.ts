@@ -39,11 +39,12 @@ function merged(paras: readonly Paragraph[]): Paragraph[] {
   });
 }
 
-/** The pieces of a slide by key: `slide` (its layout, hidden, notes and background),
+/** The pieces of a slide by key: `slide` (its layout, hidden, notes, background and
+ *  transition),
  *  `part:<name>`, `item:<id>`, and `carried` (a carried slide's picture). */
 export function slidePieces(s: SlideModel): Map<string, unknown> {
   const out = new Map<string, unknown>();
-  out.set("slide", { layout: s.layout, hidden: s.hidden, notes: s.notes, background: s.background ?? null });
+  out.set("slide", { layout: s.layout, hidden: s.hidden, notes: s.notes, background: s.background ?? null, transition: s.transition?.kind ?? null });
   // A part's offset is measured on the drawn slide, not written in the deck: a deck read
   // without drawing it must not look changed.
   for (const p of s.parts) {

@@ -66,6 +66,9 @@ export const WARNING_CODES = [
   "simplified",
   /** The brand the deck names was not found; the default brand was used. */
   "brand-unknown",
+  /** A transition or animations the other side has no equivalent for: on export left out
+   *  (the slide cuts in), on import kept for the next export but not shown in the deck. */
+  "dropped",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 

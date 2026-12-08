@@ -17,6 +17,8 @@ interface ItemBase {
   behind?: boolean;
   /** Degrees clockwise about its middle (not a line's or an arrow's). */
   rotate?: number;
+  /** The step of the slide it shows on, a whole number from 1 to 20. */
+  reveal?: number;
 }
 
 /** One item of a slide's free layer, values only. `src` and `chart` name the binding of
@@ -40,7 +42,7 @@ const ORDER: Readonly<Record<LayerItemSpec["kind"], readonly string[]>> = {
   chart: ["chart", "data"],
   table: Object.keys(LAYER_ITEM_FIELDS.table),
 };
-const COMMON = ["id", "kind", "x", "y", "w", "h", "rotate", "behind"] as const;
+const COMMON = ["id", "kind", "x", "y", "w", "h", "rotate", "behind", "reveal"] as const;
 
 /** Thrown for an item the writer will not write: the reason in words. */
 export class LayerWriteError extends Error {}

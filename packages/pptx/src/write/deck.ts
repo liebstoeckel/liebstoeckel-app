@@ -25,6 +25,7 @@ import { TABLE_STYLES_MAX, tableStyleXml } from "../table";
 import { PackageWriter } from "./package";
 import { levelXml, listStyleXml, paragraphsXml, type TextContext } from "./text";
 import { notesThemeXml, themeXml } from "./theme";
+import { resolveTimingRefs, timingXml, transitionXml, type Build } from "../animation";
 
 const NS_PML = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const GRP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
@@ -398,13 +399,21 @@ export function writePptx(deck: DeckModel): Written {
     const layout = byLayout.get(layoutName)!;
 
     let body = "";
+    // Items with a step, by the shape they became, in drawing order.
+    const builds: Build[] = [];
+    const put = (it: Item): string => {
+      const at = c.shapes.length;
+      const xml = itemXml(c, it);
+      if (it.reveal && c.shapes.length > at) builds.push({ spid: c.shapes[at]!.shape, step: it.reveal, element: /^<p:sp\b/.test(xml) ? "sp" : /^<p:graphicFrame\b/.test(xml) ? "graphicFrame" : "other" });
+      return xml;
+    };
     if (s.carried) {
       if (s.carried.picture) body += itemXml(c, { kind: "picture", id: "carried", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: s.carried.picture, alt: s.carried.why });
     } else {
       // Items behind go under the parts, the rest in front, each group in list order.
-      for (const it of s.items) if (it.behind) body += itemXml(c, it);
+      for (const it of s.items) if (it.behind) body += put(it);
       for (const v of s.parts) body += partXml(c, layout, v);
-      for (const it of s.items) if (!it.behind) body += itemXml(c, it);
+      for (const it of s.items) if (!it.behind) body += put(it);
       // The slide's own slide-number field, in front, as it came.
       if (s.slideXml?.number) body += itemXml(c, { kind: "carried", id: "slide-number", frame: { x: 0, y: 0, w: 0, h: 0 }, picture: null, why: "", part: s.slideXml.number });
     }
@@ -412,8 +421,10 @@ export function writePptx(deck: DeckModel): Written {
     const tags = `ppt/tags/tag${i + 1}.xml`;
     pkg.add(tags, CT.tags, `${XML_HEAD}<p:tagLst ${NS_PML}><p:tag name="${SLIDE_TAG}" val="${esc(s.id)}"/><p:tag name="${DECK_TAG}" val="${esc(deck.id)}"/></p:tagLst>`);
     const tagRel = pkg.relate(part, REL.tags, tags);
-    const transition = s.slideXml?.transition ? writeCarried(c, s.slideXml.transition) : "";
-    const timing = s.slideXml?.timing ? writeCarried(c, s.slideXml.timing) : "";
+    // A transition or animations kept from another application's file go back as they came;
+    // the deck's own steps, when it has any, are its animations.
+    const transition = s.slideXml?.transition ? writeCarried(c, s.slideXml.transition) : transitionXml(s.transition);
+    const timing = builds.length ? timingXml(builds) : s.slideXml?.timing ? resolveTimingRefs(writeCarried(c, s.slideXml.timing), c.shapes) : "";
     pkg.parts.get(part)!.data =
       `${XML_HEAD}<p:sld ${NS_PML}${s.hidden ? ' show="0"' : ""}><p:cSld name="${esc(slideName(s.id))}">${bg}<p:spTree>${GRP}${body}</p:spTree><p:custDataLst><p:tags r:id="${tagRel}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transition}${timing}</p:sld>`;

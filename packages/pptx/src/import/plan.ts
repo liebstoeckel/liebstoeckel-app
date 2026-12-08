@@ -20,6 +20,8 @@ import { brandId, brandSource, bundledBrand, nearestBrand, sameBrand, twinsCss, 
 import { mapLayout, type LayoutMap } from "./layouts";
 import { LAYOUTS } from "../source/layouts";
 import { backdropSource, slideSource, type BackdropLook, type SlideOut, type WriteEnv } from "./source";
+import { deckTransition, transitionOfDeck } from "../animation";
+import { slideTransition } from "../source/deck";
 
 /** Why an import stops, with a stable code. */
 export class PptxImportError extends Error {
@@ -282,14 +284,38 @@ function looksOf(deck: DeckModel, fit: Fit, draw?: (slide: string, item: Carried
 
 // ---- the entry ----
 
-function entrySource(title: string, brand: { id: string; file: string | null }, backdrop: "default" | "none" | "picture", slides: Array<{ id: string; hidden: boolean }>, styles: readonly string[] = []): string {
+/** The transition most slides of a file come in with, as the deck's preset (`fade` on a
+ *  tie with it, the engine's default): what the deck sets once for all of them. Slides with
+ *  a transition kept from the file do not count. */
+function commonTransition(deck: DeckModel): string {
+  const count = new Map<string, number>();
+  for (const s of deck.slides) if (!s.slideXml?.transition) count.set(deckTransition(s.transition), (count.get(deckTransition(s.transition)) ?? 0) + 1);
+  let best = "fade";
+  for (const [k, v] of count) if (v > (count.get(best) ?? 0)) best = k;
+  return best;
+}
+
+/** The transition preset a slide writes for itself: none where it comes in as the deck's
+ *  `deckPreset` does, or keeps one from the file. */
+function ownTransition(s: SlideModel, deckPreset: string): string | undefined {
+  if (s.slideXml?.transition) return undefined;
+  const preset = deckTransition(s.transition);
+  const deckModel = transitionOfDeck(deckPreset).model;
+  return (deckModel?.kind ?? null) === (s.transition?.kind ?? null) ? undefined : preset;
+}
+
+/** The report's words for what a slide of the file has that the deck does not show. */
+const droppedWarnings = (read: ReadResult, id: string, n: number): ReportWarning[] =>
+  (read.report.slides.find((r) => r.id === id)?.dropped ?? []).map((d) => ({ code: "dropped" as const, slide: n, message: `${d}: kept for the next export, not shown in the deck` }));
+
+function entrySource(title: string, brand: { id: string; file: string | null }, backdrop: "default" | "none" | "picture", slides: Array<{ id: string; hidden: boolean }>, styles: readonly string[] = [], transition = "fade"): string {
   const binding = (i: number) => `Slide${String(i + 1).padStart(2, "0")}`;
   // Each slide as its module, so its `notes` and `backdropProps` reach the deck.
   const imports = slides.map((s, i) => `import * as ${binding(i)} from "./slides/${s.id}";`).join("\n");
   const list = slides.map((s, i) => (s.hidden ? `{ slide: ${binding(i)}, skip: true }` : binding(i))).join(", ");
   const brandImport = brand.file ? `import importedBrand from "./brands/${brand.id}";\n` : "";
   const backdropImport = backdrop === "picture" ? `import Backdrop from "./components/backdrop";\n` : "";
-  const props = [`title={${JSON.stringify(title)}}`, `brands={[${JSON.stringify(brand.id)}]}`, ...(brand.file ? ["brandThemes={[importedBrand]}"] : []), ...(backdrop === "none" ? ["backdrop={null}"] : backdrop === "picture" ? ["backdrop={Backdrop}"] : []), `slides={[${list}]}`];
+  const props = [`title={${JSON.stringify(title)}}`, `brands={[${JSON.stringify(brand.id)}]}`, ...(brand.file ? ["brandThemes={[importedBrand]}"] : []), ...(backdrop === "none" ? ["backdrop={null}"] : backdrop === "picture" ? ["backdrop={Backdrop}"] : []), ...(transition !== "fade" ? [`transition=${JSON.stringify(transition)}`] : []), `slides={[${list}]}`];
   return `import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Present } from "@liebstoeckel/engine";
@@ -450,6 +476,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
   const ids = newIds(deck, own, mapped.map((o) => o?.parts ?? []));
   const reportSlides: ReportSlide[] = [];
   const planned: PlannedSlide[] = [];
+  const deckPreset = commonTransition(deck);
   deck.slides.forEach((s, i) => {
     const id = ids[i]!;
     const n = i + 1;
@@ -467,6 +494,9 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
       out = { ...mapped[i]!, id };
       became = becameOf(out);
     }
+    const own = ownTransition(s, deckPreset);
+    if (own) out.transition = own;
+    warnings.push(...droppedWarnings(read, s.id, n));
     keepSlideXml(s, id, env);
     const w = writeSlide(out, n, env, became, extra, opts.rendererHint);
     files.set(w.file, w.text);
@@ -475,7 +505,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     planned.push({ n, id, file: w.file, change: "add" });
   });
 
-  files.set("main.tsx", entrySource(deck.title, brand, backdrop, reportSlides.map((r) => ({ id: r.id, hidden: r.hidden })), fontStyles));
+  files.set("main.tsx", entrySource(deck.title, brand, backdrop, reportSlides.map((r) => ({ id: r.id, hidden: r.hidden })), fontStyles, deckPreset));
 
   // Sections: a section slide starts each, or the names are kept for the export.
   const sectionSlides = deck.sections.map((sec) => {
@@ -594,6 +624,15 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
   const planned: PlannedSlide[] = [];
   const remove: string[] = [];
   const fileIds = new Set(deck.slides.map((s) => s.id));
+  // The deck's own transition: a slide written anew states its own only where it differs.
+  const deckPreset = typeof current.source.transition === "string" ? current.source.transition : "fade";
+  /** The transition a rewritten slide states: the file's, where the file changed the slide's
+   *  settings; else the one its file already states, as it stands. */
+  const transitionOf = (fileSlide: SlideModel, before: string | null, fromFile: boolean): string | undefined => {
+    if (fromFile) return ownTransition(fileSlide, deckPreset);
+    const own = before ? slideTransition(before) : null;
+    return typeof own === "string" ? own : undefined;
+  };
 
   // Slides the file no longer has: deleted on the other side, unless the deck changed them.
   for (const [id, state] of base) {
@@ -617,6 +656,9 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
       // A slide new in the file (or one the deck has since deleted): added.
       const id = freshId(s, n, new Set([...deckById.keys(), ...order.map((o) => o.id)]));
       const out = s.carried ? pictureSlide(s, id) : asOurs(s, id, layouts, maps, { k: 1, dx: 0, dy: 0 });
+      const t = transitionOf(s, null, true);
+      if (t) out.transition = t;
+      warnings.push(...droppedWarnings(read, s.id, n));
       keepSlideXml(s, id, env);
       const w = writeSlide(out, n, env, s.carried ? "picture" : becameOf(out), [], opts.rendererHint);
       files.set(w.file, w.text);
@@ -654,6 +696,8 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
       const deckChanged = !d.source.file || restoreCarried({ deck: m.deck, slide: s.id, sha256: d.model.carried.source?.sha256 ?? "" }, { deck: current.id, fileHash: () => (d.source.file ? current.fileHash(d.source.file) : null) }) === "picture";
       if (deckChanged && d.model.carried.source) conflicts.push({ slide: s.id, piece: "slide" });
       const out = pictureSlide(s, s.id);
+      const t = transitionOf(s, d.source.text, fromFile.includes("slide"));
+      if (t) out.transition = t;
       const w = writeSlide(out, n, env, "free", [{ part: "slide", reason: "edited-carried-flattened", detail: "a slide drawn by code, edited in the file: it comes back as its picture with the edits on its free layer" }], opts.rendererHint);
       const target = retarget(d.source.file, s.id, w.file, remove);
       files.set(target, w.text);
@@ -665,6 +709,9 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     }
     const merged = merge(d.model, s, fromFile);
     const out: SlideOut = { id: s.id, layout: merged.layout, own: true, parts: merged.parts, items: merged.items, notes: merged.notes, hidden: merged.hidden };
+    const t = transitionOf(s, d.source.text, fromFile.includes("slide"));
+    if (t) out.transition = t;
+    warnings.push(...droppedWarnings(read, s.id, n));
     keepSlideXml(s, s.id, env);
     const w = writeSlide(out, n, env, becameOf(out), [], opts.rendererHint);
     const target = retarget(d.source.file, s.id, w.file, remove);
@@ -761,6 +808,8 @@ function merge(deckSlide: SlideModel, fileSlide: SlideModel, fromFile: readonly 
     out.notes = fileSlide.notes;
     if (fileSlide.background) out.background = fileSlide.background;
     else delete out.background;
+    if (fileSlide.transition) out.transition = fileSlide.transition;
+    else delete out.transition;
   }
   const parts = new Map(out.parts.map((p) => [p.part, p]));
   for (const k of take) {

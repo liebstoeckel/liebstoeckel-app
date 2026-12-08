@@ -2,7 +2,7 @@
 // the 1280x720 canvas, in EMU, with the closed values the layer draws (looks, steps, tones,
 // weights, radii) resolved to sizes and colours the way the components draw them.
 
-import { LAYER_LOOKS, LAYER_SHAPES, rotateOf, stepOf, stepPx, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TableWeight, type TextTone } from "@liebstoeckel/components/markup";
+import { LAYER_LOOKS, LAYER_SHAPES, revealOf, revealRanks, rotateOf, stepOf, stepPx, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TableWeight, type TextTone } from "@liebstoeckel/components/markup";
 import { elementsOf, namedImports, readLiteral, readLayer, resolveSpec, type Lit } from "@liebstoeckel/dev-server/edit";
 import type { Color, Item, Paragraph, TableModel, TextStyle } from "../model";
 import { normalizeTable } from "../table";
@@ -164,7 +164,9 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
     const y = num(v.y) ?? 0;
     const w = Math.max(1, num(v.w) ?? 1);
     const turn = rotateOf(v.rotate);
-    const behind = { ...(v.behind === true ? { behind: true } : {}), ...(turn !== null ? { rotate: turn } : {}) };
+    const reveal = revealOf(v.reveal);
+    const step = reveal !== null ? { reveal } : {};
+    const behind = { ...(v.behind === true ? { behind: true } : {}), ...(turn !== null ? { rotate: turn } : {}), ...step };
     if (v.kind === "text") {
       if (typeof v.text !== "string") return;
       const look = typeof v.look === "string" && (LAYER_LOOKS as readonly string[]).includes(v.look) ? LOOK_STYLE[v.look as LayerLook] : null;
@@ -204,7 +206,7 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
       const weight = WEIGHT_PX[(typeof v.weight === "string" && Object.hasOwn(WEIGHT_PX, v.weight) ? v.weight : "regular") as keyof typeof WEIGHT_PX];
       if (shape === "line" || shape === "arrow") {
         const stroke = v.stroke === "none" ? null : (toneColor(v.stroke) ?? { tone: "accent" as TextTone });
-        items.push({ kind: "shape", id, shape, frame: { x: px(x), y: px(y), w: px(num(v.w) ?? 0), h: px(num(v.h) ?? 0) }, fill: null, stroke, weight, radius: 0, ...(v.behind === true ? { behind: true } : {}) });
+        items.push({ kind: "shape", id, shape, frame: { x: px(x), y: px(y), w: px(num(v.w) ?? 0), h: px(num(v.h) ?? 0) }, fill: null, stroke, weight, radius: 0, ...(v.behind === true ? { behind: true } : {}), ...step });
         return;
       }
       const fill = toneColor(v.fill);
@@ -244,6 +246,9 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
     }
     problems.push({ id, kind: typeof v.kind === "string" ? v.kind.slice(0, 20).replace(/[^a-z0-9-]/g, "") || "item" : "item", detail: `an item of a kind the file format does not draw` });
   });
+  // Reveals as the steps they show on: the deck counts its numbers by their order.
+  const rank = revealRanks(items.map((it) => it.reveal));
+  for (const it of items) if (it.reveal !== undefined) it.reveal = rank.get(it.reveal)!;
   return { items, problems };
 }
 

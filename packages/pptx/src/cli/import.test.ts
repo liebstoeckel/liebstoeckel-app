@@ -196,7 +196,7 @@ describe("export(import(file)) keeps the file's core and every carried part", ()
         rels: [{ id: "rId7", type: "urn:example:data", target: { part: { name: "ppt/diagrams/data1.xml", contentType: "application/vnd.example.data+xml", data: enc.encode("<d/>"), rels: [] } } }],
       },
     });
-    model.slides[0]!.slideXml = { transition: { xml: '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:fade/></p:transition>', rels: [] } };
+    model.slides[0]!.slideXml = { transition: { xml: '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:wipe dir="r"/></p:transition>', rels: [] } };
     // Not from a deck: no manifest, so every slide is foreign to the import.
     const bytes = stripManifest(writePptx(model).bytes);
     const file = join(root, "sample.pptx");
@@ -214,7 +214,7 @@ describe("export(import(file)) keeps the file's core and every carried part", ()
     // The writer numbers shapes and relationships per slide; the rest is byte for byte.
     const xmlOf = (d: DeckModel) => d.slides.flatMap((s) => s.items.flatMap((i) => (i.kind === "carried" && i.part ? [i.part.xml.replace(/ id="\d+"/g, ' id="N"').replace(/"rId\d+"/g, '"rIdN"')] : []))).sort();
     expect(xmlOf(back.deck)).toEqual(xmlOf(first.deck));
-    expect(back.deck.slides[0]!.slideXml?.transition?.xml).toContain("<p:fade/>");
+    expect(back.deck.slides[0]!.slideXml?.transition?.xml).toContain("<p:wipe dir=\"r\"/>");
     // And the core: the same words on each slide (a line break inside a paragraph may come
     // back as a new paragraph).
     const words = (d: DeckModel) => d.slides.map((s) => [...s.parts.flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : [])), ...s.items.flatMap((i) => (i.kind === "text" ? i.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : []))].join(" ").split(/\s+/).filter(Boolean).sort());
@@ -711,5 +711,89 @@ describe("a file from elsewhere", () => {
     const inParts = back.slides.flatMap((s) => s.parts).flatMap((p) => ("paragraphs" in p.content ? p.content.paragraphs : []));
     // One paragraph holding both lines, not two paragraphs.
     expect([...inItems, ...inParts].some((p) => p.runs.map((r) => r.text).join("").includes("\nsecond line"))).toBe(true);
+  });
+});
+
+describe("steps and transitions", () => {
+  const STEPS = `import { BulletsSlide } from "@liebstoeckel/components";
+export default () => <BulletsSlide title="Three findings" bullets={["Bees", "Clover"]} layer={[
+  { id: "box", kind: "shape", shape: "rect", x: 880, y: 430, w: 320, h: 104, reveal: 2 },
+  { id: "note", kind: "text", x: 904, y: 452, w: 272, text: "First", reveal: 5 },
+  { id: "arrow", kind: "shape", shape: "arrow", x: 870, y: 470, w: -110, h: -70, reveal: 5 },
+  { id: "last", kind: "text", x: 100, y: 600, w: 272, text: "Last", reveal: 9 },
+  { id: "always", kind: "text", x: 100, y: 40, w: 272, text: "Always" },
+]} />;
+`;
+  const free = (transition: string | null, text: string) => `import { Layer } from "@liebstoeckel/components";
+${transition ? `export const transition = ${JSON.stringify(transition)};\n` : ""}export default () => <Layer items={[{ id: "t", kind: "text", x: 100, y: 100, w: 400, text: ${JSON.stringify(text)}, reveal: 1 }]} />;
+`;
+  function stepsDeck(deckTransition: string | null = "slide") {
+    const dir = fresh("steps");
+    writeDeck(dir, {
+      "slides/01-steps.tsx": STEPS,
+      "slides/02-fade.tsx": free("fade", "Fades in"),
+      "slides/03-cut.tsx": free("none", "Cuts in"),
+      "slides/04-zoom.tsx": free("zoom", "Zooms in"),
+      "main.tsx": `import { Present } from "@liebstoeckel/engine";\nimport * as S1 from "./slides/01-steps";\nimport * as S2 from "./slides/02-fade";\nimport * as S3 from "./slides/03-cut";\nimport * as S4 from "./slides/04-zoom";\n<Present title="Steps" brands={["liebstoeckel"]}${deckTransition ? ` transition="${deckTransition}"` : ""} slides={[S1, S2, S3, S4]} />;\n`,
+    });
+    return dir;
+  }
+
+  test("steps go out as on-click builds in their order, transitions as fade and push; a zoom is reported as dropped", async () => {
+    const dir = stepsDeck();
+    const r = await exportPptx({ dir, out: join(dir, "..", "steps.pptx"), renderer: null });
+    const zip = openZip(r.bytes);
+    const xml = (k: number) => new TextDecoder().decode(zip.read(`ppt/slides/slide${k}.xml`));
+    // Three steps (2, 5 and 9), the arrow with the note.
+    expect(xml(1).match(/<p:cond delay="indefinite"\/>/g)).toHaveLength(3);
+    expect(xml(1).match(/nodeType="clickEffect"/g)).toHaveLength(3);
+    expect(xml(1).match(/nodeType="withEffect"/g)).toHaveLength(1);
+    expect(xml(1)).toContain('<p:push dir="l"/>');
+    expect(xml(2)).toContain("<p:fade/>");
+    expect(xml(3)).not.toContain("<p:transition");
+    expect(xml(4)).not.toContain("<p:transition");
+    expect(r.report.warnings.filter((w) => w.code === "dropped").map((w) => w.slide)).toEqual([4]);
+  });
+
+  test("they come back the same, into a new deck and into the deck they came from", async () => {
+    const dir = stepsDeck();
+    const before = await modelOf(dir);
+    expect(before.slides[0]!.items.map((i) => i.reveal)).toEqual([1, 2, 2, 3, undefined]);
+    const { file } = await exported(dir);
+    const { dir: back, plan } = await importNew(file);
+    expect(shape(await modelOf(back))).toEqual(shape(before));
+    // The deck's own transition is the one most slides have: the cut (the zoom left none).
+    expect(String(plan.write.get("main.tsx"))).toContain('transition="none"');
+    const slides = plan.report.slides.map((s) => String(plan.write.get(`slides/${s.id}.tsx`)));
+    expect(slides[0]).toContain('export const transition = "slide";');
+    expect(slides[0]).toContain('{ id: "note", kind: "text", x: 904, y: 452, w: 272, reveal: 2, text: "First" }');
+    expect(slides[1]).toContain('export const transition = "fade";');
+    expect(slides[2]).not.toContain("export const transition");
+    // Into the deck it came from: nothing changed, nothing to write.
+    const same = await planImport({ file, target: { kind: "update", dir }, deckcraft: null });
+    expect(same.write.size).toBe(0);
+  });
+
+  test("a transition and a step changed in the file come back into the deck; the other slides keep their source", async () => {
+    const dir = stepsDeck(null);
+    const { file, bytes } = await exported(dir);
+    const kept = readFileSync(join(dir, "slides/04-zoom.tsx"), "utf8");
+    // The second slide pushes now; the first slide's last step comes with the one before.
+    let edited = editPart(bytes, "ppt/slides/slide2.xml", (x) => x.replace("<p:fade/>", '<p:push dir="l"/>'));
+    // The last click's effect moved into the click before it, with it.
+    edited = editPart(edited, "ppt/slides/slide1.xml", (x) =>
+      x.replace(/(<\/p:childTnLst><\/p:cTn><\/p:par><\/p:childTnLst><\/p:cTn><\/p:par>)<p:par><p:cTn id="\d+" fill="hold"><p:stCondLst><p:cond delay="indefinite"\/><\/p:stCondLst><p:childTnLst><p:par><p:cTn id="\d+" fill="hold"><p:stCondLst><p:cond delay="0"\/><\/p:stCondLst><p:childTnLst>(<p:par>(?:(?!<p:cond delay="indefinite").)*?)<\/p:childTnLst><\/p:cTn><\/p:par><\/p:childTnLst><\/p:cTn><\/p:par>(<\/p:childTnLst><\/p:cTn><p:prevCondLst>)/, (_m, close: string, effect: string, tail: string) => `${effect.replace('nodeType="clickEffect"', 'nodeType="withEffect"')}${close}${tail}`),
+    );
+    writeFileSync(file, edited);
+    const plan = await planImport({ file, target: { kind: "update", dir }, deckcraft: null });
+    applyPlan(plan, dir);
+    expect(plan.slides.filter((s) => s.change !== "keep").map((s) => s.file)).toEqual(["slides/01-steps.tsx", "slides/02-fade.tsx"]);
+    const after = await modelOf(dir);
+    expect(after.slides[0]!.items.map((i) => i.reveal)).toEqual([1, 2, 2, 2, undefined]);
+    expect(after.slides[1]!.transition).toEqual({ kind: "push" });
+    expect(readFileSync(join(dir, "slides/02-fade.tsx"), "utf8")).toContain('export const transition = "slide";');
+    // The first slide kept the transition it stated, the zoom slide its source.
+    expect(readFileSync(join(dir, "slides/01-steps.tsx"), "utf8")).not.toContain("export const transition");
+    expect(readFileSync(join(dir, "slides/04-zoom.tsx"), "utf8")).toBe(kept);
   });
 });

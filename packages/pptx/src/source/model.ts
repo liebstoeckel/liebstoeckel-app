@@ -13,7 +13,8 @@ import { BLANK_LAYOUT } from "../model";
 import { slideIdOfFile } from "../ids";
 import type { CarriedEntry, CarriedReason, ReportSlide, ReportWarning } from "../report";
 import { brandModel } from "./brand";
-import type { DeckSource, SourceSlide } from "./deck";
+import { slideTransition, type DeckSource, type SourceSlide } from "./deck";
+import { transitionOfDeck } from "../animation";
 import { layerItems, layerOnlySlide, layoutLayer } from "./layer";
 import { readKeptDeck, restoreKept } from "../carried";
 import { layoutModel, layoutSlide, partOffsets } from "./layouts";
@@ -208,6 +209,18 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
   const all = plan(deck);
   const keep = opts.only ? new Set(opts.only) : null;
   const planned = keep ? all.filter((p) => keep.has(p.source.index)) : all;
+
+  // Transitions: the slide's own, else the deck's, else the engine's default fade. One the
+  // file cannot hold is left out (the slide cuts in) and said once for the deck's, once per
+  // slide for a slide's own.
+  const deckWide = transitionOfDeck(deck.transition);
+  if (deckWide.dropped && planned.some((p) => !(p.source.text && slideTransition(p.source.text)))) warnings.push({ code: "dropped", message: `the deck's transition is left out: ${deckWide.dropped}; the slides cut in` });
+  for (const p of planned) {
+    const own = p.source.text ? slideTransition(p.source.text) : null;
+    const t = own ? transitionOfDeck(own) : deckWide;
+    if (t.model) p.model.transition = t.model;
+    if (own && t.dropped) warnings.push({ code: "dropped", slide: p.report.n, message: `the slide's transition is left out: ${t.dropped}; it cuts in` });
+  }
 
   // Pictures: every carried slide, the backdrop once (unless it is the brand's ground
   // alone), and the backdrop of each slide that sets its own. A backdrop of the deck's own

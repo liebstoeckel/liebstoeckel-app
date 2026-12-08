@@ -48,6 +48,9 @@ export interface SlideOut {
    *  layout's slide-number place, or its date's, footer's or header's) and the words around
    *  the number. */
   number?: { at: NumberPlace; before: string; after: string };
+  /** The transition it sets for itself (`export const transition`), a preset's name, where
+   *  it differs from the deck's. */
+  transition?: string;
 }
 
 /** What the slides of one import share: the brand (for the nearest tone), the pictures
@@ -534,6 +537,12 @@ function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
   const out: LayerItemSpec[] = [];
   items.forEach((it, k) => {
     const id = ids[k]!;
+    const before = out.length;
+    write(it, id);
+    // The step it shows on, whatever it became.
+    if (it.reveal && out.length > before) out[before]!.reveal = it.reveal;
+  });
+  function write(it: Item, id: string): void {
     switch (it.kind) {
       case "text":
         out.push(textItem(it, id, ctx));
@@ -555,7 +564,7 @@ function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
         if (s) out.push(s);
       }
     }
-  });
+  }
   // Elements kept as they came, by the items they became.
   const groups = new Map<number, Sourced>();
   items.forEach((it, k) => {
@@ -829,7 +838,8 @@ export function slideSource(s: SlideOut, env: WriteEnv): SlideWritten {
   for (const b of ctx.charts.values()) imports.push(`import { ${b.component} } from "${b.module}";`);
   const notes = s.notes ? `export const notes = ${JSON.stringify(s.notes)};\n\n` : "";
   const look = asks.length ? `export const backdropProps = { ${asks.join(", ")} };\n\n` : "";
-  const text = `${imports.join("\n")}\n\n${notes}${look}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
+  const transition = s.transition && /^[\w-]{1,32}$/.test(s.transition) ? `export const transition = ${JSON.stringify(s.transition)};\n\n` : "";
+  const text = `${imports.join("\n")}\n\n${notes}${look}${transition}export default function ${componentName(s.id)}() {\n  return (\n${element}\n  );\n}\n`;
   return { file, text, simplified: ctx.simplified, carried: ctx.carried, chartNames: ctx.chartNames, sourced: ctx.sourced };
 }
 

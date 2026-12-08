@@ -5,7 +5,7 @@
 // outside link, writes a file or runs anything a file says; the manifest is data, read
 // through the same fixed character sets as everything else.
 
-import { rotateOf, TABLE_MAX, TABLE_WEIGHT_PX, TEXT_TONES, type CharMarks, type PartAlign, type TextTone } from "@liebstoeckel/components/markup";
+import { revealRanks, rotateOf, TABLE_MAX, TABLE_WEIGHT_PX, TEXT_TONES, type CharMarks, type PartAlign, type TextTone } from "@liebstoeckel/components/markup";
 import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TableCellModel, type TableItem, type TableModel, type TextStyle } from "../model";
 import { normalizeTable, orderedStyle, TABLE_STYLES_MAX, tableStyleIds, tableStyleXml } from "../table";
 import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
@@ -19,6 +19,7 @@ import { lineHeightOf, trackingOf } from "../write/text";
 import { textShift } from "../fonts";
 import { sizeMarks } from "./size";
 import type { ZipLimits } from "../zip";
+import { readBuilds, readTransition, timingRefsByKey } from "../animation";
 
 /** What reading found that the model does not show: how each id was matched, what was
  *  carried and why, and what was left out. */
@@ -34,6 +35,8 @@ export interface ReadReport {
     match: IdMatch<SlideCarrier>;
     items: Array<{ id: string; match: IdMatch<ItemCarrier> }>;
     carried: Array<{ id: string; why: string }>;
+    /** A transition or animations the deck does not show, in words: kept for the export. */
+    dropped: string[];
   }>;
   /** Things read in a simpler form or left out, in words. */
   notes: string[];
@@ -1437,6 +1440,9 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       }),
     );
     const usedItems = new Set<string>();
+    // What each of the file's shapes became, by its id there: an item or a part.
+    const keyOf = new Map<number, string>();
+    const itemOf = new Map<number, Item>();
     let freshItem = 0;
     const parts: PartValue[] = [];
     const items: Item[] = [];
@@ -1449,6 +1455,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       if (f.part) {
         parts.push(f.part);
         itemReport.push({ id: f.part.part, match: im });
+        if (!keyOf.has(f.shape)) keyOf.set(f.shape, f.part.part);
         return;
       }
       let iid = im.id && !usedItems.has(im.id) ? im.id : null;
@@ -1459,6 +1466,10 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       usedItems.add(iid);
       const item = { ...f.item!, id: iid, ...(firstPart >= 0 && k < firstPart ? { behind: true } : {}) } as Item;
       items.push(item);
+      if (!keyOf.has(f.shape)) {
+        keyOf.set(f.shape, iid);
+        itemOf.set(f.shape, item);
+      }
       itemReport.push({ id: iid, match: im });
       if (item.kind === "carried") carriedReport.push({ id: iid, why: item.why });
     });
@@ -1468,10 +1479,32 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     const slideXml: NonNullable<SlideModel["slideXml"]> = {};
     if (bg === "carry") slideXml.bg = carry(sc, read.src, kid(read.cSld, "p:bg")!, r.rels);
     else if (bg) slide.background = bg;
+    // A fade or a push is the slide's transition; any other is kept for the export.
+    const dropped: string[] = [];
     const tr = kid(r.root, "p:transition") ?? kids(r.root).find((k) => k.name.endsWith(":AlternateContent") && rawElement(read.src, k).includes("transition"));
-    if (tr) slideXml.transition = carry(c, read.src, tr, r.rels);
+    if (tr) {
+      const t = readTransition(tr);
+      if ("model" in t) slide.transition = t.model;
+      else {
+        slideXml.transition = carry(c, read.src, tr, r.rels);
+        dropped.push(t.other);
+      }
+    }
+    // On-click entrances of whole items are the items' steps; anything else is kept as it
+    // came, naming the shapes by what they became.
     const timing = kid(r.root, "p:timing");
-    if (timing) slideXml.timing = carry(c, read.src, timing, r.rels);
+    if (timing) {
+      const b = readBuilds(timing);
+      const steps = "steps" in b ? b.steps : null;
+      if (steps && [...steps.keys()].every((spid) => itemOf.has(spid))) {
+        const rank = revealRanks([...steps.values()]);
+        for (const [spid, step] of steps) itemOf.get(spid)!.reveal = rank.get(step)!;
+      } else {
+        const kept = carry(c, read.src, timing, r.rels);
+        slideXml.timing = { ...kept, xml: timingRefsByKey(kept.xml, keyOf) };
+        dropped.push("other" in b ? b.other : "animations of a slide's layout text");
+      }
+    }
     if (read.number) {
       slideXml.number = carry(sc, read.src, read.number.el, r.rels);
       slide.number = { place: read.number.place, before: read.number.before, after: read.number.after };
@@ -1483,7 +1516,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       slide.items = items.filter((x) => x !== pic);
       slide.layout = m.layout || null;
     }
-    report.slides.push({ id, match, items: itemReport, carried: carriedReport });
+    report.slides.push({ id, match, items: itemReport, carried: carriedReport, dropped });
     return slide;
   });
 

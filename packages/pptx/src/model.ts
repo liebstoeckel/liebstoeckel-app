@@ -168,6 +168,10 @@ interface ItemBase {
   /** While reading: the group the item was flattened out of (the group's element, kept
    *  whole), shared by its members. */
   group?: { key: number; part: CarriedPart };
+  /** The step of the slide it shows on (the free layer's `reveal`, counted by order: 1 is
+   *  the first press of next); the file's on-click entrance build of that place in the
+   *  slide's sequence, fading in. Unset: shown with the slide. */
+  reveal?: number;
 }
 
 export interface TextItem extends ItemBase {
@@ -374,6 +378,12 @@ export interface Background {
   picture?: Picture;
 }
 
+/** How a slide comes in: the deck's fade or its sideways push (`slide`), as the file's
+ *  fade and push. A slide without one cuts in. */
+export interface SlideTransitionModel {
+  kind: "fade" | "push";
+}
+
 export interface SlideModel {
   /** The slide's id: its file's stem (`03-bullets`), a sanitised id (see ids.ts). */
   id: string;
@@ -393,6 +403,10 @@ export interface SlideModel {
    *  `slideXml.number`. */
   number?: { place: NumberPlace; before: string; after: string };
   notes: string;
+  /** How the slide comes in. Source: its own `transition` export, else the deck's
+   *  `<Present transition>`, else the engine's default fade; unset for a cut (`none`) and
+   *  for a transition the file cannot hold (it is reported). */
+  transition?: SlideTransitionModel;
   /** Slide-level XML outside the core (a background the core does not draw, a transition,
    *  animation timing), carried with its relationship closure and written back in place;
    *  and `number`, the slide's own slide-number field of another application's file (it

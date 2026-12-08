@@ -190,9 +190,9 @@ describe("carried parts", () => {
 
   test("slide-level XML is carried in place, and a carried slide keeps its source in the manifest", () => {
     const model = sampleModel();
-    model.slides[0]!.slideXml = { transition: { xml: '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:fade/></p:transition>', rels: [] } };
+    model.slides[0]!.slideXml = { transition: { xml: '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:wipe dir="r"/></p:transition>', rels: [] } };
     const { deck } = readPptx(writePptx(model).bytes);
-    expect(deck.slides[0]!.slideXml?.transition?.xml).toContain('<p:fade/>');
+    expect(deck.slides[0]!.slideXml?.transition?.xml).toContain("<p:wipe dir=\"r\"/>");
     expect(deck.slides[10]!.carried).toEqual(model.slides[10]!.carried!);
     expect(deck.slides[10]!.carried!.picture).toEqual(PNG);
   });
