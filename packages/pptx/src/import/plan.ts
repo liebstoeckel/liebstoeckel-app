@@ -8,7 +8,8 @@ import { plainText } from "@liebstoeckel/components/markup";
 import type { BrandModel, CarriedItem, Color, DeckModel, Item, LayoutModel, PartValue, Picture, SlideModel } from "../model";
 import { CANVAS_EMU, EMU_PER_PX } from "../emu";
 import { restoreCarried, sha256, slideId } from "../ids";
-import { chartNamesFile, KEPT_DECK, keptDeckFile, keptFiles, KEPT_DIR, SLIDE_XML_KEYS, type KeptDeck } from "../carried";
+import { chartNamesFile, KEPT_DECK, keptDeckFile, keptFiles, KEPT_DIR, readKeptDeck, SLIDE_XML_KEYS, type KeptDeck } from "../carried";
+import { TABLE_STYLES_MAX } from "../table";
 import type { CarriedEntry, CarriedReason, PptxReport, ReportFont, ReportSlide, ReportWarning } from "../report";
 import { countSlides } from "../report";
 import type { ReadResult } from "../read/deck";
@@ -73,6 +74,7 @@ export interface PlanOptions {
 export function carriedKind(why: string): string {
   const m = /\(([^)]+)\)\s*$/.exec(why);
   const named = m ? m[1]!.toLowerCase().replace(/^.*:/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) : "";
+  if (/^an? (empty )?table\b/.test(why)) return "table";
   if (/group/.test(why)) return "group";
   if (/rotation/.test(why)) return "rotation";
   if (/effect/.test(why)) return "effect";
@@ -489,6 +491,7 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     kept.sections = deck.sections.map((sec) => ({ name: sec.name, slides: sec.slides.flatMap((x) => idOf.get(x) ?? []) }));
   }
   if (brand.proposed && deck.brand.links) kept.links = deck.brand.links;
+  if (deck.tableStyles?.length) kept.tableStyles = deck.tableStyles;
   if (Object.keys(kept).length) files.set(`${KEPT_DIR}/${KEPT_DECK}`, keptDeckFile(kept));
 
   const { fonts, warnings: fontWarnings } = fontsOf(brand.model, fontList);
@@ -695,6 +698,13 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     const at = prev ? order.findIndex((o) => o.id === prev.id) + 1 : 0;
     order.splice(at, 0, { id: s.id, binding: d.binding, file: d.source.file ?? "", hidden: s.hidden, fresh: false });
   });
+
+  // Table styles of the file's own that tables it brings in name, beside those the deck keeps.
+  const keptStyles = current.model.deck.tableStyles ?? [];
+  const idOf = (x: string) => /styleId="([^"]*)"/.exec(x)?.[1];
+  const have = new Set(keptStyles.map(idOf));
+  const added = (deck.tableStyles ?? []).filter((x) => !have.has(idOf(x)));
+  if (added.length) files.set(`${KEPT_DIR}/${KEPT_DECK}`, keptDeckFile({ ...readKeptDeck(opts.dir), tableStyles: [...keptStyles, ...added].slice(0, TABLE_STYLES_MAX.count) }));
 
   // The entry, when its list changed.
   const entry = editEntry(current.source.entryText, list, order, deckSlides.map((s) => deckById.get(s.id)!.binding), remove, current.source.entry);

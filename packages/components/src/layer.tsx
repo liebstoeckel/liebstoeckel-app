@@ -1,12 +1,12 @@
 import { Component, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, rotateOf, stepOf, stepPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TextStep } from "./markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, rotateOf, stepOf, stepPx, TABLE_INSET, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TableCellValue, type TableWeight, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage, zoomOf } from "./layouts/image-place";
 import { CAPTION_LOOK, headingLook, KICKER_LOOK, layoutEase, ledeLook, quoteLook } from "./layouts/primitives";
 
-// The free layer: text boxes, pictures, shapes and charts placed on the slide's canvas by
+// The free layer: text boxes, pictures, shapes, charts and tables placed on the slide's canvas by
 // numbers, in front of the layout's own content or (`behind`) under it. A literal list, so an editor or an
 // agent reads and writes one line per item. Whatever a deck wrote is read through
 // closed sets here: an unknown kind or field is ignored, a number is clamped, a
@@ -122,8 +122,44 @@ export interface LayerChart extends LayerItemBase {
   data: LayerChartRow[];
 }
 
+/** A table's cell: its words (the inline markup), or an object that spans columns
+ *  (`span`) and rows (`down`) and sets its own fill, tone or alignment; `null` where a
+ *  spanning cell covers the place. */
+export type LayerTableCell = string | { text: string; span?: number; down?: number; fill?: TextTone | "none"; tone?: TextTone; align?: PartAlign } | null;
+
+/** A table in brand tones: rows of cells (the first the header with `header`), drawn `w`
+ *  wide, its rows at least their share of `h` high (a row grows to its words). */
+export interface LayerTable extends LayerItemBase {
+  kind: "table";
+  /** At most 30 rows of at most 12 cells. */
+  rows: LayerTableCell[][];
+  /** The columns' widths as shares of `w` (`[2, 1, 1]`). Default: equal. */
+  cols?: number[];
+  /** The rows' heights as shares of `h`. Default: equal. */
+  heights?: number[];
+  /** The first row is the header: its words bold, its cells filled with `head`. */
+  header?: boolean;
+  /** The header row's fill, the body's, and every second body row's (from the first): a
+   *  brand tone or `"none"`. Default: none. */
+  head?: TextTone | "none";
+  fill?: TextTone | "none";
+  band?: TextTone | "none";
+  /** The lines between and around the cells: a brand tone or `"none"`. Default: `muted`. */
+  stroke?: TextTone | "none";
+  /** `hair` one point (default), `thin` 2 px, `regular` 4 px. */
+  weight?: TableWeight;
+  /** The words: body text in `tone` (default `text`), `step` sizes from 24 px, `align`
+   *  across each cell (default start). */
+  tone?: TextTone;
+  step?: TextStep;
+  align?: PartAlign;
+}
+
 /** One item of a slide's free layer. */
-export type LayerItem = LayerText | LayerImage | LayerShape | LayerChart;
+export type LayerItem = LayerText | LayerImage | LayerShape | LayerChart | LayerTable;
+
+/** A table's cell as the layer draws it. */
+type DrawnCell = TableCellValue;
 
 // ---- reading an item ----
 
@@ -288,6 +324,25 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
         if (st) item.step = st;
         if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
       }
+      out.push({ item, marker });
+    } else if (o.kind === "table") {
+      const t = tableOf(o.rows, o.cols, o.heights);
+      if (!t) continue;
+      const w = size(o.w) ?? 640;
+      const st = stepOf(o.step);
+      const item: LayerTable = { kind: "table", id, x, y, w, rows: t.rows as LayerTableCell[][], cols: t.cols, heights: t.heights };
+      item.h = size(o.h) ?? t.rows.length * tableRowPx(st ?? 0);
+      if (st) item.step = st;
+      if (o.header === true) item.header = true;
+      for (const k of ["head", "fill", "band", "stroke"] as const) {
+        const v = o[k] === "none" ? "none" : tone(o[k]);
+        if (v) item[k] = v;
+      }
+      const weight = pick(o.weight, TABLE_WEIGHT_PX);
+      if (weight) item.weight = weight;
+      const t2 = tone(o.tone);
+      if (t2) item.tone = t2;
+      if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
       out.push({ item, marker });
     } else if (o.kind === "chart") {
       // A chart is the deck's own component (its import), never a name looked up here.
@@ -514,6 +569,66 @@ function ChartItem({ item }: { item: LayerChart }) {
   );
 }
 
+/** Shares scaled to a length. */
+const scaled = (shares: readonly number[], length: number): number[] => {
+  const sum = shares.reduce((a, b) => a + b, 0) || 1;
+  return shares.map((v) => (v / sum) * length);
+};
+
+/** A cell's fill: its own, else the header's, a band's or the body's. */
+export function tableCellFill(item: Pick<LayerTable, "header" | "head" | "fill" | "band">, cell: Pick<DrawnCell, "fill">, row: number): TextTone | "none" {
+  if (cell.fill) return cell.fill;
+  if (item.header && row === 0) return item.head ?? "none";
+  const body = row - (item.header ? 1 : 0);
+  if (body % 2 === 0 && item.band && item.band !== "none") return item.band;
+  return item.fill ?? "none";
+}
+
+function TableItem({ item }: { item: LayerTable }) {
+  const px = item.step ? stepPx(TEXT_PX, item.step) : TEXT_PX;
+  const stroke = item.stroke ?? "muted";
+  const sw = stroke === "none" ? 0 : TABLE_WEIGHT_PX[item.weight ?? "hair"];
+  const rows = item.rows as Array<Array<DrawnCell | null>>;
+  const cols = scaled(item.cols ?? rows[0]!.map(() => 1), item.w);
+  const heights = scaled(item.heights ?? rows.map(() => 1), item.h ?? rows.length * tableRowPx(item.step ?? 0));
+  const border = sw ? `${sw}px solid ${color(stroke)}` : "none";
+  return (
+    <table className="font-body" style={{ width: item.w, tableLayout: "fixed", borderCollapse: "collapse", borderSpacing: 0, fontSize: px, lineHeight: 1.3, color: TONE_VAR[item.tone ?? "text"] }}>
+      <colgroup>
+        {cols.map((c, i) => (
+          <col key={i} style={{ width: c }} />
+        ))}
+      </colgroup>
+      <tbody>
+        {rows.map((row, r) => (
+          <tr key={r} style={{ height: heights[r] }}>
+            {row.map((cell, c) => {
+              if (!cell) return null;
+              const fill = tableCellFill(item, cell, r);
+              const style: CSSProperties = {
+                padding: `${TABLE_INSET.y}px ${TABLE_INSET.x}px`,
+                verticalAlign: "top",
+                border,
+                background: fill === "none" ? undefined : TONE_VAR[fill],
+                textAlign: cell.align ?? item.align ?? "start",
+                whiteSpace: "pre-line",
+                overflowWrap: "anywhere",
+              };
+              if (cell.tone) style.color = TONE_VAR[cell.tone];
+              if (item.header && r === 0) style.fontWeight = 700;
+              return (
+                <td key={c} colSpan={cell.span > 1 ? cell.span : undefined} rowSpan={cell.down > 1 ? cell.down : undefined} style={style}>
+                  <RichText text={cell.text} />
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolean; looks?: LayerLooks }): ReactNode {
   const body = <ItemDrawing item={item} editable={editable} looks={looks} />;
   // Turned about its middle: the box keeps its place, its drawing turns inside it.
@@ -524,13 +639,14 @@ function ItemBody({ item, editable, looks }: { item: LayerItem; editable: boolea
 function ItemDrawing({ item, editable, looks }: { item: LayerItem; editable: boolean; looks?: LayerLooks }): ReactNode {
   if (item.kind === "text") return <TextItem item={item} editable={editable} looks={looks} />;
   if (item.kind === "chart") return <ChartItem item={item} />;
+  if (item.kind === "table") return <TableItem item={item} />;
   // Without a height a picture keeps its own proportions at its width.
   if (item.kind === "image") return <PlacedImage image={item} style={item.h === undefined ? { height: "auto" } : undefined} />;
   return <ShapeItem item={item} />;
 }
 
 /**
- * A slide's free layer: text boxes, pictures, shapes and charts at places of their own on the
+ * A slide's free layer: text boxes, pictures, shapes, charts and tables at places of their own on the
  * 1280x720 canvas, in list order (a later item is in front), in front of the slide's
  * content, or under it with `behind: true` (those come first in the list). Every layout
  * takes the list as its `layer` prop; an MDX slide writes
@@ -546,6 +662,7 @@ function ItemDrawing({ item, editable, looks }: { item: LayerItem; editable: boo
  *   { id: "a1", kind: "shape", shape: "arrow", x: 860, y: 200, w: -120, h: 90 },
  *   { id: "p1", kind: "image", src: logo, alt: "Our logo", x: 1100, y: 600, w: 120, fit: "contain" },
  *   { id: "c1", kind: "chart", chart: BarChart, x: 660, y: 240, w: 540, h: 380, data: [{ label: "Q1", value: 12 }, { label: "Q2", value: 18 }] },
+ *   { id: "tb", kind: "table", x: 80, y: 420, w: 520, header: true, head: "accent-soft", rows: [["Plan", "Seats"], ["Free", "1"], ["Pro", "**5**"]] },
  * ]}
  * ```
  */

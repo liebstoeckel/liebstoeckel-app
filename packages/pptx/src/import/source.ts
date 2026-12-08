@@ -10,8 +10,9 @@
 // it the same way. What the deck's closed sets cannot hold (a colour that is no tone of the
 // brand, a stroke between two weights) is rounded to the nearest it can and reported.
 
-import { LAYER_LOOKS, serialiseRich, stepPx, type LayerLook, type PartOverride, type TextTone } from "@liebstoeckel/components/markup";
-import type { BrandModel, CarriedItem, CarriedPart, NumberPlace, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TextItem, TextStyle } from "../model";
+import { LAYER_LOOKS, serialiseRich, stepPx, TABLE_WEIGHT_PX, tableRowPx, type LayerLook, type PartOverride, type TableWeight, type TextTone } from "@liebstoeckel/components/markup";
+import type { BrandModel, CarriedItem, CarriedPart, NumberPlace, ChartItem, ChartModel, Color, Item, Paragraph, PartValue, Picture, PictureItem, Rect, ShapeItem, TableItem, TextItem, TextStyle } from "../model";
+import { tableFill } from "../table";
 import { EMU_PER_PX } from "../emu";
 import { sha256 } from "../ids";
 import { CHART_BINDINGS, SPARKLINE_BINDING, type ChartBinding } from "../spec/charts";
@@ -447,6 +448,60 @@ function chartItem(it: ChartItem, id: string, ctx: SlideCtx): LayerItemSpec {
   return out;
 }
 
+/** A table as the layer writes it: its words as the markup per cell, a cell as an object
+ *  where it spans or sets its own fill, colour or side; its shares, fills, lines and type
+ *  only where they are not the defaults. */
+function tableItem(it: TableItem, id: string, ctx: SlideCtx): LayerItemSpec {
+  const t = it.table;
+  const w = px(t.cols.reduce((a, b) => a + b, 0));
+  const out: LayerItemSpec & { kind: "table" } = { id, kind: "table", x: px(it.frame.x), y: px(it.frame.y), w, rows: [] };
+  const key = (c: Color | null | undefined) => (c ? JSON.stringify(c) : "null");
+  const fillName = (c: Color | null) => (c ? ctx.tone(c) : "none");
+  const textTone = (c: Color | undefined) => (c ? ctx.tone(c) : undefined);
+  const st = stepFor(t.style.size, TEXT_PX);
+  if (!st.exact) ctx.rounded(`a table's text size (${t.style.size}px) between the deck's steps, drawn at the nearest`);
+  if (t.style.lineHeight === undefined || Math.abs(t.style.lineHeight - 1.3) > 0.01) ctx.rounded("a table's line spacing, drawn at the deck's own");
+  if (t.rows.some((r) => r.cells.some((c) => c?.paragraphs.some((p) => p.align)))) ctx.rounded("a table cell's lines set to different sides, drawn as the cell's");
+  const tableTone = textTone(t.style.color);
+  out.rows = t.rows.map((row, r) =>
+    row.cells.map((cell) => {
+      if (!cell) return null;
+      const text = textOf(cell.paragraphs);
+      const o: { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } = { text };
+      if (cell.span && cell.span > 1) o.span = cell.span;
+      if (cell.down && cell.down > 1) o.down = cell.down;
+      if (key(cell.fill) !== key(tableFill(t, r))) o.fill = fillName(cell.fill);
+      const tone = textTone(cell.color);
+      if (tone && tone !== tableTone) o.tone = tone;
+      if (cell.align) o.align = cell.align;
+      return Object.keys(o).length === 1 ? text : o;
+    }),
+  );
+  const pxs = (v: readonly number[]) => v.map(px);
+  const equal = (v: readonly number[]) => v.every((x) => Math.abs(x - v[0]!) <= 1);
+  if (!equal(t.cols)) out.cols = pxs(t.cols);
+  const h = px(t.rows.reduce((a, r) => a + r.h, 0));
+  if (!equal(t.rows.map((r) => r.h))) out.heights = pxs(t.rows.map((r) => r.h));
+  if (Math.abs(h - t.rows.length * tableRowPx(st.step ?? 0)) > 0.5) out.h = h;
+  if (t.header) out.header = true;
+  if (t.header && t.fills.head) out.head = fillName(t.fills.head);
+  if (t.fills.body) out.fill = fillName(t.fills.body);
+  if (t.band && t.fills.band) out.band = fillName(t.fills.band);
+  const stroke = t.lines.color ? ctx.tone(t.lines.color) : "none";
+  if (stroke !== "muted") out.stroke = stroke;
+  if (t.lines.color) {
+    const wt = near(TABLE_WEIGHT_PX, t.lines.weight) as TableWeight;
+    if (Math.abs(TABLE_WEIGHT_PX[wt] - t.lines.weight) > 0.05) ctx.rounded(`a table's lines ${t.lines.weight}px wide, drawn ${wt}`);
+    if (wt !== "hair") out.weight = wt;
+  }
+  if (tableTone && tableTone !== "text") out.tone = tableTone;
+  if (st.step) out.step = st.step;
+  if (t.style.align && t.style.align !== "start") out.align = t.style.align;
+  if (it.rotate) out.rotate = it.rotate;
+  if (it.behind) out.behind = true;
+  return out;
+}
+
 const norm = (r: Rect): Rect => ({ x: Math.min(r.x, r.x + r.w), y: Math.min(r.y, r.y + r.h), w: Math.abs(r.w), h: Math.abs(r.h) });
 
 function carriedItem(it: CarriedItem, id: string, ctx: SlideCtx): LayerItemSpec | null {
@@ -491,6 +546,9 @@ function layerSpecs(items: readonly Item[], ctx: SlideCtx): LayerItemSpec[] {
         return;
       case "chart":
         out.push(chartItem(it, id, ctx));
+        return;
+      case "table":
+        out.push(tableItem(it, id, ctx));
         return;
       case "carried": {
         const s = carriedItem(it, id, ctx);

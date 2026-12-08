@@ -16,7 +16,7 @@
 // way (model/layer-chart.ts). Items keep at least 8 px of themselves on the canvas. Pure
 // and browser-safe.
 
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_SHAPES, TEXT_TONES, plainText, rotateOf, stepOf, type LayerShapeKind } from "@liebstoeckel/components/markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, LAYOUT_SCHEMA, TEXT_SHAPES, TEXT_TONES, plainText, rotateOf, stepOf, tableOf, tableRowPx, tableRowsOut, type LayerShapeKind } from "@liebstoeckel/components/markup";
 import { attrOf, scanElementAt, type JsxElement } from "../jsx-scan";
 import { literalText, quoteString, readLiteral, type Lit } from "../literal-value";
 import { layoutElement, MAX_RICH } from "../rich";
@@ -63,7 +63,7 @@ export const LAYER_WORDS = {
   text: "Only a text box takes words.",
 } as const;
 
-export type LayerKind = "text" | "image" | "shape" | "chart";
+export type LayerKind = "text" | "image" | "shape" | "chart" | "table";
 export type ShapeKind = LayerShapeKind;
 
 /** One item as the file writes it. */
@@ -166,7 +166,7 @@ function readList(file: string, src: string, form: "layout" | "mdx", el: JsxElem
     }
     const id = value.id;
     const kind = value.kind;
-    if (typeof id !== "string" || !ID.test(id) || (kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "chart")) {
+    if (typeof id !== "string" || !ID.test(id) || (kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "chart" && kind !== "table")) {
       // Not an item the editor can name: it stays as it is, but nothing else is changed
       // around it by hand either (its place in the order would be guessed).
       return { why: LAYER_WORDS.code };
@@ -219,9 +219,10 @@ export function deckPicture(v: unknown): string | null {
  *  code or the assistant changes. */
 const HAND_SHAPES: readonly string[] = ["rect", "ellipse", "line", "arrow"];
 
-/** Whether hand editing leaves an item alone: turned, words inside a shape, or a shape it
- *  does not draw (an imported file brings these; the assistant keeps them). */
+/** Whether hand editing leaves an item alone: a table, turned, words inside a shape, or a
+ *  shape it does not draw (an imported file brings these; the assistant keeps them). */
 export function notByHand(v: Record<string, unknown>): boolean {
+  if (v.kind === "table") return true;
   if (rotateOf(v.rotate) !== null) return true;
   if (v.kind !== "shape") return false;
   return (typeof v.text === "string" && v.text !== "") || !HAND_SHAPES.includes(String(v.shape));
@@ -236,7 +237,7 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   const kind = o.kind;
-  if (kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "chart") return null;
+  if (kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "chart" && kind !== "table") return null;
   const f: Record<string, unknown> = {};
   const x = whole(o.x) ?? 0;
   const y = whole(o.y) ?? 0;
@@ -250,10 +251,34 @@ export function cleanLayerItem(v: unknown): NewItem | null {
   f.x = x;
   f.y = y;
   const line = f.shape === "line" || f.shape === "arrow";
-  f.w = line ? (w ?? 200) : Math.max(MIN_SIZE, w ?? (kind === "text" ? 400 : kind === "image" ? 320 : kind === "chart" ? CHART_SIZE.w : 200));
+  f.w = line ? (w ?? 200) : Math.max(MIN_SIZE, w ?? (kind === "text" ? 400 : kind === "image" ? 320 : kind === "chart" ? CHART_SIZE.w : kind === "table" ? 640 : 200));
   if (h !== null && kind !== "text") f.h = line ? h : Math.max(MIN_SIZE, h);
   const rotate = line ? null : rotateOf(o.rotate);
   if (rotate !== null) f.rotate = rotate;
+  if (kind === "table") {
+    // Its cells through the table's own limits (rows, columns, words per cell, spans that
+    // stay inside it); its shares only where it states them.
+    const t = tableOf(o.rows, o.cols, o.heights);
+    if (!t) return null;
+    f.rows = tableRowsOut(t);
+    if (Array.isArray(o.cols)) f.cols = t.cols;
+    if (Array.isArray(o.heights)) f.heights = t.heights;
+    if (o.header === true) f.header = true;
+    for (const k of ["head", "fill", "band", "stroke"] as const) {
+      const v = enumOf(o[k], LAYER_ITEM_FIELDS.table[k].values);
+      if (v) f[k] = v;
+    }
+    const weight = enumOf(o.weight, LAYER_ITEM_FIELDS.table.weight.values);
+    if (weight) f.weight = weight;
+    const tone = enumOf(o.tone, TONES);
+    if (tone) f.tone = tone;
+    const step = stepOf(o.step);
+    if (step) f.step = step;
+    const align = enumOf(o.align, LAYER_ITEM_FIELDS.table.align.values);
+    if (align) f.align = align;
+    if (o.behind === true) f.behind = true;
+    return { kind, fields: f };
+  }
   if (kind === "chart") {
     // A registry chart by its item's name, its rows as that chart's row schema takes them.
     const chart = freeChart(o.chart);
@@ -339,7 +364,7 @@ export function itemValue(e: LayerEntry): Record<string, unknown> | null {
  *  height is taken as one line where the file does not give it). */
 export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x: number; y: number; w: number; h?: number }): { x: number; y: number } {
   const line = shape === "line" || shape === "arrow";
-  const h = g.h ?? (line ? 0 : kind === "text" ? 32 : kind === "chart" ? CHART_SIZE.h : g.w);
+  const h = g.h ?? (line ? 0 : kind === "text" ? 32 : kind === "chart" ? CHART_SIZE.h : kind === "table" ? tableRowPx(0) : g.w);
   // A line by its extent from its smaller to its larger end.
   const left = line ? Math.min(0, g.w) : 0;
   const right = line ? Math.max(0, g.w) : g.w;
@@ -353,7 +378,7 @@ export function keepOnCanvas(kind: LayerKind, shape: string | undefined, g: { x:
 
 // ---- writing ----
 
-const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "rotate", "text", "src", "alt", "fit", "focus", "zoom", "tone", "step", "align", "bold", "italic", "fill", "stroke", "weight", "radius", "data", "behind"];
+const KEY_ORDER = ["id", "kind", "chart", "look", "shape", "x", "y", "w", "h", "rotate", "text", "src", "alt", "fit", "focus", "zoom", "rows", "cols", "heights", "header", "head", "tone", "step", "align", "bold", "italic", "fill", "band", "stroke", "weight", "radius", "data", "behind"];
 
 /** An item's literal text on one line: its fields in the schema's order, a picture's
  *  source and a chart's component as the name of its import. */
@@ -376,7 +401,7 @@ function itemText(id: string, n: NewItem, srcName: string | null, quote: '"' | "
   return `{ ${parts.join(", ")} }`;
 }
 
-const PREFIX: Record<string, string> = { text: "t", image: "p", chart: "c", rect: "s", ellipse: "s", line: "l", arrow: "a" };
+const PREFIX: Record<string, string> = { text: "t", image: "p", chart: "c", table: "g", rect: "s", ellipse: "s", line: "l", arrow: "a" };
 
 /** A short name for a new item, free on the slide: `t1`, `p2`, `s1`, `a1`. */
 export function freshId(doc: LayerDoc, n: NewItem, taken: ReadonlySet<string> = new Set()): string {
@@ -658,7 +683,7 @@ function planSet(src: string, doc: LayerDoc, item: LayerEntry, raw: unknown): Op
   if (keys.length === 0 || keys.length > 12) return refuse("invalid", OP_WORDS.invalid);
   const shape = typeof item.value.shape === "string" ? item.value.shape : undefined;
   const line = shape === "line" || shape === "arrow";
-  const allowed = new Set<string>(["x", "y", "w", "h", ...Object.keys(item.kind === "text" ? LAYER_ITEM_FIELDS.text : item.kind === "image" ? LAYER_ITEM_FIELDS.image : item.kind === "chart" ? LAYER_ITEM_FIELDS.chart : LAYER_ITEM_FIELDS.shape)]);
+  const allowed = new Set<string>(["x", "y", "w", "h", ...Object.keys(LAYER_ITEM_FIELDS[item.kind])]);
   allowed.delete("text");
   allowed.delete("src");
   allowed.delete("shape");
@@ -899,7 +924,7 @@ export interface LayerView {
   chart?: string | null;
 }
 
-const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", chart: "the chart", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow", "right-arrow": "the block arrow", "left-arrow": "the block arrow", "left-brace": "the brace", "right-brace": "the brace" };
+const NOUNS: Record<string, string> = { text: "the text box", image: "the picture", chart: "the chart", table: "the table", rect: "the rectangle", ellipse: "the ellipse", line: "the line", arrow: "the arrow", "right-arrow": "the block arrow", "left-arrow": "the block arrow", "left-brace": "the brace", "right-brace": "the brace" };
 
 /** An item's name in words: "the text box", "the arrow". */
 export function layerNoun(kind: LayerKind, shape: string | null): string {

@@ -20,6 +20,8 @@ import { slideState } from "../state";
 import { esc, XML_HEAD } from "../xml";
 import { textShift } from "../fonts";
 import { chartXml, workbookXlsx } from "./chart";
+import { tableGraphicXml } from "./table";
+import { TABLE_STYLES_MAX, tableStyleXml } from "../table";
 import { PackageWriter } from "./package";
 import { levelXml, listStyleXml, paragraphsXml, type TextContext } from "./text";
 import { notesThemeXml, themeXml } from "./theme";
@@ -224,6 +226,8 @@ function itemXml(c: SlideCtx, it: Item): string {
     }
     case "chart":
       return chartFrameXml(c, it.id, it.frame, it.chart, undefined, it.rotate);
+    case "table":
+      return `<p:graphicFrame><p:nvGraphicFramePr>${nv(c, it.id, "p:cNvGraphicFramePr", '<a:graphicFrameLocks noGrp="1"/>')}</p:nvGraphicFramePr>${xfrmXml(it.frame, "p:xfrm", it.rotate)}${tableGraphicXml(it.table, textCtx(c))}</p:graphicFrame>`;
     case "carried":
       if (it.part) return carriedXml(c, it.id, it.part);
       if (!it.picture) return "";
@@ -358,7 +362,9 @@ export function writePptx(deck: DeckModel): Written {
   pkg.add("ppt/viewProps.xml", CT.viewProps, `${XML_HEAD}<p:viewPr ${NS_PML}><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`);
   pkg.relate("ppt/presentation.xml", REL.viewProps, "ppt/viewProps.xml");
   // The default table style is named by its identifier, never copied.
-  pkg.add("ppt/tableStyles.xml", CT.tableStyles, `${XML_HEAD}<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>`);
+  // A file's own styles that kept or carried tables name go back in as the file had them.
+  const ownStyles = (deck.tableStyles ?? []).slice(0, TABLE_STYLES_MAX.count).flatMap((x) => tableStyleXml(x) ?? []);
+  pkg.add("ppt/tableStyles.xml", CT.tableStyles, `${XML_HEAD}<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"${ownStyles.length ? `>${ownStyles.join("")}</a:tblStyleLst>` : "/>"}`);
   pkg.relate("ppt/presentation.xml", REL.tableStyles, "ppt/tableStyles.xml");
 
   // Slides.

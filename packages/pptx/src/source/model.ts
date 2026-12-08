@@ -281,6 +281,7 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
     layouts: layouts.filter((l) => l.name !== BLANK_LAYOUT),
     slides: planned.map((p) => p.model),
     sections: sectionsOf(deck, planned, kept.sections),
+    ...(kept.tableStyles ? { tableStyles: kept.tableStyles } : {}),
   };
   return { deck: model, slides: planned.map((p, k) => ({ ...p.report, n: keep ? k + 1 : p.report.n })), warnings, rendered: [...pictures.values()].some((r) => r.slide || r.backdrop) };
 }

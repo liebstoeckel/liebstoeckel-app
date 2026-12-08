@@ -25,7 +25,8 @@ export type LayerItemSpec =
   | (ItemBase & { kind: "text"; text: string; look?: string; tone?: string; step?: number; align?: string; bold?: boolean; italic?: boolean })
   | (ItemBase & { kind: "image"; src: { binding: string }; alt: string; fit?: string; focus?: string; zoom?: number })
   | (ItemBase & { kind: "shape"; shape: string; fill?: string; stroke?: string; weight?: string; radius?: string; text?: string; tone?: string; step?: number; align?: string })
-  | (ItemBase & { kind: "chart"; chart: { binding: string }; data: Array<Record<string, unknown>> });
+  | (ItemBase & { kind: "chart"; chart: { binding: string }; data: Array<Record<string, unknown>> })
+  | (ItemBase & { kind: "table"; rows: Array<Array<string | { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } | null>>; cols?: number[]; heights?: number[]; header?: boolean; head?: string; fill?: string; band?: string; stroke?: string; weight?: string; tone?: string; step?: number; align?: string });
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 const BINDING = /^[A-Za-z_$][\w$]{0,63}$/;
@@ -37,6 +38,7 @@ const ORDER: Readonly<Record<LayerItemSpec["kind"], readonly string[]>> = {
   image: ["src", "alt", "fit", "focus", "zoom"],
   shape: Object.keys(LAYER_ITEM_FIELDS.shape),
   chart: ["chart", "data"],
+  table: Object.keys(LAYER_ITEM_FIELDS.table),
 };
 const COMMON = ["id", "kind", "x", "y", "w", "h", "rotate", "behind"] as const;
 

@@ -159,6 +159,7 @@ export default () => <Layer items={[
   { id: "box", kind: "shape", shape: "rect", x: 600, y: 300, w: 200, h: 100, fill: "surface", stroke: "muted", weight: "bold", radius: "round" },
   { id: "rule", kind: "shape", shape: "line", x: 100, y: 600, w: 900 },
   { id: "pic", kind: "image", src: photo, alt: "A pond", x: 800, y: 40, w: 300, h: 200, focus: "20% 80%", zoom: 1.5 },
+  { id: "plans", kind: "table", x: 100, y: 720, w: 900, header: true, head: "accent", band: "accent-soft", stroke: "text", weight: "thin", step: -1, cols: [2, 1, 1], rows: [["Plan", "Seats", "Price"], ["Free", "1", { text: "0", align: "end" }], [{ text: "Team **wide**", span: 2 }, null, { text: "40", tone: "accent" }]] },
 ]} />;
 `;
     const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAAASFvFNAAAAE0lEQVR4nGP4z8DwHwoYGBgYGAA3Bwf5mMgOWAAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
@@ -169,8 +170,13 @@ export default () => <Layer items={[
     });
     const before = await modelOf(dir);
     const { file } = await exported(dir);
-    const { dir: back } = await importNew(file);
+    const { dir: back, plan } = await importNew(file);
     expect(shape(await modelOf(back))).toEqual(shape(before));
+    expect(before.slides[0]!.items.some((i) => i.kind === "table")).toBe(true);
+    const src = String(plan.write.get(`slides/${plan.report.slides[0]!.id}.tsx`));
+    expect(src).toContain('kind: "table"');
+    expect(src).toContain('[{"text":"Team **wide**","span":2},null,{"text":"40","tone":"accent"}]');
+    expect(src).toContain('band: "accent-soft", stroke: "text", weight: "thin"');
   });
 });
 
@@ -401,6 +407,8 @@ describe("carried reasons", () => {
   test("the reader's words name the element kind", () => {
     expect(carriedKind("a group of shapes")).toBe("group");
     expect(carriedKind("a rotation")).toBe("rotation");
+    expect(carriedKind("a table with a background or an effect")).toBe("table");
+    expect(carriedKind("an empty table")).toBe("table");
     expect(carriedKind("a shape with text in it")).toBe("shape-text");
     expect(carriedKind("an object the core does not draw (mc:AlternateContent)")).toBe("alternatecontent");
   });
@@ -622,6 +630,61 @@ describe("a file from elsewhere", () => {
     const shapes = edited2.deck.slides[1]!.items.filter((i) => i.kind === "shape");
     expect(shapes.some((i) => i.kind === "shape" && i.text?.paragraphs[0]?.runs[0]?.text === "Changed")).toBe(true);
     expect(shapes.filter((i) => i.kind === "shape" && i.shape === "ellipse").length).toBeGreaterThan(0);
+  });
+
+  test("a table in the brand's tones comes in as a table item and goes out as it came; one in other colours stays carried", async () => {
+    const ln = (side: string) => `<a:${side} w="12700"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:${side}>`;
+    const lines = ["lnL", "lnR", "lnT", "lnB"].map(ln).join("");
+    const cell = (t: string, fill: string, more = "") => `<a:tc${more}><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>${t}</a:t></a:r></a:p></a:txBody><a:tcPr>${lines}${fill}</a:tcPr></a:tc>`;
+    const scheme = '<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>';
+    const off = '<a:solidFill><a:srgbClr val="E07021"/></a:solidFill>';
+    const frame = (id: number, name: string, y: number, tbl: string) =>
+      `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${name}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="914400" y="${y}"/><a:ext cx="3657600" cy="740000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>${tbl}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+    const grid = '<a:tblGrid><a:gridCol w="2438400"/><a:gridCol w="1219200"/></a:tblGrid>';
+    const explicit = frame(90, "Prices", 914400, `<a:tblPr firstRow="1"/>${grid}<a:tr h="370000">${cell("Plan", scheme)}${cell("Price", scheme)}</a:tr><a:tr h="370000">${cell("Team", "<a:noFill/>", ' gridSpan="2"')}<a:tc hMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr>`);
+    // A table drawn by a style of the file's own: lines in the text colour, a filled header row.
+    const styleId = "{11111111-2222-4333-8444-555555555555}";
+    const bdr = ["left", "right", "top", "bottom", "insideH", "insideV"].map((e) => `<a:${e}><a:ln w="12700"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln></a:${e}>`).join("");
+    const style = `<a:tblStyle styleId="${styleId}" styleName="Test lines"><a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"/></a:tcTxStyle><a:tcStyle><a:tcBdr>${bdr}</a:tcBdr><a:fill><a:noFill/></a:fill></a:tcStyle></a:wholeTbl><a:firstRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/><a:fill>${scheme}</a:fill></a:tcStyle></a:firstRow></a:tblStyle>`;
+    const bare = (t: string) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>${t}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
+    const styled = frame(91, "Styled", 2286000, `<a:tblPr firstRow="1"><a:tableStyleId>${styleId}</a:tableStyleId></a:tblPr>${grid}<a:tr h="370000">${bare("Seat")}${bare("Count")}</a:tr><a:tr h="370000">${bare("Free")}${bare("1")}</a:tr>`);
+    const offTone = frame(92, "Orange", 3657600, `<a:tblPr/>${grid}<a:tr h="370000">${cell("A", off)}${cell("B", off)}</a:tr>`);
+    const unknown = frame(93, "Unknown", 5029200, `<a:tblPr><a:tableStyleId>{99999999-2222-4333-8444-555555555555}</a:tableStyleId></a:tblPr>${grid}<a:tr h="370000">${bare("C")}${bare("D")}</a:tr>`);
+    const { file, bytes } = await edited({
+      "ppt/slides/slide2.xml": (x) => x.replace("</p:spTree>", `${explicit}${styled}${offTone}${unknown}</p:spTree>`),
+      "ppt/tableStyles.xml": (x) => x.replace(/<a:tblStyleLst([^>]*)\/>/, `<a:tblStyleLst$1>${style}</a:tblStyleLst>`),
+    });
+    const first = readPptx(bytes).deck.slides[1]!.items;
+    const tables = first.filter((i) => i.kind === "table");
+    expect(tables.length).toBe(2);
+    const [a, b] = tables.map((t) => (t.kind === "table" ? t.table : null));
+    expect(a!.header).toBe(true);
+    expect(a!.rows[1]!.cells[0]!.span).toBe(2);
+    expect(a!.rows[1]!.cells[1]).toBeNull();
+    expect(b!.fills.head).toEqual(a!.fills.head);
+    expect(b!.rows[0]!.cells[0]!.paragraphs[0]!.runs[0]!.text).toBe("Seat");
+    expect(first.filter((i) => i.kind === "carried").map((i) => (i.kind === "carried" ? i.why : ""))).toEqual(["a table in colours between the brand's tones", "a table in a style the file does not hold"]);
+    const { dir, plan } = await importNew(file, "foreign");
+    expect(plan.report.slides[1]!.carried.filter((c) => c.reason.startsWith("unsupported")).map((c) => [c.reason, c.detail])).toEqual([
+      ["unsupported-element:table", "a table in colours between the brand's tones"],
+      ["unsupported-element:table", "a table in a style the file does not hold"],
+    ]);
+    const id = plan.report.slides[1]!.id;
+    const src = String(plan.write.get(`slides/${id}.tsx`));
+    expect(src.match(/kind: "table"/g)?.length).toBe(2);
+    expect(src).toContain('[{"text":"Team","span":2},null]');
+    // Untouched, both go out as they came.
+    const back = await again(dir);
+    const xml = back.deck.slides[1]!.items.flatMap((i) => (i.kind === "table" ? [i.source?.xml ?? ""] : [])).join("");
+    expect(xml).toContain('name="Prices"');
+    expect(xml).toContain('name="Styled"');
+    // A cell changed by hand: that table is written as it is now, the other still as it came.
+    const path = join(dir, `slides/${id}.tsx`);
+    writeFileSync(path, readFileSync(path, "utf8").replace('"Seat"', '"Seats"'));
+    const changed = (await again(dir)).deck.slides[1]!.items.filter((i) => i.kind === "table");
+    expect(changed.map((i) => (i.kind === "table" ? !!i.source : null))).toEqual([true, false]);
+    const seats = changed[1]!;
+    expect(seats.kind === "table" && seats.table.rows[0]!.cells[0]!.paragraphs[0]!.runs[0]!.text).toBe("Seats");
   });
 
   test("words in a shape or a group in colours between the brand's tones stay carried", async () => {

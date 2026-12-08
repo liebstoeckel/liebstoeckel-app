@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chartRows, Layer, layerSrc, type LayerChartRow, type LayerItem } from "./layer";
 import { mdxComponents } from "./mdx";
-import { LAYER_ITEM_FIELDS, TEXT_TONES } from "./markup";
+import { LAYER_ITEM_FIELDS, tableOf, TEXT_TONES } from "./markup";
 
 const render = (items: unknown) => renderToStaticMarkup(createElement(Layer, { items: items as LayerItem[] }));
 const marks = (on: boolean) => {
@@ -277,5 +277,57 @@ describe("Layer: a text box in a layout's look", () => {
       expect(LAYER_ITEM_FIELDS.chart.chart.kind).toBe("chart");
       expect(LAYER_ITEM_FIELDS.chart.data).toEqual({ kind: "rows", max: 100 });
     });
+  });
+});
+
+describe("Layer: a table", () => {
+  test("draws its rows at its place: the header bold and filled, bands, lines, column shares", () => {
+    const html = render([
+      { id: "tb", kind: "table", x: 80, y: 400, w: 600, h: 160, header: true, head: "accent", band: "accent-soft", stroke: "text", weight: "thin", cols: [2, 1], rows: [["Plan", "Seats"], ["Free", "1"], ["Pro", { text: "**5**", align: "end", tone: "accent" }], ["Team", "20"]] },
+    ]);
+    expect(html).toContain('style="position:absolute;left:80px;top:400px;width:600px;pointer-events:auto;opacity:0"');
+    expect(html).toContain('<col style="width:400px"/><col style="width:200px"/>');
+    expect(html).toContain('<tr style="height:40px">');
+    // The header: bold, in the head tone; the first and third body rows banded.
+    expect(html).toMatch(/background:var\(--brand-accent\);text-align:start;white-space:pre-line;overflow-wrap:anywhere;font-weight:700">Plan</);
+    expect((html.match(/background:var\(--brand-accent-soft/g) ?? []).length).toBe(4);
+    expect(html).toContain("border:2px solid var(--brand-text)");
+    expect(html).toContain('text-align:end;white-space:pre-line;overflow-wrap:anywhere;color:var(--brand-accent)"><strong');
+  });
+
+  test("merges: a cell spans columns and rows; covered places are null; spans stop at the edge", () => {
+    const t = tableOf([[{ text: "A", span: 2 }, null, "C"], [{ text: "D", down: 5 }, "E", { text: "F", span: 9 }], ["x", "G", "H"]])!;
+    expect(t.rows[0]).toEqual([{ text: "A", span: 2, down: 1 }, null, { text: "C", span: 1, down: 1 }]);
+    // D runs down to the last row; F stops at the edge; the place under D is covered.
+    expect(t.rows[1]![0]).toEqual({ text: "D", span: 1, down: 2 });
+    expect(t.rows[1]![2]).toEqual({ text: "F", span: 1, down: 1 });
+    expect(t.rows[2]![0]).toBeNull();
+    expect(t.cols).toEqual([1, 1, 1]);
+    const html = render([{ id: "m", kind: "table", x: 0, y: 0, w: 300, rows: [[{ text: "A", span: 2 }, null], ["B", "C"]] }]);
+    expect(html).toContain('colSpan="2"');
+    // A short row is filled out, and an uncovered null is an empty cell.
+    expect(tableOf([["a", "b"], [null]])!.rows[1]).toEqual([{ text: "", span: 1, down: 1 }, { text: "", span: 1, down: 1 }]);
+  });
+
+  test("hostile or odd values are harmless: limits, closed sets, no markup through", () => {
+    expect(render([{ id: "t", kind: "table", x: 0, y: 0, w: 100, rows: [] }])).toBe("");
+    expect(render([{ id: "t", kind: "table", x: 0, y: 0, w: 100, rows: "x" }])).toBe("");
+    const t = tableOf(Array.from({ length: 50 }, () => Array.from({ length: 40 }, () => "x".repeat(5000))), [-1, "2", 3], [Infinity])!;
+    expect(t.rows.length).toBe(30);
+    expect(t.rows[0]!.length).toBe(12);
+    expect(t.rows[0]![0]!.text.length).toBe(2000);
+    expect(t.cols.slice(0, 3)).toEqual([1, 1, 3]);
+    expect(t.heights[0]).toBe(1);
+    const html = render([{ id: "t", kind: "table", x: 0, y: 0, w: 100, stroke: "url(#x)", fill: "red", weight: "huge", rows: [["<script>x</script>", { text: "a", fill: "#f00", tone: "gold" }]] }]);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("url(#x)");
+    expect(html).not.toContain("#f00");
+    // The defaults: a hair line in the muted tone, no fill.
+    expect(html).toContain("border:1.3333333333333333px solid var(--brand-muted)");
+  });
+
+  test("its field schema", () => {
+    expect(LAYER_ITEM_FIELDS.table.rows).toEqual({ kind: "cells", rows: 30, cols: 12 });
+    expect([...LAYER_ITEM_FIELDS.table.weight.values]).toEqual(["hair", "thin", "regular"]);
   });
 });

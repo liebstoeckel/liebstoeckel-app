@@ -446,3 +446,37 @@ describe("a chart on the layer", () => {
     expect(t.ok && t.text).toContain('import { BarChart } from "../charts/BarChart";');
   });
 });
+
+describe("a table on the layer", () => {
+  const TABLE = { kind: "table", x: 40, y: 50, w: 600, header: true, head: "accent", rows: [["Plan", "Price"], [{ text: "Team", span: 2 }, null]] };
+
+  test("is read, and hand editing leaves it alone", () => {
+    const doc = readLayer(TSX, WITH(`        { id: "g1", kind: "table", x: 40, y: 50, w: 600, rows: [["A", "B"], ["1", { text: "2", tone: "accent" }]] },\n`));
+    if (!doc || "why" in doc) throw new Error("not read");
+    expect(doc.items.map((i) => [i.id, i.kind])).toEqual([["g1", "table"]]);
+    expect(notByHand(doc.items[0]!.value)).toBe(true);
+  });
+
+  test("its cells pass through the table's limits; anything else is dropped", () => {
+    const hostile = cleanLayerItem({ ...TABLE, head: "#ff0000", stroke: "accent2", weight: "huge", step: 99, onclick: "x()", rows: [["a\u0000b", { text: "c", span: 9, fill: "red", tone: "muted" }], "row", ...Array.from({ length: 40 }, () => ["x"])] })!;
+    expect(hostile.kind).toBe("table");
+    const rows = hostile.fields.rows as unknown[][];
+    expect(rows.length).toBe(30);
+    expect(rows[0]).toEqual(["ab", { text: "c", tone: "muted" }]);
+    expect(rows[1]).toEqual(["", ""]);
+    expect(hostile.fields).toMatchObject({ x: 40, y: 50, w: 600, header: true, stroke: "accent2" });
+    expect(hostile.fields).not.toHaveProperty("step");
+    expect(hostile.fields).not.toHaveProperty("head");
+    expect(hostile.fields).not.toHaveProperty("weight");
+    expect(hostile.fields).not.toHaveProperty("onclick");
+    expect(cleanLayerItem({ kind: "table", rows: [] })).toBeNull();
+    expect(cleanLayerItem({ kind: "table", rows: "a|b" })).toBeNull();
+  });
+
+  test("pasted, it is written with its spans and a fresh id", () => {
+    const p = planLayerPaste(TSX, BULLETS, [TABLE]);
+    if (!p.ok) throw new Error(p.words);
+    const r = applySplices(BULLETS, p.splices);
+    expect(r.ok && r.text).toContain(`{ id: "g1", kind: "table", x: 40, y: 50, w: 600, rows: [["Plan", "Price"], [{ text: "Team", span: 2 }, null]], header: true, head: "accent" },`);
+  });
+});

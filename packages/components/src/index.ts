@@ -2,7 +2,7 @@ export { mdxComponents } from "./mdx";
 export { Text, type TextSize, type TextStep, type TextTone } from "./text";
 export { Box } from "./box";
 export { Image, type ImageProps } from "./image";
-export { Layer, type LayerItem, type LayerText, type LayerImage, type LayerShape, type LayerShapeKind, type LayerChart, type LayerChartRow, type LayerChartComponent } from "./layer";
+export { Layer, type LayerItem, type LayerText, type LayerImage, type LayerShape, type LayerShapeKind, type LayerChart, type LayerChartRow, type LayerChartComponent, type LayerTable, type LayerTableCell } from "./layer";
 export { Magic } from "./Magic";
 export { Atmosphere } from "./Atmosphere";
 export * from "./layouts";

@@ -460,6 +460,15 @@ export function rotateOf(v: unknown): number | null {
   return d === 0 ? null : d;
 }
 
+/** The most rows and columns a table holds, and the most characters of one cell. */
+export const TABLE_MAX = { rows: 30, cols: 12, text: 2000 } as const;
+
+/** A table's line weights: `hair` one point (4/3 px, the format's usual table line), `thin`
+ *  2 px and `regular` 4 px. */
+export const TABLE_WEIGHTS = ["hair", "thin", "regular"] as const;
+export type TableWeight = (typeof TABLE_WEIGHTS)[number];
+export const TABLE_WEIGHT_PX: Readonly<Record<TableWeight, number>> = { hair: 4 / 3, thin: 2, regular: 4 };
+
 /** The fields of the free layer's items, by kind, as editors read and write them: the
  *  closed sets the renderer draws from (anything else is not drawn). Geometry is in
  *  canvas pixels (the slide is 1280x720); `id` is a short name unique on the slide. */
@@ -497,10 +506,128 @@ export const LAYER_ITEM_FIELDS = {
    *  rows, in the registry chart's own row schema (`{ label: "Q1", value: 12 }`), at most
    *  `max` rows of plain strings, numbers and booleans. */
   chart: { chart: { kind: "chart" }, data: { kind: "rows", max: 100 } },
+  /** `rows`: the table's rows, each a list of cells, the first the header when `header` is
+   *  set (its words bold). A cell is its words (the inline markup), or an object `{ text,
+   *  span?, down?, fill?, tone?, align? }` that spans `span` columns and `down` rows and
+   *  colours or aligns itself; `null` where a spanning cell covers the place. `cols` and
+   *  `heights`: the columns' widths and the rows' heights as shares of `w` and `h` (a row
+   *  grows to its words). `head`, `fill` and `band` fill the header row, the body and every
+   *  second body row (from the first); `stroke` and `weight` draw the lines between and
+   *  around the cells. Words are body text of `tone`, `step` and `align`, at the top of each
+   *  cell. */
+  table: {
+    rows: { kind: "cells", rows: TABLE_MAX.rows, cols: TABLE_MAX.cols },
+    cols: { kind: "shares" },
+    heights: { kind: "shares" },
+    header: { kind: "boolean" },
+    head: { kind: "enum", values: [...TEXT_TONES, "none"] },
+    fill: { kind: "enum", values: [...TEXT_TONES, "none"] },
+    band: { kind: "enum", values: [...TEXT_TONES, "none"] },
+    stroke: { kind: "enum", values: [...TEXT_TONES, "none"] },
+    weight: { kind: "enum", values: TABLE_WEIGHTS },
+    tone: { kind: "enum", values: TEXT_TONES },
+    step: { kind: "step", min: -4, max: 8 },
+    align: { kind: "enum", values: ["start", "center", "end"] },
+  },
 } as const;
 
 /** The kinds of the free layer's items. */
-export type LayerKind = "text" | "image" | "shape" | "chart";
+export type LayerKind = "text" | "image" | "shape" | "chart" | "table";
+
+// ---- tables ----
+
+/** A cell's insets, as the format insets a table cell's words (0.1 in at the sides, 0.05
+ *  in above and below), in canvas pixels. */
+export const TABLE_INSET = { x: 9.6, y: 4.8 } as const;
+
+/** A table row's height when the table states none: one line of its words (24 px body text
+ *  `step` steps larger, at a line height of 1.3) and the cell's insets above and below. */
+export const tableRowPx = (step: number): number => Math.round(stepPx(24, step) * 1.3 + 2 * TABLE_INSET.y);
+
+/** A table's cell as it reads: its words and how far it spans, and what it sets itself. */
+export interface TableCellValue {
+  text: string;
+  span: number;
+  down: number;
+  fill?: TextTone | "none";
+  tone?: TextTone;
+  align?: PartAlign;
+}
+
+/** A table as it reads from whatever a deck wrote, through the closed sets: every row as
+ *  long as the widest, a covered place `null`, spans kept inside the table, the shares of
+ *  every column and row (each above zero). Null when it holds no cell. */
+export interface TableValue {
+  rows: Array<Array<TableCellValue | null>>;
+  cols: number[];
+  heights: number[];
+}
+
+const share = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1e7 ? v : null);
+const toneOrNone = (v: unknown): TextTone | "none" | null => (v === "none" ? "none" : toneOf(v));
+const TABLE_TEXT = (v: string) => v.slice(0, TABLE_MAX.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/g, "");
+
+/** The table's rows, columns' and rows' shares, read through its closed sets. */
+export function tableOf(rowsIn: unknown, colsIn?: unknown, heightsIn?: unknown): TableValue | null {
+  if (!Array.isArray(rowsIn) || rowsIn.length === 0) return null;
+  const raw = rowsIn.slice(0, TABLE_MAX.rows).map((r) => (Array.isArray(r) ? r.slice(0, TABLE_MAX.cols) : []));
+  const ncols = Math.max(0, ...raw.map((r) => r.length));
+  if (ncols === 0) return null;
+  const nrows = raw.length;
+  // Places a spanning cell covers, filled as the cells are read top to bottom, left to right.
+  const covered: boolean[][] = raw.map(() => new Array<boolean>(ncols).fill(false));
+  const rows: Array<Array<TableCellValue | null>> = raw.map(() => new Array<TableCellValue | null>(ncols).fill(null));
+  for (let r = 0; r < nrows; r++) {
+    for (let c = 0; c < ncols; c++) {
+      if (covered[r]![c]) continue;
+      const v = raw[r]![c];
+      const cell: TableCellValue = { text: "", span: 1, down: 1 };
+      if (typeof v === "string") cell.text = TABLE_TEXT(v);
+      else if (v && typeof v === "object" && !Array.isArray(v)) {
+        const o = v as Record<string, unknown>;
+        if (typeof o.text === "string") cell.text = TABLE_TEXT(o.text);
+        const span = typeof o.span === "number" && Number.isInteger(o.span) && o.span > 1 ? o.span : 1;
+        const down = typeof o.down === "number" && Number.isInteger(o.down) && o.down > 1 ? o.down : 1;
+        // A span stops at the table's edge and at a place another cell already covers.
+        let s = 1;
+        while (s < span && c + s < ncols && !covered[r]![c + s]) s++;
+        let d = 1;
+        while (d < down && r + d < nrows && !covered[r + d]!.slice(c, c + s).some(Boolean)) d++;
+        cell.span = s;
+        cell.down = d;
+        const fill = toneOrNone(o.fill);
+        if (fill) cell.fill = fill;
+        const tone = toneOf(o.tone);
+        if (tone) cell.tone = tone;
+        if (o.align === "start" || o.align === "center" || o.align === "end") cell.align = o.align;
+      }
+      for (let dr = 0; dr < cell.down; dr++) for (let dc = 0; dc < cell.span; dc++) covered[r + dr]![c + dc] = true;
+      rows[r]![c] = cell;
+    }
+  }
+  const shares = (v: unknown, n: number): number[] => {
+    const list = Array.isArray(v) ? v.slice(0, n).map(share) : [];
+    return Array.from({ length: n }, (_, i) => list[i] ?? 1);
+  };
+  return { rows, cols: shares(colsIn, ncols), heights: shares(heightsIn, nrows) };
+}
+
+/** A table's cells as a deck writes them: a cell's words alone, or an object where it
+ *  spans or sets its own fill, tone or side; a place another cell covers as null. */
+export function tableRowsOut(t: TableValue): Array<Array<string | { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } | null>> {
+  return t.rows.map((row) =>
+    row.map((c) => {
+      if (!c) return null;
+      const o: { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } = { text: c.text };
+      if (c.span > 1) o.span = c.span;
+      if (c.down > 1) o.down = c.down;
+      if (c.fill) o.fill = c.fill;
+      if (c.tone) o.tone = c.tone;
+      if (c.align) o.align = c.align;
+      return Object.keys(o).length === 1 ? c.text : o;
+    }),
+  );
+}
 
 /** A prop of a layout, or a field of an object or an item: its value, whether it must
  *  be there, the part it renders as (relative to what holds it), its role, and what a

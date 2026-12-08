@@ -2,9 +2,10 @@
 // the 1280x720 canvas, in EMU, with the closed values the layer draws (looks, steps, tones,
 // weights, radii) resolved to sizes and colours the way the components draw them.
 
-import { LAYER_LOOKS, LAYER_SHAPES, rotateOf, stepPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TextTone } from "@liebstoeckel/components/markup";
+import { LAYER_LOOKS, LAYER_SHAPES, rotateOf, stepOf, stepPx, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TableWeight, type TextTone } from "@liebstoeckel/components/markup";
 import { elementsOf, namedImports, readLiteral, readLayer, resolveSpec, type Lit } from "@liebstoeckel/dev-server/edit";
-import type { Color, Item, Paragraph, TextStyle } from "../model";
+import type { Color, Item, Paragraph, TableModel, TextStyle } from "../model";
+import { normalizeTable } from "../table";
 import { pxToEmu } from "../emu";
 import { chartKindOfItem, chartKindOfModule, chartModel } from "./charts";
 import { deckPicture, placePicture } from "./pictures";
@@ -231,9 +232,72 @@ export function layerItems(deckDir: string, raw: readonly RawItem[]): { items: I
       items.push({ kind: "chart", id, frame: { x: px(x), y: px(y), w: px(w), h: px(num(v.h) ?? Math.round(w * 0.7)) }, chart, ...behind });
       return;
     }
+    if (v.kind === "table") {
+      const table = tableModel(v, w);
+      if (!table) {
+        problems.push({ id, kind: "table", detail: "a table without a cell" });
+        return;
+      }
+      const h = table.rows.reduce((a, r) => a + r.h, 0);
+      items.push({ kind: "table", id, frame: { x: px(x), y: px(y), w: table.cols.reduce((a, c) => a + c, 0), h }, table, ...behind });
+      return;
+    }
     problems.push({ id, kind: typeof v.kind === "string" ? v.kind.slice(0, 20).replace(/[^a-z0-9-]/g, "") || "item" : "item", detail: `an item of a kind the file format does not draw` });
   });
   return { items, problems };
+}
+
+/** Lengths in EMU from shares of `total` canvas pixels, the last taking what rounding left. */
+function emuShares(shares: readonly number[], total: number): number[] {
+  const sum = shares.reduce((a, b) => a + b, 0) || 1;
+  const all = px(total);
+  const out = shares.map((v) => Math.round((v / sum) * all));
+  out[out.length - 1]! += all - out.reduce((a, b) => a + b, 0);
+  return out;
+}
+
+const fillTone = (v: unknown): Color | null => (v === "none" ? null : toneColor(v));
+
+/** A table item's model: its cells resolved (each one's fill, its words' colour and side),
+ *  in the one form both directions read (see table.ts). */
+export function tableModel(v: Record<string, unknown>, w: number): TableModel | null {
+  const t = tableOf(v.rows, v.cols, v.heights);
+  if (!t) return null;
+  const step = stepOf(v.step) ?? 0;
+  const h = num(v.h) ?? t.rows.length * tableRowPx(step);
+  const header = v.header === true;
+  const fills = { head: fillTone(v.head), body: fillTone(v.fill), band: fillTone(v.band) };
+  const band = !!fills.band;
+  const cols = emuShares(t.cols, w);
+  const heights = emuShares(t.heights, Math.max(1, h));
+  const stroke = v.stroke === "none" ? null : (toneColor(v.stroke) ?? { tone: "muted" as TextTone });
+  const weight = TABLE_WEIGHT_PX[(typeof v.weight === "string" && Object.hasOwn(TABLE_WEIGHT_PX, v.weight) ? v.weight : "hair") as TableWeight];
+  const style: TextStyle = { size: stepPx(TEXT_PX, step), font: "body", color: toneColor(v.tone) ?? { tone: "text" }, lineHeight: 1.3 };
+  if (v.align === "center" || v.align === "end") style.align = v.align;
+  const model: TableModel = {
+    cols,
+    rows: t.rows.map((row, r) => ({
+      h: heights[r]!,
+      cells: row.map((cell) => {
+        if (!cell) return null;
+        const kind = header && r === 0 ? "head" : band && (r - (header ? 1 : 0)) % 2 === 0 ? "band" : "body";
+        return {
+          paragraphs: paragraphsOf(cell.text),
+          ...(cell.span > 1 ? { span: cell.span } : {}),
+          ...(cell.down > 1 ? { down: cell.down } : {}),
+          fill: cell.fill ? fillTone(cell.fill) : fills[kind],
+          ...(cell.tone ? { color: { tone: cell.tone } } : {}),
+          ...(cell.align ? { align: cell.align } : {}),
+        };
+      }),
+    })),
+    header,
+    band,
+    fills,
+    lines: { color: stroke, weight: stroke ? weight : TABLE_WEIGHT_PX.hair },
+    style,
+  };
+  return normalizeTable(model);
 }
 
 export { plain };

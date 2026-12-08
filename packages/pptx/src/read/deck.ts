@@ -5,8 +5,9 @@
 // outside link, writes a file or runs anything a file says; the manifest is data, read
 // through the same fixed character sets as everything else.
 
-import { rotateOf, stepPx, TEXT_SIZE_PX, TEXT_STEPS, TEXT_TONES, type CharMarks, type PartAlign, type TextSize, type TextStep, type TextTone } from "@liebstoeckel/components/markup";
-import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TextStyle } from "../model";
+import { rotateOf, TABLE_MAX, TABLE_WEIGHT_PX, TEXT_TONES, type CharMarks, type PartAlign, type TextTone } from "@liebstoeckel/components/markup";
+import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TableCellModel, type TableItem, type TableModel, type TextStyle } from "../model";
+import { normalizeTable, orderedStyle, TABLE_STYLES_MAX, tableStyleIds, tableStyleXml } from "../table";
 import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { emuToPx, szToPx } from "../emu";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
@@ -16,6 +17,7 @@ import { attr, intAttr, kid, kids, path, rawElement, textOf, type XmlEl } from "
 import { openPackage, PptxError, safeHref, type PackageReader, type Rel } from "./package";
 import { lineHeightOf, trackingOf } from "../write/text";
 import { textShift } from "../fonts";
+import { sizeMarks } from "./size";
 import type { ZipLimits } from "../zip";
 
 /** What reading found that the model does not show: how each id was matched, what was
@@ -148,6 +150,8 @@ interface Ctx {
   lines?: XmlEl[];
   /** The size of words in a shape that states none: the presentation's default text. */
   wordsPx?: number;
+  /** The file's table styles (`ppt/tableStyles.xml`) by id, each with its XML standing on its own. */
+  tableStyles?: Map<string, { el: XmlEl; xml: string }>;
   notes: string[];
   /** Whether a chart is one the reader's caller keeps as a chart (else it is carried). */
   coreChart?: (chart: ChartModel) => boolean;
@@ -217,15 +221,7 @@ function levelsOf(lst: XmlEl | undefined, c: Ctx): Array<Partial<TextStyle> | un
   return [kid(lst, "a:lvl1pPr"), kid(lst, "a:lvl2pPr")].map((p) => (p ? styleOf(p, c) : undefined));
 }
 
-/** A size read back as the mark that draws it over `base`: nothing, a step, or a size. */
-export function sizeMarks(px: number, base: number): Pick<CharMarks, "size" | "step"> {
-  if (Math.round(px) === Math.round(base)) return {};
-  for (const st of TEXT_STEPS) if (st !== 0 && stepPx(base, st) === Math.round(px)) return { step: st as TextStep };
-  for (const [k, v] of Object.entries(TEXT_SIZE_PX)) if (v === Math.round(px)) return { size: k as TextSize };
-  let best: TextStep = 0;
-  for (const st of TEXT_STEPS) if (Math.abs(stepPx(base, st) - px) < Math.abs(stepPx(base, best) - px)) best = st as TextStep;
-  return best ? { step: best } : {};
-}
+export { sizeMarks };
 
 function marksOf(rpr: XmlEl | undefined, base: number, rels: readonly Rel[], c: Ctx): CharMarks {
   const m: CharMarks = {};
@@ -575,7 +571,7 @@ function freeItems(c: Ctx, el: XmlEl, rels: readonly Rel[], src: string, bodySty
       items.push(...got.items);
     }
     // Pictures and charts in a group keep it whole: their models need the deck's files.
-    if (!items.length || items.some((m) => m.item.kind === "picture" || m.item.kind === "chart")) return { why: "a group" };
+    if (!items.length || items.some((m) => m.item.kind === "picture" || m.item.kind === "chart" || m.item.kind === "table")) return { why: "a group" };
     // A group in colours between the brand's tones keeps its likeness as a picture.
     if (!items.every((m) => exactLook(m.item)) || !wordsExact(el, c)) return { why: "a group" };
     // The group is kept whole, its members drawn each as an item: while all of them are as
@@ -663,6 +659,13 @@ function freeItems(c: Ctx, el: XmlEl, rels: readonly Rel[], src: string, bodySty
   }
   if (el.name === "p:graphicFrame") {
     const gd = path(el, "a:graphic", "a:graphicData");
+    if (attr(gd, "uri") === TABLE_URI) {
+      if (!frame) return { why: "a table without a place of its own" };
+      const got = tableItem(c, el, rels, frame);
+      if ("why" in got) return got;
+      // Another application's table goes back as it came while it is what the import made of it.
+      return parseShapeName(name) ? { items: [{ name, shape, item: got.item }] } : one(Object.assign(got.item, at ? {} : { source: carry(c, src, el, rels) }), 0);
+    }
     const chartRel = relOf(rels, attr(kid(gd, "c:chart"), "r:id"));
     const read = chartRel?.part ? chartOf(c, chartRel.part) : null;
     const chart = read && (!c.coreChart || c.coreChart(read)) ? read : null;
@@ -670,6 +673,204 @@ function freeItems(c: Ctx, el: XmlEl, rels: readonly Rel[], src: string, bodySty
     return { items: [{ name, shape, item: { kind: "chart", id: "", frame, chart } }] };
   }
   return { why: `an element the core does not read (${el.name})` };
+}
+
+// ---- tables ----
+
+const TABLE_URI = "http://schemas.openxmlformats.org/drawingml/2006/table";
+
+/** Foreign tables convert only in the brand's tones as they are (see `tableItem`). */
+const TABLE_TONES_EXACT = true;
+
+/** A table line's width, when it is one of the table's weights. */
+const tableWeight = (px: number): boolean => Object.values(TABLE_WEIGHT_PX).some((w) => Math.abs(w - px) < 0.05);
+
+/** A table of the shape tree as a table item, or why it stays carried. Its look is what its
+ *  cells state, else what its table style (in the file's `tableStyles.xml`) gives the whole
+ *  table, the banded rows and the header row. It converts only when every cell's fill, every
+ *  line and every word is drawn in the brand's tones as they are, and the lines are one
+ *  colour and width throughout: the core then draws it as the file does. */
+function tableItem(c: Ctx, el: XmlEl, rels: readonly Rel[], frame: Rect): { item: TableItem } | { why: string } {
+  const tbl = path(el, "a:graphic", "a:graphicData", "a:tbl");
+  const pr = kid(tbl, "a:tblPr");
+  const on = (k: string) => attr(pr, k) === "1" || attr(pr, k) === "true";
+  if (on("firstCol") || on("lastCol") || on("lastRow") || on("bandCol")) return { why: "a table with a first or last column, a last row or column bands" };
+  if (kids(pr).some((k) => k.name !== "a:tableStyleId" && k.name !== "a:extLst")) return { why: "a table with a background or an effect" };
+  if (attr(pr, "rtl") === "1") return { why: "a table read right to left" };
+  const header = on("firstRow");
+  const band = on("bandRow");
+  const styleId = textOf(kid(pr, "a:tableStyleId")).trim();
+  const style = styleId ? (c.tableStyles?.get(styleId)?.el ?? null) : null;
+  const unknownStyle = !!styleId && !style;
+  const cols = kids(kid(tbl, "a:tblGrid"), "a:gridCol").map((g) => Math.max(0, intAttr(g, "w") ?? 0));
+  const trs = kids(tbl, "a:tr");
+  if (!cols.length || !trs.length) return { why: "an empty table" };
+  if (cols.length > TABLE_MAX.cols || trs.length > TABLE_MAX.rows) return { why: `a table of more than ${TABLE_MAX.rows} rows or ${TABLE_MAX.cols} columns` };
+  const nrows = trs.length;
+  const ncols = cols.length;
+  const parts = (row: number): XmlEl[] => {
+    if (!style) return [];
+    const banded = band && !(header && row === 0) && (row - (header ? 1 : 0)) % 2 === 0;
+    return [kid(style, "a:wholeTbl"), band && !(header && row === 0) ? kid(style, banded ? "a:band1H" : "a:band2H") : undefined, header && row === 0 ? kid(style, "a:firstRow") : undefined].filter((x): x is XmlEl => !!x);
+  };
+  let exact = true;
+  let why: string | null = null;
+  const miss = (w: string) => {
+    why ??= w;
+  };
+  const color = (fill: XmlEl | undefined): Color | null => {
+    const col = colorOf(fill, c);
+    if (col && !exactColor(col)) exact = false;
+    return col;
+  };
+  // A fill element (solid or none) as a colour; "other" for anything else.
+  const fillEl = (host: XmlEl | undefined): Color | null | "other" | undefined => {
+    if (!host) return undefined;
+    if (kid(host, "a:noFill")) return null;
+    const s = kid(host, "a:solidFill");
+    if (s) return color(s);
+    if (kids(host).some((k) => /^a:(grad|patt|blip|grp)Fill$/.test(k.name)) || kid(host, "a:fillRef")) return "other";
+    return undefined;
+  };
+  const lineOf = (ln: XmlEl | undefined): string | null => {
+    if (!ln) return null;
+    if (kid(ln, "a:noFill") || !kid(ln, "a:solidFill")) return "none";
+    if (kids(ln).some((k) => k.name === "a:prstDash" && attr(k, "val") !== "solid") || (attr(ln, "cmpd") ?? "sng") !== "sng") miss("a table with dashed or double lines");
+    return JSON.stringify({ c: color(kid(ln, "a:solidFill")), w: emuToPx(intAttr(ln, "w") ?? 12700) });
+  };
+  const styleLine = (row: number, name: string): string | null => {
+    for (const p of [...parts(row)].reverse()) {
+      const b = path(p, "a:tcStyle", "a:tcBdr", name);
+      if (kid(b, "a:lnRef")) miss("a table whose style draws lines by the theme's reference");
+      const l = lineOf(kid(b, "a:ln"));
+      if (l) return l;
+    }
+    return null;
+  };
+  const textStyleOf = (row: number) => {
+    let bold = false;
+    let italic = false;
+    let face: "body" | "heading" = "body";
+    let col: Color | null = null;
+    for (const p of parts(row)) {
+      const tx = kid(p, "a:tcTxStyle");
+      if (!tx) continue;
+      if (attr(tx, "b") === "on") bold = true;
+      else if (attr(tx, "b") === "off") bold = false;
+      if (attr(tx, "i") === "on") italic = true;
+      else if (attr(tx, "i") === "off") italic = false;
+      const fr = kid(tx, "a:fontRef");
+      if (fr) face = attr(fr, "idx") === "major" ? "heading" : "body";
+      const direct = kids(tx).find((k) => /Clr$/.test(k.name));
+      const viaRef = kids(fr).find((k) => /Clr$/.test(k.name));
+      const host = direct ? tx : viaRef ? fr : null;
+      if (host) col = colorOf(host, c);
+    }
+    return { bold, italic, face, col };
+  };
+
+  const base = c.wordsPx ?? c.brand.typeScale.body;
+  const rows: TableModel["rows"] = [];
+  const edges = new Set<string>();
+  const lineHeights = new Set<string>();
+  for (let r = 0; r < nrows; r++) {
+    const tcs = kids(trs[r], "a:tc");
+    const cells: Array<TableCellModel | null> = [];
+    const ts = textStyleOf(r);
+    for (let col = 0; col < ncols; col++) {
+      const tc = tcs[col];
+      if (!tc) {
+        miss("a table whose rows are shorter than its grid");
+        break;
+      }
+      if (attr(tc, "hMerge") === "1" || attr(tc, "vMerge") === "1") {
+        cells.push(null);
+        continue;
+      }
+      const tcPr = kid(tc, "a:tcPr");
+      const span = Math.max(1, Math.min(ncols - col, intAttr(tc, "gridSpan") ?? 1));
+      const down = Math.max(1, Math.min(nrows - r, intAttr(tc, "rowSpan") ?? 1));
+      if ((attr(tcPr, "vert") ?? "horz") !== "horz") miss("a table with text turned in a cell");
+      // Its fill: its own, else its style's.
+      let fill: Color | null | "other" | undefined = fillEl(tcPr);
+      if (fill === undefined) for (const p of [...parts(r)].reverse()) if ((fill = fillEl(path(p, "a:tcStyle", "a:fill"))) !== undefined) break;
+      if (fill === "other") miss("a table cell filled in a way the core does not draw");
+      if (fill === undefined && unknownStyle) miss("a table in a style the file does not hold");
+      // Its four lines: its own, else its style's for that edge.
+      const last = (n: number, of: number) => n >= of;
+      const sides: Array<[string, string]> = [
+        ["a:lnL", col === 0 ? "a:left" : "a:insideV"],
+        ["a:lnR", last(col + span, ncols) ? "a:right" : "a:insideV"],
+        ["a:lnT", r === 0 ? "a:top" : "a:insideH"],
+        ["a:lnB", last(r + down, nrows) ? "a:bottom" : "a:insideH"],
+      ];
+      for (const [own, edge] of sides) {
+        let l = lineOf(kid(tcPr, own));
+        if (l === null) l = styleLine(r, edge);
+        if (l === null && unknownStyle) miss("a table in a style the file does not hold");
+        edges.add(l ?? "none");
+      }
+      // Its words, each run's type its own or the style's.
+      const paragraphs: Paragraph[] = [];
+      for (const p of kids(kid(tc, "a:txBody"), "a:p")) {
+        const ppr = kid(p, "a:pPr");
+        const pts = intAttr(kid(kid(ppr, "a:lnSpc"), "a:spcPts"), "val");
+        lineHeights.add(pts === undefined ? (kid(ppr, "a:lnSpc") ? "pct" : "single") : String(pts));
+        if ((intAttr(ppr, "lvl") ?? 0) > 0 || kid(ppr, "a:buChar") || kid(ppr, "a:buAutoNum")) miss("a table with bullets or indented levels in a cell");
+        const runs: Run[] = [];
+        for (const k of kids(p)) {
+          if (k.name === "a:br") {
+            const lastRun = runs[runs.length - 1];
+            if (lastRun) lastRun.text += "\n";
+            continue;
+          }
+          if (k.name !== "a:r" && k.name !== "a:fld") continue;
+          const rpr = kid(k, "a:rPr");
+          const m = marksOf(rpr, base, rels, c);
+          delete m.tone;
+          const own = kid(rpr, "a:solidFill");
+          const col = own ? color(own) : ts.col;
+          if (col && "tone" in col) m.tone = col.tone;
+          else if (col) exact = false;
+          if (attr(rpr, "b") === undefined && ts.bold) m.bold = true;
+          if (attr(rpr, "i") === undefined && ts.italic) m.italic = true;
+          const face = attr(kid(rpr, "a:latin"), "typeface");
+          if ((face !== undefined && face !== "+mn-lt" && face !== c.brand.fonts.body) || (face === undefined && ts.face === "heading")) exact = false;
+          const text = textOf(kid(k, "a:t"));
+          if (!text) continue;
+          const prev = runs[runs.length - 1];
+          if (prev && sameMarks(prev.marks, m)) prev.text += text;
+          else runs.push({ text, marks: m });
+        }
+        const para: Paragraph = { level: 0, runs };
+        const algn = attr(ppr, "algn");
+        if (algn && ALIGN[algn]) para.align = ALIGN[algn];
+        else if (algn && algn !== "l") miss("a table with justified or distributed text");
+        paragraphs.push(para);
+      }
+      if (paragraphs.length === 1 && paragraphs[0]!.runs.length === 0 && !paragraphs[0]!.align) paragraphs.length = 0;
+      const cell: TableCellModel = { paragraphs, fill: fill === "other" || fill === undefined ? null : fill };
+      if (span > 1) cell.span = span;
+      if (down > 1) cell.down = down;
+      cells.push(cell);
+    }
+    while (cells.length < ncols) cells.push({ paragraphs: [], fill: null });
+    rows.push({ h: Math.max(0, intAttr(trs[r], "h") ?? 0), cells });
+  }
+  if (why) return { why };
+  if (edges.size > 1) return { why: "a table whose lines differ from edge to edge" };
+  const edge = [...edges][0] ?? "none";
+  const drawn = edge === "none" ? null : (JSON.parse(edge) as { c: Color; w: number });
+  // A width the core draws is read as that weight exactly (the file holds it to the EMU).
+  const weight = drawn ? (Object.values(TABLE_WEIGHT_PX).find((w) => Math.abs(w - drawn.w) < 0.05) ?? drawn.w) : TABLE_WEIGHT_PX.hair;
+  const lines: TableModel["lines"] = { color: drawn ? drawn.c : null, weight };
+  if (lines.color && !tableWeight(lines.weight)) exact = false;
+  if (!exact && TABLE_TONES_EXACT) return { why: "a table in colours between the brand's tones" };
+  const lh = lineHeights.size === 1 ? [...lineHeights][0]! : null;
+  const table = normalizeTable({ cols, rows, header, band, fills: { head: null, body: null, band: null }, lines, style: { size: base, font: "body", color: { tone: "text" } } });
+  // Exact spacing, as a multiple of the size the table's words take.
+  if (lh && /^\d+$/.test(lh)) table.style = orderedStyle({ ...table.style, lineHeight: lineHeightOf(Number(lh), table.style.size) });
+  return { item: { kind: "table", id: "", frame: { ...frame, w: cols.reduce((a, b) => a + b, 0) }, table } };
 }
 
 /** A line or an arrow from its ends: a turned one's ends turned about its middle. */
@@ -776,7 +977,7 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
       found.push({ el, name, shape, part: v });
       continue;
     }
-    if (el.name === "p:graphicFrame" && holder) {
+    if (el.name === "p:graphicFrame" && holder && attr(path(el, "a:graphic", "a:graphicData"), "uri") !== TABLE_URI) {
       const gd = path(el, "a:graphic", "a:graphicData");
       const chartRel = relOf(rels, attr(kid(gd, "c:chart"), "r:id"));
       const read = chartRel?.part ? chartOf(c, chartRel.part) : null;
@@ -1032,6 +1233,16 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   const styles = (th: XmlEl | null) => ({ fills: kids(path(th, "a:themeElements", "a:fmtScheme", "a:fillStyleLst")), lines: kids(path(th, "a:themeElements", "a:fmtScheme", "a:lnStyleLst")) });
   const c: Ctx = { pkg, brand, clrMap, bgFills: bgFills(theme), ...styles(theme), notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
   c.wordsPx = styleOf(path(pres, "p:defaultTextStyle", "a:lvl1pPr"), c).size ?? szToPx(1800);
+  // The table styles the file holds, by id.
+  const tsPart = relByType(presRels, REL.tableStyles)?.part;
+  if (tsPart && pkg.has(tsPart)) {
+    c.tableStyles = new Map();
+    const ts = pkg.xml(tsPart);
+    for (const st of kids(ts.root, "a:tblStyle")) {
+      const id = attr(st, "styleId");
+      if (id && c.tableStyles.size < TABLE_STYLES_MAX.count) c.tableStyles.set(id, { el: st, xml: rawElement(ts.src, st) });
+    }
+  }
   const mbg = backgroundOf(c, kid(kid(master, "p:cSld"), "p:bg"), masterRels);
   const backdrop: DeckModel["backdrop"] = { color: mbg && mbg !== "carry" && mbg.color ? mbg.color : { rgb: brand.bg } };
   if (mbg && mbg !== "carry" && mbg.picture) backdrop.picture = mbg.picture;
@@ -1269,5 +1480,21 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     slides,
     sections,
   };
+  // The file's own table styles that the tables it keeps or carries as they came name.
+  const named = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== "object" || v instanceof Uint8Array) return;
+    if (Array.isArray(v)) return v.forEach(walk);
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "xml" && typeof x === "string") for (const id of tableStyleIds(x)) named.add(id);
+      else walk(x);
+    }
+  };
+  walk([layouts, slides]);
+  const ownStyles = [...named].flatMap((id) => {
+    const xml = c.tableStyles?.get(id)?.xml;
+    return xml && tableStyleXml(xml) ? [xml] : [];
+  });
+  if (ownStyles.length) deck.tableStyles = ownStyles;
   return { deck, report };
 }

@@ -25,7 +25,7 @@ export const LOCK_WORDS = {
   blockInCode: "This part is built in code. Ask the assistant to move or remove it.",
   /** A free layer item hand editing leaves alone: turned, words inside a shape, a block
    *  arrow or a brace (as an imported file brings them). */
-  layerKind: "This item is turned, holds words, or is a block arrow or a brace, so it cannot be changed by hand. Ask the assistant to change it.",
+  layerKind: "This item is a table, is turned, holds words, or is a block arrow or a brace, so it cannot be changed by hand. Ask the assistant to change it.",
   /** Anything else the click refuses. */
   invalid: "This change cannot be made by hand. Ask the assistant.",
 } as const;

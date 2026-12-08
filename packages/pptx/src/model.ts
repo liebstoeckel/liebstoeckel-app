@@ -207,6 +207,47 @@ export interface ChartItem extends ItemBase {
   chart: ChartModel;
 }
 
+/** A table's cell, resolved: its paragraphs (their runs' marks over the cell's own text),
+ *  how far it spans, its fill and what it sets for its words. */
+export interface TableCellModel {
+  paragraphs: Paragraph[];
+  /** Columns and rows it spans (1 when unset). */
+  span?: number;
+  down?: number;
+  /** Its fill, resolved (the header's, a band's, the body's or its own); null: none. */
+  fill: Color | null;
+  /** Its words' colour, where it is not the table's. */
+  color?: Color;
+  /** Its words' side, where it is not the table's. */
+  align?: PartAlign;
+}
+
+/** A native table. Its fills are resolved per cell; `fills` are what most cells of the
+ *  header, the body and the bands take (see `normalizeTable` in table.ts), so a deck's
+ *  table and its file's read back the same. */
+export interface TableModel {
+  /** The columns' widths in EMU, summing to the frame's width. */
+  cols: number[];
+  /** The rows: the height each takes at least (in EMU; a row grows to its words) and its
+   *  cells, `null` where a spanning cell covers the place. */
+  rows: Array<{ h: number; cells: Array<TableCellModel | null> }>;
+  /** The first row is the header (its words bold). */
+  header: boolean;
+  /** Every second body row, from the first, is banded. */
+  band: boolean;
+  fills: { head: Color | null; body: Color | null; band: Color | null };
+  /** The lines between and around every cell: a colour (null: none) and a width in canvas
+   *  pixels. */
+  lines: { color: Color | null; weight: number };
+  /** The words' type: size, face, colour, side, line height. */
+  style: TextStyle;
+}
+
+export interface TableItem extends ItemBase {
+  kind: "table";
+  table: TableModel;
+}
+
 /** Something outside the core, carried instead of converted: a picture that shows it, and
  *  what brings it back unchanged when nobody touched it. */
 export interface CarriedItem extends ItemBase {
@@ -218,7 +259,7 @@ export interface CarriedItem extends ItemBase {
   part?: CarriedPart;
 }
 
-export type Item = TextItem | PictureItem | ShapeItem | ChartItem | CarriedItem;
+export type Item = TextItem | PictureItem | ShapeItem | ChartItem | TableItem | CarriedItem;
 
 /** A foreign element outside the core with its relationship closure: the element's XML
  *  (with the namespace declarations it needs), the relationships it uses by id, and every
@@ -392,6 +433,10 @@ export interface DeckModel {
   layouts: LayoutModel[];
   slides: SlideModel[];
   sections: SectionModel[];
+  /** The file's own table styles that its kept and carried tables name (each an
+   *  `a:tblStyle` element standing on its own): written back into `tableStyles.xml`, so
+   *  those tables keep their look. A deck's own tables state every cell's look instead. */
+  tableStyles?: string[];
 }
 
 /** The slide layout a slide without a layout (a free layer slide) uses: no placeholders. */

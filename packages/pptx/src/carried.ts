@@ -13,6 +13,7 @@ import { carriedXmlPath, itemId, sha256, slideId, under } from "./ids";
 import { EMU_PER_PX, pxToEmu } from "./emu";
 import { placePicture } from "./source/pictures";
 import { hex6 } from "./colors";
+import { TABLE_STYLES_MAX, tableStyleXml } from "./table";
 import type { CarriedFile, CarriedItem, CarriedPart, CarriedRel, Item, Rect, SectionModel, SlideModel } from "./model";
 
 /** The folder of carried parts, deck-relative. */
@@ -190,6 +191,8 @@ const MAX_MEMBERS = 200;
 export interface KeptDeck {
   sections?: SectionModel[];
   links?: { hlink: string; folHlink: string };
+  /** The file's own table styles its kept and carried tables name. */
+  tableStyles?: string[];
 }
 
 /** The deck-level file, deck-relative to `KEPT_DIR`. */
@@ -206,9 +209,9 @@ export function readKeptDeck(deckDir: string): KeptDeck {
     return {};
   }
   if (!existsSync(path)) return {};
-  const text = readSmall(path, 2 ** 20);
+  const text = readSmall(path, 32 * 2 ** 20);
   if (text === null) return {};
-  let raw: { version?: unknown; sections?: unknown; links?: unknown };
+  let raw: { version?: unknown; sections?: unknown; links?: unknown; tableStyles?: unknown };
   try {
     raw = JSON.parse(text);
   } catch {
@@ -228,6 +231,8 @@ export function readKeptDeck(deckDir: string): KeptDeck {
   const hlink = hex6(l?.hlink);
   const folHlink = hex6(l?.folHlink);
   if (hlink && folHlink) out.links = { hlink, folHlink };
+  const styles = Array.isArray(raw.tableStyles) ? raw.tableStyles.slice(0, TABLE_STYLES_MAX.count).flatMap((x) => tableStyleXml(x) ?? []) : [];
+  if (styles.length) out.tableStyles = styles;
   return out;
 }
 
@@ -259,7 +264,7 @@ export function readChartNames(deckDir: string, slide: string): Record<string, s
     return {};
   }
   if (!existsSync(path)) return {};
-  const text = readSmall(path, 2 ** 20);
+  const text = readSmall(path, 32 * 2 ** 20);
   if (text === null) return {};
   let raw: { version?: unknown; charts?: unknown };
   try {
