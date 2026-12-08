@@ -10,7 +10,8 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { carriedXmlPath, itemId, sha256, slideId, under } from "./ids";
-import { EMU_PER_PX } from "./emu";
+import { EMU_PER_PX, pxToEmu } from "./emu";
+import { placePicture } from "./source/pictures";
 import { hex6 } from "./colors";
 import type { CarriedFile, CarriedItem, CarriedPart, CarriedRel, Item, Rect, SectionModel, SlideModel } from "./model";
 
@@ -282,10 +283,15 @@ const pxOf = (emu: number) => Math.round((emu / EMU_PER_PX) * 10000) / 10000;
 function standsIn(item: Item, s: StandIn): boolean {
   const kind = item.kind === "picture" ? "image" : item.kind === "shape" ? "shape" : null;
   if (kind !== s.kind) return false;
-  const f = item.frame;
-  if (pxOf(f.x) !== s.x || pxOf(f.y) !== s.y || pxOf(f.w) !== s.w || pxOf(f.h) !== s.h) return false;
-  if (item.kind === "picture") return !!s.picture && sha256(item.picture.data) === s.picture;
-  return true;
+  const at = (f: Rect) => pxOf(f.x) === s.x && pxOf(f.y) === s.y && pxOf(f.w) === s.w && pxOf(f.h) === s.h;
+  if (item.kind !== "picture") return at(item.frame);
+  if (!s.picture || sha256(item.picture.data) !== s.picture) return false;
+  if (at(item.frame)) return true;
+  // A picture drawn whole inside its box ("contain") reads back at the place it fills, which
+  // is smaller than the box where the drawing's proportions differ from the element's.
+  const box = { x: pxToEmu(s.x), y: pxToEmu(s.y), w: pxToEmu(s.w), h: pxToEmu(s.h) };
+  const f = placePicture(item.picture, box, "contain").frame;
+  return !item.crop && f.x === item.frame.x && f.y === item.frame.y && f.w === item.frame.w && f.h === item.frame.h;
 }
 
 /** The keys a deck keeps carried parts under for a slide. */
