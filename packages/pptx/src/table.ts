@@ -4,7 +4,7 @@
 // read a table into this form, a deck's table from its fields and a file's from its cells,
 // so the same table reads back the same however it was written.
 
-import type { CharMarks, PartAlign } from "@liebstoeckel/components/markup";
+import type { CharMarks, PartAlign, TableVAlign } from "@liebstoeckel/components/markup";
 import type { Color, Paragraph, TableCellModel, TableModel } from "./model";
 import { runPx } from "./write/text";
 import { sizeMarks } from "./read/size";
@@ -84,6 +84,17 @@ export function normalizeTable(input: TableModel): TableModel {
   if (align === "start") delete t.style.align;
   else t.style.align = align;
 
+  // Where a cell's words sit from top to bottom: its own, else the table's.
+  const tableV: TableVAlign = t.valign ?? "top";
+  const vs = cells.map(({ cell }) => cell.valign ?? tableV);
+  const valign = most(vs, String, tableV);
+  cells.forEach(({ cell }, i) => {
+    if (vs[i] !== valign) cell.valign = vs[i];
+    else delete cell.valign;
+  });
+  if (valign === "top") delete t.valign;
+  else t.valign = valign;
+
   // A cell's colour: the one all its words are marked with, else its own, else the table's.
   const tableColor = t.style.color ?? { tone: "text" };
   const colors = cells.map(({ cell }) => {
@@ -126,7 +137,7 @@ export function normalizeTable(input: TableModel): TableModel {
         }
         return { level: p.level, runs, ...(p.align ? { align: p.align } : {}) };
       });
-      return { paragraphs, ...(cell.span && cell.span > 1 ? { span: cell.span } : {}), ...(cell.down && cell.down > 1 ? { down: cell.down } : {}), fill: cell.fill, ...(cell.color ? { color: cell.color } : {}), ...(cell.align ? { align: cell.align } : {}) };
+      return { paragraphs, ...(cell.span && cell.span > 1 ? { span: cell.span } : {}), ...(cell.down && cell.down > 1 ? { down: cell.down } : {}), fill: cell.fill, ...(cell.color ? { color: cell.color } : {}), ...(cell.align ? { align: cell.align } : {}), ...(cell.valign ? { valign: cell.valign } : {}) };
     });
   }
   t.style = orderedStyle(t.style);

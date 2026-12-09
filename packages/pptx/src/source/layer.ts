@@ -2,7 +2,7 @@
 // the 1280x720 canvas, in EMU, with the closed values the layer draws (looks, steps, tones,
 // weights, radii) resolved to sizes and colours the way the components draw them.
 
-import { LAYER_LOOKS, LAYER_SHAPES, revealOf, revealRanks, rotateOf, stepOf, stepPx, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TableWeight, type TextTone } from "@liebstoeckel/components/markup";
+import { LAYER_LOOKS, LAYER_SHAPES, revealOf, revealRanks, rotateOf, stepOf, stepPx, TABLE_VALIGNS, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, toneOf, type LayerLook, type LayerShapeKind, type TableVAlign, type TableWeight, type TextTone } from "@liebstoeckel/components/markup";
 import { elementsOf, namedImports, readLiteral, readLayer, resolveSpec, type Lit } from "@liebstoeckel/dev-server/edit";
 import type { Color, Item, Paragraph, TableModel, TextStyle } from "../model";
 import { normalizeTable } from "../table";
@@ -279,6 +279,7 @@ export function tableModel(v: Record<string, unknown>, w: number): TableModel | 
   const weight = TABLE_WEIGHT_PX[(typeof v.weight === "string" && Object.hasOwn(TABLE_WEIGHT_PX, v.weight) ? v.weight : "hair") as TableWeight];
   const style: TextStyle = { size: stepPx(TEXT_PX, step), font: "body", color: toneColor(v.tone) ?? { tone: "text" }, lineHeight: 1.3 };
   if (v.align === "center" || v.align === "end") style.align = v.align;
+  const valign = typeof v.valign === "string" && (TABLE_VALIGNS as readonly string[]).includes(v.valign) ? (v.valign as TableVAlign) : undefined;
   const model: TableModel = {
     cols,
     rows: t.rows.map((row, r) => ({
@@ -293,6 +294,7 @@ export function tableModel(v: Record<string, unknown>, w: number): TableModel | 
           fill: cell.fill ? fillTone(cell.fill) : fills[kind],
           ...(cell.tone ? { color: { tone: cell.tone } } : {}),
           ...(cell.align ? { align: cell.align } : {}),
+          ...(cell.valign ? { valign: cell.valign } : {}),
         };
       }),
     })),
@@ -301,6 +303,7 @@ export function tableModel(v: Record<string, unknown>, w: number): TableModel | 
     fills,
     lines: { color: stroke, weight: stroke ? weight : TABLE_WEIGHT_PX.hair },
     style,
+    ...(valign && valign !== "top" ? { valign } : {}),
   };
   return normalizeTable(model);
 }

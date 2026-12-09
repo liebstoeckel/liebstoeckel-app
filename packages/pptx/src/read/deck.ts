@@ -717,6 +717,9 @@ const TABLE_TONES_EXACT = true;
 /** A table line's width, when it is one of the table's weights. */
 const tableWeight = (px: number): boolean => Object.values(TABLE_WEIGHT_PX).some((w) => Math.abs(w - px) < 0.05);
 
+/** A cell's anchor (`a:tcPr`'s, the top by default) as where its words sit. */
+const CELL_ANCHOR = { t: "top", ctr: "middle", b: "bottom" } as const;
+
 /** A table of the shape tree as a table item, or why it stays carried. Its look is what its
  *  cells state, else what its table style (in the file's `tableStyles.xml`) gives the whole
  *  table, the banded rows and the header row. It converts only when every cell's fill, every
@@ -823,6 +826,8 @@ function tableItem(c: Ctx, el: XmlEl, rels: readonly Rel[], frame: Rect): { item
       const span = Math.max(1, Math.min(ncols - col, intAttr(tc, "gridSpan") ?? 1));
       const down = Math.max(1, Math.min(nrows - r, intAttr(tc, "rowSpan") ?? 1));
       if ((attr(tcPr, "vert") ?? "horz") !== "horz") miss("a table with text turned in a cell");
+      const anchor = attr(tcPr, "anchor") ?? "t";
+      if (!Object.hasOwn(CELL_ANCHOR, anchor)) miss("a table with words spread from a cell's top to its bottom");
       // Its fill: its own, else its style's.
       let fill: Color | null | "other" | undefined = fillEl(tcPr);
       if (fill === undefined) for (const p of [...parts(r)].reverse()) if ((fill = fillEl(path(p, "a:tcStyle", "a:fill"))) !== undefined) break;
@@ -844,8 +849,14 @@ function tableItem(c: Ctx, el: XmlEl, rels: readonly Rel[], frame: Rect): { item
       }
       // Its words, each run's type its own or the style's.
       const paragraphs: Paragraph[] = [];
+      const wordPx = new Set<number>();
+      const blankPx = new Set<number>();
       for (const p of kids(kid(tc, "a:txBody"), "a:p")) {
         const ppr = kid(p, "a:pPr");
+        // The core sets a cell's lines one under the other at one spacing: space before or
+        // after a paragraph moves the words and grows the row where the file does not.
+        const spaced = ["a:spcBef", "a:spcAft"].some((k) => (intAttr(kid(kid(ppr, k), "a:spcPts"), "val") ?? 0) > 0 || (intAttr(kid(kid(ppr, k), "a:spcPct"), "val") ?? 0) > 0);
+        if (spaced) miss("a table with space before or after the paragraphs of a cell");
         const pts = intAttr(kid(kid(ppr, "a:lnSpc"), "a:spcPts"), "val");
         lineHeights.add(pts === undefined ? (kid(ppr, "a:lnSpc") ? "pct" : "single") : String(pts));
         if ((intAttr(ppr, "lvl") ?? 0) > 0 || kid(ppr, "a:buChar") || kid(ppr, "a:buAutoNum")) miss("a table with bullets or indented levels in a cell");
@@ -870,9 +881,15 @@ function tableItem(c: Ctx, el: XmlEl, rels: readonly Rel[], frame: Rect): { item
           if ((face !== undefined && face !== "+mn-lt" && face !== c.brand.fonts.body) || (face === undefined && ts.face === "heading")) exact = false;
           const text = textOf(kid(k, "a:t"));
           if (!text) continue;
+          const sz = intAttr(rpr, "sz");
+          wordPx.add(sz === undefined ? base : szToPx(sz));
           const prev = runs[runs.length - 1];
           if (prev && sameMarks(prev.marks, m)) prev.text += text;
           else runs.push({ text, marks: m });
+        }
+        if (!runs.length) {
+          const sz = intAttr(kid(p, "a:endParaRPr"), "sz");
+          if (sz !== undefined) blankPx.add(szToPx(sz));
         }
         const para: Paragraph = { level: 0, runs };
         const algn = attr(ppr, "algn");
@@ -880,10 +897,15 @@ function tableItem(c: Ctx, el: XmlEl, rels: readonly Rel[], frame: Rect): { item
         else if (algn && algn !== "l") miss("a table with justified or distributed text");
         paragraphs.push(para);
       }
+      // A blank line is drawn as tall as the cell's words: one the file sets in a size of its
+      // own (a small spacer line above them) would move them.
+      if ([...blankPx].some((b) => [...wordPx].every((w) => Math.abs(w - b) > 0.5))) miss("a table with a blank line in a size of its own in a cell");
       if (paragraphs.length === 1 && paragraphs[0]!.runs.length === 0 && !paragraphs[0]!.align) paragraphs.length = 0;
       const cell: TableCellModel = { paragraphs, fill: fill === "other" || fill === undefined ? null : fill };
       if (span > 1) cell.span = span;
       if (down > 1) cell.down = down;
+      const valign = CELL_ANCHOR[anchor as keyof typeof CELL_ANCHOR];
+      if (valign && valign !== "top") cell.valign = valign;
       cells.push(cell);
     }
     while (cells.length < ncols) cells.push({ paragraphs: [], fill: null });

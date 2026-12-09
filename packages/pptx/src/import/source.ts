@@ -470,13 +470,14 @@ function tableItem(it: TableItem, id: string, ctx: SlideCtx): LayerItemSpec {
     row.cells.map((cell) => {
       if (!cell) return null;
       const text = textOf(cell.paragraphs);
-      const o: { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } = { text };
+      const o: { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string; valign?: string } = { text };
       if (cell.span && cell.span > 1) o.span = cell.span;
       if (cell.down && cell.down > 1) o.down = cell.down;
       if (key(cell.fill) !== key(tableFill(t, r))) o.fill = fillName(cell.fill);
       const tone = textTone(cell.color);
       if (tone && tone !== tableTone) o.tone = tone;
       if (cell.align) o.align = cell.align;
+      if (cell.valign) o.valign = cell.valign;
       return Object.keys(o).length === 1 ? text : o;
     }),
   );
@@ -500,6 +501,7 @@ function tableItem(it: TableItem, id: string, ctx: SlideCtx): LayerItemSpec {
   if (tableTone && tableTone !== "text") out.tone = tableTone;
   if (st.step) out.step = st.step;
   if (t.style.align && t.style.align !== "start") out.align = t.style.align;
+  if (t.valign && t.valign !== "top") out.valign = t.valign;
   if (it.rotate) out.rotate = it.rotate;
   if (it.behind) out.behind = true;
   return out;

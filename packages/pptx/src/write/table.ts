@@ -13,6 +13,8 @@ import { esc } from "../xml";
 import { lineSpacing, runPx, type TextContext } from "./text";
 
 const ALGN = { start: "l", center: "ctr", end: "r" } as const;
+/** A cell's words from top to bottom as `a:tcPr`'s anchor (the top is the format's default). */
+const ANCHOR = { top: "", middle: ' anchor="ctr"', bottom: ' anchor="b"' } as const;
 
 const fillXml = (c: Color | null, brand: BrandModel): string => (c ? `<a:solidFill>${colorXml(c, brand)}</a:solidFill>` : "<a:noFill/>");
 
@@ -83,11 +85,11 @@ export function tableGraphicXml(t: TableModel, ctx: TextContext): string {
             // A place a spanning cell covers: its marks, an empty body, the cell's look.
             const owner = by ? t.rows[by.r]!.cells[by.c]! : null;
             const merge = by ? `${by.c !== c ? ' hMerge="1"' : ""}${by.r !== r ? ' vMerge="1"' : ""}` : "";
-            return `<a:tc${merge}><a:txBody><a:bodyPr/><a:lstStyle/>${cellParagraphs([], owner, t, by?.r ?? r, ctx)}</a:txBody><a:tcPr>${lines}${fillXml(owner?.fill ?? null, brand)}</a:tcPr></a:tc>`;
+            return `<a:tc${merge}><a:txBody><a:bodyPr/><a:lstStyle/>${cellParagraphs([], owner, t, by?.r ?? r, ctx)}</a:txBody><a:tcPr${ANCHOR[owner?.valign ?? t.valign ?? "top"]}>${lines}${fillXml(owner?.fill ?? null, brand)}</a:tcPr></a:tc>`;
           }
           const span = (cell.span ?? 1) > 1 ? ` gridSpan="${cell.span}"` : "";
           const down = (cell.down ?? 1) > 1 ? ` rowSpan="${cell.down}"` : "";
-          return `<a:tc${down}${span}><a:txBody><a:bodyPr/><a:lstStyle/>${cellParagraphs(cell.paragraphs, cell, t, r, ctx)}</a:txBody><a:tcPr>${lines}${fillXml(cell.fill, brand)}</a:tcPr></a:tc>`;
+          return `<a:tc${down}${span}><a:txBody><a:bodyPr/><a:lstStyle/>${cellParagraphs(cell.paragraphs, cell, t, r, ctx)}</a:txBody><a:tcPr${ANCHOR[cell.valign ?? t.valign ?? "top"]}>${lines}${fillXml(cell.fill, brand)}</a:tcPr></a:tc>`;
         })
         .join("");
       return `<a:tr h="${Math.round(row.h)}">${cells}</a:tr>`;

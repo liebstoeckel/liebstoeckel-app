@@ -486,6 +486,10 @@ export const TABLE_WEIGHTS = ["hair", "thin", "regular"] as const;
 export type TableWeight = (typeof TABLE_WEIGHTS)[number];
 export const TABLE_WEIGHT_PX: Readonly<Record<TableWeight, number>> = { hair: 4 / 3, thin: 2, regular: 4 };
 
+/** Where a table cell's words sit between its top and bottom. */
+export const TABLE_VALIGNS = ["top", "middle", "bottom"] as const;
+export type TableVAlign = (typeof TABLE_VALIGNS)[number];
+
 /** The fields of the free layer's items, by kind, as editors read and write them: the
  *  closed sets the renderer draws from (anything else is not drawn). Geometry is in
  *  canvas pixels (the slide is 1280x720); `id` is a short name unique on the slide. */
@@ -529,13 +533,13 @@ export const LAYER_ITEM_FIELDS = {
   chart: { chart: { kind: "chart" }, data: { kind: "rows", max: 100 } },
   /** `rows`: the table's rows, each a list of cells, the first the header when `header` is
    *  set (its words bold). A cell is its words (the inline markup), or an object `{ text,
-   *  span?, down?, fill?, tone?, align? }` that spans `span` columns and `down` rows and
-   *  colours or aligns itself; `null` where a spanning cell covers the place. `cols` and
+   *  span?, down?, fill?, tone?, align?, valign? }` that spans `span` columns and `down` rows
+   *  and colours or aligns itself; `null` where a spanning cell covers the place. `cols` and
    *  `heights`: the columns' widths and the rows' heights as shares of `w` and `h` (a row
    *  grows to its words). `head`, `fill` and `band` fill the header row, the body and every
    *  second body row (from the first); `stroke` and `weight` draw the lines between and
-   *  around the cells. Words are body text of `tone`, `step` and `align`, at the top of each
-   *  cell. */
+   *  around the cells. Words are body text of `tone`, `step` and `align`, at the top, the
+   *  middle or the bottom of each cell by `valign` (default top). */
   table: {
     rows: { kind: "cells", rows: TABLE_MAX.rows, cols: TABLE_MAX.cols },
     cols: { kind: "shares" },
@@ -549,6 +553,7 @@ export const LAYER_ITEM_FIELDS = {
     tone: { kind: "enum", values: TEXT_TONES },
     step: { kind: "step", min: -4, max: 8 },
     align: { kind: "enum", values: ["start", "center", "end"] },
+    valign: { kind: "enum", values: TABLE_VALIGNS },
   },
 } as const;
 
@@ -573,6 +578,7 @@ export interface TableCellValue {
   fill?: TextTone | "none";
   tone?: TextTone;
   align?: PartAlign;
+  valign?: TableVAlign;
 }
 
 /** A table as it reads from whatever a deck wrote, through the closed sets: every row as
@@ -621,6 +627,7 @@ export function tableOf(rowsIn: unknown, colsIn?: unknown, heightsIn?: unknown):
         const tone = toneOf(o.tone);
         if (tone) cell.tone = tone;
         if (o.align === "start" || o.align === "center" || o.align === "end") cell.align = o.align;
+        if (typeof o.valign === "string" && (TABLE_VALIGNS as readonly string[]).includes(o.valign)) cell.valign = o.valign as TableVAlign;
       }
       for (let dr = 0; dr < cell.down; dr++) for (let dc = 0; dc < cell.span; dc++) covered[r + dr]![c + dc] = true;
       rows[r]![c] = cell;
@@ -635,16 +642,17 @@ export function tableOf(rowsIn: unknown, colsIn?: unknown, heightsIn?: unknown):
 
 /** A table's cells as a deck writes them: a cell's words alone, or an object where it
  *  spans or sets its own fill, tone or side; a place another cell covers as null. */
-export function tableRowsOut(t: TableValue): Array<Array<string | { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } | null>> {
+export function tableRowsOut(t: TableValue): Array<Array<string | { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string; valign?: string } | null>> {
   return t.rows.map((row) =>
     row.map((c) => {
       if (!c) return null;
-      const o: { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string } = { text: c.text };
+      const o: { text: string; span?: number; down?: number; fill?: string; tone?: string; align?: string; valign?: string } = { text: c.text };
       if (c.span > 1) o.span = c.span;
       if (c.down > 1) o.down = c.down;
       if (c.fill) o.fill = c.fill;
       if (c.tone) o.tone = c.tone;
       if (c.align) o.align = c.align;
+      if (c.valign) o.valign = c.valign;
       return Object.keys(o).length === 1 ? c.text : o;
     }),
   );

@@ -1,6 +1,6 @@
 import { Component, createContext, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, revealOf, revealRanks, rotateOf, stepOf, stepPx, TABLE_INSET, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TableCellValue, type TableWeight, type TextStep } from "./markup";
+import { LAYER_ITEM_FIELDS, LAYER_LOOKS, partZ, revealOf, revealRanks, rotateOf, stepOf, stepPx, TABLE_INSET, TABLE_VALIGNS, TABLE_WEIGHT_PX, tableOf, tableRowPx, TEXT_SHAPES, type LayerLook, type LayerShapeKind, type PartAlign, type Parts, type TableCellValue, type TableVAlign, type TableWeight, type TextStep } from "./markup";
 import type { TextTone } from "./text";
 import { classPx, editMarks, num, RichText, richMark, TONE_VAR } from "./layouts/edit";
 import { PlacedImage, zoomOf } from "./layouts/image-place";
@@ -129,9 +129,9 @@ export interface LayerChart extends LayerItemBase {
 }
 
 /** A table's cell: its words (the inline markup), or an object that spans columns
- *  (`span`) and rows (`down`) and sets its own fill, tone or alignment; `null` where a
- *  spanning cell covers the place. */
-export type LayerTableCell = string | { text: string; span?: number; down?: number; fill?: TextTone | "none"; tone?: TextTone; align?: PartAlign } | null;
+ *  (`span`) and rows (`down`) and sets its own fill, tone or alignment (`align` across,
+ *  `valign` from top to bottom); `null` where a spanning cell covers the place. */
+export type LayerTableCell = string | { text: string; span?: number; down?: number; fill?: TextTone | "none"; tone?: TextTone; align?: PartAlign; valign?: TableVAlign } | null;
 
 /** A table in brand tones: rows of cells (the first the header with `header`), drawn `w`
  *  wide, its rows at least their share of `h` high (a row grows to its words). */
@@ -155,10 +155,11 @@ export interface LayerTable extends LayerItemBase {
   /** `hair` one point (default), `thin` 2 px, `regular` 4 px. */
   weight?: TableWeight;
   /** The words: body text in `tone` (default `text`), `step` sizes from 24 px, `align`
-   *  across each cell (default start). */
+   *  across each cell (default start), `valign` from its top to its bottom (default top). */
   tone?: TextTone;
   step?: TextStep;
   align?: PartAlign;
+  valign?: TableVAlign;
 }
 
 /** One item of a slide's free layer. */
@@ -350,6 +351,7 @@ function readItems(raw: unknown): Array<{ item: LayerItem; marker: string | null
       const t2 = tone(o.tone);
       if (t2) item.tone = t2;
       if (typeof o.align === "string" && ALIGNS.has(o.align)) item.align = o.align as PartAlign;
+      if (typeof o.valign === "string" && (TABLE_VALIGNS as readonly string[]).includes(o.valign)) item.valign = o.valign as TableVAlign;
       out.push({ item, marker });
     } else if (o.kind === "chart") {
       // A chart is the deck's own component (its import), never a name looked up here.
@@ -644,8 +646,11 @@ function TableItem({ item }: { item: LayerTable }) {
               if (!cell) return null;
               const fill = tableCellFill(item, cell, r);
               const style: CSSProperties = {
-                padding: `${TABLE_INSET.y}px ${TABLE_INSET.x}px`,
-                verticalAlign: "top",
+                // The insets count from the cell's edge, where its line runs through the
+                // middle (as the format draws a table): the half of a line inside the cell is
+                // taken from the inset, so lines never make a row taller.
+                padding: `${Math.max(0, TABLE_INSET.y - sw / 2)}px ${Math.max(0, TABLE_INSET.x - sw / 2)}px`,
+                verticalAlign: cell.valign ?? item.valign ?? "top",
                 border,
                 background: fill === "none" ? undefined : TONE_VAR[fill],
                 textAlign: cell.align ?? item.align ?? "start",

@@ -21,7 +21,7 @@
 // Text is runs with the inline markup's marks (`CharMarks` of the components' markup), so
 // the closed set of marks is the one the layouts draw.
 
-import type { CharMarks, HighlightTone, PartAlign, TextTone } from "@liebstoeckel/components/markup";
+import type { CharMarks, HighlightTone, PartAlign, TableVAlign, TextTone } from "@liebstoeckel/components/markup";
 
 /** A rectangle in EMU. A line keeps its direction in the signs of `w` and `h` (it starts at
  *  `x, y` and ends at `x + w, y + h`); everything else has `w, h >= 0`. */
@@ -224,6 +224,8 @@ export interface TableCellModel {
   color?: Color;
   /** Its words' side, where it is not the table's. */
   align?: PartAlign;
+  /** Where its words sit from its top to its bottom, where it is not the table's. */
+  valign?: TableVAlign;
 }
 
 /** A native table. Its fills are resolved per cell; `fills` are what most cells of the
@@ -245,6 +247,8 @@ export interface TableModel {
   lines: { color: Color | null; weight: number };
   /** The words' type: size, face, colour, side, line height. */
   style: TextStyle;
+  /** Where most cells' words sit from top to bottom; unset: at the top. */
+  valign?: TableVAlign;
 }
 
 export interface TableItem extends ItemBase {

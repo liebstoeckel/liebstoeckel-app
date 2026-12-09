@@ -7,7 +7,7 @@ import { readPptx } from "./read";
 import { writePptx } from "./write/deck";
 import type { DeckModel, TableItem } from "./model";
 import { parseXml, kids, path } from "./xml";
-import { openZip } from "./zip";
+import { openZip, writeZip } from "./zip";
 
 const ID = "{11111111-2222-4333-8444-555555555555}";
 const tableOf = (v: Record<string, unknown>): TableItem => {
@@ -38,6 +38,35 @@ describe("a table written as a native table", () => {
     const back = readPptx(writePptx(deckOf([t])).bytes).deck.slides[0]!.items[0]!;
     expect(back.kind).toBe("table");
     expect(JSON.stringify(back)).toBe(JSON.stringify(t));
+  });
+
+  test("where a cell's words sit from top to bottom goes out as its anchor and comes back", () => {
+    const t = tableOf({ valign: "middle", rows: [["A", { text: "B", valign: "bottom" }], ["C", { text: "D", valign: "top" }]] });
+    expect(t.table.valign).toBe("middle");
+    const xml = tableGraphicXml(t.table, { brand: BRAND, link: () => "rId1" });
+    expect(xml.match(/<a:tcPr anchor="ctr">/g)?.length).toBe(2);
+    expect(xml).toContain('<a:tcPr anchor="b">');
+    const back = readPptx(writePptx(deckOf([t])).bytes).deck.slides[0]!.items[0]!;
+    expect(JSON.stringify(back)).toBe(JSON.stringify(t));
+  });
+
+  test("a table whose cells space their paragraphs apart stays carried, with the reason", () => {
+    const t = tableOf({ rows: [["A", "B"]] });
+    const bytes = writePptx(deckOf([t])).bytes;
+    const zip = openZip(bytes);
+    const name = zip.names.find((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))!;
+    const slide = new TextDecoder().decode(zip.read(name));
+    const variants = [
+      [slide.replace('<a:pPr algn="l">', '<a:pPr algn="l"><a:spcBef><a:spcPts val="600"/></a:spcBef>'), "space before or after"],
+      [slide.replace("<a:p><a:pPr", '<a:p><a:endParaRPr sz="600"/></a:p><a:p><a:pPr'), "a blank line in a size of its own"],
+    ] as const;
+    for (const [xml, why] of variants) {
+      expect(xml).not.toBe(slide);
+      const edited = writeZip(zip.names.map((n) => ({ name: n, data: n === name ? new TextEncoder().encode(xml) : zip.read(n) })));
+      const item = readPptx(edited).deck.slides[0]!.items[0]!;
+      expect(item.kind).toBe("carried");
+      expect(item.kind === "carried" && item.why).toContain(why);
+    }
   });
 });
 

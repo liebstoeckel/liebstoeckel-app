@@ -278,6 +278,8 @@ export function cleanLayerItem(v: unknown): NewItem | null {
     if (step) f.step = step;
     const align = enumOf(o.align, LAYER_ITEM_FIELDS.table.align.values);
     if (align) f.align = align;
+    const valign = enumOf(o.valign, LAYER_ITEM_FIELDS.table.valign.values);
+    if (valign) f.valign = valign;
     if (o.behind === true) f.behind = true;
     return { kind, fields: f };
   }
