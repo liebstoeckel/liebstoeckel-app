@@ -2,7 +2,7 @@
 // real registry (Verdaccio in CI) into a clean sandbox outside the monorepo, then
 // walk the whole OFFLINE usage surface a new user would hit: --help, new,
 // install, build --check, build, registry list/view, add, pack, eject, skill
-// install/update, live, plus the agent contract (cloud commands say "coming
+// install/update, live, export --format pptx and import, plus the agent contract (cloud commands say "coming
 // soon", piped runs carry no update reminder). This is what `--help` smoke cannot
 // catch: undeclared/phantom deps and broken cross-dep closures in the published
 // packages.
@@ -177,7 +177,7 @@ describe.skipIf(!REGISTRY)("installed CLI, offline surface (registry e2e)", () =
     const help = r.stdout.toString();
     // citty renders a COMMANDS table; each subcommand name appears as its own entry.
     expect(help).toContain("COMMANDS");
-    for (const cmd of ["new", "add", "registry", "build", "eject", "pack", "dev", "live", "export", "skill"]) {
+    for (const cmd of ["new", "add", "registry", "build", "eject", "pack", "dev", "live", "export", "import", "skill"]) {
       expect(help).toMatch(new RegExp(`\\b${cmd}\\b`));
     }
   }, MIN);
@@ -428,6 +428,78 @@ describe.skipIf(!REGISTRY)("installed CLI, offline surface (registry e2e)", () =
     const pngs = readdirSync(out).filter((f) => f.endsWith(".png"));
     expect(pngs.length).toBe(1);
   }, 3 * MIN);
+
+  // The PPTX round trip. A slide on a layout is native in the file, so the export needs
+  // no browser; the starter slide (a component of the deck's own) becomes a picture,
+  // which takes Chromium, so it stays in the deck only when one is available.
+  const pptx = () => join(sandbox, "testdeck.pptx");
+  type PptxReport = {
+    ok: boolean;
+    action: string;
+    slides: Array<{ id: string; became: string; carried: Array<{ reason: string }> }>;
+    files?: { add: string[] };
+    installed?: boolean;
+    plan?: Array<{ id: string; change: string }>;
+  };
+
+  test("export --format pptx writes an editable file", async () => {
+    await Bun.write(
+      join(deck, "slides", "02-findings.tsx"),
+      `import { BulletsSlide } from "@liebstoeckel/components";
+
+export default () => <BulletsSlide title="Three findings" bullets={[{ text: "Bees came back", detail: "twice as many" }, "Clover spread", "The pond held"]} />;
+export const notes = "Start with the bees.";
+`,
+    );
+    const main = await Bun.file(join(deck, "main.tsx")).text();
+    const slides = CHROMIUM ? "[Intro, Findings]" : "[Findings]";
+    const wired = main
+      .replace(`import Intro from "./slides/01-intro";`, `import Intro from "./slides/01-intro";\nimport Findings from "./slides/02-findings";`)
+      .replace("slides={[Intro]}", `slides={${slides}}`);
+    expect(wired, "main.tsx lists the new slide").toContain(`slides={${slides}}`);
+    await Bun.write(join(deck, "main.tsx"), wired);
+    // The layouts come from @liebstoeckel/components, which a new deck does not list yet.
+    const add = await $`${BUN} ${bin} install @liebstoeckel/components --dir testdeck --json`.cwd(sandbox).env(env).quiet().nothrow();
+    expectOk(add, "liebstoeckel install @liebstoeckel/components");
+
+    const r = await $`${BUN} ${bin} export --dir testdeck --format pptx -o ${pptx()} --json`.cwd(sandbox).env(env).quiet().nothrow();
+    expectOk(r, "liebstoeckel export --format pptx");
+    const report = JSON.parse(r.stdout.toString()) as PptxReport;
+    expect(report).toMatchObject({ ok: true, action: "export" });
+    expect(report.slides.find((s) => s.id === "02-findings")?.became).toBe("layout:BulletsSlide");
+    if (CHROMIUM) {
+      const intro = report.slides.find((s) => s.id === "01-intro");
+      expect(intro?.became).toBe("picture");
+      expect(intro?.carried.map((c) => c.reason)).toContain("custom-component");
+    }
+    // A .pptx is a zip.
+    const head = new Uint8Array(await Bun.file(pptx()).slice(0, 2).arrayBuffer());
+    expect(String.fromCharCode(...head)).toBe("PK");
+  }, 5 * MIN);
+
+  test("import --dry of the exported file into its deck keeps every slide", async () => {
+    const r = await $`${BUN} ${bin} import ${pptx()} --dir testdeck --dry --json`.cwd(sandbox).env(env).quiet().nothrow();
+    expectOk(r, "liebstoeckel import --dry");
+    const report = JSON.parse(r.stdout.toString()) as PptxReport;
+    expect(report).toMatchObject({ ok: true, action: "import", dry: true });
+    expect(report.plan!.length).toBe(CHROMIUM ? 2 : 1);
+    for (const p of report.plan!) expect(p.change, `slide ${p.id}`).toBe("keep");
+  }, 3 * MIN);
+
+  test("import makes a new deck from the file, and it builds", async () => {
+    const r = await $`${BUN} ${bin} import ${pptx()} --name imported --json`.cwd(sandbox).env(env).quiet().nothrow();
+    expectOk(r, "liebstoeckel import");
+    const report = JSON.parse(r.stdout.toString()) as PptxReport;
+    expect(report).toMatchObject({ ok: true, action: "import", installed: true });
+    expect(report.files!.add).toContain("main.tsx");
+    expect(report.slides.find((s) => s.id === "02-findings")?.became).toBe("layout:BulletsSlide");
+    const imported = join(sandbox, "imported");
+    expect(await Bun.file(join(imported, "slides", "02-findings.tsx")).text()).toContain("BulletsSlide");
+
+    const check = await $`${BUN} ${bin} build --check --json`.cwd(imported).env(env).quiet().nothrow();
+    expectOk(check, "build --check of the imported deck");
+    expect(JSON.parse(check.stdout.toString())).toMatchObject({ ok: true, diagnostics: [] });
+  }, 5 * MIN);
 
   // `update` moves to the registry's latest, which a prerelease under test is not.
   test.skipIf(SPEC !== "latest")("update runs on the pinned Bun", async () => {
