@@ -11,7 +11,7 @@ import { writePptx } from "../write/deck";
 import { sampleModel } from "../fixtures/model";
 import type { DeckModel } from "../model";
 import { carriedKind } from "../import/plan";
-import { chartFits } from "../import/source";
+import { chartFits, slideSource, type SlideOut } from "../import/source";
 import { readKept } from "../carried";
 
 let root: string;
@@ -325,6 +325,107 @@ describe("import into the deck it came from", () => {
     const a = await exportedDeck();
     const err = await planImport({ file: a.file, target: { kind: "new", dir: a.dir, name: "x" }, deckcraft: null }).catch((e: unknown) => e);
     expect((err as PptxImportError).code).toBe("exists");
+  });
+});
+
+describe("a picture or chart moved in the file comes back as its part's override", () => {
+  // A 2x2 PNG: square, so the picture slide shows it whole in a square inside its place.
+  const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+  const image = (fit: string) => `import { ImageSlide } from "@liebstoeckel/components";
+import photo from "../assets/photo.png";
+export default () => <ImageSlide title="The pond" image={{ src: photo, alt: "A pond at dawn"${fit} }} caption="Early light" />;
+`;
+  async function slotDeck() {
+    const dir = fresh("slots");
+    const { files } = renderDeck({ title: "Field notes", slides: [
+      { layout: "chart", chart: "donut", title: "Where the bees went", data: [{ label: "Clover", value: 6 }, { label: "Thyme", value: 3 }] },
+      { layout: "big-stat", title: "Visits", stats: [{ value: 42, label: "bees a day" }], trend: [3, 5, 4, 8, 9] },
+      { layout: "title", title: "Pictures" },
+      { layout: "title", title: "More pictures" },
+    ] });
+    writeDeck(dir, { ...files, "assets/photo.png": PNG });
+    const slides = readdirSync(join(dir, "slides")).sort();
+    // The two title slides become picture slides: one cut to fill its place, one shown whole.
+    writeFileSync(join(dir, "slides", slides[2]!), image(""));
+    writeFileSync(join(dir, "slides", slides[3]!), image(', fit: "contain"'));
+    const { file, bytes } = await exported(dir);
+    return { dir, file, bytes, slides };
+  }
+  const update = (file: string, dir: string) => planImport({ file, target: { kind: "update", dir }, deckcraft: null }).then((p) => (applyPlan(p, dir), p));
+  /** The frame of the element named `lst:<slide>/<part>` in a slide part. */
+  const frameOf = (xml: string, part: string) => {
+    const m = new RegExp(`name="lst:[^"]*/${part}"[\\s\\S]*?<a:off x="(-?\\d+)" y="(-?\\d+)"/><a:ext cx="(\\d+)" cy="(\\d+)"/>`).exec(xml);
+    return m ? m.slice(1, 5).map(Number) : null;
+  };
+  /** Moves the element named `lst:<slide>/<part>` by `dx` EMU, giving it a frame of its own when it has none. */
+  const move = (xml: string, part: string, dx: number, own?: [number, number, number, number]) => {
+    if (own) return xml.replace(new RegExp(`(name="lst:[^"]*/${part}"[\\s\\S]*?<p:spPr)(/>|>)`), (_m, head: string) => `${head}><a:xfrm><a:off x="${own[0] + dx}" y="${own[1]}"/><a:ext cx="${own[2]}" cy="${own[3]}"/></a:xfrm>${_m.endsWith("/>") ? "</p:spPr>" : ""}`);
+    return xml.replace(new RegExp(`(name="lst:[^"]*/${part}"[\\s\\S]*?<a:off x=")(-?\\d+)`), (_m, head: string, x: string) => `${head}${Number(x) + dx}`);
+  };
+
+  test("a moved chart, sparkline and picture each come back as parts.<part>, and go out where the file put them", async () => {
+    const { dir, file, bytes, slides } = await slotDeck();
+    const chart = new TextDecoder().decode(openZip(bytes).read(slidePart(bytes, 1)));
+    const before = frameOf(chart, "chart")!;
+    expect(before).not.toBeNull();
+    let edited = editPart(bytes, slidePart(bytes, 1), (x) => move(x, "chart", -190500));
+    edited = editPart(edited, slidePart(edited, 2), (x) => move(x, "aside", 95250));
+    // The picture cut to fill its place has no frame of its own: the file gives it one.
+    edited = editPart(edited, slidePart(edited, 3), (x) => move(x, "image", 190500, [914400, 1962150, 10363200, 3600450]));
+    // The picture shown whole sits in the middle of its place: moved left from there.
+    const whole = frameOf(new TextDecoder().decode(openZip(bytes).read(slidePart(bytes, 4))), "image")!;
+    expect(whole[2]).toBe(whole[3]);
+    edited = editPart(edited, slidePart(edited, 4), (x) => move(x, "image", -95250));
+    writeFileSync(file, edited);
+    const plan = await update(file, dir);
+    expect(plan.slides.filter((s) => s.change !== "keep").length).toBe(4);
+    expect(plan.report.warnings.filter((w) => w.code === "simplified")).toEqual([]);
+    const src = slides.map((f) => readFileSync(join(dir, "slides", f), "utf8"));
+    expect(src[0]).toMatch(/parts=\{\{\s*"chart": \{\s*"x": -20\s*\}\s*\}\}/);
+    expect(src[1]).toMatch(/parts=\{\{\s*"aside": \{\s*"x": 10\s*\}\s*\}\}/);
+    expect(src[2]).toMatch(/parts=\{\{\s*"image": \{\s*"x": 20\s*\}\s*\}\}/);
+    expect(src[2]).not.toContain("contain");
+    expect(src[3]).toContain('fit: "contain"');
+    // Measured from the layout's place for the picture: moved and sized to the picture's own proportions.
+    expect(src[3]).toMatch(/"image": \{\s*"x": 345,\s*"w": 378\s*\}/);
+    // Out again, each sits where the file put it.
+    const again = (await exported(dir)).bytes;
+    const at = (b: Uint8Array, k: number, part: string) => frameOf(new TextDecoder().decode(openZip(b).read(slidePart(b, k))), part);
+    expect(at(again, 1, "chart")).toEqual([before[0] - 190500, before[1], before[2], before[3]]);
+    expect(at(again, 1, "chart")).toEqual(at(edited, 1, "chart"));
+    expect(at(again, 2, "aside")).toEqual(at(edited, 2, "aside"));
+    expect(at(again, 3, "image")).toEqual(at(edited, 3, "image"));
+    expect(at(again, 4, "image")).toEqual(at(edited, 4, "image"));
+    // And in again, nothing changes.
+    writeFileSync(file, again);
+    const still = await planImport({ file, target: { kind: "update", dir }, deckcraft: null });
+    expect(still.write.size).toBe(0);
+  });
+
+  test("a picture shown whole and a chart left in place write no override", async () => {
+    const { dir, file } = await slotDeck();
+    const plan = await planImport({ file, target: { kind: "update", dir }, deckcraft: null });
+    expect(plan.write.size).toBe(0);
+  });
+
+  test("a slot moved where the slide holds nothing for it is reported, not lost", () => {
+    const brand = sampleModel().brand;
+    const moved: SlideOut = {
+      id: "stat",
+      layout: "BigStatSlide",
+      own: true,
+      parts: [
+        { part: "title", content: { paragraphs: [{ level: 0, runs: [{ text: "Visits", marks: {} }] }] } },
+        // A chart the sparkline cannot draw (no rows), moved off its place.
+        { part: "aside", content: { chart: { kind: "line", categories: [], series: [] } as never }, frame: { x: 6553200 + 190500, y: 3228975, w: 4724400, h: 1714500 } },
+      ],
+      items: [],
+      notes: "",
+      hidden: false,
+    };
+    const w = slideSource(moved, { brand, pictures: new Map(), files: new Map(), chartItems: new Set() });
+    expect(w.text).not.toContain("parts=");
+    expect(w.simplified.some((m) => m.includes("aside"))).toBe(true);
   });
 });
 

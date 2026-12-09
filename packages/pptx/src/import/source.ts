@@ -635,6 +635,8 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
   };
   const titleText = plain(md("title") ?? md("quote") ?? "");
   const auto = new Map<string, number>();
+  // The slots (a picture, a chart) whose content the slide holds, so their place can be kept.
+  const slotted = new Set<string>();
   let children: string | undefined;
 
   switch (layout) {
@@ -717,7 +719,8 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
         const spark: ChartModel = { ...aside.chart, kind: "sparkline" };
         ctx.names("aside", spark, chartRows(spark));
         put("aside", code(`<${comp} data={${JSON.stringify(chartRows(spark))}} width={${SPARKLINE_BINDING.width}} height={${SPARKLINE_BINDING.height}} />`));
-      }
+        slotted.add("aside");
+      } else if (aside) ctx.rounded("a chart beside the figure that the deck's sparkline cannot draw, left out");
       auto.set("title", headingPx(titleText, "medium"));
       break;
     }
@@ -731,6 +734,7 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
         const b = c.chart.kind === "sparkline" ? SPARKLINE_BINDING : CHART_BINDINGS[c.chart.kind];
         ctx.names("chart", c.chart, chartRows(c.chart));
         children = `<${comp} data={${JSON.stringify(chartRows(c.chart))}} width={${b.width}} height={${b.height}} />`;
+        slotted.add("chart");
       }
       break;
     }
@@ -747,6 +751,7 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
         const fields: string[] = [`src: ${binding}`, `alt: ${JSON.stringify(v.content.alt)}`];
         if (s.own && v.frame && (v.frame.w !== holder.w || v.frame.h !== holder.h)) fields.push(`fit: "contain"`);
         put("image", code(`{ ${fields.join(", ")} }`));
+        slotted.add("image");
       }
       auto.set("title", headingPx(titleText, "medium"));
       break;
@@ -769,7 +774,15 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
       const base = spec.placeholders.find((p) => p.part === v.part);
       if (!base) continue;
       const o: PartOverride = {};
-      if (v.frame && v.part !== "image" && v.part !== "chart" && v.part !== "aside") {
+      // A slot (a picture, a chart) is measured from the layout's place for it; a picture the
+      // layout shows whole (`contain`) from where the layout puts it inside that place.
+      const slot = base.type === "pic" || base.type === "chart";
+      const from = slot && v.frame ? slotPlace(v, base.frame) : base.frame;
+      const moved = !!v.frame && (px(v.frame.x) !== px(from.x) || px(v.frame.y) !== px(from.y) || px(v.frame.w) !== px(from.w) || px(v.frame.h) !== px(from.h));
+      if (slot && moved && !slotted.has(v.part)) {
+        // Nothing of the slide holds the slot's content, so nothing can take its place.
+        ctx.rounded(`the place of the ${v.part} the file moved or sized, which the slide has no ${v.part} to keep`);
+      } else if (v.frame && (!slot || moved)) {
         const dx = px(v.frame.x - base.frame.x);
         const dy = px(v.frame.y - base.frame.y);
         if (dx) o.x = dx;
@@ -800,6 +813,14 @@ function layoutProps(s: SlideOut, ctx: SlideCtx): { props: Array<[string, Value]
     if (Object.keys(parts).length) put("parts", parts);
   }
   return { props, ...(children ? { children } : {}) };
+}
+
+/** Where the layout puts a slot's content in its place: a picture the file shows whole in a
+ *  frame of the picture's proportions sits where `contain` puts it, anything else fills the place. */
+function slotPlace(v: PartValue, holder: Rect): Rect {
+  if (!("picture" in v.content) || !v.frame) return holder;
+  if (px(v.frame.w) === px(holder.w) && px(v.frame.h) === px(holder.h)) return holder;
+  return placePicture(v.content.picture, holder, "contain").frame;
 }
 
 // ---- the slide file ----
