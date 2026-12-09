@@ -4,10 +4,11 @@ description: >-
   Create and edit liebstoeckel presentation decks from source material (reports,
   notes, data). Scaffolds a deck, adds visx chart components from the registry,
   wires in real data, validates, and builds to a single self-contained HTML or
-  exports PNG/PDF/PPTX. Also runs dev mode: serve a deck with hot reload and apply the
+  exports PNG/PDF/PPTX; imports a .pptx as a deck, or an edited export back into its
+  deck. Also runs dev mode: serve a deck with hot reload and apply the
   user's in-browser slide annotations live. Use when the user asks to turn a
   document into slides, build or edit a presentation/deck, add a chart to a slide,
-  asks for dev mode or to pick up / apply their annotations, wants to work on a
+  turn a PowerPoint file into a deck or a deck into one, asks for dev mode or to pick up / apply their annotations, wants to work on a
   cloud deck in a local folder (liebstoeckel attach, "Work locally"), or mentions
   liebstoeckel.
 metadata:
@@ -147,9 +148,10 @@ hint names the closest one; never guess flags).
    components, Motion, animated code, plugins, MDX) is carried as a picture with its
    source kept in the file. Carried slides are not errors (`ok: true`): read the report's
    `slides[].became` and `slides[].carried[].reason`, and tell the user which slides
-   became pictures and why, and the `fonts` they need installed. Picture and page flags
-   (`--scale`, `--width`, `--quality`, `--raster`, `--page-size`, `--orientation`,
-   `--margin`) are refused for PPTX (exit 2).
+   became pictures and why, and the `fonts` the person opening the file must install.
+   Picture and page flags (`--scale`, `--width`, `--quality`, `--raster`, `--page-size`,
+   `--orientation`, `--margin`) are refused for PPTX (exit 2). Exporting for someone on
+   PowerPoint, and what Keynote and Google Slides drop: `references/pptx.md`.
 
 ## Import a .pptx
 
@@ -174,6 +176,12 @@ change nothing: `deck_mismatch` (another deck's file: import as a new deck), `ex
 (pick another `--name`), `conflict` (both sides changed `conflicts[]`: ask the user which
 side to keep), `unsupported_format` (ask for a `.pptx`), `encrypted`, `invalid_pptx`.
 Report `simplified` and `font-missing` warnings to the user, then run `build --check`.
+
+A **new** deck from someone else's file is worth a tidy-up pass from the `--json` report:
+slides that `became: "free"` rebuilt on a layout where they are really a title and points,
+carried stand-ins kept on the slide with their `id` and place (or the original element is
+lost on the next export), `parts` overrides that only copy the foreign placement dropped if
+the user wants the deck's look. The recipe: `references/pptx.md`.
 
 ## Edit an existing deck
 

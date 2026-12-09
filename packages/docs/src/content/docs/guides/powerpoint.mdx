@@ -1,0 +1,220 @@
+---
+title: PowerPoint in and out
+description: Export a deck as an editable .pptx file, take it back after someone edited it, and import a .pptx as a new deck. What maps, what is carried, fonts, and what other apps drop.
+---
+
+import { Aside, LinkCard, Steps } from "@astrojs/starlight/components";
+
+A deck can leave as an **editable `.pptx` file** and come back without losing anything the
+other side did not touch. A presentation made in PowerPoint (or anything that saves `.pptx`)
+comes in as a real deck: its slides on the deck's layouts, its text as text, its charts as
+charts. Two commands do it, both offline:
+
+```bash
+liebstoeckel export --dir ./my-talk -o my-talk.pptx      # the deck as an editable file
+liebstoeckel import my-talk.pptx --dir ./my-talk --dry  # what the edited file would change
+liebstoeckel import my-talk.pptx --dir ./my-talk        # take the edits back
+liebstoeckel import their-talk.pptx                     # a .pptx as a new deck, ./their-talk
+```
+
+The flags, the JSON reports and every error code are in the CLI reference:
+[`export`](/reference/cli/#pptx) and [`import`](/reference/cli/#import).
+
+<Aside>
+A deck is a program, and a `.pptx` file is a document, so not everything has a counterpart on
+the other side. What has one is converted, concept to concept. What has none is **carried**:
+it travels along unchanged, shown as a picture, and comes back as it was as long as nobody
+changes it.
+</Aside>
+
+## Sending a deck to someone on PowerPoint
+
+<Steps>
+
+1. **Export from the deck's folder**, not from a built `.html` (a built file no longer knows its
+   layouts and parts, so the export refuses it with `pptx_needs_source`):
+
+   ```bash
+   liebstoeckel export --dir ./my-talk -o my-talk.pptx
+   ```
+
+   The export prints a line per slide that became a picture, and the fonts the file needs. With
+   `--json` the same report is one JSON document (what each slide `became`, and what was
+   `carried` and why).
+
+2. **Tell the other side which fonts to install.** A `.pptx` names its fonts; it does not
+   carry them. If a font is missing where the file is opened, the text shows in another font and
+   may wrap differently. See [Fonts](#fonts).
+
+3. **Take the edited file back** into the same deck. Preview first: `--dry` lists, per slide,
+   whether it is added, changed, kept or removed.
+
+   ```bash
+   liebstoeckel import my-talk.pptx --dir ./my-talk --dry --json
+   liebstoeckel import my-talk.pptx --dir ./my-talk
+   ```
+
+   Only what changed in the file since the export changes in the deck; the files of untouched
+   slides stay byte for byte as they were. See [How a round trip keeps untouched
+   parts](#how-a-round-trip-keeps-untouched-parts).
+
+</Steps>
+
+## What maps
+
+Each concept becomes the matching concept on the other side, never a copy flattened onto every
+slide, so the file stays as editable in PowerPoint as the deck is here: change a slide layout
+there and every slide on it follows.
+
+| In the deck | In the file |
+|---|---|
+| The brand's colours and fonts | The theme's colour and font scheme |
+| The brand's type scale (title, body, kicker sizes) | The slide master's text styles |
+| The backdrop behind every slide | The slide master's background and graphics, drawn once |
+| A layout (`TitleSlide`, `BulletsSlide`, `ChartSlide`, ...) | One slide layout, with placeholders named after the layout's parts |
+| A slide's [`parts`](/reference/components/#parts) overrides | What the slide changes on its placeholders; the rest is inherited |
+| A `SectionSlide` | A section header slide that starts a section of the same name |
+| A skipped slide (`{ slide: X, skip: true }`) | A hidden slide |
+| Points with a `detail` | Two paragraph levels |
+| Bold, italic, links, tones in text | Runs of text with those properties |
+| [Free layer](/reference/components/#free-layer) items: text, pictures, shapes, lines, arrows, braces | Text boxes, pictures, preset shapes and lines at the same places, turned where the item is |
+| A `table` item | A native table, every cell with its own fill, lines and type |
+| The registry's bar, horizontal bar, line, area and donut charts, and sparklines | Native charts with their data in an embedded workbook |
+| Notes | Speaker notes |
+| `reveal` steps on free layer items | On-click builds, each step's items fading in together |
+| The `fade` and `slide` transitions, and `none` | A fade, a push from the right, no transition |
+
+On import the same table is read from right to left. A foreign slide layout is matched to the
+deck's layouts by the placeholders it has and where they are; a foreign slide master becomes a
+[brand](/guides/theming/) proposal (`brands/<name>.ts`) and the deck's backdrop
+(`components/backdrop.tsx`), one look per distinct master and layout.
+
+## What is carried, and why
+
+Some things have no counterpart. They are not converted into something that only looks
+similar: they travel as they are, so they come back as they were.
+
+**Leaving the deck,** a slide the file format cannot express becomes a **picture of the
+slide**, with its source stored inside the file:
+
+- a component of your own, Motion, animated code ([`<CodeMagic>`](/guides/animated-code/)), a [plugin](/plugins/overview/)
+  such as a poll, an MDX slide;
+- steps inside such a slide (`<Step>`): the picture shows the last step;
+- a transition the file has no equivalent for (`blur`, `zoom`, one set in code): the slide
+  cuts in, and the report lists it as `dropped`.
+
+Drawing those pictures (and the backdrop, when the deck has one) takes
+[Chromium](/guides/chromium/). A deck of layouts and free layer slides exports without it.
+
+**Coming into the deck,** an element the deck cannot express keeps its original XML in the
+deck folder (`.liebstoeckel/pptx/<slide>/`), and a picture of it stands in on the slide:
+
+- a SmartArt graphic, a 3-D shape, a video, an embedded object;
+- a preset shape the free layer has no shape for, a group holding a picture or a chart;
+- a chart of a kind the registry has no chart for (a pie, 3-D, several series of bars);
+- words in a shape, or a table, in colours between the brand's tones, and tables with
+  bullets in their cells or lines that differ from edge to edge;
+- animations other than on-click appear and fade entrances, and other transitions: kept for
+  the next export, not shown in the deck.
+
+The stand-in picture is drawn by DeckCraft's command line (`deckcraft-cli`), an open-source
+PowerPoint renderer, when it is on the `PATH`. Without it a marked box stands in; the
+original is kept either way. Keep `.liebstoeckel/pptx/` under version control (a new deck's
+`.gitignore` already does), since the next export reads it.
+
+Both reports list every carried part with its reason, and a carried part is never a failure:
+the command still succeeds.
+
+## How a round trip keeps untouched parts
+
+Every slide and every piece of a slide (a layout part, a free layer item, the slide's
+settings) gets an id that rides along in the file four ways: in the shape names, the slide
+names, the slides' tags, and a deck manifest stored as a custom part of the file. The
+manifest also holds the deck's id and a fingerprint of each piece as it was exported.
+
+When the file comes back with `import --dir <deck>`:
+
+- a piece that is unchanged in the file is left alone in the deck, so a slide nobody touched
+  keeps its file byte for byte;
+- a piece edited in the file is written into its slide;
+- slides added in the file are added, slides deleted there are removed from the deck and its
+  slide list (`--dry` lists both first);
+- a carried slide edited in the file comes back as its picture with the edits on its free
+  layer, and the report lists it as `edited-carried-flattened`;
+- a piece changed on both sides since the export stops the import with `conflict`, naming
+  the pieces: keep one side and import again;
+- a file exported from another deck, or from none, is refused with `deck_mismatch`: import it
+  as a new deck instead. An import never merges two decks.
+
+The same holds the other way round for an imported file: while a stand-in or an item that came
+from the file stays as the import wrote it, the next export writes the original XML back.
+Move, resize or replace it, and the export writes what is on the slide now.
+
+## Fonts
+
+A `.pptx` refers to fonts by name. The export embeds none, so **the brand's fonts must be
+installed wherever the file is opened**; the report names each one (`fonts`, and a
+`font-missing` warning for fonts that are not commonly installed). The bundled brands use open
+fonts, which anyone can install for free.
+
+An import keeps the file's fonts named first, so they show wherever they are installed. Behind
+each one it adds an open font with the same widths where one exists (Carlito for Calibri,
+Caladea for Cambria, Arimo for Arial and Helvetica, Tinos for Times New Roman, Cousine for
+Courier New; otherwise Carlito), bundled into the deck, so the built deck wraps text the way
+the file did even on machines without the original font.
+
+## Keynote, Google Slides and LibreOffice
+
+The export writes the standard Office Open XML format, and Keynote, Google Slides and
+LibreOffice Impress open it. They convert it into their own model, though, and do not keep
+everything the round trip relies on. What to expect:
+
+- **Saving there writes a new file.** It may not keep the deck manifest or the ids. If the
+  manifest is gone, importing that file back into its deck is refused with `deck_mismatch`;
+  import it as a new deck and copy over what you need.
+- **Carried slides** stay pictures, and the source stored for them may be dropped on saving,
+  so they come back as pictures only.
+- **Google Slides** turns charts into pictures (their data no longer editable) and drops or
+  flattens SmartArt. It shows only fonts it has.
+- **Keynote** maps transitions and builds onto its own; effects it has no counterpart for
+  change or disappear.
+- **Sections and slide layouts** may be flattened into plain slides.
+
+The behaviour of each app changes between versions, so check a file there before you rely on
+a round trip through it. For a round trip, PowerPoint itself (or any app that keeps custom
+file parts and shape names) is the target.
+
+## After an import
+
+A new deck from someone else's file builds as it is. Read the import's report (`--json`) to
+see where it could use your attention:
+
+- `became: "free"`: a slide without a title placeholder came in as free layer items. If it is
+  really a title and a list, rewrite it on a layout (`BulletsSlide`, `TitleSlide`, ...) so it
+  follows the deck's type scale. Keep the slide's file name, and keep items that stand in for
+  carried elements on the new slide's `layer` with the same `id`, position and size, or the
+  carried element is lost on the next export.
+- `simplified`: a colour, size or stroke was moved to the nearest of the brand's tones or
+  steps. Adjust the brand proposal in `brands/<name>.ts` if the file's colours matter.
+- `no-renderer`: put `deckcraft-cli` on the `PATH` and import again (as a new deck) to get
+  pictures instead of marked boxes.
+- `dropped`: animations or a transition the deck does not show; they are kept for the next
+  export.
+
+Then run [`build --check`](/reference/cli/#build) and look at the slides in
+[dev mode](/guides/dev-mode/). An agent with the [deck skill](/reference/cli/#skill) knows this
+loop.
+
+## What is not supported
+
+- `.ppt` (PowerPoint 97-2003), `.pptm` (with macros), Keynote and OpenDocument files: open them
+  in their app and save as `.pptx` first. Password-protected files are refused too.
+- Macros and ActiveX controls: a file with them is refused. Embedded objects and video play
+  nowhere in the deck; they are carried.
+- Edit mode in [dev mode](/guides/dev-mode/) shows tables locked and leaves block arrows, braces,
+  words in a shape and turned items to code: change them in the slide file or ask your agent.
+
+<LinkCard title="CLI reference: export" href="/reference/cli/#export" description="Formats, flags, the PPTX report and its codes." />
+<LinkCard title="CLI reference: import" href="/reference/cli/#import" description="New decks, back into a deck, --dry, the report and the refusals." />
+
+PowerPoint is a trademark of Microsoft Corporation.

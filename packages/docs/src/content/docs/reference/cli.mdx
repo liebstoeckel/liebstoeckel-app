@@ -707,7 +707,9 @@ Chromium and fail loudly if none is found ([Chromium setup](/guides/chromium/)).
 ### PPTX
 
 A PPTX export keeps the deck **editable** in presentation software that opens Office Open
-XML files, such as PowerPoint, Keynote, LibreOffice Impress or Google Slides:
+XML files, such as PowerPoint, Keynote, LibreOffice Impress or Google Slides (the guide
+[PowerPoint in and out](/guides/powerpoint/) walks through a round trip, and says what other
+apps drop):
 
 - **The master** carries the brand: its colours and fonts as the theme, the type scale as
   the text styles, and the backdrop as the background, drawn once.
@@ -777,7 +779,9 @@ summary line, one line per carried slide or part, and the fonts the file needs.
 
 ## `import`
 
-Turns a `.pptx` file into a deck, or brings a file you exported back into its deck.
+Turns a `.pptx` file into a deck, or brings a file you exported back into its deck. The
+guide [PowerPoint in and out](/guides/powerpoint/) walks through both, and what to tidy up
+after an import.
 
 ```sh
 liebstoeckel import talk.pptx                    # a new deck in ./talk
@@ -887,7 +891,7 @@ slide file per slide. An import never writes into a folder that exists (`exists`
   but not shown in the deck: the report lists it as `dropped`. A slide whose animations
   are kept shows all its items at once.
 
-**Carried elements.** An element the deck cannot express (a table, a SmartArt graphic, a
+**Carried elements.** An element the deck cannot express (a table outside the limits above, a SmartArt graphic, a
 group holding a picture, a chart or something carried, a preset shape the layer has no
 shape for, words placed in a shape other than centred or in colours between the brand's
 tones, a 3-D shape, a video, a transition or animations the deck does not show) keeps its XML in
