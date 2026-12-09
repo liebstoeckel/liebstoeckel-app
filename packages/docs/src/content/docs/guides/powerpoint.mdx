@@ -136,7 +136,9 @@ When the file comes back with `import --dir <deck>`:
 
 - a piece that is unchanged in the file is left alone in the deck, so a slide nobody touched
   keeps its file byte for byte;
-- a piece edited in the file is written into its slide;
+- a piece edited in the file is written into its slide: new words as the prop, a part moved
+  or resized (a text box, a picture, a chart) as that part's
+  [`parts`](/reference/components/#parts) override;
 - slides added in the file are added, slides deleted there are removed from the deck and its
   slide list (`--dry` lists both first);
 - a carried slide edited in the file comes back as its picture with the edits on its free
