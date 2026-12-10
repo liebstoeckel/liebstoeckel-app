@@ -48,9 +48,99 @@ export interface SlideRenderer {
   visit?(indices: readonly number[], fn: (index: number, page: SlidePage) => Promise<void>, opts?: { html?: string }): Promise<void>;
 }
 
-/** How long the clock runs on after a slide is ready, before it is drawn: entrances and
- *  JS-driven tweens finish within it, and it is the same on every run. */
-const SETTLE_MS = 1500;
+/** A slide's final state, reached on the frozen clock before it is drawn: its finite
+ *  animations brought to their end, then its layout and words the same over five steps of
+ *  the clock (100 ms each, so a JS-driven tween or a line a timer reveals later is waited
+ *  for too), then its SVG laid out at the final scale. A fixed time is not enough: a staged
+ *  entrance runs as long as the slide wants. Bounded, so a slide that never stops moving
+ *  is drawn as it is after ten seconds of its clock. */
+const STEP_MS = 100;
+const STABLE_STEPS = 5;
+const MAX_STEPS = 100;
+
+async function finalState(page: DriverPage): Promise<void> {
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  let last = "";
+  let same = 0;
+  for (let t = 0; t < MAX_STEPS && same < STABLE_STEPS; t++) {
+    await page.evaluate(finishAnimations);
+    await page.advance(STEP_MS);
+    await page.evaluate(finishAnimations);
+    const sig = await page.evaluate(frameSignature);
+    same = sig === last ? same + 1 : 0;
+    last = sig;
+  }
+  if (await page.evaluate(relayoutSvg)) await page.advance(32);
+}
+
+/** Bring every finite animation the browser runs itself to its end; an endless one (a
+ *  backdrop's drift) stays where the clock has it. Runs in the page. */
+function finishAnimations(): number {
+  let n = 0;
+  for (const a of document.getAnimations()) {
+    if (a.playState === "finished" || a.playState === "idle") continue;
+    const end = a.effect?.getComputedTiming().endTime;
+    if (typeof end !== "number" || !Number.isFinite(end)) continue;
+    try {
+      a.finish();
+      n++;
+    } catch {
+      // one that cannot be finished (no effect) is left as it is
+    }
+  }
+  return n;
+}
+
+/** The slide frame's words and where its boxes sit, to see it has stopped moving. Runs in
+ *  the page. */
+function frameSignature(): string {
+  const frame = document.querySelector("[data-capture-stage]")?.lastElementChild;
+  if (!frame) return "";
+  const parts: string[] = [(frame as HTMLElement).innerText];
+  for (const el of frame.querySelectorAll("*")) {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    parts.push(`${Math.round(r.x * 10)},${Math.round(r.y * 10)},${Math.round(r.width * 10)},${Math.round(r.height * 10)},${cs.opacity},${cs.transform},${cs.visibility}`);
+  }
+  return parts.join("|");
+}
+
+/** Lay out each SVG of the slide anew: a transform the slide enters with leaves SVG text
+ *  sized for the scale of its last layout during the entry, which differs from run to run.
+ *  Taking an SVG out of the layout restarts the CSS animations in it, so those are brought
+ *  to their end again before the layout that puts it back. Runs in the page. */
+function relayoutSvg(): number {
+  const frame = document.querySelector("[data-capture-stage]")?.lastElementChild;
+  if (!frame) return 0;
+  const roots = Array.from(frame.querySelectorAll("svg")).filter((s) => !s.parentElement?.closest("svg"));
+  if (!roots.length) return 0;
+  const prev = roots.map((svg) => [svg.style.getPropertyValue("display"), svg.style.getPropertyPriority("display")] as const);
+  for (const svg of roots) svg.style.setProperty("display", "none", "important");
+  frame.getBoundingClientRect();
+  roots.forEach((svg, i) => {
+    const [value, prio] = prev[i]!;
+    if (value) svg.style.setProperty("display", value, prio);
+    else svg.style.removeProperty("display");
+  });
+  // Reading the animations brings the style up to date (the restarted ones exist from
+  // then on) without laying out; the layout comes after they are at their end.
+  for (const a of document.getAnimations()) {
+    if (a.playState === "finished" || a.playState === "idle") continue;
+    const end = a.effect?.getComputedTiming().endTime;
+    if (typeof end !== "number" || !Number.isFinite(end)) continue;
+    try {
+      a.finish();
+    } catch {
+      // left as it is
+    }
+  }
+  frame.getBoundingClientRect();
+  return roots.length;
+}
+
+/** How long the clock runs on after a slide is ready before a visitor gets it: the visitor
+ *  brings the slide to its final state itself. */
+const VISIT_SETTLE_MS = 1500;
 
 /** The handle a visitor gets on a driver page. */
 function slidePage(page: DriverPage): SlidePage {
@@ -74,7 +164,8 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
   const deck = () => (built ??= html());
   // Every page this renderer draws runs on a frozen clock, so the same deck gives the same
   // pictures (a backdrop that drifts with time draws the same frame every run).
-  const frozen = { ...opts, clock: PPTX_CLOCK, settleMs: SETTLE_MS };
+  // A slide drawn here is first brought to its final state (finalState), so no fixed settle.
+  const frozen = { ...opts, clock: PPTX_CLOCK, settleMs: 0 };
   return {
     async count(): Promise<number> {
       const { count } = await renderDeckSlides(await deck(), { ...frozen, width: 1280, height: 720, scale: 1, indices: [] }, async () => {});
@@ -86,6 +177,7 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
       if (measure.length) {
         // The parts are measured on the deck drawn with its parts marked, at 1280x720.
         await renderDeckSlides(injectFlag(await deck(), EDIT_MARKS, true), { ...frozen, width: 1280, height: 720, scale: 1, indices: measure }, async (index, page) => {
+          await finalState(page);
           const parts = await page.evaluate(() => {
             const frame = document.querySelector("[data-capture-stage]")?.lastElementChild;
             const box = frame?.getBoundingClientRect();
@@ -109,6 +201,7 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
         await deck(),
         { ...frozen, width: 1280, height: 720, scale: opts.scale ?? 2, indices: [...byIndex.keys()] },
         async (index, page) => {
+          await finalState(page);
           const want = byIndex.get(index)!;
           const got: Rendered = { ...out.get(index) };
           if (want.slide) got.slide = await page.screenshot({ type: "png" });
@@ -136,7 +229,7 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
     },
     async visit(indices, fn, o = {}): Promise<void> {
       if (!indices.length) return;
-      await renderDeckSlides(o.html ?? (await deck()), { ...frozen, width: 1280, height: 720, scale: 2, indices: [...indices] }, (index, page) => fn(index, slidePage(page)));
+      await renderDeckSlides(o.html ?? (await deck()), { ...frozen, settleMs: VISIT_SETTLE_MS, width: 1280, height: 720, scale: 2, indices: [...indices] }, (index, page) => fn(index, slidePage(page)));
     },
   };
 }
