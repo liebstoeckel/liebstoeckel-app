@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { $ } from "bun";
 
 const REGISTRY = process.env.LIEBSTOECKEL_E2E_REGISTRY?.replace(/\/*$/, "/");
@@ -430,13 +431,20 @@ describe.skipIf(!REGISTRY)("installed CLI, offline surface (registry e2e)", () =
   }, 3 * MIN);
 
   // The PPTX round trip. A slide on a layout is native in the file, so the export needs
-  // no browser; the starter slide (a component of the deck's own) becomes a picture,
-  // which takes Chromium, so it stays in the deck only when one is available.
+  // no browser; the starter slide (a component of the deck's own) is walked in the browser
+  // and drawn as native text and shapes, with a trace of its TSX literals in the file (the
+  // tracer loads `typescript` from the installed package), which takes Chromium, so it stays
+  // in the deck only when one is available.
   const pptx = () => join(sandbox, "testdeck.pptx");
   type PptxReport = {
     ok: boolean;
     action: string;
-    slides: Array<{ id: string; became: string; carried: Array<{ reason: string }> }>;
+    slides: Array<{
+      id: string;
+      became: string;
+      carried: Array<{ reason: string }>;
+      walk?: { share: { words: number; shapes: number; area: number }; pictures: Array<{ item: string; reason: string }> };
+    }>;
     files?: { add: string[] };
     installed?: boolean;
     plan?: Array<{ id: string; change: string }>;
@@ -469,8 +477,21 @@ export const notes = "Start with the bees.";
     expect(report.slides.find((s) => s.id === "02-findings")?.became).toBe("layout:BulletsSlide");
     if (CHROMIUM) {
       const intro = report.slides.find((s) => s.id === "01-intro");
-      expect(intro?.became).toBe("picture");
-      expect(intro?.carried.map((c) => c.reason)).toContain("custom-component");
+      expect(intro?.became).toBe("drawn");
+      expect(intro?.carried).toEqual([]);
+      for (const k of ["words", "shapes", "area"] as const) {
+        expect(intro?.walk?.share[k], `walk.share.${k}`).toBeGreaterThanOrEqual(0);
+        expect(intro?.walk?.share[k], `walk.share.${k}`).toBeLessThanOrEqual(1);
+      }
+      expect(intro?.walk?.share.words).toBeGreaterThan(0);
+      // The manifest keeps the slide's source and the trace of its TSX literals.
+      const manifest = zipText(new Uint8Array(await Bun.file(pptx()).arrayBuffer()), "customXml/item1.xml");
+      const slide = /<lst:slide id="01-intro"[^>]*>([\s\S]*?)<\/lst:slide>/.exec(manifest)?.[1] ?? "";
+      expect(slide, "the manifest lists 01-intro").not.toBe("");
+      expect(slide).toContain('<lst:carried walk="1"');
+      const trace = /<lst:trace version="1" tracer="tsx-literals"[^>]*>([\s\S]*?)<\/lst:trace>/.exec(slide)?.[1] ?? "";
+      expect(trace, "01-intro carries a TSX trace").toContain("<lst:lit ");
+      expect(trace).toContain("Add slides and wire them up in main.tsx");
     }
     // A .pptx is a zip.
     const head = new Uint8Array(await Bun.file(pptx()).slice(0, 2).arrayBuffer());
@@ -511,3 +532,30 @@ export const notes = "Start with the bees.";
     expect(existsSync(trapLog) ? await Bun.file(trapLog).text() : "").toBe("");
   });
 });
+
+/** One part of a zip (a .pptx) as text: found through the central directory, stored or
+ *  deflated. Enough for the files the CLI writes; not a general reader. */
+function zipText(zip: Uint8Array, name: string): string {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  let eocd = zip.length - 22;
+  while (eocd >= 0 && view.getUint32(eocd, true) !== 0x06054b50) eocd--;
+  if (eocd < 0) throw new Error("not a zip: no end of central directory");
+  const count = view.getUint16(eocd + 10, true);
+  let at = view.getUint32(eocd + 16, true);
+  for (let i = 0; i < count; i++) {
+    const method = view.getUint16(at + 10, true);
+    const size = view.getUint32(at + 20, true);
+    const nameLen = view.getUint16(at + 28, true);
+    const extraLen = view.getUint16(at + 30, true);
+    const commentLen = view.getUint16(at + 32, true);
+    const local = view.getUint32(at + 42, true);
+    const entry = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + nameLen));
+    if (entry === name) {
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      const body = zip.subarray(start, start + size);
+      return new TextDecoder().decode(method === 0 ? body : inflateRawSync(body));
+    }
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error(`${name} is not in the zip`);
+}
