@@ -22,11 +22,13 @@ import { LAYOUTS } from "../source/layouts";
 import { backdropSource, slideSource, type BackdropLook, type SlideOut, type WriteEnv } from "./source";
 import { deckTransition, transitionOfDeck } from "../animation";
 import { slideTransition } from "../source/deck";
+import { printsOf } from "../trace/format";
+import type { WalkedSlideIn } from "../trace/import";
 
 /** Why an import stops, with a stable code. */
 export class PptxImportError extends Error {
   constructor(
-    readonly code: "unsupported_format" | "encrypted" | "invalid_pptx" | "deck_mismatch" | "exists" | "conflict" | "not_a_deck" | "unknown_brand" | "unsupported_deck",
+    readonly code: "unsupported_format" | "encrypted" | "invalid_pptx" | "deck_mismatch" | "exists" | "conflict" | "not_a_deck" | "unknown_brand" | "unsupported_deck" | "pptx_trace_mismatch",
     message: string,
     readonly hint: string,
     readonly details?: Record<string, unknown>,
@@ -55,6 +57,9 @@ export interface ImportPlan {
   /** npm packages the deck's files import (the open faces its brand falls back to), with
    *  their ranges; the caller adds them to the deck's package.json. */
   dependencies: Record<string, string>;
+  /** Slides drawn by their own code that the file brings back with a trace: the caller
+   *  checks them and settles their changes (see trace/import.ts) before the plan is final. */
+  walked?: WalkedSlideIn[];
 }
 
 export interface PlanOptions {
@@ -384,11 +389,12 @@ function keepSlideXml(slide: SlideModel, id: string, env: WriteEnv): void {
   }
 }
 
-/** A slide carried as a picture in the file's manifest, coming in as that picture. */
+/** A slide carried as a picture in the file's manifest, coming in as that picture, where
+ *  the file has it (moved or resized there, it keeps that place). */
 function pictureSlide(s: SlideModel, id: string): SlideOut {
   const items: Item[] = [];
   const pic = s.carried?.picture;
-  if (pic) items.push({ kind: "picture", id: "layer.picture", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: pic, alt: s.carried?.why ?? "" });
+  if (pic) items.push({ kind: "picture", id: "layer.picture", frame: s.carried?.frame ?? { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: pic, alt: s.carried?.why ?? "" });
   return { id, layout: null, own: true, parts: [], items: [...items, ...s.items], notes: s.notes, hidden: s.hidden };
 }
 
@@ -630,6 +636,7 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
   const reportSlides: ReportSlide[] = [];
   const planned: PlannedSlide[] = [];
   const remove: string[] = [];
+  const walked: WalkedSlideIn[] = [];
   const fileIds = new Set(deck.slides.map((s) => s.id));
   // The deck's own transition: a slide written anew states its own only where it differs.
   const deckPreset = typeof current.source.transition === "string" ? current.source.transition : "fade";
@@ -692,6 +699,17 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     }
     const hidden = fromFile.includes("slide") ? s.hidden : d.model.hidden;
     const current_ = reportOf(d.model, n);
+    if (d.model.carried && s.carried?.walked && s.carried.trace && s.carried.source) {
+      // A slide of code that left as what the browser drew, with its trace: its source stays
+      // as it is unless an edit of its words goes back into one literal (settled by the
+      // caller, which checks the trace first); every other change is reported.
+      reportSlides.push({ ...current_, hidden: d.model.hidden });
+      planned.push({ n, id: s.id, file: d.source.file ?? "", change: "keep" });
+      order.push({ id: s.id, binding: d.binding, file: d.source.file ?? "", hidden: d.model.hidden, fresh: false });
+      walked.push({ n, id: s.id, index: d.source.index, deckFile: d.source.file, deckText: d.source.text, carried: s.carried.source, trace: s.carried.trace, now: printsOf(s) });
+      if (fromFile.includes("slide")) warnings.push({ code: "dropped", slide: n, message: "the slide is drawn by its code, and the file's changes to its settings (hidden, notes, background) were not taken; its source is kept as it is" });
+      return;
+    }
     if (!fromFile.length) {
       reportSlides.push({ ...current_, hidden });
       planned.push({ n, id: s.id, file: d.source.file ?? "", change: "keep" });
@@ -705,7 +723,8 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
       planned.push({ n, id: s.id, file: d.source.file ?? "", change: "keep" });
       order.push({ id: s.id, binding: d.binding, file: d.source.file ?? "", hidden: d.model.hidden, fresh: false });
       const what = fromFile.map((k) => (k === "slide" ? "its settings" : k.replace(/^(item|part):/, ""))).join(", ");
-      warnings.push({ code: "dropped", slide: n, message: `the slide is drawn by its code, and the file's changes to it (${what}) were not taken; its source is kept as it is` });
+      const why = s.carried.traceProblem ? ` (the file's trace of it is not one this version reads: ${s.carried.traceProblem})` : "";
+      warnings.push({ code: "dropped", slide: n, message: `the slide is drawn by its code, and the file's changes to it (${what}) were not taken${why}; its source is kept as it is` });
       return;
     }
     if (d.model.carried) {
@@ -790,7 +809,7 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     counts: countSlides(reportSlides),
     warnings: dedupe(warnings),
   };
-  return { report, write: files, remove, slides: planned, chartItems: [...env.chartItems].sort(), dependencies: {} };
+  return { report, write: files, remove, slides: planned, chartItems: [...env.chartItems].sort(), dependencies: {}, ...(walked.length ? { walked } : {}) };
 }
 
 function reportOf(s: SlideModel, n: number): ReportSlide {

@@ -22,6 +22,7 @@
 // the closed set of marks is the one the layouts draw.
 
 import type { CharMarks, HighlightTone, PartAlign, TableVAlign, TextTone } from "@liebstoeckel/components/markup";
+import type { SlideTrace } from "./trace/format";
 
 /** A rectangle in EMU. A line keeps its direction in the signs of `w` and `h` (it starts at
  *  `x, y` and ends at `x + w, y + h`); everything else has `w, h >= 0`. */
@@ -419,7 +420,20 @@ export interface SlideModel {
   /** A slide outside the core: shown as its picture, its source carried in the manifest.
    *  `walked`: a slide drawn by its own code that left as what the browser draws (its items
    *  are that, there is no picture of the whole slide); the source is carried all the same. */
-  carried?: { picture: Picture | null; why: string; source?: CarriedSource; walked?: boolean };
+  carried?: {
+    picture: Picture | null;
+    why: string;
+    source?: CarriedSource;
+    walked?: boolean;
+    /** Where the picture of the whole slide sits, when a file moved or resized it (read only:
+     *  an export draws it over the whole slide). */
+    frame?: Rect;
+    /** A walked slide: where its words come from in its source and its items as written
+     *  (see trace/format.ts). Read from a file: untrusted until checked against the deck. */
+    trace?: SlideTrace;
+    /** A walked slide whose file holds a trace this package does not read, and why. */
+    traceProblem?: string;
+  };
 }
 
 /** A carried slide's source as the manifest keeps it. Untrusted on the way in: see

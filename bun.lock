@@ -739,6 +739,7 @@
         "@liebstoeckel/components": "workspace:^",
         "@liebstoeckel/dev-server": "workspace:^",
         "@liebstoeckel/theme": "workspace:^",
+        "typescript": "^6.0.3",
       },
     },
     "packages/present-relay": {

@@ -14,6 +14,8 @@ import { deckModel, type SlideRenderer } from "../source/model";
 import { deckcraftDrawer, DECKCRAFT_HINT, findDeckcraft } from "../import/deckcraft";
 import { planNewDeck, planUpdate, PptxImportError, type ImportPlan } from "../import/plan";
 import { chartFits } from "../import/source";
+import { settleWalked, TraceMismatch } from "../trace/import";
+import type { MarkedBuild } from "../trace/export";
 
 export { PptxImportError, type ImportPlan, type PlannedSlide } from "../import/plan";
 export { DECKCRAFT_HINT, findDeckcraft } from "../import/deckcraft";
@@ -74,6 +76,12 @@ export interface ImportOptions {
   brand?: string;
   /** The DeckCraft CLI that draws carried elements; default the one on the PATH, `null` none. */
   deckcraft?: string | null;
+  /** Shows a slide of the deck built with a patched file (headless Chromium), to check that
+   *  an edit of a drawn slide's words shows before it is taken. Without one, such an edit is
+   *  reported (`patch_unverified`) and the source kept. */
+  renderer?: SlideRenderer | null;
+  /** The deck's in-memory build for that check (default: the deck's own build). */
+  build?: MarkedBuild;
 }
 
 /** A renderer that draws nothing: an update compares the deck's model, not its pictures. */
@@ -112,7 +120,23 @@ export async function planImport(opts: ImportOptions): Promise<ImportPlan> {
       return null;
     }
   };
-  return planUpdate(read(opts.file, bytes, new Set(model.deck.slides.map((s) => s.id))), { source, model, id: model.deck.id, fileHash }, common);
+  const plan = planUpdate(read(opts.file, bytes, new Set(model.deck.slides.map((s) => s.id))), { source, model, id: model.deck.id, fileHash }, common);
+  const walked = plan.walked;
+  delete plan.walked;
+  if (!walked?.length) return plan;
+  // Slides drawn by their own code: the file's trace is checked against the deck, each
+  // change reported, and an edit of words within one literal patched where it shows.
+  let settled;
+  try {
+    settled = await settleWalked(walked, { dir, renderer: opts.renderer ?? null, ...(opts.build ? { build: opts.build } : {}) });
+  } catch (e) {
+    if (e instanceof TraceMismatch) throw new PptxImportError("pptx_trace_mismatch", `${e.message}; nothing was written`, "export the deck again and redo the file's edits in that file", { slide: e.slide, reason: e.reason });
+    throw e;
+  }
+  for (const [rel, text] of settled.write) plan.write.set(rel, text);
+  for (const p of plan.slides) if (settled.patched.has(p.id)) p.change = "change";
+  plan.report.findings = settled.findings;
+  return plan;
 }
 
 /** Write a plan into its deck folder. Every path is checked to stay under the folder. */

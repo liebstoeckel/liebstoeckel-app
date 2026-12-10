@@ -9,7 +9,8 @@ import { revealRanks, rotateOf, TABLE_MAX, TABLE_WEIGHT_PX, TEXT_TONES, type Cha
 import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TableCellModel, type TableItem, type TableModel, type TextStyle } from "../model";
 import { normalizeTable, orderedStyle, TABLE_STYLES_MAX, tableStyleIds, tableStyleXml } from "../table";
 import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
-import { emuToPx, szToPx } from "../emu";
+import { CANVAS_EMU, emuToPx, szToPx } from "../emu";
+import { readTrace, type SlideTrace } from "../trace/format";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
 import { REL } from "../opc";
 import { STATE_KEY } from "../state";
@@ -54,7 +55,7 @@ interface ManifestSlide {
   layout: string;
   items: Map<number, string>;
   state: Map<string, string>;
-  carried: { why: string; file: string; sha256: string; text: string; walked: boolean } | null;
+  carried: { why: string; file: string; sha256: string; text: string; walked: boolean; trace: SlideTrace | { problem: string } | null } | null;
 }
 
 interface Manifest {
@@ -100,15 +101,17 @@ function readManifest(root: XmlEl): Manifest | null {
       if (STATE_KEY.test(key) && /^[0-9a-f]{32}$/.test(hash) && state.size < 10_000) state.set(key, hash);
     }
     const c = kid(s, "lst:carried");
-    // The source is the element's own text; a child element (a later writer's addition) is not part of it.
+    // The source is the element's own text; a child element (the trace, or a later writer's
+    // addition) is not part of it.
     const sum = attr(c, "sha256") ?? "";
+    const tr = kid(c, "lst:trace");
     slides.push({
       id,
       sldId: intAttr(s, "sldId") ?? null,
       layout: cap(attr(s, "layout"), 64),
       items,
       state,
-      carried: c ? { why: cap(attr(c, "why"), 500), file: cap(attr(c, "file"), 300), sha256: /^[0-9a-f]{64}$/.test(sum) ? sum : "", text: c.children.filter((x): x is string => typeof x === "string").join("").slice(0, CARRIED_TEXT_MAX), walked: attr(c, "walk") === "1" } : null,
+      carried: c ? { why: cap(attr(c, "why"), 500), file: cap(attr(c, "file"), 300), sha256: /^[0-9a-f]{64}$/.test(sum) ? sum : "", text: c.children.filter((x): x is string => typeof x === "string").join("").slice(0, CARRIED_TEXT_MAX), walked: attr(c, "walk") === "1", trace: tr ? readTrace(tr) : null } : null,
     });
   }
   const sections: SectionModel[] = kids(root, "lst:section").map((sec) => ({ name: cap(attr(sec, "name")), slides: kids(sec, "lst:in").flatMap((x) => slideId(attr(x, "slide")) ?? []) }));
@@ -1537,7 +1540,10 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     if (Object.keys(slideXml).length) slide.slideXml = slideXml;
     if (m?.carried && match.id) {
       const pic = items.find((x) => x.id === "carried" && x.kind === "picture");
-      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}), ...(m.carried.walked ? { walked: true } : {}) };
+      const t = m.carried.walked ? m.carried.trace : null;
+      // A picture of the whole slide keeps a place the file moved it to.
+      const moved = pic && (pic.frame.x !== 0 || pic.frame.y !== 0 || pic.frame.w !== CANVAS_EMU.w || pic.frame.h !== CANVAS_EMU.h) ? { frame: pic.frame } : {};
+      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}), ...(m.carried.walked ? { walked: true } : {}), ...moved, ...(t ? ("problem" in t ? { traceProblem: t.problem } : { trace: t }) : {}) };
       slide.items = items.filter((x) => x !== pic);
       slide.layout = m.layout || null;
     }

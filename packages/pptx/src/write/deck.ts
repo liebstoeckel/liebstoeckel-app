@@ -18,6 +18,7 @@ import { DECK_TAG, MANIFEST_NS, SLIDE_TAG, sha256, shapeName, slideName } from "
 import { CT, REL } from "../opc";
 import { slideState } from "../state";
 import { esc, XML_HEAD } from "../xml";
+import { traceXml } from "../trace/format";
 import { textShift } from "../fonts";
 import { chartXml, workbookXlsx } from "./chart";
 import { tableGraphicXml } from "./table";
@@ -449,7 +450,7 @@ export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, 
     sldIds.push(`<p:sldId id="${sldId}" r:id="${pkg.relate("ppt/presentation.xml", REL.slide, part)}"/>`);
     const walk = s.carried?.walked ? ' walk="1"' : "";
     const carried = s.carried?.source
-      ? `<lst:carried${walk} why="${esc(s.carried.why)}" file="${esc(s.carried.source.file)}" sha256="${s.carried.source.sha256}">${esc(s.carried.source.text)}</lst:carried>`
+      ? `<lst:carried${walk} why="${esc(s.carried.why)}" file="${esc(s.carried.source.file)}" sha256="${s.carried.source.sha256}">${esc(s.carried.source.text)}${s.carried.walked && s.carried.trace ? traceXml(s.carried.trace) : ""}</lst:carried>`
       : s.carried
         ? `<lst:carried${walk} why="${esc(s.carried.why)}"/>`
         : "";

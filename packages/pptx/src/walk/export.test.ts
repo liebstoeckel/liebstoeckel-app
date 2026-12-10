@@ -89,13 +89,17 @@ function fakeRenderer(c: Capture): SlideRenderer & { asked: number[]; visited: n
 }
 
 const MANIFEST = "customXml/item1.xml";
+/** No deck build in these tests: the tracing says so and the slide stays untraced. */
+const noBuild = async (): Promise<string> => {
+  throw new Error("no build here");
+};
 const manifestOf = (bytes: Uint8Array) => new TextDecoder().decode(openZip(bytes).read(MANIFEST));
 
 describe("the walk in the export", () => {
   test("a custom slide leaves drawn: its words as text boxes, charts as pictures, its source carried", async () => {
     const dir = deck("drawn", { "01-title.tsx": TITLE, "02-custom.tsx": CUSTOM, "03-poll.tsx": PLUGIN });
     const renderer = fakeRenderer(cap);
-    const { report, bytes } = await exportPptx({ dir, out: join(root, "drawn.pptx"), renderer });
+    const { report, bytes } = await exportPptx({ dir, out: join(root, "drawn.pptx"), renderer, markedBuild: noBuild });
     expect(renderer.visited).toEqual([1]);
     // Only the plugin slide is drawn as a picture of the whole slide.
     expect(renderer.asked).toEqual([2]);
@@ -122,6 +126,9 @@ describe("the walk in the export", () => {
     expect(drawn.carried?.source?.text).toBe(CUSTOM);
     expect(drawn.items.length).toBeGreaterThan(5);
     expect(drawn.items.every((it) => it.id.startsWith("walk."))).toBe(true);
+    // Its trace: why its words are not traced here, and every item's print.
+    expect(xml).toContain('<lst:trace version="1" tracer="tsx-literals" untraced="build">');
+    expect(drawn.carried?.trace?.items.map((i) => i.id)).toEqual(drawn.items.map((i) => i.id));
     const words = JSON.stringify(drawn.items);
     expect(words).toContain("A strong quarter, at a glance.");
     // The state the manifest records is what a reader reads back of the slide.
@@ -131,7 +138,7 @@ describe("the walk in the export", () => {
 
   test("the terminal report counts drawn slides and charts, one line only for other pictures", async () => {
     const dir = deck("lines", { "01-custom.tsx": CUSTOM });
-    const { report } = await exportPptx({ dir, out: join(root, "lines.pptx"), renderer: fakeRenderer(cap) });
+    const { report } = await exportPptx({ dir, out: join(root, "lines.pptx"), renderer: fakeRenderer(cap), markedBuild: noBuild });
     const lines = reportLines(report);
     expect(lines[0]).toMatch(/\(0 native, 0 free layer, 1 drawn, 0 as pictures\); \d+ charts? as pictures$/);
     const other = report.slides[0]!.walk!.pictures.filter((p) => p.reason !== "chart");
@@ -166,7 +173,7 @@ describe("a drawn slide back into its deck", () => {
   async function exported(name: string) {
     const dir = deck(name, { "01-title.tsx": TITLE, "02-custom.tsx": CUSTOM });
     const file = join(root, `${name}.pptx`);
-    const { bytes } = await exportPptx({ dir, out: file, renderer: fakeRenderer(cap) });
+    const { bytes } = await exportPptx({ dir, out: file, renderer: fakeRenderer(cap), markedBuild: noBuild });
     return { dir, file, bytes };
   }
 
@@ -187,8 +194,8 @@ describe("a drawn slide back into its deck", () => {
     expect(plan.slides.map((s) => s.change)).toEqual(["keep", "keep"]);
     expect(plan.write.size).toBe(0);
     const report = plan.report as PptxReport;
-    const said = report.warnings.find((w) => w.code === "dropped" && w.slide === 2);
-    expect(said?.message).toContain("walk.t3");
+    // The marked build failed here, so its words are not traced: the edit is said, not taken.
+    expect(report.findings).toEqual([{ slide: 2, item: "walk.t3", kind: "text-computed", next: expect.stringContaining("not traced (build)") }]);
     expect(readFileSync(join(dir, "slides", "02-custom.tsx"), "utf8")).toBe(CUSTOM);
   });
 

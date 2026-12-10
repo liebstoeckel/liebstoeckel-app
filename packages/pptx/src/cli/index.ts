@@ -14,9 +14,11 @@ import { countSlides, type PptxReport, type ReportFont } from "../report";
 import { fontIsCommon } from "../source/brand";
 import { DeckSourceError, readDeckSource } from "../source/deck";
 import { deckModel, RendererMissing, type SlideRenderer } from "../source/model";
+import { finishTrace, type MarkedBuild, type Traced } from "../trace/export";
 
 export { reportLines, type PptxReport } from "../report";
 export type { RenderRequest, Rendered, SlidePage, SlideRenderer } from "../source/model";
+export type { MarkedBuild } from "../trace/export";
 export { readDeckSource, type DeckSource } from "../source/deck";
 export { deckModel } from "../source/model";
 export { applyPlan, planFiles, planImport, readInput, PptxImportError, DECKCRAFT_HINT, findDeckcraft, type ImportOptions, type ImportPlan, type PlannedSlide } from "./import";
@@ -47,6 +49,9 @@ export interface PptxExportOptions {
    *  by default they leave as what the browser draws (text boxes, shapes, pictures of
    *  single elements). */
   slidePictures?: boolean;
+  /** The deck's in-memory build with some files read as other text, for the tracing of
+   *  drawn slides (default: the deck's own build). */
+  markedBuild?: MarkedBuild;
 }
 
 export interface PptxExportResult {
@@ -57,13 +62,18 @@ export interface PptxExportResult {
 
 /** The file of a deck model. A drawn slide's items go out as elements written as they are,
  *  so the state its manifest records (what an import compares against) is what a reader
- *  reads back of it: the file is written, read back, and written again with those states. */
-export function writeDeck(deck: DeckModel): Uint8Array {
+ *  reads back of it: the file is written, read back, and written again with those states
+ *  and, for each drawn slide, its trace (where its words come from in its code, and its
+ *  items as read back). */
+export function writeDeck(deck: DeckModel, traces?: ReadonlyMap<string, Traced>): Uint8Array {
   const first = writePptx(deck).bytes;
   const drawn = new Set(deck.slides.filter((s) => s.carried?.walked).map((s) => s.id));
   if (!drawn.size) return first;
-  const states = new Map(readPptx(first).deck.slides.filter((s) => drawn.has(s.id)).map((s) => [s.id, slideState(s)] as const));
-  return writePptx(deck, { states }).bytes;
+  const back = readPptx(first).deck.slides.filter((s) => drawn.has(s.id));
+  const states = new Map(back.map((s) => [s.id, slideState(s)] as const));
+  const traced = new Map(back.flatMap((s) => (traces?.get(s.id) ? [[s.id, finishTrace(traces.get(s.id)!, s)] as const] : [])));
+  const final = traced.size ? { ...deck, slides: deck.slides.map((s) => (traced.has(s.id) && s.carried ? { ...s, carried: { ...s.carried, trace: traced.get(s.id)! } } : s)) } : deck;
+  return writePptx(final, { states }).bytes;
 }
 
 /** Whether a path names a built deck rather than its source. */
@@ -87,14 +97,14 @@ export async function exportPptx(opts: PptxExportOptions): Promise<PptxExportRes
   }
   let built;
   try {
-    built = await deckModel(source, { renderer: opts.renderer ?? null, walk: !opts.slidePictures, ...(only ? { only } : {}) });
+    built = await deckModel(source, { renderer: opts.renderer ?? null, walk: !opts.slidePictures, ...(only ? { only } : {}), ...(opts.markedBuild ? { markedBuild: opts.markedBuild } : {}) });
   } catch (e) {
     if (e instanceof RendererMissing) {
       throw new PptxExportError("chromium_missing", e.message, "run `liebstoeckel doctor --install-chromium`, or set LIEBSTOECKEL_CHROMIUM to a Chrome/Chromium binary");
     }
     throw e;
   }
-  const bytes = writeDeck(built.deck);
+  const bytes = writeDeck(built.deck, built.traces);
   const file = resolve(opts.out ?? `${basename(source.dir) || "deck"}.pptx`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, bytes);

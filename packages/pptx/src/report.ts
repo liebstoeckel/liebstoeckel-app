@@ -120,6 +120,51 @@ export interface ReportFont {
   fallback?: { family: string; metric: boolean };
 }
 
+/** What an import made of a change the file holds on a slide drawn by its own code: a
+ *  closed set, like the reasons.
+ *  - `text-patched`: words changed within one literal of the slide's code: that literal
+ *    took the new words, in its own form, and the deck builds and shows them;
+ *  - `text-reverted`: such a change, not taken; `check` says which check it failed;
+ *  - `text-computed`: changed words the code computes (a prop passed on, data, an expression);
+ *  - `text-across-literals`: a change that spans words from more than one place in the code;
+ *  - `moved`, `recolored`, `added`, `removed`: an item moved or resized, restyled, new in
+ *    the file, or deleted there.
+ *  Every kind but `text-patched` leaves the slide's source as it was. */
+export const FINDING_KINDS = ["text-patched", "text-reverted", "text-computed", "text-across-literals", "moved", "recolored", "added", "removed"] as const;
+export type FindingKind = (typeof FINDING_KINDS)[number];
+
+/** Why a change of words within one literal was not taken, a closed set:
+ *  - `patch_unverified`: no Chromium to build the deck and look at the slide, and a patch
+ *    is never taken unseen;
+ *  - `build`: the deck did not build with the new words;
+ *  - `show`: the slide did not show the new words;
+ *  - `read-back`: the patched code did not read back as the same literals with the new words;
+ *  - `characters`: the new words hold what a literal cannot take by hand (a line break, a
+ *    backslash, an entity), or are too long;
+ *  - `same-literal`: two items changed the words of one literal;
+ *  - `empty`: every word of the literal was deleted;
+ *  - `source-changed`: the deck's file changed since the export. */
+export const PATCH_CHECKS = ["patch_unverified", "build", "show", "read-back", "characters", "same-literal", "empty", "source-changed"] as const;
+export type PatchCheck = (typeof PATCH_CHECKS)[number];
+
+/** One change of the file on a slide drawn by its own code, and what the import made of it. */
+export interface ImportFinding {
+  /** 1-based slide, in the file's order. */
+  slide: number;
+  /** The item's id (`walk.t3`), or its name in the file when it has none of ours. */
+  item: string;
+  kind: FindingKind;
+  /** For `text-reverted`: the check it failed. */
+  check?: PatchCheck;
+  /** Where the words are in the deck (deck-relative file, 1-based line), when traced. */
+  source?: { file: string; line: number };
+  /** In one line, what to do next. */
+  next: string;
+}
+
+/** Whether a string is a finding kind of the closed set. */
+export const isFindingKind = (v: unknown): v is FindingKind => typeof v === "string" && (FINDING_KINDS as readonly string[]).includes(v);
+
 /** The report of one export or import. Carried parts are not failures: `ok` stays true. */
 export interface PptxReport {
   ok: true;
@@ -134,6 +179,9 @@ export interface PptxReport {
   fonts: ReportFont[];
   counts: { native: number; free: number; drawn: number; carried: number };
   warnings: ReportWarning[];
+  /** An import into the deck a file came from: each change the file holds on a slide drawn
+   *  by its own code, and what became of it. */
+  findings?: ImportFinding[];
 }
 
 /** The counts of a report's slides: native (a layout or a section slide), free (only the
@@ -168,6 +216,7 @@ export function reportLines(r: PptxReport): string[] {
   }
   if (r.fonts.length && r.action === "import") lines.push(`   fonts: ${r.fonts.map((f) => `${f.family}${f.available ? "" : f.fallback ? ` (where it is missing: ${f.fallback.family}, ${f.fallback.metric ? "same widths" : "other widths"})` : " (where it is missing: the system font)"}`).join(", ")}`);
   else if (r.fonts.length) lines.push(`   fonts it needs: ${r.fonts.map((f) => `${f.family}${f.available ? "" : " (install it where the file is opened)"}`).join(", ")}`);
+  for (const f of r.findings ?? []) lines.push(`   slide ${f.slide} ${f.item}: ${f.kind}${f.check ? ` (${f.check})` : ""}${f.source ? ` at ${f.source.file}:${f.source.line}` : ""}; ${f.next}`);
   // The fonts line already says which fonts to install.
   for (const w of r.warnings.filter((x) => x.code !== "font-missing")) lines.push(`   warning${w.slide ? ` (slide ${w.slide})` : ""}: ${w.message}`);
   return lines;

@@ -52,7 +52,8 @@ export function slidePieces(s: SlideModel): Map<string, unknown> {
     out.set(`part:${p.part}`, "paragraphs" in piece.content ? { ...piece, content: { paragraphs: merged(piece.content.paragraphs) } } : piece);
   }
   for (const i of s.items) out.set(`item:${i.id}`, i.kind === "text" ? { ...i, paragraphs: merged(i.paragraphs) } : i);
-  if (s.carried) out.set("carried", { picture: s.carried.picture?.data ?? null });
+  // A picture of the whole slide that a file moved or resized carries its place too.
+  if (s.carried) out.set("carried", { picture: s.carried.picture?.data ?? null, frame: s.carried.frame });
   return out;
 }
 

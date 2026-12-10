@@ -10,6 +10,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { CliError, fail, usageError, wantsJson, withLogToStderr } from "./output";
 import { deckFiles, VALID_NAME } from "./new";
+import type { SlideRenderer } from "@liebstoeckel/pptx/cli";
 
 /** A folder that holds a deck: an entry, or a manifest that names the engine. */
 export function isDeck(dir: string): boolean {
@@ -111,6 +112,12 @@ export const importCommand = defineCommand({
   },
 });
 
+/** Headless Chromium over the deck, or null when none is installed. */
+async function deckRenderer(dir: string): Promise<SlideRenderer | null> {
+  const { chromiumRenderer, resolveDeckHtml, withLogToStderr } = await import("@liebstoeckel/thumbnails/cli");
+  return chromiumRenderer(async () => (await withLogToStderr(true, () => resolveDeckHtml(dir))).html);
+}
+
 async function asCliError(e: unknown): Promise<unknown> {
   const { PptxImportError } = await import("@liebstoeckel/pptx/cli");
   if (e instanceof PptxImportError) {
@@ -122,9 +129,12 @@ async function asCliError(e: unknown): Promise<unknown> {
 
 /** The import's whole plan for a deck folder, the scaffold and the registry charts
  *  included, and the files it adds, changes and removes; written only when `write`. */
-export async function importDeck(file: string, target: Target, opts: { brand?: string; write: boolean; deckcraft?: string | null }) {
+export async function importDeck(file: string, target: Target, opts: { brand?: string; write: boolean; deckcraft?: string | null; renderer?: SlideRenderer | null }) {
   const { planImport, applyPlan, planFiles } = await import("@liebstoeckel/pptx/cli");
-  const plan = await planImport({ file, target, ...(opts.brand ? { brand: opts.brand } : {}), ...(opts.deckcraft !== undefined ? { deckcraft: opts.deckcraft } : {}) });
+  // An edit of a drawn slide's words is taken only once the deck, built with it, shows it:
+  // headless Chromium looks (null without one, and such an edit is then reported).
+  const renderer = target.kind === "update" && opts.renderer !== null ? (opts.renderer ?? (await deckRenderer(target.dir))) : null;
+  const plan = await planImport({ file, target, ...(opts.brand ? { brand: opts.brand } : {}), ...(opts.deckcraft !== undefined ? { deckcraft: opts.deckcraft } : {}), renderer });
 
   if (target.kind === "new") {
     // The scaffold's files under the import's own: package.json, index.html, .gitignore.
