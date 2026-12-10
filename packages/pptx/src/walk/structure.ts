@@ -92,7 +92,9 @@ export function titleOf(nodes: readonly WalkNode[], cap: Capture): TitleOf {
   // The first native text box whose words are the heading's (it, or a block inside it, or the
   // block it flows in).
   const all = flatten(nodes);
-  const picture = all.find((n): n is WalkPicture => n.kind === "picture" && n.scope === "tree" && n.why !== "chart" && (within(cap, el, n.el) || within(cap, n.el, el)));
+  // A picture holding the heading's words: of an element with all below it, or of the words
+  // themselves (the self-check's picture of a text box keeps the box's element).
+  const picture = all.find((n): n is WalkPicture => n.kind === "picture" && n.why !== "chart" && ((n.scope === "tree" && within(cap, el, n.el)) || within(cap, n.el, el) || flowsIn(cap, el, n.el)));
   const text = all.find((n): n is WalkText => n.kind === "text" && (within(cap, n.el, el) || flowsIn(cap, el, n.el)));
   if (!text) return picture ? { code: "title-pictured", nodes, picture, words: wordsUnder(cap, el) } : { code: "no-title", nodes };
   const marked: WalkText = { ...text, title: true };

@@ -100,6 +100,14 @@ describe("the title, by the markup's headings", () => {
     expect(xml).not.toContain("<p:ph");
   });
 
+  test("a title the self-check drew as a picture of its words is pictured too", () => {
+    const cap = slide([{ over: { tag: "h1", ...at(100, 40, 900, 70) }, text: "Checked title" }, { over: { tag: "p", ...at(100, 300, 900, 40) }, text: "Body" }]);
+    const nodes: WalkNode[] = planSlide(cap).map((n) => (n.kind === "text" && n.el === 1 ? { kind: "picture", el: 1, frame: n.frame, scope: "own", why: "self-check" } : n));
+    const t = titleOf(nodes, cap);
+    expect(t.code).toBe("title-pictured");
+    if (t.code === "title-pictured") expect(t.words).toBe("Checked title");
+  });
+
   test("a title inside a card comes out of its group, right after it; not when something drawn later lies over it", () => {
     // A card with a fill, its heading and a line of words below the heading.
     const cap = slide([
