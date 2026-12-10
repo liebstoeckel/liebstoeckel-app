@@ -7,6 +7,10 @@
 // prop passed on, data, an expression, a literal shown twice) is computed. The walk's text
 // boxes then get, per stretch of their words, the literal it comes from or none.
 //
+// An MDX slide is read the same way from a build with the compiler's edit stamps instead of
+// markers: each text node of that build says where it sits in its file, and one whose
+// source is its words verbatim comes from that span of the Markdown (see `mdx.ts`).
+//
 // On the way back, an edit patches one literal when its change falls within the words of
 // one literal, and only then; anything else is reported with a reason, so nothing is
 // guessed. Pure: no browser, no file.
@@ -16,8 +20,26 @@ import { nodeIds } from "../walk/export";
 import { marksIn, stripMarks, type Literal } from "./tsx";
 
 /** The text nodes of a capture, in document order: their characters as the DOM holds them. */
-export const textNodes = (cap: Capture): Array<{ entry: number; el: number; text: string; whiteSpace: string; transform: string }> =>
-  cap.inline.flatMap((x, entry) => (x.kind === "text" ? [{ entry, el: x.el, text: x.segs.map((s) => s.text).join(""), whiteSpace: x.style.whiteSpace, transform: x.style.transform }] : []));
+export const textNodes = (cap: Capture): Array<{ entry: number; el: number; text: string; whiteSpace: string; transform: string; stamp?: string }> =>
+  cap.inline.flatMap((x, entry) => (x.kind === "text" ? [{ entry, el: x.el, text: x.segs.map((s) => s.text).join(""), whiteSpace: x.style.whiteSpace, transform: x.style.transform, ...(x.stamp !== undefined ? { stamp: x.stamp } : {}) }] : []));
+
+/** A text node's edit stamp read: its file, and its range with whether the source is its
+ *  words verbatim, or `made` for a text node the compiler made up. Null when it does not read. */
+export function parseStamp(stamp: string): { file: string; from: number; to: number; exact: boolean } | { file: string; made: true } | null {
+  const cut = stamp.lastIndexOf("|");
+  if (cut <= 0) return null;
+  const file = stamp.slice(0, cut);
+  const entry = stamp.slice(cut + 1);
+  if (entry === "-") return { file, made: true };
+  const m = /^(\d{1,9}),(\d{1,9}),([01])$/.exec(entry);
+  if (!m) return null;
+  const from = Number(m[1]);
+  const to = Number(m[2]);
+  return to < from ? null : { file, from, to, exact: m[3] === "1" };
+}
+
+/** Whether a capture comes from a build with edit stamps. */
+export const stamped = (cap: Capture): boolean => cap.inline.some((x) => x.kind === "text" && x.stamp !== undefined);
 
 /** Pairs of equal items, by the longest common subsequence: [index in a, index in b]. */
 export function lcsPairs<T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean): Array<[number, number]> {
@@ -41,6 +63,8 @@ export function lcsPairs<T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) =
 
 /** Why a text node's words trace to a literal or do not:
  *  - `literal`: exactly one literal's words, shown once, set as plain words (patchable);
+ *  - `escaped` (MDX): its source is not its words verbatim (an escape or an entity);
+ *  - `generated` (MDX): the compiler made the text up, so it has no place in the source;
  *  - `no-literal`: the marked build shows no marker in it: its words come from outside the
  *    slide's own literals (a prop passed on, data, an expression, an import, a component's own text);
  *  - `several`: it holds the words of more than one literal (a concatenation);
@@ -49,11 +73,13 @@ export function lcsPairs<T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) =
  *  - `white-space`: set with preserved white space (`pre`, `pre-wrap`, ...);
  *  - `text-transform`: a CSS case change other than uppercase;
  *  - `unpaired`: the marked build drew the slide's text differently, so the node pairs with nothing. */
-export type NodeWhy = "literal" | "no-literal" | "several" | "reshaped" | "repeated" | "white-space" | "text-transform" | "unpaired";
+export type NodeWhy = "literal" | "no-literal" | "several" | "reshaped" | "repeated" | "white-space" | "text-transform" | "unpaired" | "escaped" | "generated";
 
 /** For each text node of the walk's capture, the literal its words come from (or null) and why.
- *  `marked` is the same slide's capture from the build with marked literals. */
+ *  `marked` is the same slide's capture from the build with marked literals, or for an MDX
+ *  slide from the build with edit stamps (only the slide's own file's stamps kept). */
 export function tracedNodes(walk: Capture, marked: Capture, lits: readonly Literal[]): Array<{ lit: number | null; why: NodeWhy }> {
+  if (stamped(marked)) return stampedNodes(walk, marked, lits);
   const w = textNodes(walk);
   const t = textNodes(marked);
   const shown = new Map<number, number>();
@@ -79,6 +105,42 @@ export function tracedNodes(walk: Capture, marked: Capture, lits: readonly Liter
   return out;
 }
 
+/** The plain-words checks every traced node passes: its words set as they stand. */
+const setAsWords = (n: { whiteSpace: string; transform: string }): NodeWhy | null =>
+  !/^(normal|nowrap)$/.test(n.whiteSpace) ? "white-space" : !/^(none|uppercase)$/.test(n.transform) ? "text-transform" : null;
+
+/** An MDX slide's text nodes against its spans: a node of the stamped build whose stamp
+ *  names a span of the slide's file, verbatim, with the span's words, comes from it. Text
+ *  without a stamp (a component's own words, a prop, an expression) is `no-literal`. */
+function stampedNodes(walk: Capture, marked: Capture, lits: readonly Literal[]): Array<{ lit: number | null; why: NodeWhy }> {
+  const w = textNodes(walk);
+  const t = textNodes(marked);
+  const byRange = new Map(lits.map((l) => [`${l.start},${l.end}`, l]));
+  const shown = new Map<string, number>();
+  for (const x of t) if (x.stamp !== undefined) shown.set(x.stamp, (shown.get(x.stamp) ?? 0) + 1);
+  const out: Array<{ lit: number | null; why: NodeWhy }> = w.map(() => ({ lit: null, why: "unpaired" }));
+  for (const [i, j] of lcsPairs(w, t, (a, b) => a.text === b.text)) {
+    const x = t[j]!;
+    const at = out[i]!;
+    const st = x.stamp === undefined ? null : parseStamp(x.stamp);
+    if (!st) at.why = "no-literal";
+    else if ("made" in st) at.why = "generated";
+    else if (!st.exact) at.why = "escaped";
+    else {
+      const lit = byRange.get(`${st.from},${st.to}`);
+      if (!lit) at.why = "no-literal";
+      else if (x.text !== lit.value) at.why = "reshaped";
+      else if (shown.get(x.stamp!) !== 1) at.why = "repeated";
+      else {
+        const why = setAsWords(w[i]!);
+        if (why) at.why = why;
+        else out[i] = { lit: lit.n, why: "literal" };
+      }
+    }
+  }
+  return out;
+}
+
 /** For each text node of the walk's capture, the literal its words come from, or null. */
 export const literalOfNodes = (walk: Capture, marked: Capture, lits: readonly Literal[]): Array<number | null> => tracedNodes(walk, marked, lits).map((x) => x.lit);
 
@@ -89,6 +151,13 @@ export type Seg = [start: number, end: number, lit: number];
 
 /** Words compared as words: white space collapsed to single spaces, ends trimmed. */
 export const normalize = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/** Words as `normalize` gives them, but white space holding a line break as one line break:
+ *  the same length and offsets as `normalize`, with the lines told apart. */
+export const byLines = (s: string): string => s.replace(/\s+/g, (m) => (/[\n\r\v\u2028\u2029]/.test(m) ? "\n" : " ")).trim();
+
+/** The number of lines of a text box's words (paragraphs and line breaks). */
+export const lineCount = (s: string): number => (byLines(s) ? byLines(s).split("\n").length : 0);
 
 /** A walk text box's words: its paragraphs one per line, line breaks as they stand. */
 export const boxText = (t: WalkText): string => t.paragraphs.map((p) => p.runs.map((r) => r.text).join("")).join("\n");
@@ -177,9 +246,10 @@ export function traceBoxes(nodes: readonly WalkNode[], walk: Capture, marked: Ca
   });
 }
 
-/** Why a slide's text is not traced at all: its file is MDX or not code (`mdx`,
- *  `not-code`), it carries no source (`no-source`), the marked build failed (`build`), or
- *  its code has no literal of its own (`no-literal`). */
+/** Why a slide's text is not traced at all: its file is neither code nor MDX (`not-code`),
+ *  it carries no source (`no-source`), the marked or stamped build failed (`build`), or its
+ *  code or Markdown has no words of its own (`no-literal`). Files of an earlier export may
+ *  also say `mdx`: an MDX slide before MDX was traced. */
 export type SlideWhy = "mdx" | "not-code" | "no-source" | "build" | "no-literal";
 
 /** A text node of a walked slide's native text boxes, for a report of the tracing: its
@@ -225,10 +295,15 @@ export function planPatch(before: string, after: string, segs: readonly Seg[], l
   const a = normalize(before);
   const b = normalize(after);
   if (a === b) return null;
+  // Where the change is, found with the line breaks kept (offsets are those of the words
+  // compared as words): a word added at the end of a line stays on that line rather than
+  // sliding over the white space onto the next one.
+  const aL = byLines(before);
+  const bL = byLines(after);
   let p = 0;
-  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  while (p < aL.length && p < bL.length && aL[p] === bL[p]) p++;
   let s = 0;
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  while (s < aL.length - p && s < bL.length - p && aL[aL.length - 1 - s] === bL[bL.length - 1 - s]) s++;
   const from = p;
   const to = a.length - s;
   const segAt = (i: number) => segs.find(([x, y]) => i >= x && i < y);

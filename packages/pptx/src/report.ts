@@ -138,13 +138,16 @@ export type FindingKind = (typeof FINDING_KINDS)[number];
  *    is never taken unseen;
  *  - `build`: the deck did not build with the new words;
  *  - `show`: the slide did not show the new words;
- *  - `read-back`: the patched code did not read back as the same literals with the new words;
+ *  - `read-back`: the patched code did not read back as the same literals with the new words
+ *    (for MDX: the same text nodes, marks and structure, only that span's words new);
  *  - `characters`: the new words hold what a literal cannot take by hand (a line break, a
  *    backslash, an entity), or are too long;
  *  - `same-literal`: two items changed the words of one literal;
  *  - `empty`: every word of the literal was deleted;
- *  - `source-changed`: the deck's file changed since the export. */
-export const PATCH_CHECKS = ["patch_unverified", "build", "show", "read-back", "characters", "same-literal", "empty", "source-changed"] as const;
+ *  - `source-changed`: the deck's file changed since the export;
+ *  - `structure`: on an MDX slide, the edit adds or removes a line (a new list item or
+ *    paragraph), which would change the Markdown's structure. */
+export const PATCH_CHECKS = ["patch_unverified", "build", "show", "read-back", "characters", "same-literal", "empty", "source-changed", "structure"] as const;
 export type PatchCheck = (typeof PATCH_CHECKS)[number];
 
 /** One change of the file on a slide drawn by its own code, and what the import made of it. */

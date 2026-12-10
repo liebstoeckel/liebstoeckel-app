@@ -8,7 +8,7 @@ export { PICTURE_PATH, pictureSetOp, planPictureChange, planPictureSet, type Set
 export { KEY_WORDS, LIST_KEYS, MOVE_KEYS, keyFits, listTextAt, planListKey, type KeyPlanned, type ListKey, type ListText } from "./keys";
 export { MDX_WORDS, boxIsOurs, componentIsOurs, mdxListItems, mdxTexts, type MdxText, mdxNodeAround, mdxNodeAt, mdxPathAt, readMdx, type BoxNumbers, type MdxDoc, type MdxNode } from "./read-mdx";
 export { MDX_KEY_WORDS, inlineCuts, mdxListTextAt, planMdxListKey, planMdxMove, planMdxRemove, type MdxKeyPlanned } from "./mdx-blocks";
-export { planAtOps, textOpen, type TextAt } from "./mdx-text";
+export { planAtOps, textOpen, proseOf, lineLead, innerLead, plainProse, renderMap, type TextAt } from "./mdx-text";
 export { boxOpen, planBoxOverride, sizedParts, type BoxOptions, type Sized } from "./box";
 export { componentEditOp, componentPath, planComponentOp, type ComponentOp } from "./component";
 export { canAddFirstSlide, planEntryOp, readEntry, slideActionOp, SLIDE_WORDS, type EntryNode, type EntryOp, type EntryPlanned, type NewSlide } from "./entry";

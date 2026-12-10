@@ -130,7 +130,13 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
     els.push(rec);
     if (rec.replaced) return;
     const svgHere = inSvg || tag === "svg";
+    // A page built with edit stamps: one entry per text child, in order (MDX only).
+    const stampAttr = el.getAttribute("data-lst-t");
+    const cut = stampAttr === null ? -1 : stampAttr.lastIndexOf("|");
+    const stampEntries = cut < 0 ? null : stampAttr!.slice(cut + 1).split(";");
+    let textAt = -1;
     for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) textAt++;
       if (child.nodeType === Node.ELEMENT_NODE) {
         if ((child as Element).tagName.toLowerCase() === "br" && !svgHere) inline.push({ kind: "br", el: i });
         else visit(child as Element, i, op, svgHere);
@@ -192,6 +198,7 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
           opacity: Math.round(op * 1000) / 1000,
           variation: cs.fontVariationSettings,
         },
+        ...(stampEntries && stampEntries[textAt] !== undefined ? { stamp: `${stampAttr!.slice(0, cut)}|${stampEntries[textAt]}` } : {}),
       });
     }
   };

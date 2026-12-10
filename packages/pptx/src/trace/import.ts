@@ -1,7 +1,9 @@
 // A walked slide coming back into the deck it was exported from. Untouched, its source stays
-// byte for byte. A change of words within one literal of its code patches that literal in
-// the deck's own file, in its own form, and is kept only when the deck builds with it and
-// the slide shows the new words in Chromium. Every other change (computed words, a change
+// byte for byte. A change of words within one literal of its code (or one span of an MDX
+// slide's Markdown) patches that literal in the deck's own file, in its own form, and is kept
+// only when the deck builds with it and the slide shows the new words in Chromium. On an MDX
+// slide, a change that adds or removes a line (a new list item or paragraph) changes the
+// Markdown's structure and is reported. Every other change (computed words, a change
 // across literals, a move, a restyle, an item added or deleted) is reported by item id and
 // kind, and the source is kept.
 //
@@ -16,9 +18,10 @@ import type { ImportFinding, PatchCheck } from "../report";
 import type { SlideRenderer } from "../source/model";
 import { under } from "../ids";
 import { walkSlides } from "../walk/capture";
-import { normalize, planPatch, textNodes, type Seg } from "./boxes";
+import { lineCount, normalize, planPatch, textNodes, type Seg } from "./boxes";
 import type { MarkedBuild } from "./export";
 import type { Print, SlideTrace, TraceItem } from "./format";
+import { findSpans, patchSpan } from "./mdx";
 import { findLiterals, lineOf, patchLiteral, wordsProblem, type Literal } from "./tsx";
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -99,8 +102,13 @@ export async function checkTrace(dir: string, s: WalkedSlideIn): Promise<void> {
   }
   if (s.deckFile !== null && s.carried.file !== s.deckFile) fail("path", `the file names ${JSON.stringify(s.carried.file.slice(0, 120))} as the slide's source, and the deck's slide is ${s.deckFile}`);
   const t = s.trace;
-  if (t.tracer === "tsx-literals" && t.lits.length) {
-    const lits = await findLiterals(s.carried.text, s.carried.file);
+  if ((t.tracer === "tsx-literals" || t.tracer === "mdx-spans") && t.lits.length) {
+    let lits: Literal[];
+    try {
+      lits = t.tracer === "mdx-spans" ? await findSpans(s.carried.text, s.carried.file) : await findLiterals(s.carried.text, s.carried.file);
+    } catch {
+      lits = [];
+    }
     const same = lits.length === t.lits.length && lits.every((l, i) => {
       const o = t.lits[i]!;
       return l.n === o.n && l.kind === o.kind && l.start === o.start && l.end === o.end && l.value === o.value;
@@ -145,6 +153,7 @@ const CHECK_NEXT: Record<PatchCheck, string> = {
   "same-literal": "two items changed the same words: change them by hand",
   empty: "every word of a literal was deleted: delete them in the code",
   "source-changed": "the deck changed the slide's code since the export: change the words there, or export again",
+  structure: "a new line changes the Markdown's structure (a new list item or paragraph): add it in the slide's source",
 };
 
 /** Where a literal is in the deck, for a finding. */
@@ -180,7 +189,12 @@ export async function settleWalked(slides: readonly WalkedSlideIn[], env: Settle
         findings.push({ slide: s.n, item: c.item, kind: c.kind, ...at(file, text, firstLit(it, t.lits)), next: NEXT[c.kind] });
         continue;
       }
-      if (t.untraced || t.tracer !== "tsx-literals" || !it?.segs) {
+      const mdx = t.tracer === "mdx-spans";
+      if (mdx && lineCount(c.before ?? "") !== lineCount(c.after ?? "")) {
+        findings.push({ slide: s.n, item: c.item, kind: "text-reverted", check: "structure", ...at(file, text, firstLit(it, t.lits)), next: CHECK_NEXT.structure });
+        continue;
+      }
+      if (t.untraced || t.tracer === "none" || !it?.segs) {
         const why = t.untraced ? `the slide's words are not traced (${t.untraced})` : "its words are not traced to the slide's code";
         findings.push({ slide: s.n, item: c.item, kind: "text-computed", next: `${why}: change them in the slide's source` });
         continue;
@@ -190,8 +204,8 @@ export async function settleWalked(slides: readonly WalkedSlideIn[], env: Settle
       if ("refuse" in plan) {
         if (plan.refuse === "literal-index" || plan.refuse === "segment") throw new TraceMismatch(s.id, "literal-index", `slide ${s.n} (${s.id}): ${plan.why} (item ${c.item})`);
         const lit = firstLit(it, t.lits);
-        if (plan.refuse === "computed") findings.push({ slide: s.n, item: c.item, kind: "text-computed", ...at(file, text, lit), next: "its words come from a prop passed on, data or an expression: change them where the code makes them" });
-        else if (plan.refuse === "across") findings.push({ slide: s.n, item: c.item, kind: "text-across-literals", ...at(file, text, lit), next: "the change spans words from more than one place in the code: change each place by hand" });
+        if (plan.refuse === "computed") findings.push({ slide: s.n, item: c.item, kind: "text-computed", ...at(file, text, lit), next: mdx ? "its words do not come from the slide's Markdown as written (a component, an escape or an entity): change them in the slide's source" : "its words come from a prop passed on, data or an expression: change them where the code makes them" });
+        else if (plan.refuse === "across") findings.push({ slide: s.n, item: c.item, kind: "text-across-literals", ...at(file, text, lit), next: mdx ? "the change crosses a mark (bold, a link, code) or spans two items of the Markdown: change it in the slide's source" : "the change spans words from more than one place in the code: change each place by hand" });
         else findings.push({ slide: s.n, item: c.item, kind: "text-reverted", check: "empty", ...at(file, text, lit), next: CHECK_NEXT.empty });
         continue;
       }
@@ -211,12 +225,13 @@ export async function settleWalked(slides: readonly WalkedSlideIn[], env: Settle
     }
     const twice = new Set(wants.filter((w, i) => wants.findIndex((x) => x.lit.n === w.lit.n) !== i).map((w) => w.lit.n));
     refuse(wants.filter((w) => twice.has(w.lit.n)), "same-literal");
-    refuse(wants.filter((w) => !twice.has(w.lit.n) && wordsProblem(w.value) !== null), "characters");
+    // A span's words are checked as words: its own line breaks are the Markdown's, kept as they are.
+    refuse(wants.filter((w) => !twice.has(w.lit.n) && wordsProblem(t.tracer === "mdx-spans" ? normalize(w.value) : w.value) !== null), "characters");
     const take = wants.filter((w) => !w.finding.check).sort((a, b) => b.lit.start - a.lit.start);
     if (!take.length) continue;
     let next = s.deckText!;
     try {
-      for (const w of take) next = await patchLiteral(next, file, w.lit, w.value);
+      for (const w of take) next = t.tracer === "mdx-spans" ? await patchSpan(next, file, w.lit, w.value) : await patchLiteral(next, file, w.lit, w.value);
     } catch {
       refuse(take, "read-back");
       continue;

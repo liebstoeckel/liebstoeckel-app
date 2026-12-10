@@ -114,6 +114,9 @@ export interface CapText {
   el: number;
   segs: CapTextSeg[];
   style: CapTextStyle;
+  /** In a page built with edit stamps only: where the text node sits in its MDX file, as
+   *  `<file>|<from>,<to>,<exact>` (or `<file>|-` for a text node the compiler made up). */
+  stamp?: string;
 }
 
 export interface CapTextStyle {

@@ -13,6 +13,10 @@
 //     <lst:item id="walk.t2" geom="0f3c..." look="9a1e..." segs="0,30,0">"A strong quarter, at a glance."</lst:item>
 //   </lst:trace>
 //
+// An MDX slide's trace (`tracer="mdx-spans"`) holds the spans of its Markdown in the same
+// elements, as literals of kind `mdx-text`: each text node whose source is its words
+// verbatim, with its place in the file as the deck's MDX compile gives it.
+//
 // Strings are JSON inside the element, so every character survives the XML. A trace of
 // another version, or one that does not read, leaves the slide untraced; the import then
 // reports the file's changes to it and keeps its source.
@@ -45,8 +49,8 @@ export interface TraceItem {
 export interface SlideTrace {
   version: typeof TRACE_VERSION;
   tracer: Tracer;
-  /** Why the slide's words were not traced, when they were not (a code: `mdx`, `not-code`,
-   *  `no-source`, `build`, `no-literal`). */
+  /** Why the slide's words were not traced, when they were not (a code: `not-code`,
+   *  `no-source`, `build`, `no-literal`; `mdx` in a file exported before MDX was traced). */
   untraced?: string;
   lits: Literal[];
   items: TraceItem[];
@@ -58,7 +62,7 @@ const ITEMS_MAX = 5000;
 const SEGS_MAX = 2000;
 const STRING_MAX = 100_000;
 const OFFSET_MAX = 4 * 2 ** 20;
-const KINDS = new Set<LiteralKind>(["jsx-text", "jsx-attr", "string", "template"]);
+const KINDS = new Set<LiteralKind>(["jsx-text", "jsx-attr", "string", "template", "mdx-text"]);
 const TRACERS = new Set<Tracer>(["tsx-literals", "mdx-spans", "none"]);
 const HASH = /^[0-9a-f]{32}$/;
 

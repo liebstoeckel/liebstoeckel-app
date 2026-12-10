@@ -10,7 +10,8 @@
 import type TS from "typescript";
 import { literalProblem } from "@liebstoeckel/dev-server/edit";
 
-export type LiteralKind = "jsx-text" | "jsx-attr" | "string" | "template";
+/** `mdx-text`: a span of an MDX slide's Markdown (see `mdx.ts`); the others are TSX or JSX. */
+export type LiteralKind = "jsx-text" | "jsx-attr" | "string" | "template" | "mdx-text";
 
 /** A string literal of the slide's source whose words may show on the slide. */
 export interface Literal {
@@ -153,6 +154,8 @@ export function literalSource(l: Literal, raw: string, value: string): string {
     }
     case "string":
       return jsString(value, raw[0] === "'" ? "'" : '"');
+    case "mdx-text":
+      throw new Error("a span of Markdown is patched by patchSpan");
     case "template":
       return `\`${value.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${")}\``;
   }
