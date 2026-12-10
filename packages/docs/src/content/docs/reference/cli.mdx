@@ -120,7 +120,7 @@ for every one of them.
 | `pptx_needs_source` | `export --format pptx` | the input is a built `.html`; a PPTX is made from the deck's source, so pass the deck folder: `liebstoeckel export --dir <deck> --format pptx` |
 | `not_a_deck`, `no_slides` | `export --format pptx` | the folder has no `index.html`, or no entry module with a slide list |
 | `no_slides_matched` | `export` | `--slides` selected none of the deck's slides (exit 2) |
-| `chromium_missing` | `export` | a picture is needed (any PNG or PDF; in a PPTX, a slide carried as a picture) and no Chromium was found; the hint installs one |
+| `chromium_missing` | `export` | a picture is needed (any PNG or PDF; in a PPTX, a slide drawn by its own code) and no Chromium was found; the hint installs one |
 | `deck_build_failed`, `export_failed` | `export` | the deck did not build, or rendering failed; `error` has the message |
 | `unsupported_format` | `import` | the file is not a `.pptx` (a 97-2003 `.ppt`, a `.pptm` with macros, a Keynote or OpenDocument file); open it in its application and save it as `.pptx` |
 | `encrypted` | `import` | the file is protected with a password; save a copy without one and import that |
@@ -130,6 +130,7 @@ for every one of them.
 | `conflict` | `import` | the deck and the file both changed the same piece since the export; `conflicts` lists `{ slide, piece }`. Keep one side and import again |
 | `unsupported_deck` | `import` | the deck's slide list is built in code, so slides cannot be placed in it |
 | `unknown_brand` | `import` | `--brand` names no bundled brand (exit 2) |
+| `pptx_trace_mismatch` | `import` | a slide drawn by its own code does not match the deck: the source stored in the file fails its hash (`reason: "source-hash"`), names a path outside the deck (`path`), or its trace does not match the slide's code (`literals`, `literal-index`); `slide` names it. Nothing was written: export the deck again and redo the edits in the new file |
 
 ## Who runs the CLI: a person or an agent
 
@@ -669,6 +670,7 @@ liebstoeckel export [deck.html|deck-dir|--dir <deck>] [opts]
 | `--page-size <size>` | PDF only: the paper. `slide` (default, the page *is* the 16:9 canvas), `a3`, `a4`, `a5`, `letter`, `legal`, or an explicit `<w>x<h>` with a unit (`210x297mm`, `8.5x11in`) |
 | `--orientation landscape\|portrait` | PDF only, with a paper page: default `landscape` |
 | `--margin <n><mm\|cm\|in\|px>` | PDF only, with a paper page: clearance on every side (default `10mm`) |
+| `--slide-pictures` | PPTX only: every slide drawn by its own code as one picture of the whole slide, as before (layout slides stay native). PNG and PDF refuse it (`usage`, exit 2) |
 | `--json` | one result document on stdout (default when piped); progress goes to stderr |
 
 ```bash
@@ -733,13 +735,24 @@ apps drop):
   transition (its own, else the deck's, else the default fade) becomes a fade, or for
   `slide` a push from the right; `none` writes no transition. `blur`, `zoom` and a
   transition set in code have no equivalent in the file: the slide cuts in, and the report
-  lists it as `dropped`. Steps inside a carried slide (`<Step>`, animated code) stay in its
-  picture, which shows the last step.
-- **Carried slides.** A slide the file format cannot express (a component of your own,
-  Motion, animated code, a plugin, an MDX slide) becomes a **picture** of the slide, and its
-  source travels inside the file, so the deck can be rebuilt from it unchanged. Drawing
-  those pictures, and the backdrop, takes Chromium; a deck of layouts and free layer slides
-  exports without it (the backdrop is then the brand's background colour, with a warning).
+  lists it as `dropped`. A slide drawn by its own code shows its last step.
+- **Slides drawn by their own code** (a component of your own, Motion, an MDX slide) are
+  drawn in Chromium and leave as **what the browser drew**: words as text boxes, boxes and
+  simple SVG drawings as shapes, the first heading as the title placeholder, colours close
+  to the brand's tones as those tones (`became: "drawn"`). Every chart, and each element
+  the format cannot hold or that draws differently in other applications, is a picture of
+  that element alone. The export then draws the slide's items once more as the file states
+  them and compares them with the slide: while more than 1.5% differs, the item covering
+  the worst difference becomes a picture too. A slide that still differs is one picture of
+  the whole slide (`walk-floor`). The guide's [Slides drawn by their own
+  code](/guides/powerpoint/#slides-drawn-by-their-own-code) has the details, and how to
+  write slides whose words come back on import.
+- **Carried slides.** A slide with a plugin or with animated code, and with
+  `--slide-pictures` every slide drawn by its own code, becomes a **picture** of the slide.
+  The source of every slide drawn by its own code travels inside the file, so the deck can
+  be rebuilt from it unchanged. Drawing those slides, and the backdrop, takes Chromium; a
+  deck of layouts and free layer slides exports without it (the backdrop is then the
+  brand's background colour, with a warning).
 
 The fonts the brand uses must be installed where the file is opened; the report names
 them. Options for pictures and pages (`--raster`, `--page-size`, `--orientation`,
@@ -756,24 +769,60 @@ with exit code 2.
   "deck": "/work/my-talk",
   "slides": [
     { "n": 1, "id": "01-title", "title": "My talk", "became": "layout:TitleSlide", "hidden": false, "carried": [] },
-    { "n": 2, "id": "02-demo", "title": "", "became": "picture", "hidden": false,
+    { "n": 2, "id": "02-growth", "title": "Revenue doubled", "became": "drawn", "hidden": false, "carried": [],
+      "walk": {
+        "share": { "words": 0.94, "shapes": 1, "area": 0.62 },
+        "pictures": [
+          { "item": "walk.p4", "reason": "chart", "detail": "a chart, kept as one picture" },
+          { "item": "walk.g2.p1", "reason": "rule:filter", "detail": "an element with a filter" }
+        ],
+        "colors": { "theme": 12, "literal": [] }
+      },
+      "outline": { "title": "placeholder", "item": "walk.t1" } },
+    { "n": 3, "id": "03-demo", "title": "", "became": "picture", "hidden": false,
       "carried": [{ "part": "slide", "reason": "plugin", "detail": "a live plugin; its offline picture is in the file" }] }
   ],
   "brand": { "name": "liebstoeckel", "proposed": false },
   "fonts": [{ "family": "Schibsted Grotesk", "needed": true, "available": false }],
-  "counts": { "native": 1, "free": 0, "carried": 1 },
+  "counts": { "native": 1, "free": 0, "drawn": 1, "carried": 1 },
   "warnings": [{ "code": "font-missing", "message": "Schibsted Grotesk must be installed where the file is opened, or the text shows in another font" }]
 }
 ```
 
 `became` is `layout:<name>`, `section` (a section slide), `free` (a slide of only free layer
-items) or `picture` (carried). A carried part's `reason` is one of `custom-component`,
+items), `drawn` (a slide drawn by its own code, as text, shapes and pictures of single
+elements) or `picture` (carried). A carried part's `reason` is one of `custom-component`,
 `motion`, `animated-code`, `plugin`, `unsupported-element:<kind>` (for example an SVG
-picture), `edited-carried-flattened` or `no-renderer`. Carried parts are not failures: the
-export still succeeds (`ok: true`, exit 0). Warning codes are `backdrop-flat`,
-`font-missing`, `simplified`, `brand-unknown` and `dropped` (a transition the file has no
-equivalent for). Without `--json` the export prints one
-summary line, one line per carried slide or part, and the fonts the file needs.
+picture), `edited-carried-flattened`, `no-renderer` or `walk-floor` (a slide drawn by its
+own code that is one picture of the whole slide, because the export's check could not
+bring it close enough to the deck, or it could not be drawn). Carried parts are not
+failures: the export still succeeds (`ok: true`, exit 0).
+
+A drawn slide has a `walk` object: `share` (fractions from 0 to 1: `words`, the words in
+native text boxes over all its words, words inside charts not counted; `shapes`, the native
+shapes over all its shapes; `area`, the share of the slide no picture covers), `pictures`
+(each `{ item, reason, detail }`, `reason` one of `chart`, `rule:<kind>` and `self-check`;
+the kinds are listed in the guide's [report](/guides/powerpoint/#the-report)) and `colors`
+(`theme`, how many colours are written as brand tones, and `literal`, the ones kept as
+they are). A slide drawn by its own code has `outline.title`: `placeholder` (its title is
+the title placeholder, `outline.item` names it), `no-title` or `title-pictured` (its title
+is inside a picture, whose alternative text holds the words). Pictures inside a drawn
+slide are not `carried`.
+
+Warning codes are `backdrop-flat`, `font-missing`, `simplified`, `brand-unknown` and
+`dropped` (a transition the file has no equivalent for). Without `--json` the export prints
+one summary line (with the drawn slides and the charts drawn as pictures), a line per drawn
+slide that holds a picture other than a chart (its reasons and the share of its words that
+is native), a line per carried slide or part (for `walk-floor`, a hint to try
+`--slide-pictures` or read `--json`), one line when colours stay literal, and the fonts the
+file needs:
+
+```text
+✓ exported 3 slides to /work/my-talk.pptx (1 native, 0 free layer, 1 drawn, 1 as pictures); 1 chart as pictures
+   slide 2: drawn, 1 picture (rule:filter), 94% of words native
+   slide 3: carried (plugin) a live plugin; its offline picture is in the file
+   fonts it needs: Schibsted Grotesk (install it where the file is opened)
+```
 
 **PNG and PDF in JSON mode** print `{ "ok": true, "action": "export", "format": "png" | "pdf", "files": [...], "slides": <rendered>, "count": <deck slides> }`.
 
@@ -909,14 +958,35 @@ each slide's pieces (a part, a free layer item, the slide's settings). Imported 
 `--dir <deck>` (or from inside the deck), only what changed in the file since the export
 changes in the deck: a slide with an edited piece is written again, untouched slides keep
 their files byte for byte, slides added in the file are added, and slides deleted in the
-file are removed from the deck and from its slide list (the plan lists them). A slide the
-deck drew in code (carried as a picture) and edited in the file comes back as its picture
-with the edits on its free layer (`edited-carried-flattened`). The deck's brand stays as
-it is. It refuses, and changes nothing, when:
+file are removed from the deck and from its slide list (the plan lists them). A slide that
+left as one picture of the whole slide and was edited in the file comes back as its
+picture, where it was moved to, with the edits on its free layer
+(`edited-carried-flattened`). The deck's brand stays as it is.
+
+A **drawn slide** (one the deck drew in code, exported as text and shapes) keeps its code.
+Words changed within one string, JSX text or Markdown span of the slide's file are written
+into it, and kept only when the deck builds and Chromium shows the slide with the new
+words; every other change is reported and the code kept. Each change is one entry of
+`findings`: `{ slide, item, kind, check?, source?, next }`, `item` the item's id
+(`walk.t3`), `source` the deck file and line of the words when the slide is traced, `next`
+what to do in one line. `kind` is one of:
+
+| kind | what happened |
+|---|---|
+| `text-patched` | the words were within one piece of text; it holds the new words now |
+| `text-reverted` | such a change, not taken; `check` says why: `patch_unverified` (no Chromium to look at the slide: `doctor --install-chromium`, then import again), `build`, `show`, `read-back`, `characters` (a line break, a backslash or an entity), `same-literal` (two items changed the same words), `empty` (every word deleted), `source-changed` (the slide's file changed since the export), `structure` (a new list item or paragraph in Markdown) |
+| `text-computed` | the code computes the words (data, a prop passed on, an expression) |
+| `text-across-literals` | the change spans more than one piece of text, or crosses a mark in Markdown |
+| `moved`, `recolored`, `added`, `removed` | an item moved or resized, restyled, new, or deleted in the file |
+
+A file exported before slides were drawn as text and shapes imports as it always did. It
+refuses, and changes nothing, when:
 
 - the file came from another deck, or from none (`deck_mismatch`);
 - the deck and the file both changed the same piece since the export (`conflict`, with
-  the pieces listed): keep one side, then import again.
+  the pieces listed): keep one side, then import again;
+- a drawn slide's source or trace in the file does not match the deck
+  (`pptx_trace_mismatch`, with `slide` and `reason`): export again and redo the edits.
 
 **The report** is the export's, with `"action": "import"`, and the files changed:
 

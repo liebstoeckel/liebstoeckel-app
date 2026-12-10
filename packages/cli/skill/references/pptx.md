@@ -18,16 +18,67 @@ liebstoeckel export --dir <deck> -o <deck-name>.pptx --json
   items (text, pictures, shapes, tables), the registry's bar/line/area/donut charts and
   sparklines as native charts, notes, `reveal` steps as on-click builds, `fade`/`slide`/`none`
   transitions.
-- Carried as a **picture** with its source inside the file: a slide with its own components,
-  Motion, animated code, a plugin, or MDX (`slides[].became: "picture"`,
-  `carried[].reason`). `blur`/`zoom`/code transitions are `dropped` (the slide cuts in).
-  Pictures and the backdrop need Chromium (`chromium_missing` otherwise; a deck of layouts
-  and free layer slides needs none).
-- Tell the user: which slides became pictures and why (they are not editable there), and
-  the `fonts` the person opening the file must install (the file names fonts, it does not
-  embed them).
+- **Drawn** (`became: "drawn"`): a slide with its own components, Motion, or MDX leaves
+  as what the browser draws, its source kept inside the file. Words become text boxes,
+  boxes and simple SVG drawings shapes, the first `h1` (else `h2`, in the slide's upper
+  half) the title placeholder, colours near a brand tone that tone. Pictures of single
+  elements: every chart (`chart`), what the format cannot hold or a kind known to draw
+  differently elsewhere (`rule:<kind>`, e.g. `rule:filter`, `rule:transform`,
+  `rule:replaced-img`), and what the export's own check found drawn differently
+  (`self-check`). They are in `walk.pictures[]` (`{ item, reason, detail }`), not in
+  `carried`.
+- **One picture of the whole slide** (`became: "picture"`): a slide with a plugin or
+  animated code (`carried[].reason` `plugin`, `animated-code`), and a drawn slide the
+  export's check could not bring close to the deck (`walk-floor`). `--slide-pictures`
+  makes every slide drawn by its own code one picture, as before (layout and free layer
+  slides stay native); PNG and PDF refuse that flag.
+- `blur`/`zoom`/code transitions are `dropped` (the slide cuts in). Drawn slides,
+  pictures and the backdrop need Chromium (`chromium_missing` otherwise; a deck of
+  layouts and free layer slides needs none).
 - Picture and page flags (`--scale`, `--width`, `--quality`, `--raster`, `--page-size`,
   `--orientation`, `--margin`) are refused (exit 2).
+
+### Reading the export report
+
+Per slide in `slides[]`:
+
+| field | read it as |
+|---|---|
+| `became` | `layout:<name>`, `section`, `free`: native. `drawn`: text and shapes plus pictures. `picture`: one picture |
+| `walk.share` | `words`, `shapes`, `area`: fractions 0..1 of the slide that are native (words in text boxes, shapes, area no picture covers; chart words not counted) |
+| `walk.pictures[]` | `{ item, reason, detail }`: `chart`, `rule:<kind>`, `self-check` |
+| `walk.colors` | `theme` (colours written as brand tones), `literal` (`#RRGGBB` kept as they are: the slide's own choice, not a fault) |
+| `outline.title` | `placeholder` (title placeholder, `outline.item`), `no-title` (no `h1`/`h2` in the upper half: no title in PowerPoint's outline), `title-pictured` (inside a picture; its alt text holds the words) |
+| `carried[]` | `{ part, reason, detail }`; `walk-floor` = a drawn slide that fell back to one picture |
+
+`counts` is `{ native, free, drawn, carried }`.
+
+Tell the user: per drawn slide only what is not plain (pictures other than charts, with
+their reason, and `walk.share.words` below 1), every slide that became one picture and
+why, `no-title` slides when they will use the outline or a screen reader, and the `fonts`
+the person opening the file must install (the file names fonts, it does not embed them).
+To fix a picture on a drawn slide, change the slide: a `rule:transform` on a turned
+heading, a `rule:filter` on a blurred box, a `rule:text-shadow` go native without that
+effect. Ask the user before trading a look for editability. `no-title`: give the title
+a real `<h1>` (or `data-lst-part="title"`) in the upper half of the slide.
+
+### Slides whose words edit back
+
+Only words written as plain text in the slide's own file come back from an edited file:
+
+```tsx
+<h1>Revenue doubled</h1>                       // JSX text: comes back
+<Stat label="Customers" value="1,240" />        // a string prop: comes back
+<h1>{`Revenue ${growth}`}</h1>                  // computed: reported, not patched
+<h1>{data.title}</h1>                           // from data: reported
+<h1>{title.toUpperCase()}</h1>                  // reshaped: reported
+```
+
+When a slide's words are meant to be edited in PowerPoint, write them as literals in the
+slide file (a string or template without `${...}`, JSX text), not built from data or passed
+through props from another file, and do not show the same literal twice. In MDX, the
+Markdown's text comes back (paragraphs, headings, list items, words inside a mark); words
+drawn by a component inside the MDX do not.
 - Keynote and Google Slides open the file but may drop the deck manifest and ids on saving:
   their saved file then imports only as a new deck (`deck_mismatch` into the old one).
 
@@ -40,9 +91,24 @@ liebstoeckel import <file.pptx> --dir <deck> --json
 
 `plan[]` has one `{ n, id, file, change }` per slide, `change` one of `add`, `change`,
 `keep`, `remove`. Only pieces edited in the file change; untouched slide files stay byte for
-byte. Show the user the `remove` entries before importing for real. A slide the deck drew
-in code and the file edited comes back as its picture plus the edits
-(`edited-carried-flattened`): tell the user, since their code for that slide is replaced.
+byte. Show the user the `remove` entries before importing for real. A slide that left as
+one picture and was edited in the file comes back as its picture (where it was moved to)
+plus the edits (`edited-carried-flattened`): tell the user, since their code for that slide
+is replaced.
+
+A **drawn** slide keeps its code. `findings[]` lists each edit on one:
+`{ slide, item, kind, check?, source?: { file, line }, next }`.
+
+| kind | what to do |
+|---|---|
+| `text-patched` | the new words are in the code at `source`; check the slide (`build --check`, dev mode) |
+| `text-reverted` | not taken, `check` says why: `patch_unverified` (no Chromium: `liebstoeckel doctor --install-chromium`, import again), `build`, `show`, `read-back`, `characters`, `same-literal`, `empty`, `source-changed`, `structure` (a new list item or paragraph in MDX). Make the edit by hand at `source` if the user wants it |
+| `text-computed` | the code computes the words: change the data or expression the user means, at `source` when given |
+| `text-across-literals` | the edit spans several pieces of text or crosses a Markdown mark: make it by hand |
+| `moved`, `recolored`, `added`, `removed` | the slide's code decides places, looks and items: change the code if the user wants it |
+
+Do these by hand in the slide's file, then `build --check`. A file exported before drawn
+slides existed (such slides one picture each) imports as it always did.
 
 Refusals change nothing:
 
@@ -56,6 +122,7 @@ Refusals change nothing:
 | `invalid_pptx` | damaged or not a presentation |
 | `unsupported_deck` | the deck's slide list is built in code; slides cannot be placed in it |
 | `unknown_brand` | `--brand` names no bundled brand |
+| `pptx_trace_mismatch` | a drawn slide's stored source or trace does not match the deck (`slide`, `reason`: `source-hash`, `path`, `literals`, `literal-index`): export again and redo the edits in the new file |
 
 ## Import a file as a new deck
 

@@ -144,11 +144,17 @@ hint names the closest one; never guess flags).
 
    A **PPTX** is made from the deck folder (never a built `.html`: that fails with
    `pptx_needs_source`). Layout slides, free layer items, the registry's charts, notes,
-   sections and skipped (hidden) slides stay editable; a slide it cannot express (own
-   components, Motion, animated code, plugins, MDX) is carried as a picture with its
-   source kept in the file. Carried slides are not errors (`ok: true`): read the report's
-   `slides[].became` and `slides[].carried[].reason`, and tell the user which slides
-   became pictures and why, and the `fonts` the person opening the file must install.
+   sections and skipped (hidden) slides stay editable. A slide drawn by its own code (own
+   components, Motion, MDX) leaves as what the browser draws (`became: "drawn"`): words as
+   text boxes, boxes as shapes, every chart and what the format cannot hold as a picture
+   of that element alone (`slides[].walk.pictures[].reason`), its source kept in the file.
+   Plugins and animated code stay one picture of the slide. Pictures are not errors
+   (`ok: true`): tell the user how much of each drawn slide is native
+   (`walk.share.words`), which pictures are not charts and why, any slide that became one
+   picture (`carried[].reason`, `walk-floor`), and the `fonts` the person opening the file
+   must install. `--slide-pictures` makes every such slide one picture, as before. Words
+   edited in the file come back into the code only where they are plain text in the
+   slide's file (a string or JSX text, not computed): see `references/pptx.md`.
    Picture and page flags (`--scale`, `--width`, `--quality`, `--raster`, `--page-size`,
    `--orientation`, `--margin`) are refused for PPTX (exit 2). Exporting for someone on
    PowerPoint, and what Keynote and Google Slides drop: `references/pptx.md`.
@@ -171,10 +177,14 @@ Elements the deck cannot express are kept under `.liebstoeckel/pptx/` and stand 
 picture (or a marked box, `no-renderer`, without DeckCraft's `deckcraft-cli` on the PATH);
 the next PPTX export puts them back while the stand-in is untouched. Into its own deck,
 only what changed in the file since the export changes; preview with `--dry` and show
-the user `plan` (slides `add`, `change`, `remove`) before importing for real. Refusals
+the user `plan` (slides `add`, `change`, `remove`) before importing for real. On slides
+drawn by their own code, `findings[]` says what became of each edit (`text-patched` went
+into the code; anything else is for you to do by hand at `source`, following `next`).
+Refusals
 change nothing: `deck_mismatch` (another deck's file: import as a new deck), `exists`
 (pick another `--name`), `conflict` (both sides changed `conflicts[]`: ask the user which
-side to keep), `unsupported_format` (ask for a `.pptx`), `encrypted`, `invalid_pptx`.
+side to keep), `unsupported_format` (ask for a `.pptx`), `encrypted`, `invalid_pptx`,
+`pptx_trace_mismatch` (the file no longer matches the deck's code: export again).
 Report `simplified` and `font-missing` warnings to the user, then run `build --check`.
 
 A **new** deck from someone else's file is worth a tidy-up pass from the `--json` report:

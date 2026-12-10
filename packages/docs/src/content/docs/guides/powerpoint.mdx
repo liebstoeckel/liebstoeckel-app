@@ -1,6 +1,6 @@
 ---
 title: PowerPoint in and out
-description: Export a deck as an editable .pptx file, take it back after someone edited it, and import a .pptx as a new deck. What maps, what is carried, fonts, and what other apps drop.
+description: Export a deck as an editable .pptx file, take it back after someone edited it, and import a .pptx as a new deck. What maps, how slides drawn by their own code leave as text and shapes, which edits come back, what is carried, fonts, and what other apps drop.
 ---
 
 import { Aside, LinkCard, Steps } from "@astrojs/starlight/components";
@@ -38,9 +38,11 @@ changes it.
    liebstoeckel export --dir ./my-talk -o my-talk.pptx
    ```
 
-   The export prints a line per slide that became a picture, and the fonts the file needs. With
-   `--json` the same report is one JSON document (what each slide `became`, and what was
-   `carried` and why).
+   The export prints one summary line, a line for each slide drawn by its own code that holds
+   a picture other than a chart, a line for each slide that became one picture, and the fonts
+   the file needs. With `--json` the same report is one JSON document (what each slide
+   `became`, how much of a drawn slide is native, and what is a picture and why). See [The
+   report](#the-report).
 
 2. **Tell the other side which fonts to install.** A `.pptx` names its fonts; it does not
    carry them. If a font is missing where the file is opened, the text shows in another font and
@@ -56,7 +58,8 @@ changes it.
 
    Only what changed in the file since the export changes in the deck; the files of untouched
    slides stay byte for byte as they were. See [How a round trip keeps untouched
-   parts](#how-a-round-trip-keeps-untouched-parts).
+   parts](#how-a-round-trip-keeps-untouched-parts), and for slides drawn by their own code,
+   [Which edits come back](#which-edits-come-back).
 
 </Steps>
 
@@ -89,21 +92,105 @@ deck's layouts by the placeholders it has and where they are; a foreign slide ma
 [brand](/guides/theming/) proposal (`brands/<name>.ts`) and the deck's backdrop
 (`components/backdrop.tsx`), one look per distinct master and layout.
 
+## Slides drawn by their own code
+
+A slide that is not one of the layouts (a component of your own, a Motion slide, an MDX
+slide) has no concept to map onto. The export draws it in [Chromium](/guides/chromium/),
+in its final state (animations done, every `<Step>` shown), and writes **what the browser
+drew** as editable content. The report says such a slide `became: "drawn"`.
+
+**Native in the file:**
+
+- **Words** as text boxes, one per block of text, with their runs (bold, italic, colour,
+  size, links) and the lines broken where the browser broke them. A list of plain rows is
+  one text box with bullets.
+- **Boxes** with fills, gradients, borders and rounded corners as shapes, and simple SVG
+  drawings (rectangles, circles, lines, paths in plain paint) as shapes of their own outline.
+  A box with something inside it is a group, so it moves as one.
+- **The title.** The slide's first `h1` (or an element with `role="heading"` and
+  `aria-level="1"`, or one marked `data-lst-part="title"`), else its first `h2` or heading of
+  level 2, when it sits in the upper half of the slide, becomes the slide's **title
+  placeholder**: the outline view of presentation apps and screen readers see it as the
+  slide's title. Give a slide drawn by its own code a real heading element for its title.
+- **Colours** close to one of the brand's tones as that tone (a theme colour where the
+  theme has a slot for it). A colour far from every tone stays as it is, on purpose; the
+  report lists it.
+
+**Pictures of single elements,** each in its place among the native items, for:
+
+- **every chart**: a chart from the registry on a slide of your own, a visx or other SVG
+  chart. Charts on a [`ChartSlide`](/reference/components/) stay native charts;
+- **what the format cannot hold**: an image, canvas, video or other embedded element, a
+  filter, a blend mode, a mask, a clip path, words painted with a gradient, a turned or
+  scaled element, words with a shadow, a box with a shadow, a background picture or layered background,
+  uneven corners or borders the file cannot state, an SVG beyond plain shapes and paint;
+- **kinds known to draw differently** in other applications, by rules that ship with the
+  export;
+- **the export's own check**: the slide's items are drawn once more as the file states them,
+  over the slide's backdrop, and compared with the slide itself. While more than 1.5% of the
+  slide differs, the item covering the worst difference becomes a picture of that item
+  alone.
+
+When the check cannot bring a slide under that line (or the slide cannot be drawn at all),
+the slide becomes **one picture of the whole slide**, as before, and the report says why
+(`walk-floor`).
+
+A slide with a [plugin](/plugins/overview/) such as a poll, or with animated code
+([`<CodeMagic>`](/guides/animated-code/)), stays one picture of the whole slide.
+
+**The whole-slide flag.** To get every slide drawn by its own code as one picture, as
+exports did before (layout and free layer slides stay native), pass `--slide-pictures`:
+
+```bash
+liebstoeckel export --dir ./my-talk -o my-talk.pptx --slide-pictures
+```
+
+The report then lists those slides as `became: "picture"`, as before. Use it when the
+slides must look pixel for pixel as in the deck and nobody edits their words, or to compare.
+PNG and PDF exports refuse the flag.
+
+### Writing slides whose words come back
+
+The words of a drawn slide can be edited in the file and come back into the slide's code
+(see [Which edits come back](#which-edits-come-back)) when they are written **as text in
+the slide's own file**:
+
+```tsx
+// Comes back: JSX text and a string handed to a component as a prop.
+<h1>Revenue doubled</h1>
+<Stat label="Customers" value="1,240" />
+
+// Reported, not patched: the words are computed.
+<h1>{`Revenue ${growth}`}</h1>
+<h1>{data.title}</h1>
+<h1>{title.toUpperCase()}</h1>
+```
+
+A string literal, JSX text or a template without `${...}` in the slide's file traces back.
+Words built from data, a prop passed on from another file, an expression, a string shown twice,
+or text the code reshapes (upper case, joined) do not: an edit of them is reported, with
+where to make it. A class name, a `style`, an `id` or a `href` is never treated as words.
+In MDX, the Markdown's own text traces back: a paragraph, a heading, a list item, the words
+inside a mark. Words a component inside the MDX draws do not.
+
 ## What is carried, and why
 
 Some things have no counterpart. They are not converted into something that only looks
 similar: they travel as they are, so they come back as they were.
 
-**Leaving the deck,** a slide the file format cannot express becomes a **picture of the
-slide**, with its source stored inside the file:
+**Leaving the deck,** the source of every slide drawn by its own code is stored inside the
+file, so the deck can be rebuilt from it unchanged. What the file shows of such a slide:
 
-- a component of your own, Motion, animated code ([`<CodeMagic>`](/guides/animated-code/)), a [plugin](/plugins/overview/)
-  such as a poll, an MDX slide;
-- steps inside such a slide (`<Step>`): the picture shows the last step;
+- its words, boxes and drawings as native items, with pictures of single elements
+  ([above](#slides-drawn-by-their-own-code));
+- **one picture of the whole slide** for a slide with a [plugin](/plugins/overview/) such as a
+  poll or with animated code ([`<CodeMagic>`](/guides/animated-code/)), for a slide the
+  export's own check could not bring close enough to the deck (`walk-floor`), and for every
+  such slide with `--slide-pictures`. A picture shows the slide's last step;
 - a transition the file has no equivalent for (`blur`, `zoom`, one set in code): the slide
   cuts in, and the report lists it as `dropped`.
 
-Drawing those pictures (and the backdrop, when the deck has one) takes
+Drawing those slides (and the backdrop, when the deck has one) takes
 [Chromium](/guides/chromium/). A deck of layouts and free layer slides exports without it.
 
 **Coming into the deck,** an element the deck cannot express keeps its original XML in the
@@ -141,8 +228,12 @@ When the file comes back with `import --dir <deck>`:
   [`parts`](/reference/components/#parts) override;
 - slides added in the file are added, slides deleted there are removed from the deck and its
   slide list (`--dry` lists both first);
-- a carried slide edited in the file comes back as its picture with the edits on its free
-  layer, and the report lists it as `edited-carried-flattened`;
+- a slide drawn by its own code keeps its code; an edit of its words comes back into the code
+  where it can, and every other edit is reported (see [Which edits come
+  back](#which-edits-come-back));
+- a slide that left as one picture of the whole slide and was edited in the file comes back
+  as its picture, in the place it was moved to, with the edits on its free layer, and the
+  report lists it as `edited-carried-flattened`;
 - a piece changed on both sides since the export stops the import with `conflict`, naming
   the pieces: keep one side and import again;
 - a file exported from another deck, or from none, is refused with `deck_mismatch`: import it
@@ -151,6 +242,69 @@ When the file comes back with `import --dir <deck>`:
 The same holds the other way round for an imported file: while a stand-in or an item that came
 from the file stays as the import wrote it, the next export writes the original XML back.
 Move, resize or replace it, and the export writes what is on the slide now.
+
+## Which edits come back
+
+A slide drawn by its own code is code, and the file holds what that code drew. When such a
+slide comes back, its code stays the source of truth: the import changes it only where an
+edit maps onto the code exactly, and says what it did with every other edit.
+
+- **Untouched,** the slide's file stays byte for byte as it was.
+- **Words changed within one piece of text** of the slide's file (a string, JSX text, a
+  span of the MDX's Markdown) are written into that piece, in its own form: quotes and
+  escapes as the code had them, Markdown escaped so the new words cannot start markup. The
+  import then builds the deck and looks at the slide in Chromium; the new words are kept
+  only when the deck builds and the slide shows them. Otherwise the file is restored and the
+  edit reported.
+- **Every other edit** is reported, item by item, with where to make it by hand, and the
+  slide's code is kept: words the code computes, an edit across two pieces of text or across
+  a mark in Markdown, a new line in Markdown (a new list item or paragraph), a moved or
+  resized item, a new colour, an item added or deleted.
+
+The export stores, beside each such slide's source, where each text box's words come from in
+that source (its trace). An import checks it against the deck before it writes anything: a
+file whose stored source, trace or paths do not match the deck is refused with
+`pptx_trace_mismatch` and nothing is written. Export the deck again and redo the edits in the
+new file. A file exported before slides were drawn as text and shapes (each such slide one
+picture) imports as it always did.
+
+Checking a new word needs Chromium. Without it, the edit is reported as `patch_unverified`
+and the code kept: an edit is never taken unseen.
+
+## The report
+
+Both commands print a short report, and with `--json` one JSON document; the
+[CLI reference](/reference/cli/#pptx) has its full shape. An agent can branch on its codes,
+which are closed sets:
+
+| Field | Codes |
+|---|---|
+| `slides[].became` | `layout:<name>`, `section`, `free`, `drawn` (a slide drawn by its own code, as text, shapes and pictures of single elements), `picture` (one picture of the whole slide) |
+| `slides[].carried[].reason` | `custom-component`, `motion`, `animated-code`, `plugin`, `unsupported-element:<kind>`, `edited-carried-flattened`, `no-renderer`, `walk-floor` (a slide drawn by its own code that the export's check could not bring close enough to the deck, or could not draw: one picture of the whole slide) |
+| `slides[].walk.pictures[].reason` | `chart`, `rule:<kind>`, `self-check` (it drew differently in the export's own check) |
+| `slides[].outline.title` | `placeholder` (the slide's title is its title placeholder, `item` names it), `no-title` (no heading is the title by the rule above), `title-pictured` (the title is inside a picture; its words are the picture's alternative text) |
+| `findings[].kind` (import) | `text-patched`, `text-reverted`, `text-computed`, `text-across-literals`, `moved`, `recolored`, `added`, `removed` |
+| `findings[].check` (with `text-reverted`) | `patch_unverified`, `build`, `show`, `read-back`, `characters`, `same-literal`, `empty`, `source-changed`, `structure` |
+| `code` of a refusal (import) | `pptx_trace_mismatch`, with `reason`: `source-hash`, `path`, `literals`, `literal-index` |
+
+`rule:<kind>` names what sent an element to a picture: a kind the format cannot hold
+(`rule:replaced-<element>` for an `img`, `canvas`, `video`, `iframe` or other embedded
+element, `rule:filter`,
+`rule:blend`, `rule:mask`, `rule:clip-path`, `rule:gradient-text`, `rule:transform`,
+`rule:text-shadow`, `rule:shadow`, `rule:border`, `rule:background-image`, `rule:radius`,
+`rule:svg-paint`, `rule:svg-geometry`), or a rule of the export's that sends a kind of
+element known to draw differently elsewhere to a picture (`rule:` and the feature, such as
+`rule:text-font-jetbrains-mono`).
+
+Per drawn slide, `walk.share` says how much of it is native, as fractions from 0 to 1:
+`words` is the words in native text boxes over all the slide's words (words inside charts
+not counted), `shapes` the native shapes over all its shapes (boxes and drawings, native or
+pictured), and `area` the share of the slide no picture covers. `walk.colors` counts the
+colours written as brand tones (`theme`) and lists those kept as they are (`literal`).
+
+A finding names its `slide`, the `item` (an id such as `walk.t3`), its `kind`, the
+`source` (`{ file, line }`) where the words are when the slide is traced, and `next`: what
+to do, in one line.
 
 ## Fonts
 
