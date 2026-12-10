@@ -224,6 +224,21 @@ describe("the trace in the manifest", () => {
     expect(printOf({ ...base, paragraphs: [{ level: 0, runs: [{ text: "Bye", marks: {} }] }] } as never)).toMatchObject({ geom: p.geom, look: p.look, text: "Bye" });
     expect(printOf({ ...base, style: { size: 30, font: "body" } } as never).look).not.toBe(p.look);
   });
+  test("a group carried as its XML: another writer's spelling of it is the same look", () => {
+    const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    const png = { name: "ppt/media/a.png", contentType: "image/png", data: new Uint8Array([1, 2, 3]) };
+    const group = (xml: string, rid: string, x = 0) => ({ kind: "carried", id: "walk.g4", frame: { x, y: 0, w: 10, h: 10 }, picture: null, why: "a group", part: { xml, rels: [{ id: rid, type: "image", target: { part: png } }] } });
+    const ours = `<p:grpSp ${NS}><p:nvGrpSpPr><p:cNvPr id="5" name="lst:s/walk.g4"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/></a:xfrm></p:grpSpPr><p:sp><p:txBody><a:p/><a:p><a:r><a:t>Hi</a:t></a:r></a:p></p:txBody></p:sp><p:pic><p:blipFill><a:blip r:embed="rId2"/></p:blipFill></p:pic></p:grpSp>`;
+    const saved = ours.replace('id="5"', 'id="9"').replace("<p:cNvGrpSpPr/>", "<p:cNvGrpSpPr></p:cNvGrpSpPr>").replace("<a:p/>", "<a:p></a:p>").replace("rId2", "rId7").replace("<p:blipFill>", '<p:blipFill rotWithShape="1">');
+    const a = printOf(group(ours, "rId2") as never);
+    expect(printOf(group(saved, "rId7") as never)).toEqual(a);
+    expect(a.text).toBe("\nHi");
+    // Moved, its words or its colors changed: told apart.
+    expect(printOf(group(ours, "rId2", 5) as never)).toMatchObject({ look: a.look, text: a.text });
+    expect(printOf(group(ours.replace("Hi", "Bye"), "rId2") as never)).toMatchObject({ geom: a.geom, look: a.look, text: "\nBye" });
+    expect(printOf(group(ours.replace("<a:p/>", '<a:p><a:pPr algn="r"/></a:p>'), "rId2") as never).look).not.toBe(a.look);
+    expect(printOf({ ...group(ours, "rId2"), part: { xml: ours, rels: [{ id: "rId2", type: "image", target: { part: { ...png, data: new Uint8Array([9]) } } }] } } as never).look).not.toBe(a.look);
+  });
 });
 
 describe("a file's changes on a walked slide", () => {

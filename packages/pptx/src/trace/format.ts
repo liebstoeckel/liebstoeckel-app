@@ -18,10 +18,10 @@
 // reports the file's changes to it and keeps its source.
 
 import { createHash } from "node:crypto";
-import type { Item, SlideModel } from "../model";
+import type { CarriedRel, Item, SlideModel } from "../model";
 import { itemId } from "../ids";
 import { stateHash } from "../state";
-import { attr, esc, kids, textOf, type XmlEl } from "../xml";
+import { attr, esc, kids, parseXml, textOf, type XmlEl } from "../xml";
 import type { Seg } from "./boxes";
 import type { Literal, LiteralKind } from "./tsx";
 
@@ -165,15 +165,60 @@ const looksOf = (paras: ReadonlyArray<{ runs: ReadonlyArray<{ marks?: unknown }>
   paras.map(({ runs, ...p }) => ({ ...p, runs: runs.map((r) => JSON.stringify(r.marks ?? null)).filter((m, i, a) => i === 0 || m !== a[i - 1]) }));
 
 /** A carried element's words: the text of its runs, a paragraph per line. */
-const xmlWords = (xml: string): string =>
-  xml
-    .split(/<\/a:p>/)
-    .map((p) => [...p.matchAll(/<a:t>([^<]*)<\/a:t>|<a:t\/>/g)].map((m) => (m[1] ?? "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&")).join(""))
-    .filter((p, i, a) => p !== "" || i < a.length - 1)
-    .join("\n");
+/** A carried element's words: each paragraph's text, a line each. */
+function xmlWords(root: XmlEl): string {
+  const out: string[] = [];
+  const visit = (el: XmlEl) => {
+    if (el.name === "a:p") {
+      const words: string[] = [];
+      const inP = (x: XmlEl) => {
+        for (const k of kids(x)) k.name === "a:t" ? words.push(textOf(k)) : inP(k);
+      };
+      inP(el);
+      out.push(words.join(""));
+      return;
+    }
+    for (const k of kids(el)) visit(k);
+  };
+  visit(root);
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out.join("\n");
+}
 
-/** A carried element's look: its XML without its place (the first transform) and its words. */
-const xmlLook = (xml: string): string => createHash("sha256").update(xml.replace(/<(a|p):xfrm\b[\s\S]*?<\/\1:xfrm>/, "").replace(/<a:t>[^<]*<\/a:t>/g, "<a:t/>")).digest("hex").slice(0, 32);
+/** A carried element's look: its XML read as a tree (so another writer's spelling of the same
+ *  XML, `<a:p/>` or `<a:p></a:p>`, is the same look), without its place (the first transform),
+ *  its words, the shape ids a writer numbers anew, an attribute a writer adds at the value
+ *  it means when absent (a picture fill turning with its shape), or the relationship ids
+ *  (each stands for what it points at, a picture by its bytes). */
+function xmlLook(root: XmlEl, rels: readonly CarriedRel[]): string {
+  const target = new Map(rels.map((r) => [r.id, "part" in r.target ? createHash("sha256").update(r.target.part.data).digest("hex") : `external:${r.target.external}`]));
+  let placed = false;
+  const canon = (el: XmlEl): unknown => {
+    const attrs = Object.entries(el.attrs)
+      .filter(([k, v]) => !(k === "id" && el.name === "p:cNvPr") && !(k === "rotWithShape" && v === "1" && el.name.endsWith(":blipFill")))
+      .map(([k, v]) => [k, /^r:(embed|id|link|pict)$/.test(k) ? (target.get(v) ?? "?") : v])
+      .sort(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0));
+    const children: unknown[] = [];
+    for (const k of el.children) {
+      if (typeof k === "string") continue;
+      if (!placed && (k.name === "a:xfrm" || k.name === "p:xfrm")) {
+        placed = true;
+        continue;
+      }
+      children.push(k.name === "a:t" ? ["a:t"] : canon(k));
+    }
+    return [el.name, attrs, children];
+  };
+  return short(canon(root));
+}
+
+const parsed = (xml: string): XmlEl | null => {
+  try {
+    return parseXml(xml);
+  } catch {
+    return null;
+  }
+};
 
 /** The print of one item of a read slide. */
 export function printOf(it: Item): Print {
@@ -190,8 +235,10 @@ export function printOf(it: Item): Print {
     return { geom, look: short({ ...look, text: { style: text!.style, paragraphs: looksOf(text!.paragraphs as never) } }), text: wordsOf(it.text.paragraphs) };
   }
   if (it.kind === "carried" && it.part) {
-    const words = xmlWords(it.part.xml);
-    return { geom, look: xmlLook(it.part.xml), ...(words ? { text: words } : {}) };
+    const root = parsed(it.part.xml);
+    if (!root) return { geom, look: short(it.part.xml) };
+    const words = xmlWords(root);
+    return { geom, look: xmlLook(root, it.part.rels), ...(words ? { text: words } : {}) };
   }
   return { geom, look: short(rest) };
 }
