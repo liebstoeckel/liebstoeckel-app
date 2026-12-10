@@ -257,6 +257,26 @@ so you can bookmark or share a link to it. From there:
 - Inside a folder, the assistant button reads **New deck in** and the folder's name, and the
   new deck starts in that folder.
 
+## Open a deck
+
+**Open deck** shows a deck the way your audience sees it, at `/d/<id>` (an older version at
+`/d/<id>?v=N`), under a slim bar with the way back to the deck's page and **Presenter view**.
+
+The deck runs in a sandbox of its own, because it is code its author wrote and the person
+opening it is often someone else. Inside the sandbox it cannot use your sign-in: it cannot
+call the dashboard or its API, read cookies or storage, submit forms, open windows, move the
+page somewhere else or reach the network. Everything a deck built with liebstoeckel needs is
+inside its file, so it works as usual: slides, steps, keys, fonts, pictures, fullscreen and
+plugins, which show their offline version as on a share link.
+
+- **Presenter view** in the bar switches this tab to the deck's presenter view (notes, timer,
+  the next slide) and keeps your place. The presenter view has its own way back to the slides.
+- The deck's **P** key, which opens a separate presenter window when you open the file
+  yourself, opens none here. To present on two screens, start a live session (see
+  [Present live from the dashboard](#present-live-from-the-dashboard)).
+- A deck that loads data from the network while it runs gets none here. Build the data into
+  the deck instead.
+
 ## Share a deck publicly
 
 Any deck can be published to a time-limited public link served on a separate domain, with
