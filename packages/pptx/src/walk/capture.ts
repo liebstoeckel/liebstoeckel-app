@@ -260,22 +260,17 @@ export function relayoutSvg(): number {
   return roots.length;
 }
 
-/** Bring every animation the browser runs itself (CSS, Web Animations) to a fixed moment:
- *  a finite one to its end, an endless one to its start, held there. On the page's frozen
- *  clock they would otherwise run on real time, and an animation a script started from the
- *  frozen clock can sit waiting for a start time the real timeline has not reached. Gives
- *  how many it moved. Runs in the page. */
+/** Bring every finite animation the browser runs itself (CSS, Web Animations) to its end;
+ *  an endless one stays where the page's clock has it. Gives how many it ended. Runs in the
+ *  page. */
 export function finishAnimations(): number {
   let n = 0;
   for (const a of document.getAnimations()) {
     if (a.playState === "finished" || a.playState === "idle") continue;
     const end = a.effect?.getComputedTiming().endTime;
+    if (typeof end !== "number" || !Number.isFinite(end)) continue;
     try {
-      if (typeof end === "number" && Number.isFinite(end)) a.finish();
-      else {
-        a.pause();
-        a.currentTime = 0;
-      }
+      a.finish();
       n++;
     } catch {
       // an animation that cannot be finished (no effect) is left as it is

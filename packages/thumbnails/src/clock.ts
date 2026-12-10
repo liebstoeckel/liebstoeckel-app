@@ -11,8 +11,8 @@
 // Each frame of the clock lets the page's microtasks and queued tasks run and waits for one
 // real frame (layout, resize and intersection observers, paint), as a browser's frame would;
 // a deck whose script awaits a promise or a framework render between frames moves on as it
-// does on screen. Animations the browser runs itself (CSS and Web Animations) stay on the
-// document timeline; the capture brings them to their end.
+// does on screen. Animations the browser runs itself (CSS and Web Animations) follow the clock
+// too: each frame sets them to its time.
 
 /** The clock's start and the random seed. */
 export interface FrozenClock {
@@ -132,12 +132,45 @@ export function installClock(arg: { epochMs: number; seed: number; global: strin
       await hop();
     }
   };
+  // Animations the browser runs itself (CSS animations and transitions, Web Animations) are
+  // held and set to the clock's time each frame, and finished once that time reaches their
+  // end, so they are where the page's scripts expect them. Each starts at the first frame
+  // that sees it. One the page pauses itself is left to the page; one it plays again starts
+  // anew.
+  const held = new WeakMap<Animation, { start: number; at: number }>();
+  const driveAnimations = () => {
+    if (typeof document === "undefined" || !document.getAnimations) return;
+    for (const a of document.getAnimations()) {
+      const state = a.playState;
+      if (state === "finished" || state === "idle") continue;
+      let h = held.get(a);
+      if (state === "paused" && (!h || a.currentTime !== h.at)) continue;
+      if (state === "running" || !h) {
+        // It starts at this frame: the real time it ran before the frame differs per run.
+        h = { start: now, at: 0 };
+        held.set(a, h);
+        a.pause();
+      }
+      const t = (now - h.start) * (a.playbackRate || 1);
+      const end = a.effect?.getComputedTiming().endTime;
+      try {
+        if (typeof end === "number" && Number.isFinite(end) && t >= end) a.finish();
+        else {
+          a.currentTime = t;
+          h.at = Number(a.currentTime);
+        }
+      } catch (e) {
+        report(e);
+      }
+    }
+  };
   const step = async (ms: number): Promise<number> => {
     const end = now + Math.max(0, ms);
     while (now < end) {
       const at = Math.min(end, now + 16);
       await runTimers(at);
       now = at;
+      driveAnimations();
       const due = [...frames.values()];
       frames.clear();
       for (const cb of due) {
@@ -155,9 +188,9 @@ export function installClock(arg: { epochMs: number; seed: number; global: strin
   let queue: Promise<unknown> = Promise.resolve();
   w[arg.global] = {
     /** Move the clock on by `ms`, a frame (16 ms) at a time, as a browser would: the timers
-     *  due, each followed by the page's microtasks and queued tasks, then the animation
-     *  frames asked for before the frame, the same again, and a real frame for layout and
-     *  paint. Gives the clock's time. */
+     *  due, each followed by the page's microtasks and queued tasks, the browser's own
+     *  animations set to the new time, then the animation frames asked for before the frame,
+     *  the page's tasks again, and a real frame for layout and paint. Gives the clock's time. */
     advance(ms: number): Promise<number> {
       const run = queue.then(() => step(ms));
       queue = run.catch(() => undefined);
