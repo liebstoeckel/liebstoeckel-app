@@ -1311,6 +1311,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   // map, text styles, places, background and drawing, which its layouts inherit.
   const layouts: LayoutModel[] = [];
   const layoutByPart = new Map<string, LayoutModel | null>();
+  /** The writer's title-only layouts (a walked slide with a title sits on one). */
+  const titleOnly = new Set<string>();
   /** Each layout's reading context: its master's colours. */
   const layoutCtx = new Map<LayoutModel, Ctx>();
   const names = new Set<string>();
@@ -1371,6 +1373,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       // title sits on (that slide's items, its title among them, are its own).
       if ((name === BLANK_LAYOUT || name === TITLE_ONLY_LAYOUT) && !foreign) {
         layoutByPart.set(r.part, null);
+        if (name === TITLE_ONLY_LAYOUT) titleOnly.add(r.part);
         continue;
       }
       // Names are a layout's key: another master's layout of the same name is told apart.
@@ -1545,7 +1548,9 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       const t = m.carried.walked ? m.carried.trace : null;
       // A picture of the whole slide keeps a place the file moved it to.
       const moved = pic && (pic.frame.x !== 0 || pic.frame.y !== 0 || pic.frame.w !== CANVAS_EMU.w || pic.frame.h !== CANVAS_EMU.h) ? { frame: pic.frame } : {};
-      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}), ...(m.carried.walked ? { walked: true } : {}), ...moved, ...(t ? ("problem" in t ? { traceProblem: t.problem } : { trace: t }) : {}) };
+      // A walked slide on the writer's title-only layout: its title is the title placeholder.
+      const titled = m.carried.walked && !!layoutRel?.part && titleOnly.has(layoutRel.part);
+      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}), ...(m.carried.walked ? { walked: true } : {}), ...(titled ? { titled: true } : {}), ...moved, ...(t ? ("problem" in t ? { traceProblem: t.problem } : { trace: t }) : {}) };
       slide.items = items.filter((x) => x !== pic);
       slide.layout = m.layout || null;
     }

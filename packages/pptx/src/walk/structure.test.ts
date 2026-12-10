@@ -201,6 +201,7 @@ describe("the title-only layout", () => {
     expect(back.layouts.map((l) => l.name)).not.toContain("Title Only");
     const again = back.slides.find((s) => s.id === drawn.id)!;
     expect(again.layout).toBeNull();
+    expect(again.carried?.titled).toBe(true);
     expect(again.parts).toEqual([]);
     expect(again.items.map((i) => i.id)).toEqual(drawn.items.map((i) => i.id));
   });
