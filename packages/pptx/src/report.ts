@@ -63,6 +63,18 @@ export function isPictureReason(v: unknown): v is PictureReason {
   return v === "chart" || v === "self-check";
 }
 
+/** How a slide drawn by its own code gives the file its title, a closed set:
+ *  - `placeholder`: the title's text box is the slide's title placeholder (`item` names it);
+ *  - `no-title`: no heading of the slide is its title by the rule (the first `h1`, a heading
+ *    of level 1 or an element marked `data-lst-part="title"`, else the first `h2` or heading of
+ *    level 2, in the upper half of the slide), or its title sits under something it cannot
+ *    be lifted above: the slide has no title placeholder;
+ *  - `title-pictured`: the title is drawn inside a picture (a rule, the self-check, or the
+ *    whole slide as one picture): no placeholder, and the picture's alternative text holds
+ *    the title's words. */
+export const TITLE_CODES = ["placeholder", "no-title", "title-pictured"] as const;
+export type TitleCode = (typeof TITLE_CODES)[number];
+
 /** What a drawn slide came out as: the share of it that is native, and each picture in it. */
 export interface WalkReport {
   /** Fractions from 0 to 1, two places: words in native text boxes over the slide's words
@@ -71,6 +83,12 @@ export interface WalkReport {
   share: { words: number; shapes: number; area: number };
   /** Each picture: its item id on the slide, why, and in words what it shows. */
   pictures: Array<{ item: string; reason: PictureReason; detail: string }>;
+  /** Its colours (each run's, fill's, stroke's, gradient stop's and bullet's): how many are
+   *  written as the brand's tones (a theme colour where the tone has a slot in the theme,
+   *  else the tone's own colour, which an import reads back as the tone), and the colours
+   *  that stay literal because no brand tone is within a small distance of them (`#RRGGBB`,
+   *  each once). A literal colour is the slide's own choice, kept on purpose, not a fault. */
+  colors: { theme: number; literal: string[] };
 }
 
 export interface ReportSlide {
@@ -84,6 +102,9 @@ export interface ReportSlide {
   carried: CarriedEntry[];
   /** A drawn slide: what came out native and what as pictures. */
   walk?: WalkReport;
+  /** A slide drawn by its own code (drawn, or one picture as the walk's floor): whether its
+   *  title is the file's title placeholder, and which item it is. */
+  outline?: { title: TitleCode; item?: string };
 }
 
 /** Warning codes, a closed set like the reasons. */
@@ -217,6 +238,9 @@ export function reportLines(r: PptxReport): string[] {
       else lines.push(`   slide ${s.n}${c.part === "slide" ? "" : ` ${c.part}`}: carried (${c.reason}) ${c.detail}`);
     }
   }
+  // Colours the walk kept as they are: one line for the deck, never a warning.
+  const literal = new Set(r.slides.flatMap((s) => s.walk?.colors.literal ?? []));
+  if (literal.size) lines.push(`   ${literal.size} color${literal.size === 1 ? "" : "s"} kept literal, not brand tones`);
   if (r.fonts.length && r.action === "import") lines.push(`   fonts: ${r.fonts.map((f) => `${f.family}${f.available ? "" : f.fallback ? ` (where it is missing: ${f.fallback.family}, ${f.fallback.metric ? "same widths" : "other widths"})` : " (where it is missing: the system font)"}`).join(", ")}`);
   else if (r.fonts.length) lines.push(`   fonts it needs: ${r.fonts.map((f) => `${f.family}${f.available ? "" : " (install it where the file is opened)"}`).join(", ")}`);
   for (const f of r.findings ?? []) lines.push(`   slide ${f.slide} ${f.item}: ${f.kind}${f.check ? ` (${f.check})` : ""}${f.source ? ` at ${f.source.file}:${f.source.line}` : ""}; ${f.next}`);

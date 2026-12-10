@@ -317,7 +317,7 @@ export interface PlaceholderModel {
   anchor?: "t" | "ctr" | "b";
 }
 
-export const LAYOUT_TYPES = ["title", "secHead", "obj", "twoObj", "picTx", "cust", "blank"] as const;
+export const LAYOUT_TYPES = ["title", "secHead", "obj", "twoObj", "picTx", "cust", "blank", "titleOnly"] as const;
 export type LayoutType = (typeof LAYOUT_TYPES)[number];
 
 /** One layout: a component of the components package (`BulletsSlide`) and its parts. */
@@ -433,6 +433,11 @@ export interface SlideModel {
     trace?: SlideTrace;
     /** A walked slide whose file holds a trace this package does not read, and why. */
     traceProblem?: string;
+    /** A walked slide whose title is the title placeholder: it sits on the title-only layout. */
+    titled?: boolean;
+    /** The whole slide's picture's alternative text, when not its reason: the title's words
+     *  of a slide drawn by its own code that is one picture. */
+    alt?: string;
   };
 }
 
@@ -475,5 +480,8 @@ export interface DeckModel {
 
 /** The slide layout a slide without a layout (a free layer slide) uses: no placeholders. */
 export const BLANK_LAYOUT = "Blank";
+/** The layout a walked slide with a title sits on: the master's title placeholder alone.
+ *  Like the blank layout, the writer's own, never one of the deck's. */
+export const TITLE_ONLY_LAYOUT = "Title Only";
 
 export type { CharMarks, HighlightTone, TextTone };

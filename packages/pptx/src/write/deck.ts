@@ -11,7 +11,7 @@
 // Microsoft Open Specifications Promise. The manifest keeps the sections too, so a reader
 // that drops the extension loses nothing of ours.
 
-import { BLANK_LAYOUT, type Background, type BrandModel, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type ShapeItem, type SlideModel, type TextStyle } from "../model";
+import { BLANK_LAYOUT, TITLE_ONLY_LAYOUT, type Background, type BrandModel, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type ShapeItem, type SlideModel, type TextStyle } from "../model";
 import { clrMapAttrs, colorXml, schemeOf } from "../colors";
 import { CANVAS_EMU, NOTES_EMU, pxToEmu } from "../emu";
 import { DECK_TAG, MANIFEST_NS, SLIDE_TAG, sha256, shapeName, slideName } from "../ids";
@@ -335,8 +335,17 @@ export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, 
   const masterRel = pkg.relate("ppt/presentation.xml", REL.slideMaster, master);
   const masterCtx: SlideCtx = { pkg, deck, slideId: "", part: master, nextId: 2, media, shapes: [] };
 
-  // Layouts: every layout the model has, then the blank one free slides use.
-  const layouts: LayoutModel[] = [...deck.layouts.filter((l) => l.name !== BLANK_LAYOUT), { name: BLANK_LAYOUT, type: "blank", placeholders: [] }];
+  // Layouts: every layout the model has, then the blank one free slides use, and the
+  // title-only one when a walked slide has a title (its title placeholder at the master's).
+  const ts = brand.typeScale;
+  const titleStyle: TextStyle = { size: ts.title, font: "heading", bold: true, color: { tone: "text" } };
+  const masterTitle: PlaceholderModel = { part: "title", type: "title", idx: 0, frame: { x: pxToEmu(96), y: pxToEmu(64), w: pxToEmu(1088), h: pxToEmu(120) }, levels: [titleStyle] };
+  const titled = deck.slides.some((s) => s.carried?.walked && s.carried.titled);
+  const layouts: LayoutModel[] = [
+    ...deck.layouts.filter((l) => l.name !== BLANK_LAYOUT && l.name !== TITLE_ONLY_LAYOUT),
+    { name: BLANK_LAYOUT, type: "blank", placeholders: [] },
+    ...(titled ? [{ name: TITLE_ONLY_LAYOUT, type: "titleOnly", placeholders: [masterTitle] } satisfies LayoutModel] : []),
+  ];
   const layoutPart = new Map<string, string>();
   const layoutIds: string[] = [];
   layouts.forEach((l, i) => {
@@ -351,11 +360,8 @@ export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, 
   });
   pkg.relate(master, REL.theme, "ppt/theme/theme1.xml");
 
-  const ts = brand.typeScale;
-  const titleStyle: TextStyle = { size: ts.title, font: "heading", bold: true, color: { tone: "text" } };
   const bodyStyle: TextStyle = { size: ts.body, font: "body", color: { tone: "text" } };
   const detailStyle: TextStyle = { size: ts.detail, font: "body", color: { tone: "muted" } };
-  const masterTitle: PlaceholderModel = { part: "title", type: "title", idx: 0, frame: { x: pxToEmu(96), y: pxToEmu(64), w: pxToEmu(1088), h: pxToEmu(120) }, levels: [titleStyle] };
   const masterBody: PlaceholderModel = { part: "body", type: "body", idx: 1, frame: { x: pxToEmu(96), y: pxToEmu(200), w: pxToEmu(1088), h: pxToEmu(440) }, levels: [bodyStyle, detailStyle] };
   const backdrop = bgXml(masterCtx, { color: deck.backdrop.color, picture: deck.backdrop.picture }) || bgXml(masterCtx, { color: { rgb: brand.bg } });
   pkg.parts.get(master)!.data =
@@ -396,7 +402,7 @@ export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, 
     const sldId = 256 + i;
     pkg.add(part, CT.slide, "");
     const c: SlideCtx = { pkg, deck, part, nextId: 2, media, shapes: [], slideId: s.id };
-    const layoutName = s.layout && byLayout.has(s.layout) && !s.carried ? s.layout : BLANK_LAYOUT;
+    const layoutName = s.layout && byLayout.has(s.layout) && !s.carried ? s.layout : s.carried?.walked && s.carried.titled ? TITLE_ONLY_LAYOUT : BLANK_LAYOUT;
     if (s.layout && !byLayout.has(s.layout)) throw new Error(`the slide ${s.id} uses the layout ${s.layout}, which the deck does not have`);
     pkg.relate(part, REL.slideLayout, layoutPart.get(layoutName)!);
     const layout = byLayout.get(layoutName)!;
@@ -411,7 +417,7 @@ export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, 
       return xml;
     };
     if (s.carried && !s.carried.walked) {
-      if (s.carried.picture) body += itemXml(c, { kind: "picture", id: "carried", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: s.carried.picture, alt: s.carried.why });
+      if (s.carried.picture) body += itemXml(c, { kind: "picture", id: "carried", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: s.carried.picture, alt: s.carried.alt ?? s.carried.why });
     } else {
       // Items behind go under the parts, the rest in front, each group in list order.
       for (const it of s.items) if (it.behind) body += put(it);

@@ -1,6 +1,7 @@
 // The walk in the export and back: a slide drawn by its own code leaves as what the browser
 // drew (here a captured visx-showcase slide, handed in by a fake renderer, no browser), its
 // source carried beside its items, and comes back into its deck as that source.
+import { BRAND } from "../fixtures/model";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,6 +133,18 @@ describe("the walk in the export", () => {
     expect(s.walk!.pictures.every((p) => isPictureReason(p.reason) && /^walk\.[tspg]\d+(\.[tspg]\d+)*$/.test(p.item))).toBe(true);
     expect(s.walk!.pictures.some((p) => p.reason === "chart")).toBe(true);
     expect(report.slides[2]).toMatchObject({ became: "picture", carried: [{ part: "slide", reason: "plugin" }] });
+    // Its h2 is its title: the title placeholder, on the title-only layout. Its colours (a
+    // capture of another brand's slide in this deck's brand) stay literal, each listed once.
+    expect(s.outline).toEqual({ title: "placeholder", item: "walk.t3" });
+    expect(s.walk!.colors.literal).toContain("#CAFF4D");
+    expect(new Set(s.walk!.colors.literal).size).toBe(s.walk!.colors.literal.length);
+    expect(reportLines(report)).toContain(`   ${s.walk!.colors.literal.length} colors kept literal, not brand tones`);
+    const zip = openZip(bytes);
+    const slideXml = new TextDecoder().decode(zip.read("ppt/slides/slide2.xml"));
+    expect(slideXml.match(/<p:ph type="title"\/>/g)?.length).toBe(1);
+    expect(slideXml).toMatch(/name="lst:02-custom\/walk\.t3"\/><p:cNvSpPr><a:spLocks noGrp="1"\/><\/p:cNvSpPr><p:nvPr><p:ph type="title"\/>/);
+    const rel = new TextDecoder().decode(zip.read("ppt/slides/_rels/slide2.xml.rels")).match(/slideLayouts\/(slideLayout\d+\.xml)/)![1]!;
+    expect(new TextDecoder().decode(zip.read(`ppt/slideLayouts/${rel}`))).toContain('<p:cSld name="Title Only">');
     // Pictures of single elements on a transparent ground; the self-check's two renders of
     // the whole slide (its own drawing and the echo of what the file holds).
     expect(renderer.shots.filter((o) => o.transparent && o.clip).length).toBeGreaterThan(0);
@@ -149,6 +162,8 @@ describe("the walk in the export", () => {
     // Its trace: why its words are not traced here, and every item's print.
     expect(xml).toContain('<lst:trace version="1" tracer="tsx-literals" untraced="build">');
     expect(drawn.carried?.trace?.items.map((i) => i.id)).toEqual(drawn.items.map((i) => i.id));
+    expect(drawn.layout).toBeNull();
+    expect(drawn.parts).toEqual([]);
     const words = JSON.stringify(drawn.items);
     expect(words).toContain("A strong quarter, at a glance.");
     // The state the manifest records is what a reader reads back of the slide.
@@ -248,7 +263,7 @@ describe("the walk's report pieces", () => {
     const ids = [...nodeIds(nodes).values()];
     expect(ids.length).toBe(new Set(ids).size);
     expect(ids.every((id) => /^walk\.[tspg]\d+(\.[tspg]\d+)*$/.test(id))).toBe(true);
-    const r = walkReport(nodes, cap);
+    const r = walkReport(nodes, cap, BRAND);
     for (const v of Object.values(r.share)) expect(v >= 0 && v <= 1 && Math.round(v * 100) === v * 100).toBe(true);
   });
 });

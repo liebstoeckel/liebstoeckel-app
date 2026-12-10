@@ -2,6 +2,7 @@
 // in a full loop over the corpus), the rules' features, derivation and application, the
 // native share, the self-check's drawing, its comparison and the loop itself on a measure
 // handed in. No browser.
+import { BRAND } from "../fixtures/model";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -326,7 +327,7 @@ describe("the loop on a measure handed in", () => {
     expect(r.log.share).toEqual({ words: 0, wordsTotal: 6, shapes: 1, shapesTotal: 1, area: r.log.share.area });
     expect(r.log.nodes.map((n) => n.outcome)).toEqual(["picture", "picture", "native"]);
     // The report says the same: no native words, both pictures with their reasons.
-    const rep = walkReport(r.nodes!, cap, [title, body, box]);
+    const rep = walkReport(r.nodes!, cap, BRAND, [title, body, box]);
     expect(rep.share.words).toBe(0);
     expect(rep.pictures.map((p) => p.reason)).toEqual(["rule:text-italic", "self-check"]);
   });

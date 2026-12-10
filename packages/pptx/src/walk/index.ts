@@ -12,6 +12,7 @@ export { checkPage, checkSlide, compare, drawPlanned, isolate, MAX_STEPS, native
 export { echoHtml, putEcho, takeEcho } from "./echo";
 export { askFor, CELL, cellCounts, chooseStep, COLS, diffMask, drawnFrame, H, integral, MIN_CELL, nativeDiff, nodeAt, pictureFrame, placed, regions, replaceWithPicture, ROWS, W, type PictureAsk, type Placed, type Region, type Step } from "./region";
 export { deriveRules, familyKey, features, MIN_PICTURES, ruledPictures, RULES, rulesJson, sizeBucket, type NodeOutcome, type Outcome, type Rule, type RuleOverride, type Rules } from "./rules";
+export { deltaE, describeTitle, headingRank, lab, matchColor, matchTone, titleElement, titleOf, TONE_TOLERANCE, topIds, walkColors, wordsUnder, type TitleOf, type ToneMatch } from "./structure";
 export { drawnSlide, nodeIds, pictureReason, walkable, walkReport, WALKED_REASONS } from "./export";
 export type { SlidePage, SlideRenderer } from "../source/model";
 // Where a walked slide's words come from in its code, kept in the file as its trace, and how

@@ -95,6 +95,13 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
     };
     if (tag === "a" && el.getAttribute("href")) rec.href = (el as HTMLAnchorElement).href;
     if (REPLACED.has(tag)) rec.replaced = true;
+    // What the element says it is: a heading by its role and level, a layout's part.
+    const role = el.getAttribute("role");
+    if (role) rec.role = role.trim().toLowerCase().slice(0, 40);
+    const level = parseInt(el.getAttribute("aria-level") ?? "", 10);
+    if (Number.isFinite(level)) rec.level = level;
+    const part = el.getAttribute("data-lst-part");
+    if (part) rec.part = part.slice(0, 40);
     if (inSvg && el instanceof SVGGraphicsElement) {
       const m = el.getScreenCTM();
       const extras: string[] = [];

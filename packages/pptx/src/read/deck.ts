@@ -6,7 +6,7 @@
 // through the same fixed character sets as everything else.
 
 import { revealRanks, rotateOf, TABLE_MAX, TABLE_WEIGHT_PX, TEXT_TONES, type CharMarks, type PartAlign, type TextTone } from "@liebstoeckel/components/markup";
-import { BLANK_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TableCellModel, type TableItem, type TableModel, type TextStyle } from "../model";
+import { BLANK_LAYOUT, TITLE_ONLY_LAYOUT, LAYOUT_TYPES, type LayoutType, type BrandModel, type CarriedFile, type CarriedPart, type CarriedRel, type ChartModel, type Color, type DeckModel, type Item, type LayoutModel, type Paragraph, type PartValue, type Picture, type PlaceholderModel, type Rect, type Run, type SectionModel, type SlideModel, type SlideNumber, type NumberPlace, type ShapeKind, type TableCellModel, type TableItem, type TableModel, type TextStyle } from "../model";
 import { normalizeTable, orderedStyle, TABLE_STYLES_MAX, tableStyleIds, tableStyleXml } from "../table";
 import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { CANVAS_EMU, emuToPx, szToPx } from "../emu";
@@ -1367,7 +1367,9 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       if (!r?.part || layoutByPart.has(r.part)) continue;
       const { root: lay } = pkg.xml(r.part);
       let name = cap(attr(kid(lay, "p:cSld"), "name"), 64) || "Layout";
-      if (name === BLANK_LAYOUT && !foreign) {
+      // The writer's own layouts: a free slide's blank one, and the one a walked slide's
+      // title sits on (that slide's items, its title among them, are its own).
+      if ((name === BLANK_LAYOUT || name === TITLE_ONLY_LAYOUT) && !foreign) {
         layoutByPart.set(r.part, null);
         continue;
       }

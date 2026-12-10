@@ -8,6 +8,7 @@ import type { CarriedEntry, PictureReason, WalkReport } from "../report";
 import { walkItems } from "./drawingml";
 import { flatten } from "./plan";
 import { pictureArea, textWords } from "./check";
+import { walkColors } from "./structure";
 import type { Capture, WalkNode, WalkPicture } from "./types";
 
 /** The reasons whose slides are walked: code that draws the slide (a component of the
@@ -88,8 +89,9 @@ const round2 = (v: number): number => Math.round(v * 100) / 100;
  *  when it turned nothing). Words: words in native text boxes over those of the plan's text
  *  boxes and of what its pictures of whole elements hold (charts left out on both sides).
  *  Shapes: native shapes over the plan's shapes and its pictures of a box's own drawing.
- *  Area: the share of the slide no picture covers. */
-export function walkReport(nodes: readonly WalkNode[], cap: Capture, initial: readonly WalkNode[] = nodes): WalkReport {
+ *  Area: the share of the slide no picture covers. Colours: how many are the brand's tones,
+ *  and the ones that stay literal. */
+export function walkReport(nodes: readonly WalkNode[], cap: Capture, brand: BrandModel, initial: readonly WalkNode[] = nodes): WalkReport {
   const ids = nodeIds(nodes);
   const pictures: WalkReport["pictures"] = flatten(nodes)
     .filter((n): n is WalkPicture => n.kind === "picture")
@@ -110,13 +112,16 @@ export function walkReport(nodes: readonly WalkNode[], cap: Capture, initial: re
       area: round2(1 - pictureArea(nodes)),
     },
     pictures,
+    colors: walkColors(nodes, brand),
   };
 }
 
-/** The slide as the file holds it once walked: its items in drawing order, no layout of its
- *  own, its source still carried (marked as walked). */
+/** The slide as the file holds it once walked: its items in drawing order, no layout of the
+ *  deck's (the title-only layout when a text box is its title), its source still carried
+ *  (marked as walked). */
 export function drawnSlide(slide: SlideModel, nodes: readonly WalkNode[], brand: BrandModel): SlideModel {
   if (!slide.carried) throw new Error(`slide ${slide.id} is not carried`);
   const items: CarriedItem[] = walkItems(nodes, slide.id, brand).map((it) => ({ kind: "carried", id: it.id, frame: it.frame, picture: null, why: "", part: it.part }));
-  return { ...slide, layout: null, parts: [], items, carried: { ...slide.carried, picture: null, walked: true } };
+  const titled = nodes.some((n) => n.kind === "text" && n.title);
+  return { ...slide, layout: null, parts: [], items, carried: { ...slide.carried, picture: null, walked: true, ...(titled ? { titled: true } : {}) } };
 }

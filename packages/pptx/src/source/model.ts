@@ -24,6 +24,7 @@ import { MAX_STEPS, SELF_CHECK_THRESHOLD, selfCheck, type LoopOptions } from "..
 import { RULES } from "../walk/rules";
 import { drawnSlide, walkable, walkReport } from "../walk/export";
 import { planSlide } from "../walk/plan";
+import { describeTitle, titleElement, titleOf, wordsUnder } from "../walk/structure";
 import { traceWalked, type MarkedBuild, type TraceTarget, type Traced } from "../trace/export";
 
 /** What a renderer draws for one slide: the slide as it shows, and the backdrop alone; and
@@ -280,12 +281,22 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
         if (!w || w.loop?.floor) {
           const why = w?.loop?.floor ? `the export's own check still found ${pct(w.loop.ratio)} of it drawn differently after ${w.loop.steps.length} picture${w.loop.steps.length === 1 ? "" : "s"}` : failed.get(p.source.index);
           p.report.carried = [{ part: "slide", reason: "walk-floor", detail: `it could not be drawn as text and shapes${why ? ` (${why})` : ""}, so it is one picture` }];
+          // The whole slide's picture holds its title: its alternative text says the words.
+          const title = w ? titleElement(w.capture) : null;
+          if (w && title !== null && p.model.carried) {
+            p.model.carried.alt = wordsUnder(w.capture, title);
+            p.report.outline = { title: "title-pictured" };
+          } else if (w) p.report.outline = { title: "no-title" };
           continue;
         }
-        p.model = drawnSlide(p.model, w.nodes, brand);
-        p.report = { ...p.report, became: "drawn", carried: [], walk: walkReport(w.nodes, w.capture, w.initial) };
+        // The slide's title becomes its title placeholder; a title drawn in a picture is that
+        // picture's alternative text.
+        const t = titleOf(w.nodes, w.capture);
+        const nodes = t.code === "title-pictured" ? describeTitle(t.nodes, t.picture, t.words) : t.nodes.slice();
+        p.model = drawnSlide(p.model, nodes, brand);
+        p.report = { ...p.report, became: "drawn", carried: [], walk: walkReport(nodes, w.capture, brand, w.initial), outline: t.code === "placeholder" ? { title: t.code, item: t.item } : { title: t.code } };
         p.needsPicture = false;
-        drawn.push({ index: p.source.index, id: p.model.id, ...(p.source.file && p.source.text !== null ? { source: { file: p.source.file, text: p.source.text } } : {}), nodes: w.nodes, capture: w.capture });
+        drawn.push({ index: p.source.index, id: p.model.id, ...(p.source.file && p.source.text !== null ? { source: { file: p.source.file, text: p.source.text } } : {}), nodes, capture: w.capture });
       }
       // Where each drawn slide's words come from in its code, so an edit can go back.
       if (drawn.length) traces = await traceWalked(deck.dir, opts.renderer, drawn, opts.markedBuild ? { build: opts.markedBuild } : {});

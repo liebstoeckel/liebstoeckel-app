@@ -6,17 +6,20 @@
 //
 // Text keeps the browser's line breaks (a soft break where the slide wrapped) and does not
 // wrap by itself (`wrap="none"`), so the other application never wraps a line the slide did
-// not; its box is a little wider than the browser's lines, for the selection. Colours that are the brand's tones are written as them (a theme colour
-// where the tone has a slot), so the file follows its theme.
+// not; its box is a little wider than the browser's lines, for the selection. Colours within
+// a small distance of the brand's tones are written as them (a theme colour where the tone
+// has a slot in the theme's colour scheme), so the file follows its theme; the slide's title
+// is the title placeholder (see structure.ts).
 
 import type { BrandModel, CarriedPart, CarriedRel, Color } from "../model";
-import { colorXml, toneOfHex } from "../colors";
+import { colorXml } from "../colors";
 import { pxToEmu, pxToSz } from "../emu";
 import { shapeName } from "../ids";
 import { REL } from "../opc";
 import { esc } from "../xml";
 import { baselineShift } from "../fonts";
 import { parseColor } from "./css";
+import { matchColor, matchTone } from "./structure";
 import type { Box, Paint, WalkNode, WalkParagraph, WalkRun, WalkShape, WalkText } from "./types";
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -48,8 +51,15 @@ const xfrm = (b: Box, tag = "a:xfrm") => {
   return `<${tag}><a:off x="${r.x}" y="${r.y}"/><a:ext cx="${r.w}" cy="${r.h}"/></${tag}>`;
 };
 
+/** A colour as the brand tone it is within the tolerance (a theme colour where the tone has
+ *  a slot), else as itself. */
 function color(hex: string, alpha: number, brand: BrandModel): string {
-  const c = toneOfHex(hex.replace(/^#/, ""), brand) as Color;
+  const m = matchTone(hex.replace(/^#/, ""), brand);
+  if (m.kind === "slot") {
+    const a = alpha < 1 ? `<a:alpha val="${Math.round(Math.max(0, alpha) * 100000)}"/>` : "";
+    return a ? `<a:schemeClr val="${m.slot}">${a}</a:schemeClr>` : `<a:schemeClr val="${m.slot}"/>`;
+  }
+  const c = matchColor(m) as Color;
   return colorXml(alpha < 1 ? { ...c, alpha } : c, brand);
 }
 
@@ -133,8 +143,11 @@ export function textFrame(t: WalkText): Box {
 function textXml(t: WalkText, name: string, o: Out): string {
   const shift = t.lineHeight > 0 ? Math.round(baselineShift(t.size, t.lineHeight / t.size, t.family) * 4) / 4 : 0;
   const ins = pxToEmu(shift);
+  // The slide's title is the title placeholder of its layout: its place and look are stated
+  // here (the slide's own), the outline and screen readers find it as the title.
+  const nv = t.title ? '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr>' : '<p:cNvSpPr txBox="1"/><p:nvPr/>';
   return (
-    `<p:sp><p:nvSpPr><p:cNvPr id="1" name="${esc(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+    `<p:sp><p:nvSpPr><p:cNvPr id="1" name="${esc(name)}"/>${nv}</p:nvSpPr>` +
     `<p:spPr>${xfrm(textFrame(t))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
     `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="${ins}" rIns="0" bIns="${-ins}" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>` +
     t.paragraphs.map((p) => paragraphXml(p, t, o)).join("") +
@@ -179,7 +192,7 @@ function pictureXml(n: Extract<WalkNode, { kind: "picture" }>, name: string, o: 
   const id = `rId${o.rels.length + 1}`;
   o.rels.push({ id, type: REL.image, target: { part: { name: "ppt/media/walk.png", contentType: "image/png", data: png, rels: [] } } });
   return (
-    `<p:pic><p:nvPicPr><p:cNvPr id="1" name="${esc(name)}" descr="${esc(n.why)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
+    `<p:pic><p:nvPicPr><p:cNvPr id="1" name="${esc(name)}" descr="${esc(n.alt ?? n.why)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
     `<p:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
     `<p:spPr>${xfrm(n.frame)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`
   );

@@ -68,6 +68,11 @@ export interface CapEl {
   before: string;
   after: string;
   href?: string;
+  /** Its `role` attribute (lower case), its `aria-level` and its `data-lst-part`, when set:
+   *  what the slide says the element is (a heading, the title). */
+  role?: string;
+  level?: number;
+  part?: string;
   /** img, canvas, video, iframe and the like: drawn content the format cannot hold. */
   replaced?: boolean;
   /** Within an SVG: the element's own geometry and paint. */
@@ -196,6 +201,8 @@ export interface WalkText {
   /** The size and family the first line is set in (for the baseline shift). */
   size: number;
   family: string;
+  /** The slide's title: written as the title placeholder. */
+  title?: boolean;
 }
 
 export type Paint =
@@ -227,6 +234,9 @@ export interface WalkPicture {
   why: string;
   /** Filled in by the capture: the PNG. */
   png?: Uint8Array;
+  /** Its alternative text when it draws the slide's title: the title's words (else its
+   *  reason). */
+  alt?: string;
 }
 
 export interface WalkGroup {
