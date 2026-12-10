@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
-import { launchCdpBrowser, type DriverBrowser, type DriverPage } from "./cdp";
+import { driverPage, launchCdpBrowser, type DriverBrowser, type DriverPage } from "./cdp";
+import type { FrozenClock } from "./clock";
 import type { PageBox } from "./page-size";
 import {
   CAPTURE_EVENT,
@@ -230,7 +231,7 @@ export function resolveChromium(opts: CaptureOptions = {}): string {
 
 /** Adapt a playwright Page to the driver surface the slide drivers consume. */
 function playwrightPage(page: Page): DriverPage {
-  return {
+  return driverPage({
     setContent: async (html, timeoutMs) => {
       await page.setContent(html, { waitUntil: "load", timeout: timeoutMs });
     },
@@ -238,9 +239,14 @@ function playwrightPage(page: Page): DriverPage {
     waitForFunction: async (fn, arg, timeoutMs) => {
       await page.waitForFunction(fn as (a: unknown) => unknown, arg, { timeout: timeoutMs });
     },
-    waitForTimeout: (ms) => page.waitForTimeout(ms),
     screenshot: async (o) =>
-      new Uint8Array(await page.screenshot(o.type === "jpeg" ? { type: "jpeg", quality: o.quality } : { type: "png" })),
+      new Uint8Array(
+        await page.screenshot({
+          ...(o.type === "jpeg" ? { type: "jpeg" as const, quality: o.quality } : { type: "png" as const }),
+          ...(o.clip ? { clip: o.clip } : {}),
+          ...(o.omitBackground ? { omitBackground: true } : {}),
+        }),
+      ),
     emulateScreenMedia: () => page.emulateMedia({ media: "screen" }),
     pdf: async (o) =>
       new Uint8Array(
@@ -252,7 +258,7 @@ function playwrightPage(page: Page): DriverPage {
           preferCSSPageSize: false,
         }),
       ),
-  };
+  });
 }
 
 /** Launch the headless browser behind the right transport. Playwright's own
@@ -348,6 +354,9 @@ export interface RenderDriveOptions {
   selectIndices?(count: number): number[];
   /** progress callback: (nth-rendered, total-to-render). */
   onSlide?(index: number, total: number): void;
+  /** Freeze the page's clock and randomness (see clock.ts), so the same deck draws the
+   *  same pictures; the settle time is then the clock's, not real time. */
+  clock?: FrozenClock;
 }
 
 export interface RenderDriveResult {
@@ -408,6 +417,7 @@ export async function renderDeckSlides(
   const browser = await launchDriverBrowser(opts);
   try {
     const page = await browser.newPage({ width, height, deviceScaleFactor: scale });
+    if (opts.clock) await page.freezeClock(opts.clock);
     await page.setContent(injectCaptureFlag(html), timeout);
     try {
       await page.waitForFunction((key) => (window as unknown as Record<string, unknown>)[key as string] != null, SLIDE_COUNT, timeout);

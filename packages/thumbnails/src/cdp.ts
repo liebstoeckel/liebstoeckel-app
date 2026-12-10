@@ -11,19 +11,106 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { advanceClock, CLOCK_GLOBAL, clockScript, type FrozenClock } from "./clock";
+
+/** A screenshot of the viewport, or of a part of it (`clip`, in CSS pixels; the picture
+ *  is at the page's device scale), on the page's ground or a transparent one. */
+export interface ScreenshotOptions {
+  type: "png" | "jpeg";
+  quality?: number;
+  clip?: { x: number; y: number; width: number; height: number };
+  /** No page ground: what nothing draws stays transparent (PNG only). */
+  omitBackground?: boolean;
+}
+
+/** What each transport implements: the page as the browser gives it. */
+export interface RawPage {
+  setContent(html: string, timeoutMs: number): Promise<void>;
+  evaluate<A, R>(fn: (arg: A) => R, arg?: A): Promise<Awaited<R>>;
+  waitForFunction<A>(fn: (arg: A) => unknown, arg: A, timeoutMs: number): Promise<void>;
+  screenshot(opts: ScreenshotOptions): Promise<Uint8Array>;
+  emulateScreenMedia(): Promise<void>;
+  pdf(opts: { widthPx: number; heightPx: number }): Promise<Uint8Array>;
+}
 
 /** The slice of a page the slide drivers need; implemented by the playwright
- *  adapter and the CDP driver below. */
+ *  adapter and the CDP driver below, both through `driverPage`. */
 export interface DriverPage {
   setContent(html: string, timeoutMs: number): Promise<void>;
   /** Evaluate a self-contained function in the page (serialized for CDP, so it
    *  must not close over outer variables; pass data via `arg`). */
   evaluate<A, R>(fn: (arg: A) => R, arg?: A): Promise<Awaited<R>>;
+  /** Wait until `fn` is true in the page. On a frozen clock the page's clock is moved on
+   *  a frame at a time between polls, and only once the page has been quiet. */
   waitForFunction<A>(fn: (arg: A) => unknown, arg: A, timeoutMs: number): Promise<void>;
+  /** Wait `ms`: real time, or on a frozen clock the page's clock moved on by `ms`. */
   waitForTimeout(ms: number): Promise<void>;
-  screenshot(opts: { type: "png" | "jpeg"; quality?: number }): Promise<Uint8Array>;
+  screenshot(opts: ScreenshotOptions): Promise<Uint8Array>;
   emulateScreenMedia(): Promise<void>;
   pdf(opts: { widthPx: number; heightPx: number }): Promise<Uint8Array>;
+  /** A classic script that runs first in every page `setContent` loads from now on. */
+  addInitScript(source: string): Promise<void>;
+  /** Freeze the clock of every page `setContent` loads from now on (see clock.ts): time
+   *  and animation frames move only by `advance`, randomness is seeded. */
+  freezeClock(clock: FrozenClock): Promise<void>;
+  /** Move a frozen clock on by `ms` (a no-op on a page whose clock is not frozen). */
+  advance(ms: number): Promise<void>;
+}
+
+/** Put scripts first in a page's head (or before its body, or before everything). */
+function withInitScripts(html: string, scripts: readonly string[]): string {
+  if (!scripts.length) return html;
+  // `</script` inside a script would end it early; nothing a caller passes needs it.
+  const tag = scripts.map((s) => `<script>${s.replace(/<\/script/gi, "<\\/script")}</script>`).join("");
+  const head = html.match(/<head[^>]*>/i);
+  if (head) return html.replace(head[0], head[0] + tag);
+  const body = html.match(/<body[^>]*>/i);
+  if (body) return html.replace(body[0], body[0] + tag);
+  return tag + html;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** A transport's page with init scripts and the frozen clock on top. */
+export function driverPage(raw: RawPage): DriverPage {
+  const scripts: string[] = [];
+  let frozen = false;
+  const advance = async (ms: number) => {
+    if (frozen) await raw.evaluate(advanceClock, { ms, global: CLOCK_GLOBAL });
+  };
+  return {
+    setContent: (html, timeoutMs) => raw.setContent(withInitScripts(html, scripts), timeoutMs),
+    evaluate: (fn, arg) => raw.evaluate(fn, arg),
+    async waitForFunction(fn, arg, timeoutMs) {
+      if (!frozen) return raw.waitForFunction(fn, arg, timeoutMs);
+      // Polled from here (an in-page poll waits for animation frames, which only move
+      // when the clock does). The clock moves on one frame only after the page has stayed
+      // false over a few real polls, so work the browser does in real time (a render
+      // scheduled on a message, a font decoding) lands on the same frame every run.
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        for (let q = 0; q < 3; q++) {
+          if (await raw.evaluate(fn, arg)) return;
+          await sleep(15);
+        }
+        await advance(16);
+      }
+      throw new Error(`waitForFunction timed out after ${timeoutMs}ms`);
+    },
+    waitForTimeout: (ms) => (frozen ? advance(ms) : sleep(ms)),
+    screenshot: (o) => raw.screenshot(o),
+    emulateScreenMedia: () => raw.emulateScreenMedia(),
+    pdf: (o) => raw.pdf(o),
+    async addInitScript(source) {
+      scripts.push(source);
+    },
+    async freezeClock(clock) {
+      if (frozen) return;
+      frozen = true;
+      scripts.unshift(clockScript(clock));
+    },
+    advance,
+  };
 }
 
 export interface DriverBrowser {
@@ -133,7 +220,7 @@ function callExpression(fn: (arg: never) => unknown, arg?: unknown): string {
 
 const b64ToBytes = (b64: string): Uint8Array => new Uint8Array(Buffer.from(b64, "base64"));
 
-class CdpPage implements DriverPage {
+class CdpPage implements RawPage {
   constructor(private cdp: CdpConnection) {}
 
   async setContent(html: string, timeoutMs: number): Promise<void> {
@@ -171,16 +258,20 @@ class CdpPage implements DriverPage {
     throw new Error(`waitForFunction timed out after ${timeoutMs}ms`);
   }
 
-  waitForTimeout(ms: number): Promise<void> {
-    return new Promise((r) => setTimeout(r, ms));
-  }
-
-  async screenshot(opts: { type: "png" | "jpeg"; quality?: number }): Promise<Uint8Array> {
-    const res = await this.cdp.send<{ data: string }>("Page.captureScreenshot", {
-      format: opts.type,
-      ...(opts.type === "jpeg" && opts.quality !== undefined ? { quality: opts.quality } : {}),
-    });
-    return b64ToBytes(res.data);
+  async screenshot(opts: ScreenshotOptions): Promise<Uint8Array> {
+    // A transparent ground for this one picture: the page's default background is
+    // overridden while it is taken, as playwright's omitBackground does.
+    if (opts.omitBackground) await this.cdp.send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
+    try {
+      const res = await this.cdp.send<{ data: string }>("Page.captureScreenshot", {
+        format: opts.type,
+        ...(opts.type === "jpeg" && opts.quality !== undefined ? { quality: opts.quality } : {}),
+        ...(opts.clip ? { clip: { ...opts.clip, scale: 1 } } : {}),
+      });
+      return b64ToBytes(res.data);
+    } finally {
+      if (opts.omitBackground) await this.cdp.send("Emulation.setDefaultBackgroundColorOverride", {});
+    }
   }
 
   async emulateScreenMedia(): Promise<void> {
@@ -272,7 +363,7 @@ export async function launchCdpBrowser(executablePath: string, extraArgs: string
           deviceScaleFactor: deviceScaleFactor ?? 1,
           mobile: false,
         });
-        return new CdpPage(cdp);
+        return driverPage(new CdpPage(cdp));
       },
       async close() {
         cdp.close();

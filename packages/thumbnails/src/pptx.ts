@@ -8,6 +8,8 @@
 // the dev server, which sits above this package, so this one must not depend on it.
 
 import { hasChromium, injectFlag, renderDeckSlides, type CaptureOptions } from "./capture";
+import type { DriverPage } from "./cdp";
+import { PPTX_CLOCK } from "./clock";
 
 /** One slide's pictures to draw, by its 0-based index in the deck. */
 export interface RenderRequest {
@@ -25,11 +27,39 @@ export interface Rendered {
   parts?: Record<string, { y: number; h: number }>;
 }
 
+/** A slide shown in the browser, handed to a visitor: functions run in the page (each one
+ *  self-contained, it is sent as source), pictures of the viewport or a part of it at the
+ *  device scale (2), and two ways to wait: real time, or the page's own frozen clock. */
+export interface SlidePage {
+  evaluate<A, R>(fn: (arg: A) => R, arg?: A): Promise<Awaited<R>>;
+  /** A PNG; `clip` in CSS pixels of the 1280x720 viewport, `transparent` leaves out the ground. */
+  screenshot(opts?: { clip?: { x: number; y: number; width: number; height: number }; transparent?: boolean }): Promise<Uint8Array>;
+  wait(ms: number): Promise<void>;
+  advance(ms: number): Promise<void>;
+}
+
 /** Draws slides of a deck as 1280x720 PNGs. */
 export interface SlideRenderer {
   render(requests: readonly RenderRequest[]): Promise<Map<number, Rendered>>;
   /** How many slides the deck shows. */
   count(): Promise<number>;
+  /** Show each slide in turn, once it is ready, and hand it to `fn`; one browser per call.
+   *  `html` draws another build of the deck instead (one marked for tracing). */
+  visit?(indices: readonly number[], fn: (index: number, page: SlidePage) => Promise<void>, opts?: { html?: string }): Promise<void>;
+}
+
+/** How long the clock runs on after a slide is ready, before it is drawn: entrances and
+ *  JS-driven tweens finish within it, and it is the same on every run. */
+const SETTLE_MS = 1500;
+
+/** The handle a visitor gets on a driver page. */
+function slidePage(page: DriverPage): SlidePage {
+  return {
+    evaluate: (fn, arg) => page.evaluate(fn, arg),
+    screenshot: (o = {}) => page.screenshot({ type: "png", ...(o.clip ? { clip: o.clip } : {}), ...(o.transparent ? { omitBackground: true } : {}) }),
+    wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    advance: (ms) => page.advance(ms),
+  };
 }
 
 /** The global that makes the layouts mark their parts (`data-lst-part`), as in Edit mode. */
@@ -42,9 +72,12 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
   // The deck is built once, however many times it is drawn.
   let built: Promise<string> | null = null;
   const deck = () => (built ??= html());
+  // Every page this renderer draws runs on a frozen clock, so the same deck gives the same
+  // pictures (a backdrop that drifts with time draws the same frame every run).
+  const frozen = { ...opts, clock: PPTX_CLOCK, settleMs: SETTLE_MS };
   return {
     async count(): Promise<number> {
-      const { count } = await renderDeckSlides(await deck(), { ...opts, width: 1280, height: 720, scale: 1, indices: [] }, async () => {});
+      const { count } = await renderDeckSlides(await deck(), { ...frozen, width: 1280, height: 720, scale: 1, indices: [] }, async () => {});
       return count;
     },
     async render(all: readonly RenderRequest[]): Promise<Map<number, Rendered>> {
@@ -52,7 +85,7 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
       const measure = all.filter((r) => r.parts).map((r) => r.index);
       if (measure.length) {
         // The parts are measured on the deck drawn with its parts marked, at 1280x720.
-        await renderDeckSlides(injectFlag(await deck(), EDIT_MARKS, true), { ...opts, width: 1280, height: 720, scale: 1, indices: measure }, async (index, page) => {
+        await renderDeckSlides(injectFlag(await deck(), EDIT_MARKS, true), { ...frozen, width: 1280, height: 720, scale: 1, indices: measure }, async (index, page) => {
           const parts = await page.evaluate(() => {
             const frame = document.querySelector("[data-capture-stage]")?.lastElementChild;
             const box = frame?.getBoundingClientRect();
@@ -74,7 +107,7 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
       const byIndex = new Map(requests.map((r) => [r.index, r]));
       await renderDeckSlides(
         await deck(),
-        { ...opts, width: 1280, height: 720, scale: opts.scale ?? 2, indices: [...byIndex.keys()] },
+        { ...frozen, width: 1280, height: 720, scale: opts.scale ?? 2, indices: [...byIndex.keys()] },
         async (index, page) => {
           const want = byIndex.get(index)!;
           const got: Rendered = { ...out.get(index) };
@@ -100,6 +133,10 @@ export function chromiumRenderer(html: () => Promise<string>, opts: CaptureOptio
         },
       );
       return out;
+    },
+    async visit(indices, fn, o = {}): Promise<void> {
+      if (!indices.length) return;
+      await renderDeckSlides(o.html ?? (await deck()), { ...frozen, width: 1280, height: 720, scale: 2, indices: [...indices] }, (index, page) => fn(index, slidePage(page)));
     },
   };
 }
