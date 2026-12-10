@@ -25,7 +25,7 @@
     {
       "feature": "shape",
       "rule": "native",
-      "native": 115,
+      "native": 94,
       "picture": 0,
       "absorbed": 0,
       "floor": 0
@@ -41,7 +41,7 @@
     {
       "feature": "shape/fill:solid",
       "rule": "native",
-      "native": 113,
+      "native": 92,
       "picture": 0,
       "absorbed": 0,
       "floor": 0
@@ -57,7 +57,7 @@
     {
       "feature": "shape/geom:path",
       "rule": "native",
-      "native": 42,
+      "native": 21,
       "picture": 0,
       "absorbed": 0,
       "floor": 0
@@ -81,7 +81,7 @@
     {
       "feature": "shape/stroke",
       "rule": "native",
-      "native": 75,
+      "native": 54,
       "picture": 0,
       "absorbed": 0,
       "floor": 0
@@ -89,7 +89,7 @@
     {
       "feature": "shape/translucent",
       "rule": "native",
-      "native": 75,
+      "native": 54,
       "picture": 0,
       "absorbed": 0,
       "floor": 0
