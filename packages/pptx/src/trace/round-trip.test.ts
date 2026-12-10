@@ -111,7 +111,8 @@ function edited(bytes: Uint8Array, name: string, change: (xml: string) => string
 async function exported(name: string) {
   const dir = deck(name);
   const file = join(root, `${name}.pptx`);
-  const { bytes, report } = await exportPptx({ dir, out: file, renderer: renderer(), markedBuild: build });
+  // The fake page draws no slide, so the walk's plan alone (no rules, no self-check).
+  const { bytes, report } = await exportPptx({ dir, out: file, renderer: renderer(), markedBuild: build, walk: { loop: null } });
   return { dir, file, bytes, report };
 }
 
