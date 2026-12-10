@@ -46,6 +46,7 @@
     "@liebstoeckel/components": "workspace:^",
     "@liebstoeckel/dev-server": "workspace:^",
     "@liebstoeckel/theme": "workspace:^",
+    "pixelmatch": "^8.0.0",
     "typescript": "^6.0.3"
   }
 }

@@ -19,7 +19,9 @@ import { layerItems, layerOnlySlide, layoutLayer } from "./layer";
 import { readKeptDeck, restoreKept } from "../carried";
 import { layoutModel, layoutSlide, partOffsets } from "./layouts";
 import { notesText } from "./text";
-import { walkSlides } from "../walk/capture";
+import { walkSlides, type WalkedSlide } from "../walk/capture";
+import { MAX_STEPS, SELF_CHECK_THRESHOLD, selfCheck, type LoopOptions } from "../walk/check";
+import { RULES } from "../walk/rules";
 import { drawnSlide, walkable, walkReport } from "../walk/export";
 import { planSlide } from "../walk/plan";
 import { traceWalked, type MarkedBuild, type TraceTarget, type Traced } from "../trace/export";
@@ -202,6 +204,21 @@ export interface ModelResult {
   traces?: Map<string, Traced>;
 }
 
+/** How slides drawn by their own code are walked. */
+export interface WalkSettings {
+  /** The rules and the measure after the walk's plan: by default the package's rules and the
+   *  self-check in the export's Chromium; null for the plan alone. */
+  loop?: LoopOptions | null;
+  /** Called with each walked slide, in the page it was walked in, with the reasons it would
+   *  be carried for as a picture (for tools that measure the walk). */
+  onSlide?(index: number, walked: WalkedSlide, page: SlidePage, reasons: CarriedReason[]): Promise<void> | void;
+}
+
+/** The export's loop: the package's rules, then the self-check. */
+export const exportLoop = (): LoopOptions => ({ rules: RULES, measure: selfCheck(), threshold: SELF_CHECK_THRESHOLD, maxSteps: MAX_STEPS });
+
+const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
+
 /** Thrown when the deck needs pictures and no renderer can draw them. */
 export class RendererMissing extends Error {
   constructor(readonly slides: number[]) {
@@ -213,7 +230,7 @@ const png = (data: Uint8Array): Picture => ({ contentType: "image/png", data });
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** The deck model of a deck folder. `only`: the 0-based slides to keep (`--slides`). */
-export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRenderer | null; only?: readonly number[]; walk?: boolean; markedBuild?: MarkedBuild } = {}): Promise<ModelResult> {
+export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRenderer | null; only?: readonly number[]; walk?: boolean | WalkSettings; markedBuild?: MarkedBuild } = {}): Promise<ModelResult> {
   const warnings: ReportWarning[] = [];
   const theme = deck.brand.theme ?? defaultTheme;
   if (!deck.brand.theme) warnings.push({ code: "brand-unknown", message: `the brand "${deck.brand.name}" was not found; the file uses the ${defaultTheme.name} brand` });
@@ -244,22 +261,29 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
   }
 
   // Slides drawn by their own code leave as what the browser draws (walked), where the
-  // renderer can show them; one that cannot be walked is the whole slide as one picture.
+  // renderer can show them: the rules and the self-check turn what would draw differently
+  // into pictures of single elements. One that cannot be walked, or that the self-check cannot
+  // bring under its threshold, is the whole slide as one picture.
   let traces: Map<string, Traced> | undefined;
   if (opts.walk && opts.renderer?.visit) {
+    const settings: WalkSettings = opts.walk === true ? {} : opts.walk;
+    const loop = settings.loop === undefined ? exportLoop() : settings.loop;
     const targets = planned.filter((p) => p.needsPicture && p.model.carried && walkable(p.report.carried));
     if (targets.length) {
       const drawn: TraceTarget[] = [];
       const failed = new Map<number, string>();
-      const walked = await walkSlides(opts.renderer, targets.map((p) => p.source.index), { plan: planSlide, onError: (index, e) => failed.set(index, e.message.split("\n")[0] ?? "") });
+      const onSlide = settings.onSlide;
+      const reasons = new Map(targets.map((p) => [p.source.index, p.report.carried.map((c) => c.reason)]));
+      const walked = await walkSlides(opts.renderer, targets.map((p) => p.source.index), { plan: planSlide, loop, ...(onSlide ? { onSlide: (i: number, w: WalkedSlide, page: SlidePage) => onSlide(i, w, page, reasons.get(i) ?? []) } : {}), onError: (index, e) => failed.set(index, e.message.split("\n")[0] ?? "") });
       for (const p of targets) {
         const w = walked.get(p.source.index);
-        if (!w) {
-          p.report.carried = [{ part: "slide", reason: "walk-floor", detail: `it could not be drawn as text and shapes${failed.get(p.source.index) ? ` (${failed.get(p.source.index)})` : ""}, so it is one picture` }];
+        if (!w || w.loop?.floor) {
+          const why = w?.loop?.floor ? `the export's own check still found ${pct(w.loop.ratio)} of it drawn differently after ${w.loop.steps.length} picture${w.loop.steps.length === 1 ? "" : "s"}` : failed.get(p.source.index);
+          p.report.carried = [{ part: "slide", reason: "walk-floor", detail: `it could not be drawn as text and shapes${why ? ` (${why})` : ""}, so it is one picture` }];
           continue;
         }
         p.model = drawnSlide(p.model, w.nodes, brand);
-        p.report = { ...p.report, became: "drawn", carried: [], walk: walkReport(w.nodes, w.capture) };
+        p.report = { ...p.report, became: "drawn", carried: [], walk: walkReport(w.nodes, w.capture, w.initial) };
         p.needsPicture = false;
         drawn.push({ index: p.source.index, id: p.model.id, ...(p.source.file && p.source.text !== null ? { source: { file: p.source.file, text: p.source.text } } : {}), nodes: w.nodes, capture: w.capture });
       }

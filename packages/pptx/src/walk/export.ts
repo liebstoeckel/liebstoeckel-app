@@ -7,7 +7,8 @@ import type { BrandModel, CarriedItem, SlideModel } from "../model";
 import type { CarriedEntry, PictureReason, WalkReport } from "../report";
 import { walkItems } from "./drawingml";
 import { flatten } from "./plan";
-import type { Capture, WalkNode } from "./types";
+import { pictureArea, textWords } from "./check";
+import type { Capture, WalkNode, WalkPicture } from "./types";
 
 /** The reasons whose slides are walked: code that draws the slide (a component of the
  *  deck's own, an MDX slide, motion). Plugins and animated code keep their pictures. */
@@ -31,12 +32,14 @@ export function nodeIds(nodes: readonly WalkNode[], prefix = "walk."): Map<WalkN
   return out;
 }
 
-/** A picture's reason in the report: every chart is `chart`; anything else the format
- *  cannot hold is the rule that sent it to a picture. */
+/** A picture's reason in the report: every chart is `chart`; a picture the self-check made
+ *  is `self-check`; anything else is the rule that sent it to a picture: a kind the file
+ *  cannot hold (`rule:filter`), or a kind the rules send to a picture first, by the feature
+ *  that decided (`rule:text-italic` for `rule:text/italic`). */
 export function pictureReason(why: string): PictureReason {
   if (why === "chart") return "chart";
   if (why === "self-check") return "self-check";
-  const kind = why.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "element";
+  const kind = why.replace(/^rule:/, "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "element";
   return `rule:${kind}`;
 }
 
@@ -56,7 +59,14 @@ const DETAIL: Record<string, string> = {
   "background-image": "a box with a picture or layered background",
   radius: "a box with uneven corners",
   replaced: "a picture, canvas or video element",
+  "self-check": "drew differently from the slide in the export's own check",
 };
+
+/** A picture's detail in words. */
+function detailOf(why: string): string {
+  if (why.startsWith("rule:")) return `a kind of element known to draw differently in other applications (${why.slice(5)})`;
+  return DETAIL[why.split(":")[0]!] ?? `an element the file cannot hold (${why})`;
+}
 
 const wordCount = (s: string): number => s.split(/\s+/).filter(Boolean).length;
 
@@ -73,32 +83,31 @@ function wordsUnder(cap: Capture, el: number): number {
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
-/** The report of a drawn slide: the share of it that is native and each picture. */
-export function walkReport(nodes: readonly WalkNode[], cap: Capture): WalkReport {
-  const all = flatten(nodes);
+/** The report of a drawn slide: the share of it that is native and each picture. `initial`:
+ *  the walk's plan before the self-check turned anything into a picture (the same as `nodes`
+ *  when it turned nothing). Words: words in native text boxes over those of the plan's text
+ *  boxes and of what its pictures of whole elements hold (charts left out on both sides).
+ *  Shapes: native shapes over the plan's shapes and its pictures of a box's own drawing.
+ *  Area: the share of the slide no picture covers. */
+export function walkReport(nodes: readonly WalkNode[], cap: Capture, initial: readonly WalkNode[] = nodes): WalkReport {
   const ids = nodeIds(nodes);
-  const native = all.reduce((n, x) => n + (x.kind === "text" ? wordCount(x.paragraphs.map((p) => p.runs.map((r) => r.text).join("")).join(" ")) : 0), 0);
-  let pictured = 0;
-  let pictureShapes = 0;
-  const pictures: WalkReport["pictures"] = [];
-  const cells = new Set<number>();
-  for (const n of all) {
-    if (n.kind !== "picture") continue;
-    const reason = pictureReason(n.why);
-    pictures.push({ item: ids.get(n) ?? "", reason, detail: DETAIL[n.why.split(":")[0]!] ?? `an element the file cannot hold (${n.why})` });
-    // Words inside a chart are the chart's; they are not counted on either side.
-    if (n.why !== "chart" && n.scope === "tree") pictured += wordsUnder(cap, n.el);
-    if (n.scope === "own") pictureShapes++;
-    for (let y = Math.max(0, Math.floor(n.frame.y / 16)); y < Math.min(45, Math.ceil((n.frame.y + n.frame.h) / 16)); y++) {
-      for (let x = Math.max(0, Math.floor(n.frame.x / 16)); x < Math.min(80, Math.ceil((n.frame.x + n.frame.w) / 16)); x++) cells.add(y * 80 + x);
-    }
-  }
-  const shapes = all.filter((n) => n.kind === "shape").length;
+  const pictures: WalkReport["pictures"] = flatten(nodes)
+    .filter((n): n is WalkPicture => n.kind === "picture")
+    .map((n) => ({ item: ids.get(n) ?? "", reason: pictureReason(n.why), detail: detailOf(n.why) }));
+  // What the plan could not set native at all: words under its pictures of whole elements,
+  // and boxes drawn as pictures of their own.
+  const planned = flatten(initial).filter((n): n is WalkPicture => n.kind === "picture");
+  const pictured = planned.reduce((k, n) => k + (n.why !== "chart" && n.scope === "tree" ? wordsUnder(cap, n.el) : 0), 0);
+  const pictureShapes = planned.filter((n) => n.scope === "own").length;
+  const words = textWords(nodes);
+  const wordsTotal = textWords(initial) + pictured;
+  const shapes = flatten(nodes).filter((n) => n.kind === "shape").length;
+  const shapesTotal = flatten(initial).filter((n) => n.kind === "shape").length + pictureShapes;
   return {
     share: {
-      words: native + pictured ? round2(native / (native + pictured)) : 1,
-      shapes: shapes + pictureShapes ? round2(shapes / (shapes + pictureShapes)) : 1,
-      area: round2(1 - cells.size / (80 * 45)),
+      words: wordsTotal ? round2(words / wordsTotal) : 1,
+      shapes: shapesTotal ? round2(shapes / shapesTotal) : 1,
+      area: round2(1 - pictureArea(nodes)),
     },
     pictures,
   };

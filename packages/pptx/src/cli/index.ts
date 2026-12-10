@@ -13,14 +13,14 @@ import type { DeckModel } from "../model";
 import { countSlides, type PptxReport, type ReportFont } from "../report";
 import { fontIsCommon } from "../source/brand";
 import { DeckSourceError, readDeckSource } from "../source/deck";
-import { deckModel, RendererMissing, type SlideRenderer } from "../source/model";
+import { deckModel, RendererMissing, type SlideRenderer, type WalkSettings } from "../source/model";
 import { finishTrace, type MarkedBuild, type Traced } from "../trace/export";
 
 export { reportLines, type PptxReport } from "../report";
 export type { RenderRequest, Rendered, SlidePage, SlideRenderer } from "../source/model";
 export type { MarkedBuild } from "../trace/export";
 export { readDeckSource, type DeckSource } from "../source/deck";
-export { deckModel } from "../source/model";
+export { deckModel, exportLoop, type WalkSettings } from "../source/model";
 export { applyPlan, planFiles, planImport, readInput, PptxImportError, DECKCRAFT_HINT, findDeckcraft, type ImportOptions, type ImportPlan, type PlannedSlide } from "./import";
 
 /** A failed export, with a stable code, the words for the person and how to fix it. */
@@ -52,6 +52,9 @@ export interface PptxExportOptions {
   /** The deck's in-memory build with some files read as other text, for the tracing of
    *  drawn slides (default: the deck's own build). */
   markedBuild?: MarkedBuild;
+  /** How those slides are walked (for tools that measure the walk): the loop after the plan,
+   *  and a call per walked slide. By default the package's rules and the self-check. */
+  walk?: WalkSettings;
 }
 
 export interface PptxExportResult {
@@ -97,7 +100,7 @@ export async function exportPptx(opts: PptxExportOptions): Promise<PptxExportRes
   }
   let built;
   try {
-    built = await deckModel(source, { renderer: opts.renderer ?? null, walk: !opts.slidePictures, ...(only ? { only } : {}), ...(opts.markedBuild ? { markedBuild: opts.markedBuild } : {}) });
+    built = await deckModel(source, { renderer: opts.renderer ?? null, walk: opts.slidePictures ? false : (opts.walk ?? true), ...(only ? { only } : {}), ...(opts.markedBuild ? { markedBuild: opts.markedBuild } : {}) });
   } catch (e) {
     if (e instanceof RendererMissing) {
       throw new PptxExportError("chromium_missing", e.message, "run `liebstoeckel doctor --install-chromium`, or set LIEBSTOECKEL_CHROMIUM to a Chrome/Chromium binary");

@@ -2,14 +2,17 @@
 // export's capture mode, 1280x720, on a frozen clock), brought to its final state, read into
 // a capture (every element's box and style, every text node's characters by line), and then
 // the pictures the plan asks for, each element drawn alone on a transparent ground at its
-// place, at device scale 2.
+// place, at device scale 2; then, when asked, the rules and the self-check (check.ts). The
+// page draws at the weights the file can state, so the words the walk reads, its pictures
+// and the self-check's render agree with what the file holds.
 //
 // The functions that run in the page are sent to it as source: each one closes over nothing
 // and takes what it needs as its argument. The package itself never launches a browser.
 
 import type { SlidePage, SlideRenderer } from "../source/model";
 import type { Box, Capture, WalkNode } from "./types";
-import { picturesOf } from "./plan";
+import { checkPage, checkSlide, drawPlanned, isolate, unisolate, type LoopLog, type LoopOptions } from "./check";
+import { putEcho, takeEcho } from "./echo";
 
 /** Read the slide shown in the capture stage. Runs in the page: self-contained. */
 export function capturePage(): (Capture & { origin: { x: number; y: number }; k: number }) | null {
@@ -219,25 +222,6 @@ export function layoutSignature(): string {
   return parts.join("|");
 }
 
-/** Show one element alone (with all below it, or its own box only) on a transparent ground. */
-export function isolate(arg: { i: number; scope: "tree" | "own" }): void {
-  document.getElementById("walk-isolate")?.remove();
-  const style = document.createElement("style");
-  style.id = "walk-isolate";
-  const sel = `[data-walk="${arg.i}"]`;
-  style.textContent =
-    "html,body{background:transparent!important}" +
-    "*,*::before,*::after{visibility:hidden!important;transition:none!important}" +
-    (arg.scope === "tree"
-      ? `${sel},${sel} *,${sel}::before,${sel}::after,${sel} *::before,${sel} *::after{visibility:visible!important}`
-      : `${sel}{visibility:visible!important;color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}`);
-  document.head.appendChild(style);
-}
-
-export function unisolate(): void {
-  document.getElementById("walk-isolate")?.remove();
-}
-
 export const settled = (): boolean =>
   document.getAnimations().every((a) => {
     if (a.playState !== "running") return true;
@@ -307,7 +291,13 @@ export async function finalState(page: SlidePage): Promise<void> {
 
 export interface WalkedSlide {
   capture: Capture;
+  /** What the file holds of the slide: the plan, with what the loop turned into pictures. */
   nodes: WalkNode[];
+  /** The plan as the walk made it, before the loop. */
+  initial: WalkNode[];
+  /** What the loop did; null when it did not run. A slide it left at the floor is one
+   *  picture (`loop.floor`), and `nodes` is then the plan. */
+  loop: LoopLog | null;
 }
 
 export interface WalkOptions {
@@ -315,14 +305,19 @@ export interface WalkOptions {
   plan(cap: Capture): WalkNode[];
   /** Another build of the deck to show instead of the renderer's own. */
   html?: string;
+  /** The rules and the self-check (or another measure) after the plan; null or left out:
+   *  the plan as it is. */
+  loop?: LoopOptions | null;
+  /** Called with each slide once it is walked (and checked), in the page it was walked in. */
+  onSlide?(index: number, walked: WalkedSlide, page: SlidePage): Promise<void> | void;
 }
 
 /** Thrown when the renderer cannot show slides to walk them. */
 export class WalkUnavailable extends Error {}
 
 /** Walk slides (0-based) through the renderer: each slide's capture and its plan, with the
- *  pictures the plan asks for drawn. A slide that fails is left out of the result and handed
- *  to `onError` (without one, the failure is thrown). */
+ *  pictures the plan asks for drawn, and the loop run over it when asked. A slide that fails
+ *  is left out of the result and handed to `onError` (without one, the failure is thrown). */
 export async function walkSlides(renderer: SlideRenderer, indices: readonly number[], opts: WalkOptions & { onError?(index: number, e: Error): void }): Promise<Map<number, WalkedSlide>> {
   const out = new Map<number, WalkedSlide>();
   if (!indices.length) return out;
@@ -337,7 +332,9 @@ export async function walkSlides(renderer: SlideRenderer, indices: readonly numb
       indices,
       async (index, page) => {
         try {
-          out.set(index, await walkOne(page, index, opts.plan));
+          const w = await walkOne(page, index, opts);
+          out.set(index, w);
+          await opts.onSlide?.(index, w, page);
         } catch (e) {
           fail(index, e);
         }
@@ -352,20 +349,50 @@ export async function walkSlides(renderer: SlideRenderer, indices: readonly numb
   return out;
 }
 
-/** One slide shown in the page: its final state, its capture, its plan and pictures. */
-async function walkOne(page: SlidePage, index: number, plan: (cap: Capture) => WalkNode[]): Promise<WalkedSlide> {
+/** Set every element's weight to one the file can state (600 and up as 700, the rest as
+ *  400), now and as the page changes, and turn off optical sizing and figure styles, which a
+ *  file cannot state either: what the walk reads, its pictures and the slide's render are then
+ *  what the file can hold. Runs in the page: self-contained. */
+export function formatWeights(): boolean {
+  if (document.getElementById("walk-weights")) return false;
+  const style = document.createElement("style");
+  style.id = "walk-weights";
+  style.textContent = "*,*::before,*::after{font-optical-sizing:none!important;font-variant-numeric:normal!important}";
+  document.head.appendChild(style);
+  const fix = () => {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
+      const w = Number(getComputedStyle(el).fontWeight);
+      if (!w || w === 400 || w === 700) continue;
+      el.style.setProperty("font-weight", w >= 600 ? "700" : "400", "important");
+    }
+  };
+  let queued = false;
+  fix();
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      fix();
+    });
+  }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+  return true;
+}
+
+/** One slide shown in the page: at the weights the file can state, its final state, its
+ *  capture, its plan and pictures, and the loop. */
+async function walkOne(page: SlidePage, index: number, opts: WalkOptions): Promise<WalkedSlide> {
+  await page.evaluate(formatWeights);
   await finalState(page);
   const cap = await page.evaluate(capturePage);
   if (!cap) throw new Error(`slide ${index + 1}: no slide frame in the capture stage`);
   const capture: Capture = { els: cap.els, inline: cap.inline };
-  const nodes = plan(capture);
-  for (const pic of picturesOf(nodes)) {
-    if (pic.frame.w <= 0 || pic.frame.h <= 0) continue;
-    await page.evaluate(isolate, { i: pic.el, scope: pic.scope });
-    pic.png = await page.screenshot({ transparent: true, clip: clipOf(pic.frame, cap) });
-    await page.evaluate(unisolate);
-  }
-  return { capture, nodes };
+  const initial = opts.plan(capture);
+  const at = checkPage(page, cap);
+  await drawPlanned(initial, at.draw);
+  if (!opts.loop) return { capture, nodes: initial, initial, loop: null };
+  const r = await checkSlide(index, capture, initial, at, opts.loop);
+  return { capture, nodes: r.nodes ?? initial, initial, loop: r.log };
 }
 
 /** A frame on the slide (canvas pixels) as a clip of the viewport (CSS pixels). */
@@ -374,4 +401,4 @@ export function clipOf(frame: Box, at: { origin: { x: number; y: number }; k: nu
 }
 
 /** The functions the walk runs in the page, for the check that each is self-contained. */
-export const IN_PAGE = { capturePage, layoutSignature, isolate, unisolate, settled, relayoutSvg, finishAnimations } as const;
+export const IN_PAGE = { capturePage, layoutSignature, isolate, unisolate, settled, relayoutSvg, finishAnimations, formatWeights, putEcho, takeEcho } as const;

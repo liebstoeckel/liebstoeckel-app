@@ -1,0 +1,243 @@
+{
+  "corpus": {
+    "decks": [
+      "presentations/backdrop-demo",
+      "presentations/demo",
+      "presentations/hero-story",
+      "presentations/poll-demo",
+      "presentations/registry-demo",
+      "presentations/step-lab",
+      "presentations/the-room",
+      "presentations/visx-showcase"
+    ],
+    "slides": 32,
+    "threshold": 0.015
+  },
+  "rules": [
+    {
+      "feature": "group",
+      "rule": "native",
+      "native": 36,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape",
+      "rule": "native",
+      "native": 115,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/fill:none",
+      "rule": "native",
+      "native": 2,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/fill:solid",
+      "rule": "native",
+      "native": 113,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/geom:ellipse",
+      "rule": "native",
+      "native": 3,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/geom:path",
+      "rule": "native",
+      "native": 42,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/geom:rect",
+      "rule": "native",
+      "native": 27,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/geom:roundRect",
+      "rule": "native",
+      "native": 43,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/stroke",
+      "rule": "native",
+      "native": 75,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "shape/translucent",
+      "rule": "native",
+      "native": 75,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text",
+      "rule": "native",
+      "native": 157,
+      "picture": 5,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/align:ctr",
+      "rule": "native",
+      "native": 9,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/bold",
+      "rule": "native",
+      "native": 32,
+      "picture": 4,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/bullets",
+      "rule": "native",
+      "native": 2,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/caps",
+      "rule": "native",
+      "native": 40,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/font:Fraunces",
+      "rule": "native",
+      "native": 12,
+      "picture": 4,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/font:Hanken Grotesk",
+      "rule": "native",
+      "native": 23,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/font:JetBrains Mono",
+      "rule": "native",
+      "native": 80,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/font:Schibsted Grotesk",
+      "rule": "native",
+      "native": 46,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/font:ui-monospace",
+      "rule": "native",
+      "native": 3,
+      "picture": 1,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/italic",
+      "rule": "native",
+      "native": 0,
+      "picture": 4,
+      "absorbed": 0,
+      "floor": 0,
+      "override": "checked in PowerPoint: the italic display titles keep their spacing, wrapping and width there"
+    },
+    {
+      "feature": "text/lines",
+      "rule": "native",
+      "native": 25,
+      "picture": 3,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/size:16-31",
+      "rule": "native",
+      "native": 55,
+      "picture": 1,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/size:32-63",
+      "rule": "native",
+      "native": 15,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/size:64+",
+      "rule": "native",
+      "native": 16,
+      "picture": 4,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/size:lt16",
+      "rule": "native",
+      "native": 71,
+      "picture": 0,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/spacing",
+      "rule": "native",
+      "native": 62,
+      "picture": 4,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/translucent",
+      "rule": "native",
+      "native": 7,
+      "picture": 1,
+      "absorbed": 0,
+      "floor": 0
+    }
+  ]
+}

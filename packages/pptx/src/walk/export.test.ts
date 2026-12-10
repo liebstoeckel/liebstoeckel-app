@@ -13,9 +13,14 @@ import { slideState } from "../state";
 import { capturePage, IN_PAGE, layoutSignature, relayoutSvg, settled } from "./capture";
 import { nodeIds, pictureReason, walkReport } from "./export";
 import { planSlide } from "./plan";
+import { putEcho, takeEcho } from "./echo";
+import { writePng } from "../import/png";
 import type { Capture } from "./types";
 
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+/** The slide as a page draws it at device scale 2: one flat colour (the self-check's render
+ *  and its echo agree, so the loop turns nothing). */
+const SLIDE = writePng({ width: 2560, height: 1440, channels: 3, data: new Uint8Array(2560 * 1440 * 3).fill(40) });
 const fixture = async (name: string): Promise<Capture> => Bun.file(join(import.meta.dir, "fixtures", `${name}.json`)).json();
 
 let root: string;
@@ -46,10 +51,24 @@ function deck(name: string, slides: Record<string, string>): string {
   return dir;
 }
 
+/** The slide at device scale 2 with a box of another colour (canvas pixels). */
+function slideWith(box: { x: number; y: number; w: number; h: number }): Uint8Array {
+  const data = new Uint8Array(2560 * 1440 * 3).fill(40);
+  for (let y = box.y * 2; y < (box.y + box.h) * 2; y++) for (let x = box.x * 2; x < (box.x + box.w) * 2; x++) data.set([250, 200, 20], (y * 2560 + x) * 3);
+  return writePng({ width: 2560, height: 1440, channels: 3, data });
+}
+
+/** How the self-check's echo of the file comes out: the slide drawn differently (a PNG), or
+ *  the same as the slide (null). */
+type Echo = (html: string) => Uint8Array | null;
+
 /** A page that answers the walk's in-page functions with a captured slide. */
-function fakePage(c: Capture, shots: Array<{ clip?: unknown; transparent?: boolean }>): SlidePage {
+function fakePage(c: Capture, shots: Array<{ clip?: unknown; transparent?: boolean }>, echo: Echo = () => null): SlidePage {
+  let shown: Uint8Array | null = null;
   return {
-    async evaluate(fn) {
+    async evaluate(fn, arg) {
+      if (fn === (putEcho as unknown)) shown = echo((arg as { html: string }).html);
+      if (fn === (takeEcho as unknown)) shown = null;
       if (fn === (capturePage as unknown)) return { ...c, origin: { x: 0, y: 0 }, k: 1 } as never;
       if (fn === (settled as unknown)) return true as never;
       if (fn === (layoutSignature as unknown)) return "still" as never;
@@ -58,7 +77,7 @@ function fakePage(c: Capture, shots: Array<{ clip?: unknown; transparent?: boole
     },
     async screenshot(o = {}) {
       shots.push(o);
-      return PNG;
+      return o.transparent ? PNG : (shown ?? SLIDE);
     },
     wait: async () => {},
     advance: async () => {},
@@ -66,7 +85,7 @@ function fakePage(c: Capture, shots: Array<{ clip?: unknown; transparent?: boole
 }
 
 /** A renderer that draws every picture asked for as a tiny PNG and shows every slide as the capture. */
-function fakeRenderer(c: Capture): SlideRenderer & { asked: number[]; visited: number[]; shots: Array<{ clip?: unknown; transparent?: boolean }> } {
+function fakeRenderer(c: Capture, echo?: Echo): SlideRenderer & { asked: number[]; visited: number[]; shots: Array<{ clip?: unknown; transparent?: boolean }> } {
   const asked: number[] = [];
   const visited: number[] = [];
   const shots: Array<{ clip?: unknown; transparent?: boolean }> = [];
@@ -82,7 +101,7 @@ function fakeRenderer(c: Capture): SlideRenderer & { asked: number[]; visited: n
     async visit(indices, fn) {
       for (const i of indices) {
         visited.push(i);
-        await fn(i, fakePage(c, shots));
+        await fn(i, fakePage(c, shots, echo));
       }
     },
   };
@@ -113,9 +132,10 @@ describe("the walk in the export", () => {
     expect(s.walk!.pictures.every((p) => isPictureReason(p.reason) && /^walk\.[tspg]\d+(\.[tspg]\d+)*$/.test(p.item))).toBe(true);
     expect(s.walk!.pictures.some((p) => p.reason === "chart")).toBe(true);
     expect(report.slides[2]).toMatchObject({ became: "picture", carried: [{ part: "slide", reason: "plugin" }] });
-    // Pictures of single elements on a transparent ground.
-    expect(renderer.shots.length).toBeGreaterThan(0);
-    expect(renderer.shots.every((o) => o.transparent && o.clip)).toBe(true);
+    // Pictures of single elements on a transparent ground; the self-check's two renders of
+    // the whole slide (its own drawing and the echo of what the file holds).
+    expect(renderer.shots.filter((o) => o.transparent && o.clip).length).toBeGreaterThan(0);
+    expect(renderer.shots.filter((o) => !o.transparent)).toEqual([{ clip: { x: 0, y: 0, width: 1280, height: 720 } }, { clip: { x: 0, y: 0, width: 1280, height: 720 } }]);
 
     const xml = manifestOf(bytes);
     expect(xml).toContain('<lst:carried walk="1" why="drawn by the slide&apos;s own code" file="slides/02-custom.tsx"');
@@ -233,12 +253,50 @@ describe("the walk's report pieces", () => {
   });
 });
 
+describe("the self-check in the export", () => {
+  test("words drawn differently become a picture of their own, reported as self-check", async () => {
+    const dir = deck("checked", { "01-custom.tsx": CUSTOM });
+    // The headline draws differently while the file holds it as words.
+    const renderer = fakeRenderer(cap, (html) => (html.includes("A strong quarter") ? slideWith({ x: 96, y: 191, w: 686, h: 63 }) : null));
+    const { report } = await exportPptx({ dir, out: join(root, "checked.pptx"), renderer });
+    const s = report.slides[0]!;
+    expect(s.became).toBe("drawn");
+    const checked = s.walk!.pictures.filter((p) => p.reason === "self-check");
+    expect(checked).toHaveLength(1);
+    expect(checked[0]!.item).toMatch(/^walk\.p\d+$/);
+    expect(checked[0]!.detail).toBe("drew differently from the slide in the export's own check");
+    expect(s.walk!.share.words).toBeLessThan(1);
+    expect(s.walk!.share.words).toBeGreaterThan(0.5);
+    expect(reportLines(report)[1]).toBe("   slide 1: drawn, 1 picture (self-check), 70% of words native");
+  });
+
+  test("a difference nothing native explains leaves the whole slide one picture (walk-floor)", async () => {
+    const dir = deck("floored", { "01-custom.tsx": CUSTOM });
+    const renderer = fakeRenderer(cap, () => slideWith({ x: 1000, y: 600, w: 270, h: 110 }));
+    const { report } = await exportPptx({ dir, out: join(root, "floored.pptx"), renderer });
+    expect(report.slides[0]).toMatchObject({ became: "picture", carried: [{ part: "slide", reason: "walk-floor" }] });
+    expect(report.slides[0]!.carried[0]!.detail).toContain("the export's own check");
+    expect(report.slides[0]!.walk).toBeUndefined();
+    expect(renderer.asked).toEqual([0]);
+    expect(reportLines(report).join("\n")).toContain("slide 1: one picture (walk-floor)");
+  });
+
+  test("the rules the package ships send nothing to a picture once text/italic is native", async () => {
+    const dir = deck("ruled", { "01-custom.tsx": CUSTOM });
+    const { report } = await exportPptx({ dir, out: join(root, "ruled.pptx"), renderer: fakeRenderer(cap) });
+    expect(report.slides[0]!.walk!.pictures.every((p) => p.reason === "chart")).toBe(true);
+  });
+});
+
 describe("the functions that run in the page", () => {
   // They are sent as source: each must stand on its own, with nothing from this module.
   test("each one runs from its source alone", () => {
-    const doc = { querySelector: () => null, getElementById: () => null, getAnimations: () => [], head: { appendChild() {} }, createElement: () => ({ remove() {} }) };
+    const doc = { querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, getAnimations: () => [], head: { appendChild() {} }, body: { appendChild() {} }, fonts: { ready: Promise.resolve() }, createElement: () => ({ remove() {}, style: {}, querySelectorAll: () => [] }) };
+    class Observer {
+      observe() {}
+    }
     for (const [name, fn] of Object.entries(IN_PAGE)) {
-      const fresh = new Function("document", `"use strict"; return (${fn.toString()});`)(doc) as (arg?: unknown) => unknown;
+      const fresh = new Function("document", "MutationObserver", `"use strict"; return (${fn.toString()});`)(doc, Observer) as (arg?: unknown) => unknown;
       expect(() => fresh({ i: 1, scope: "tree" }), name).not.toThrow();
     }
   });
