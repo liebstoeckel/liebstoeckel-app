@@ -20,3 +20,5 @@ export { LOCAL, bunfigProblems, isScaffoldBunPlugin, BUN_PLUGIN_WAY_OUT, type Pr
 export { stampGenerator, bundledEngineVersion, deckPluginWarnings } from "./stamp.ts";
 export { stripDevMode } from "./core/html.ts";
 export { buildDeckWith, type BuildWithOptions } from "./with.ts";
+export { mdxTextSpans } from "./core/mdx.ts";
+export type { MdxTextSpan } from "./core/stamps.ts";

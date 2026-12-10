@@ -3,7 +3,7 @@ import { esbuild } from "../esbuild-native.ts";
 import { buildDeck, DeckBuildError } from "./build.ts";
 import { MemoryFiles } from "./files.ts";
 import { newLoadContext, loadModule } from "./load.ts";
-import { compileMdx } from "./mdx.ts";
+import { compileMdx, mdxTextSpans } from "./mdx.ts";
 import { Resolver } from "./resolve.ts";
 import { hasStamps } from "./stamps.ts";
 
@@ -71,6 +71,34 @@ describe("edit stamps", () => {
     expect(String((await buildDeck({ files, esbuild, html: "/deck/index.html" }).catch((e) => e)).message)).toContain("edit stamps");
     files.write("/deck/main.ts", 'document.body.textContent = "fine";\n');
     expect((await buildDeck({ files, esbuild, html: "/deck/index.html" })).html).toContain("fine");
+  });
+
+  test("a page asked for with stamps carries them, for reading only; the deck's own MDX is stamped", async () => {
+    const files = new MemoryFiles();
+    files.write("/deck/index.html", '<!doctype html><html><head></head><body><script type="module" src="./main.ts"></script></body></html>');
+    files.write("/deck/main.ts", 'import S from "./slides/a.mdx";\nconsole.log(S);\n');
+    files.write("/deck/slides/a.mdx", "# Hello *deck*\n");
+    files.write("/deck/node_modules/react/package.json", '{"name":"react","main":"index.js"}');
+    files.write("/deck/node_modules/react/index.js", "export const x = 1;\n");
+    files.write("/deck/node_modules/react/jsx-runtime.js", "export const jsx = () => null, jsxs = () => null, Fragment = 0;\n");
+    files.write("/deck/node_modules/@mdx-js/react/package.json", '{"name":"@mdx-js/react","main":"index.js"}');
+    files.write("/deck/node_modules/@mdx-js/react/index.js", "export const useMDXComponents = () => ({});\n");
+    const stamped = await buildDeck({ files, esbuild, html: "/deck/index.html", editStamps: true });
+    expect(stamped.js).toContain("slides/a.mdx|2,8,1");
+    // Without asking, the same deck builds without them.
+    expect(hasStamps((await buildDeck({ files, esbuild, html: "/deck/index.html" })).js)).toBe(false);
+  });
+
+  test("an MDX file's stamped text nodes, as the compile reads them", async () => {
+    const spans = await mdxTextSpans(SOURCE, "slides/a.mdx");
+    expect(spans.filter((s) => s.exact).map((s) => SOURCE.slice(s.from!, s.to!))).toEqual(spans.filter((s) => s.exact).map((s) => s.value));
+    expect(spans.map((s) => s.value)).toContain("Hello ");
+    expect(spans.map((s) => s.value)).toContain("deck");
+    const two = spans.find((s) => s.value === "Two & three")!;
+    expect(two.exact).toBe(false);
+    expect(SOURCE.slice(two.from!, two.to!)).toBe("Two &amp; three");
+    // Code is not among them.
+    expect(spans.map((s) => s.value).join("|")).not.toContain("const");
   });
 
   test("only whole stamp names count: an attribute that starts like one builds", async () => {

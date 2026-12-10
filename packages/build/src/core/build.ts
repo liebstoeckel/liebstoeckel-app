@@ -21,6 +21,9 @@ export interface DeckBuildOptions {
   minify?: boolean;
   /** Resolver settings (the hosted profile's redirect rule). */
   resolver?: ResolverOptions;
+  /** Stamp the deck's own MDX with where its text sits (see stamps.ts), for a page a tool
+   *  reads in memory and never ships. Without it, output that carries stamps is refused. */
+  editStamps?: boolean;
 }
 
 /** One problem esbuild or a load step reported, with its place when known. */
@@ -139,6 +142,7 @@ export async function buildDeck(opts: DeckBuildOptions): Promise<DeckBuildResult
   const resolver = new Resolver(opts.files, opts.resolver);
   const ctx: LoadContext = newLoadContext(opts.files, resolver, "production");
   ctx.deck = deckDir;
+  if (opts.editStamps) ctx.editStamps = true;
   const sources = new Map<string, string>();
   const notices = new Map<string, Notice>();
   ctx.onSource = (path, text) => sources.set(path, text);
@@ -174,7 +178,7 @@ export async function buildDeck(opts: DeckBuildOptions): Promise<DeckBuildResult
     .map((k) => k.slice(NS.length + 1))
     .sort();
   // Edit stamps belong to an editor's preview; a built deck never carries them.
-  if (hasStamps(js)) throw new DeckBuildError([{ text: STAMPED_OUTPUT }]);
+  if (!opts.editStamps && hasStamps(js)) throw new DeckBuildError([{ text: STAMPED_OUTPUT }]);
   const html = inlineHtml(htmlText, js.trimEnd(), css.trimEnd());
   return {
     html,

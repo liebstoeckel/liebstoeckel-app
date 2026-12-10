@@ -15,6 +15,10 @@ export interface BuildWithOptions {
   overrides?: ReadonlyMap<string, string>;
   /** Minify the bundle (default true). */
   minify?: boolean;
+  /** Stamp the deck's own MDX with where each text node sits in its file (the edit stamps
+   *  a dev server adds), so a reading of the page can map its words back to the source.
+   *  The page is for reading only: a stamped page is never a deck to ship. */
+  stamps?: boolean;
 }
 
 /** The deck's built page (one self-contained HTML string) with `overrides` in place of
@@ -37,6 +41,6 @@ export async function buildDeckWith(dir: string, opts: BuildWithOptions = {}): P
   };
   const html = tree.disk.virtual(resolve(dir, "index.html"));
   if (html === null) throw new Error(`${dir} has no index.html inside the project`);
-  const result = await buildDeck({ files, esbuild, html, minify: opts.minify ?? true, resolver: tree.resolver });
+  const result = await buildDeck({ files, esbuild, html, minify: opts.minify ?? true, resolver: tree.resolver, ...(opts.stamps ? { editStamps: true } : {}) });
   return result.html;
 }

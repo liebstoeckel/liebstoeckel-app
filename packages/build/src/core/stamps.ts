@@ -52,10 +52,22 @@ function setAttr(node: HNode, name: string, value: string): void {
 
 const isCode = (node: HNode) => node.type === "element" && (node.tagName === "code" || node.tagName === "pre");
 
-/** The rehype plugin: `source` is the file as compiled, `file` its deck-relative path. */
-export function rehypeEditStamps(opts: { source: string; file: string }) {
+/** One stamped text node of an MDX file: its range in the source (null for a text node
+ *  the compiler made up, stamped `-`), whether the source is its text verbatim, and its
+ *  text as it renders. */
+export interface MdxTextSpan {
+  from: number | null;
+  to: number | null;
+  exact: boolean;
+  value: string;
+}
+
+/** The rehype plugin: `source` is the file as compiled, `file` its deck-relative path.
+ *  `collect` is handed every stamped text node, in document order. */
+export function rehypeEditStamps(opts: { source: string; file: string; collect?: (spans: MdxTextSpan[]) => void }) {
   const { source, file } = opts;
   return () => (tree: HNode) => {
+    const spans: MdxTextSpan[] = [];
     for (const child of tree.children ?? []) {
       if (!STAMPABLE.has(child.type) || isCode(child)) continue;
       const r = range(child);
@@ -75,8 +87,12 @@ export function rehypeEditStamps(opts: { source: string; file: string }) {
           .filter((k) => k.type === "text")
           .map((k) => {
             const r = range(k);
-            if (!r) return "-";
+            if (!r) {
+              spans.push({ from: null, to: null, exact: false, value: k.value ?? "" });
+              return "-";
+            }
             const exact = source.slice(r[0], r[1]) === k.value ? 1 : 0;
+            spans.push({ from: r[0], to: r[1], exact: exact === 1, value: k.value ?? "" });
             return `${r[0]},${r[1]},${exact}`;
           });
         setAttr(node, STAMP_TEXT, `${file}|${entries.join(";")}`);
@@ -84,6 +100,7 @@ export function rehypeEditStamps(opts: { source: string; file: string }) {
       kids.forEach(walk);
     };
     walk(tree);
+    opts.collect?.(spans);
   };
 }
 
