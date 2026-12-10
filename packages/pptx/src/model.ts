@@ -416,8 +416,10 @@ export interface SlideModel {
    *  and `number`, the slide's own slide-number field of another application's file (it
    *  shows its layout's slide number there), kept as it was so it goes back as it came. */
   slideXml?: { bg?: CarriedPart; transition?: CarriedPart; timing?: CarriedPart; number?: CarriedPart };
-  /** A slide outside the core: shown as its picture, its source carried in the manifest. */
-  carried?: { picture: Picture | null; why: string; source?: CarriedSource };
+  /** A slide outside the core: shown as its picture, its source carried in the manifest.
+   *  `walked`: a slide drawn by its own code that left as what the browser draws (its items
+   *  are that, there is no picture of the whole slide); the source is carried all the same. */
+  carried?: { picture: Picture | null; why: string; source?: CarriedSource; walked?: boolean };
 }
 
 /** A carried slide's source as the manifest keeps it. Untrusted on the way in: see

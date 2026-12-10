@@ -22,7 +22,7 @@ async function exportPptxCommand(target: string, out: string | undefined, args: 
     },
   });
   try {
-    const result = await withLogToStderr(json, () => exportPptx({ dir, ...(out ? { out } : {}), ...(args.slides ? { slides: slideSpec(args.slides)! } : {}), renderer }));
+    const result = await withLogToStderr(json, () => exportPptx({ dir, ...(out ? { out } : {}), ...(args.slides ? { slides: slideSpec(args.slides)! } : {}), ...(args["slide-pictures"] ? { slidePictures: true } : {}), renderer }));
     if (drew) process.stderr.write("\n");
     if (json) console.log(JSON.stringify(result.report));
     else for (const line of reportLines(result.report)) console.log(line);

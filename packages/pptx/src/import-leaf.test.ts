@@ -21,6 +21,11 @@ const imports = (file: string) => new Bun.Transpiler({ loader: file.endsWith("x"
 
 function outsideRule(specifier: string): boolean {
   if (specifier === "@liebstoeckel/cli" || specifier.startsWith("@liebstoeckel/cli/")) return true;
+  // The package never launches a browser (the export hands it a renderer), never reaches
+  // into the private bench, and uses other packages only through their public entries.
+  if (/^(playwright|playwright-core)(\/|$)/.test(specifier)) return true;
+  if (/(^|\/)scripts\//.test(specifier)) return true;
+  if (/^@liebstoeckel\/[^/]+\/src\//.test(specifier)) return true;
   return specifier.startsWith("@liebstoeckel/dev-server") && specifier !== "@liebstoeckel/dev-server/edit";
 }
 
@@ -42,6 +47,11 @@ function graph(entry: string): string[] {
 }
 
 describe("the package's imports", () => {
+  test("the rule refuses a browser driver, the bench and deep paths", () => {
+    for (const s of ["playwright-core", "playwright", "playwright/test", "../../../scripts/pptx-bench/walk/plan", "@liebstoeckel/build/src/core/build.ts"]) expect(outsideRule(s)).toBe(true);
+    for (const s of ["@liebstoeckel/build", "@liebstoeckel/dev-server/edit", "./walk/plan"]) expect(outsideRule(s)).toBe(false);
+  });
+
   test("never the CLI, and of the dev server only its source reader", () => {
     const hits = sources(SRC).flatMap((file) => imports(file).filter(outsideRule).map((s) => `${file}: ${s}`));
     expect(hits).toEqual([]);

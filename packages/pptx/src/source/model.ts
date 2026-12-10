@@ -19,6 +19,9 @@ import { layerItems, layerOnlySlide, layoutLayer } from "./layer";
 import { readKeptDeck, restoreKept } from "../carried";
 import { layoutModel, layoutSlide, partOffsets } from "./layouts";
 import { notesText } from "./text";
+import { walkSlides } from "../walk/capture";
+import { drawnSlide, walkable, walkReport } from "../walk/export";
+import { planSlide } from "../walk/plan";
 
 /** What a renderer draws for one slide: the slide as it shows, and the backdrop alone; and
  *  where it measures the slide's layout parts. */
@@ -38,11 +41,26 @@ export interface Rendered {
   parts?: Record<string, { y: number; h: number }>;
 }
 
+/** A slide shown in the browser, handed to a visitor: functions run in the page (each one
+ *  self-contained, it is sent as source), pictures of the viewport or a part of it at device
+ *  scale 2, and two ways to wait: real time, or the page's own frozen clock. */
+export interface SlidePage {
+  evaluate<A, R>(fn: (arg: A) => R, arg?: A): Promise<Awaited<R>>;
+  /** A PNG; `clip` in CSS pixels of the 1280x720 viewport, `transparent` leaves out the ground. */
+  screenshot(opts?: { clip?: { x: number; y: number; width: number; height: number }; transparent?: boolean }): Promise<Uint8Array>;
+  wait(ms: number): Promise<void>;
+  advance(ms: number): Promise<void>;
+}
+
 /** Draws slides of the deck as 1280x720 PNGs (the PNG export does, in headless Chromium). */
 export interface SlideRenderer {
   render(requests: readonly RenderRequest[]): Promise<Map<number, Rendered>>;
   /** How many slides the deck shows (for a deck whose slide list cannot be read). */
   count(): Promise<number>;
+  /** Show each slide (0-based) in turn, once it is ready, and hand it to `fn`; one browser
+   *  per call. `html`: draw another build of the deck instead. Without it, slides drawn by
+   *  their own code leave as pictures. */
+  visit?(indices: readonly number[], fn: (index: number, page: SlidePage) => Promise<void>, opts?: { html?: string }): Promise<void>;
 }
 
 /** A slide as the export plans it, before any picture is drawn. */
@@ -192,7 +210,7 @@ const png = (data: Uint8Array): Picture => ({ contentType: "image/png", data });
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** The deck model of a deck folder. `only`: the 0-based slides to keep (`--slides`). */
-export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRenderer | null; only?: readonly number[] } = {}): Promise<ModelResult> {
+export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRenderer | null; only?: readonly number[]; walk?: boolean } = {}): Promise<ModelResult> {
   const warnings: ReportWarning[] = [];
   const theme = deck.brand.theme ?? defaultTheme;
   if (!deck.brand.theme) warnings.push({ code: "brand-unknown", message: `the brand "${deck.brand.name}" was not found; the file uses the ${defaultTheme.name} brand` });
@@ -220,6 +238,26 @@ export async function deckModel(deck: DeckSource, opts: { renderer?: SlideRender
     const t = own ? transitionOfDeck(own) : deckWide;
     if (t.model) p.model.transition = t.model;
     if (own && t.dropped) warnings.push({ code: "dropped", slide: p.report.n, message: `the slide's transition is left out: ${t.dropped}; it cuts in` });
+  }
+
+  // Slides drawn by their own code leave as what the browser draws (walked), where the
+  // renderer can show them; one that cannot be walked is the whole slide as one picture.
+  if (opts.walk && opts.renderer?.visit) {
+    const targets = planned.filter((p) => p.needsPicture && p.model.carried && walkable(p.report.carried));
+    if (targets.length) {
+      const failed = new Map<number, string>();
+      const walked = await walkSlides(opts.renderer, targets.map((p) => p.source.index), { plan: planSlide, onError: (index, e) => failed.set(index, e.message.split("\n")[0] ?? "") });
+      for (const p of targets) {
+        const w = walked.get(p.source.index);
+        if (!w) {
+          p.report.carried = [{ part: "slide", reason: "walk-floor", detail: `it could not be drawn as text and shapes${failed.get(p.source.index) ? ` (${failed.get(p.source.index)})` : ""}, so it is one picture` }];
+          continue;
+        }
+        p.model = drawnSlide(p.model, w.nodes, brand);
+        p.report = { ...p.report, became: "drawn", carried: [], walk: walkReport(w.nodes, w.capture) };
+        p.needsPicture = false;
+      }
+    }
   }
 
   // Pictures: every carried slide, the backdrop once (unless it is the brand's ground

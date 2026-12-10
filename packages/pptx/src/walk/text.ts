@@ -4,8 +4,8 @@
 // (so the file breaks its lines where the slide does, whatever its own text engine would do);
 // a `<br>` is a line break too. Whitespace collapses as CSS collapses it.
 
-import type { Box, CapTextSeg, CapTextStyle, WalkRun } from "./types.ts";
-import { parseColor } from "./css.ts";
+import type { Box, CapTextSeg, CapTextStyle, WalkRun } from "./types";
+import { parseColor } from "./css";
 
 /** One piece of a block's inline content, in document order. */
 export type InlinePiece = { kind: "text"; segs: CapTextSeg[]; style: CapTextStyle; href?: string } | { kind: "br" };

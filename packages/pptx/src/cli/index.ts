@@ -7,13 +7,16 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { writePptx } from "../write/deck";
+import { readPptx } from "../read/deck";
+import { slideState } from "../state";
+import type { DeckModel } from "../model";
 import { countSlides, type PptxReport, type ReportFont } from "../report";
 import { fontIsCommon } from "../source/brand";
 import { DeckSourceError, readDeckSource } from "../source/deck";
 import { deckModel, RendererMissing, type SlideRenderer } from "../source/model";
 
 export { reportLines, type PptxReport } from "../report";
-export type { RenderRequest, Rendered, SlideRenderer } from "../source/model";
+export type { RenderRequest, Rendered, SlidePage, SlideRenderer } from "../source/model";
 export { readDeckSource, type DeckSource } from "../source/deck";
 export { deckModel } from "../source/model";
 export { applyPlan, planFiles, planImport, readInput, PptxImportError, DECKCRAFT_HINT, findDeckcraft, type ImportOptions, type ImportPlan, type PlannedSlide } from "./import";
@@ -37,14 +40,30 @@ export interface PptxExportOptions {
   /** 0-based slides to keep, in deck order (default: every slide), or a function of the
    *  deck's slide count giving them (for a `--slides` spec with open ranges). */
   slides?: readonly number[] | ((count: number) => number[]);
-  /** Draws carried slides and the backdrop; null when no Chromium is available. */
+  /** Draws carried slides and the backdrop, and shows slides drawn by their own code to
+   *  walk them; null when no Chromium is available. */
   renderer?: SlideRenderer | null;
+  /** Slides drawn by their own code as one picture each, as before (`--slide-pictures`);
+   *  by default they leave as what the browser draws (text boxes, shapes, pictures of
+   *  single elements). */
+  slidePictures?: boolean;
 }
 
 export interface PptxExportResult {
   file: string;
   bytes: Uint8Array;
   report: PptxReport;
+}
+
+/** The file of a deck model. A drawn slide's items go out as elements written as they are,
+ *  so the state its manifest records (what an import compares against) is what a reader
+ *  reads back of it: the file is written, read back, and written again with those states. */
+export function writeDeck(deck: DeckModel): Uint8Array {
+  const first = writePptx(deck).bytes;
+  const drawn = new Set(deck.slides.filter((s) => s.carried?.walked).map((s) => s.id));
+  if (!drawn.size) return first;
+  const states = new Map(readPptx(first).deck.slides.filter((s) => drawn.has(s.id)).map((s) => [s.id, slideState(s)] as const));
+  return writePptx(deck, { states }).bytes;
 }
 
 /** Whether a path names a built deck rather than its source. */
@@ -68,14 +87,14 @@ export async function exportPptx(opts: PptxExportOptions): Promise<PptxExportRes
   }
   let built;
   try {
-    built = await deckModel(source, { renderer: opts.renderer ?? null, ...(only ? { only } : {}) });
+    built = await deckModel(source, { renderer: opts.renderer ?? null, walk: !opts.slidePictures, ...(only ? { only } : {}) });
   } catch (e) {
     if (e instanceof RendererMissing) {
       throw new PptxExportError("chromium_missing", e.message, "run `liebstoeckel doctor --install-chromium`, or set LIEBSTOECKEL_CHROMIUM to a Chrome/Chromium binary");
     }
     throw e;
   }
-  const { bytes } = writePptx(built.deck);
+  const bytes = writeDeck(built.deck);
   const file = resolve(opts.out ?? `${basename(source.dir) || "deck"}.pptx`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, bytes);

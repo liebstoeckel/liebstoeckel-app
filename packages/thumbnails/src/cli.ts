@@ -8,7 +8,7 @@ import type { ExportFormat, ExportPage, ThumbnailFormat } from "./index";
 import { parseSlideRange } from "./export";
 import { CliError, fail, usageError, wantsJson, withLogToStderr } from "./output";
 
-export { chromiumRenderer, type RenderRequest, type Rendered, type SlideRenderer } from "./pptx";
+export { chromiumRenderer, type RenderRequest, type Rendered, type SlidePage, type SlideRenderer } from "./pptx";
 
 // The machine-output contract as this package states it, for the CLI's test that pins it to its own.
 export * as exportOutput from "./output";
@@ -100,6 +100,15 @@ export const PPTX_UNUSED_FLAGS = ["raster", "page-size", "orientation", "margin"
 export function pptxFlagError(args: Record<string, unknown>): CliError | null {
   const given = PPTX_UNUSED_FLAGS.find((f) => args[f] !== undefined && args[f] !== false);
   return given ? usageError(`--${given} has no meaning for a PPTX export`, `leave --${given} out, or export to PNG or PDF instead`) : null;
+}
+
+/** The export options only a PPTX export has a use for. */
+export const PPTX_ONLY_FLAGS = ["slide-pictures"] as const;
+
+/** The first PPTX-only option given to a PNG or PDF export, as a usage error. */
+export function picturesFlagError(args: Record<string, unknown>): CliError | null {
+  const given = PPTX_ONLY_FLAGS.find((f) => args[f] !== undefined && args[f] !== false);
+  return given ? usageError(`--${given} has no meaning for a PNG or PDF export`, `leave --${given} out, or export to PPTX`) : null;
 }
 
 /** A human-friendly base name for output files: a deck's `index.html` borrows its
@@ -202,6 +211,7 @@ export function exportCommandWith(opts: { pptx?: PptxExport } = {}) {
       },
       orientation: { type: "string", description: "PDF: paper orientation (default landscape)", valueHint: "landscape|portrait" },
       margin: { type: "string", description: `PDF: paper margin on every side (default ${DEFAULT_PAPER_MARGIN})`, valueHint: "10mm" },
+      "slide-pictures": { type: "boolean", description: "PPTX: custom slides as one picture each, as before (layout slides stay native)" },
       json: { type: "boolean", description: "machine-readable JSON output (default when piped)" },
     },
     async run({ args }) {
@@ -216,6 +226,8 @@ export function exportCommandWith(opts: { pptx?: PptxExport } = {}) {
           await opts.pptx(target, out, args, json);
           return;
         }
+        const only = picturesFlagError(args);
+        if (only) throw only;
         await exportPicturesCommand(target, out, format, args, json);
       } catch (e) {
         fail(json, exportFailure(e));
@@ -226,7 +238,7 @@ export function exportCommandWith(opts: { pptx?: PptxExport } = {}) {
 
 export const exportCommand = exportCommandWith();
 
-export type ExportArgs = Record<string, unknown> & { slides?: string; scale?: string; width?: string; quality?: string; raster?: boolean; "page-size"?: string; orientation?: string; margin?: string };
+export type ExportArgs = Record<string, unknown> & { slides?: string; scale?: string; width?: string; quality?: string; raster?: boolean; "page-size"?: string; orientation?: string; margin?: string; "slide-pictures"?: boolean };
 
 async function exportPicturesCommand(target: string, out: string | undefined, format: ExportFormat, args: ExportArgs, json: boolean): Promise<void> {
   // PNG writes one file per slide into a directory; a `.png`-looking `-o` is almost

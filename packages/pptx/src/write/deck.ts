@@ -310,8 +310,10 @@ function bgXml(c: SlideCtx, b: Background): string {
 
 const MASTER_ID = 2147483648;
 
-/** Write a deck model as a .pptx. */
-export function writePptx(deck: DeckModel): Written {
+/** Write a deck model as a .pptx. `states`: the recorded state of the slides named, in
+ *  place of the one computed from their model (a drawn slide records what a reader reads
+ *  back of it, since its items go out as elements written as they are). */
+export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, ReadonlyMap<string, string>> } = {}): Written {
   const pkg = new PackageWriter();
   const brand = deck.brand;
   const scheme = schemeOf(brand);
@@ -407,7 +409,7 @@ export function writePptx(deck: DeckModel): Written {
       if (it.reveal && c.shapes.length > at) builds.push({ spid: c.shapes[at]!.shape, step: it.reveal, element: /^<p:sp\b/.test(xml) ? "sp" : /^<p:graphicFrame\b/.test(xml) ? "graphicFrame" : "other" });
       return xml;
     };
-    if (s.carried) {
+    if (s.carried && !s.carried.walked) {
       if (s.carried.picture) body += itemXml(c, { kind: "picture", id: "carried", frame: { x: 0, y: 0, w: CANVAS_EMU.w, h: CANVAS_EMU.h }, picture: s.carried.picture, alt: s.carried.why });
     } else {
       // Items behind go under the parts, the rest in front, each group in list order.
@@ -445,13 +447,14 @@ export function writePptx(deck: DeckModel): Written {
     pkg.relate(part, REL.notesSlide, notes);
 
     sldIds.push(`<p:sldId id="${sldId}" r:id="${pkg.relate("ppt/presentation.xml", REL.slide, part)}"/>`);
+    const walk = s.carried?.walked ? ' walk="1"' : "";
     const carried = s.carried?.source
-      ? `<lst:carried why="${esc(s.carried.why)}" file="${esc(s.carried.source.file)}" sha256="${s.carried.source.sha256}">${esc(s.carried.source.text)}</lst:carried>`
+      ? `<lst:carried${walk} why="${esc(s.carried.why)}" file="${esc(s.carried.source.file)}" sha256="${s.carried.source.sha256}">${esc(s.carried.source.text)}</lst:carried>`
       : s.carried
-        ? `<lst:carried why="${esc(s.carried.why)}"/>`
+        ? `<lst:carried${walk} why="${esc(s.carried.why)}"/>`
         : "";
     manifestSlides.push(
-      `<lst:slide id="${esc(s.id)}" sldId="${sldId}" layout="${esc(s.layout ?? "")}" hidden="${s.hidden ? 1 : 0}">${c.shapes.map((x) => `<lst:item id="${esc(x.item)}" shape="${x.shape}"/>`).join("")}${carried}${[...slideState(s)].map(([k, h]) => `<lst:state key="${esc(k)}" hash="${h}"/>`).join("")}</lst:slide>`,
+      `<lst:slide id="${esc(s.id)}" sldId="${sldId}" layout="${esc(s.layout ?? "")}" hidden="${s.hidden ? 1 : 0}">${c.shapes.map((x) => `<lst:item id="${esc(x.item)}" shape="${x.shape}"/>`).join("")}${carried}${[...(opts.states?.get(s.id) ?? slideState(s))].map(([k, h]) => `<lst:state key="${esc(k)}" hash="${h}"/>`).join("")}</lst:slide>`,
     );
     report.slides.push({ id: s.id, part, sldId, layout: s.carried ? null : s.layout, ...(s.carried ? { carried: s.carried.why } : {}) });
   });

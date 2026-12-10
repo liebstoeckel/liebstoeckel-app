@@ -246,6 +246,11 @@ describe("backend-free commands print one JSON document when piped", () => {
     expect(expectError(await run(["export", work, "--format", "pptx", "--raster"]), "usage", 2).error).toContain("--raster");
     expectError(await run(["export", work, "--format", "gif"]), "usage", 2);
     expectError(await run(["export", join(work, "nowhere"), "--format", "pptx"]), "not_a_deck");
+    for (const format of ["png", "pdf"]) {
+      const only = expectError(await run(["export", work, "--format", format, "--slide-pictures"]), "usage", 2);
+      expect(only.error).toBe("--slide-pictures has no meaning for a PNG or PDF export");
+      expect(only.hint).toBe("leave --slide-pictures out, or export to PPTX");
+    }
   }, T);
 
   test("import: refusals carry their codes", async () => {

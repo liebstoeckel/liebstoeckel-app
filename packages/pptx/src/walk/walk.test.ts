@@ -1,16 +1,15 @@
-// The walk's pure parts, from captured slides (fixtures/, written by fixtures/dump.ts from
-// visx-showcase) and small hand-made captures: no browser.
+// The walk's pure parts, from captured slides (fixtures/, captures of visx-showcase written by
+// the bench's walk/dump-fixtures.ts) and small hand-made captures: no browser.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { bleedOf, borderOf, parseColor, parseGradient, radiusPx, translatesOnly } from "./css.ts";
-import { runsOf, wordsOf, type InlinePiece } from "./text.ts";
-import { bounds, parsePath, primitive, transform } from "./svg.ts";
-import { flatten, lineBoxes, planSlide, wordsFrame } from "./plan.ts";
-import { textFrame, typeface, walkItems } from "./drawingml.ts";
-import type { CapEl, CapTextStyle, Capture, WalkNode, WalkText } from "./types.ts";
-import { brandModel } from "../../../packages/pptx/src/source/brand.ts";
+import { bleedOf, borderOf, parseColor, parseGradient, radiusPx, translatesOnly } from "./css";
+import { runsOf, wordsOf, type InlinePiece } from "./text";
+import { bounds, parsePath, primitive, transform } from "./svg";
+import { flatten, lineBoxes, planSlide, wordsFrame } from "./plan";
+import { textFrame, typeface, walkItems } from "./drawingml";
+import type { CapEl, CapTextStyle, Capture, WalkNode, WalkText } from "./types";
+import { brandModel } from "../source/brand";
 import { nocturne } from "@liebstoeckel/theme";
-import { manifestWithSources } from "../exporters/walk.ts";
 
 const fixture = async (name: string): Promise<Capture> => Bun.file(join(import.meta.dir, "fixtures", `${name}.json`)).json();
 const texts = (nodes: readonly WalkNode[]) => flatten(nodes).filter((n): n is WalkText => n.kind === "text");
@@ -220,13 +219,5 @@ describe("the items written", () => {
     expect(item!.part.xml).toContain("<a:t>one</a:t></a:r><a:br>");
     expect(item!.part.xml).toContain('algn="ctr"');
     expect(item!.part.xml).toContain('<a:spcPts val="2400"/>');
-  });
-});
-
-describe("the manifest", () => {
-  test("a walked slide's source goes back beside its items, marked as walked", () => {
-    const xml = '<lst:deck><lst:slide id="01-title" sldId="256" layout="" hidden="0"><lst:item id="walk.t1" shape="2"/></lst:slide><lst:slide id="02" sldId="257" layout="" hidden="0"></lst:slide></lst:deck>';
-    const out = manifestWithSources(xml, new Map([["01-title", { picture: null, why: "motion", source: { file: "slides/01-title.tsx", sha256: "ab", text: "<A & B>" } }]]));
-    expect(out).toContain('<lst:item id="walk.t1" shape="2"/><lst:carried walk="1" why="motion" file="slides/01-title.tsx" sha256="ab">&lt;A &amp; B&gt;</lst:carried></lst:slide><lst:slide id="02"');
   });
 });

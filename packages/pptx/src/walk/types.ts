@@ -5,7 +5,7 @@
 // Every place and size is in canvas pixels (the slide is 1280x720), relative to the slide's
 // frame.
 
-import type { Cmd } from "./svg.ts";
+import type { Cmd } from "./svg";
 
 export interface Box {
   x: number;

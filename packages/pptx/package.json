@@ -38,7 +38,8 @@
     ".": "./src/index.ts",
     "./read": "./src/read/index.ts",
     "./spec": "./src/spec/index.ts",
-    "./cli": "./src/cli/index.ts"
+    "./cli": "./src/cli/index.ts",
+    "./walk": "./src/walk/index.ts"
   },
   "dependencies": {
     "@liebstoeckel/build": "workspace:^",

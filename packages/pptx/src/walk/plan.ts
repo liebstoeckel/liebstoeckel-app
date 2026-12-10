@@ -18,10 +18,10 @@
 // What the walk leaves to the browser's own picture: `backdrop-filter` is drawn as the
 // element's fill alone (the blur of what lies behind is not in the file).
 
-import type { Box, CapEl, Capture, Paint, WalkGroup, WalkNode, WalkParagraph, WalkPicture, WalkShape, WalkText } from "./types.ts";
-import { bleedOf, borderOf, parseColor, parseGradient, radiusPx, translatesOnly } from "./css.ts";
-import { alignOf, runsOf, sameLine, type InlinePiece } from "./text.ts";
-import { bounds, primitive, scaleOf, transform, type Cmd } from "./svg.ts";
+import type { Box, CapEl, Capture, Paint, WalkGroup, WalkNode, WalkParagraph, WalkPicture, WalkShape, WalkText } from "./types";
+import { bleedOf, borderOf, parseColor, parseGradient, radiusPx, translatesOnly } from "./css";
+import { alignOf, runsOf, sameLine, type InlinePiece } from "./text";
+import { bounds, primitive, scaleOf, transform, type Cmd } from "./svg";
 
 export const SLIDE = { w: 1280, h: 720 } as const;
 

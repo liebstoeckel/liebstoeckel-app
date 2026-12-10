@@ -20,6 +20,9 @@ export const CARRIED_REASONS = [
   "edited-carried-flattened",
   /** Nothing could draw the part's picture (no Chromium on export, no renderer on import). */
   "no-renderer",
+  /** A slide drawn by its own code that could not leave as what the browser draws: it is
+   *  one picture of the whole slide, as before. */
+  "walk-floor",
 ] as const;
 
 export type CarriedReasonBase = (typeof CARRIED_REASONS)[number];
@@ -42,8 +45,33 @@ export interface CarriedEntry {
 }
 
 /** What a slide became: one of the deck's layouts (`layout:BulletsSlide`), a section slide,
- *  a slide drawn only from its free layer, or a picture of it (carried). */
-export type Became = `layout:${string}` | "section" | "free" | "picture";
+ *  a slide drawn only from its free layer, a slide drawn by its own code that left as what
+ *  the browser draws (`drawn`: text boxes, shapes and pictures of single elements, its
+ *  source carried), or a picture of it (carried). */
+export type Became = `layout:${string}` | "section" | "free" | "drawn" | "picture";
+
+/** Why an element of a drawn slide is a picture: a closed set. `chart` (every chart is one
+ *  picture), `rule:<kind>` (a kind of element the file cannot hold, or a kind known to draw
+ *  differently there), `self-check` (it drew differently in the export's own check). */
+export const PICTURE_REASONS = ["chart", "rule", "self-check"] as const;
+export type PictureReason = "chart" | "self-check" | `rule:${string}`;
+
+/** Whether a string is a picture reason of the closed set. */
+export function isPictureReason(v: unknown): v is PictureReason {
+  if (typeof v !== "string") return false;
+  if (v.startsWith("rule:")) return /^rule:[a-z0-9-]{1,40}$/.test(v);
+  return v === "chart" || v === "self-check";
+}
+
+/** What a drawn slide came out as: the share of it that is native, and each picture in it. */
+export interface WalkReport {
+  /** Fractions from 0 to 1, two places: words in native text boxes over the slide's words
+   *  (words inside charts not counted); native shapes over the slide's shapes; and the
+   *  share of the slide no picture covers (on a 16 px grid). */
+  share: { words: number; shapes: number; area: number };
+  /** Each picture: its item id on the slide, why, and in words what it shows. */
+  pictures: Array<{ item: string; reason: PictureReason; detail: string }>;
+}
 
 export interface ReportSlide {
   /** 1-based, in the deck's order. */
@@ -54,6 +82,8 @@ export interface ReportSlide {
   became: Became;
   hidden: boolean;
   carried: CarriedEntry[];
+  /** A drawn slide: what came out native and what as pictures. */
+  walk?: WalkReport;
 }
 
 /** Warning codes, a closed set like the reasons. */
@@ -102,17 +132,18 @@ export interface PptxReport {
   /** The brand: its name, and on import whether it is a proposal (a new brand file). */
   brand: { name: string; proposed: boolean };
   fonts: ReportFont[];
-  counts: { native: number; free: number; carried: number };
+  counts: { native: number; free: number; drawn: number; carried: number };
   warnings: ReportWarning[];
 }
 
 /** The counts of a report's slides: native (a layout or a section slide), free (only the
- *  free layer) and carried (a picture). */
+ *  free layer), drawn (as the browser draws it) and carried (a picture). */
 export function countSlides(slides: readonly ReportSlide[]): PptxReport["counts"] {
-  const counts = { native: 0, free: 0, carried: 0 };
+  const counts = { native: 0, free: 0, drawn: 0, carried: 0 };
   for (const s of slides) {
     if (s.became === "picture") counts.carried++;
     else if (s.became === "free") counts.free++;
+    else if (s.became === "drawn") counts.drawn++;
     else counts.native++;
   }
   return counts;
@@ -123,10 +154,17 @@ export function countSlides(slides: readonly ReportSlide[]): PptxReport["counts"
 export function reportLines(r: PptxReport): string[] {
   const n = r.slides.length;
   const what = r.action === "export" ? `exported ${n} slide${n === 1 ? "" : "s"} to ${r.file}` : `imported ${n} slide${n === 1 ? "" : "s"} into ${r.deck}`;
-  const parts = [`${r.counts.native} native`, `${r.counts.free} free layer`, `${r.counts.carried} as pictures`];
-  const lines = [`✓ ${what} (${parts.join(", ")})`];
+  const parts = [`${r.counts.native} native`, `${r.counts.free} free layer`, ...(r.counts.drawn ? [`${r.counts.drawn} drawn`] : []), `${r.counts.carried} as pictures`];
+  const charts = r.slides.reduce((n, s) => n + (s.walk?.pictures.filter((p) => p.reason === "chart").length ?? 0), 0);
+  const lines = [`✓ ${what} (${parts.join(", ")})${charts ? `; ${charts} chart${charts === 1 ? "" : "s"} as pictures` : ""}`];
   for (const s of r.slides) {
-    for (const c of s.carried) lines.push(`   slide ${s.n}${c.part === "slide" ? "" : ` ${c.part}`}: carried (${c.reason}) ${c.detail}`);
+    // A drawn slide gets a line only for pictures other than charts.
+    const other = s.walk?.pictures.filter((p) => p.reason !== "chart") ?? [];
+    if (other.length) lines.push(`   slide ${s.n}: drawn, ${other.length} picture${other.length === 1 ? "" : "s"} (${[...new Set(other.map((p) => p.reason))].join(", ")}), ${Math.round(s.walk!.share.words * 100)}% of words native`);
+    for (const c of s.carried) {
+      if (c.reason === "walk-floor") lines.push(`   slide ${s.n}: one picture (${c.reason}) ${c.detail}; try --slide-pictures, or see --json`);
+      else lines.push(`   slide ${s.n}${c.part === "slide" ? "" : ` ${c.part}`}: carried (${c.reason}) ${c.detail}`);
+    }
   }
   if (r.fonts.length && r.action === "import") lines.push(`   fonts: ${r.fonts.map((f) => `${f.family}${f.available ? "" : f.fallback ? ` (where it is missing: ${f.fallback.family}, ${f.fallback.metric ? "same widths" : "other widths"})` : " (where it is missing: the system font)"}`).join(", ")}`);
   else if (r.fonts.length) lines.push(`   fonts it needs: ${r.fonts.map((f) => `${f.family}${f.available ? "" : " (install it where the file is opened)"}`).join(", ")}`);

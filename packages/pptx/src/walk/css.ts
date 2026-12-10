@@ -2,7 +2,7 @@
 // opacity, a gradient as its stops and direction, a radius in pixels. Each answers null
 // when the value is beyond what it reads, and the walk then takes the element as a picture.
 
-import type { CapBorder, Paint } from "./types.ts";
+import type { CapBorder, Paint } from "./types";
 
 export interface Rgba {
   /** RRGGBB, upper case. */

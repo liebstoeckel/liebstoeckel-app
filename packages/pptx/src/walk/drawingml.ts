@@ -9,15 +9,15 @@
 // not; its box is a little wider than the browser's lines, for the selection. Colours that are the brand's tones are written as them (a theme colour
 // where the tone has a slot), so the file follows its theme.
 
-import type { BrandModel, CarriedPart, CarriedRel, Color } from "../../../packages/pptx/src/model.ts";
-import { colorXml, toneOfHex } from "../../../packages/pptx/src/colors.ts";
-import { pxToEmu, pxToSz } from "../../../packages/pptx/src/emu.ts";
-import { shapeName } from "../../../packages/pptx/src/ids.ts";
-import { REL } from "../../../packages/pptx/src/opc.ts";
-import { esc } from "../../../packages/pptx/src/xml.ts";
-import { baselineShift } from "../../../packages/pptx/src/fonts.ts";
-import { parseColor } from "./css.ts";
-import type { Box, Paint, WalkNode, WalkParagraph, WalkRun, WalkShape, WalkText } from "./types.ts";
+import type { BrandModel, CarriedPart, CarriedRel, Color } from "../model";
+import { colorXml, toneOfHex } from "../colors";
+import { pxToEmu, pxToSz } from "../emu";
+import { shapeName } from "../ids";
+import { REL } from "../opc";
+import { esc } from "../xml";
+import { baselineShift } from "../fonts";
+import { parseColor } from "./css";
+import type { Box, Paint, WalkNode, WalkParagraph, WalkRun, WalkShape, WalkText } from "./types";
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 

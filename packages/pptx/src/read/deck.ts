@@ -54,7 +54,7 @@ interface ManifestSlide {
   layout: string;
   items: Map<number, string>;
   state: Map<string, string>;
-  carried: { why: string; file: string; sha256: string; text: string } | null;
+  carried: { why: string; file: string; sha256: string; text: string; walked: boolean } | null;
 }
 
 interface Manifest {
@@ -100,6 +100,7 @@ function readManifest(root: XmlEl): Manifest | null {
       if (STATE_KEY.test(key) && /^[0-9a-f]{32}$/.test(hash) && state.size < 10_000) state.set(key, hash);
     }
     const c = kid(s, "lst:carried");
+    // The source is the element's own text; a child element (a later writer's addition) is not part of it.
     const sum = attr(c, "sha256") ?? "";
     slides.push({
       id,
@@ -107,7 +108,7 @@ function readManifest(root: XmlEl): Manifest | null {
       layout: cap(attr(s, "layout"), 64),
       items,
       state,
-      carried: c ? { why: cap(attr(c, "why"), 500), file: cap(attr(c, "file"), 300), sha256: /^[0-9a-f]{64}$/.test(sum) ? sum : "", text: textOf(c).slice(0, CARRIED_TEXT_MAX) } : null,
+      carried: c ? { why: cap(attr(c, "why"), 500), file: cap(attr(c, "file"), 300), sha256: /^[0-9a-f]{64}$/.test(sum) ? sum : "", text: c.children.filter((x): x is string => typeof x === "string").join("").slice(0, CARRIED_TEXT_MAX), walked: attr(c, "walk") === "1" } : null,
     });
   }
   const sections: SectionModel[] = kids(root, "lst:section").map((sec) => ({ name: cap(attr(sec, "name")), slides: kids(sec, "lst:in").flatMap((x) => slideId(attr(x, "slide")) ?? []) }));
@@ -1536,7 +1537,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     if (Object.keys(slideXml).length) slide.slideXml = slideXml;
     if (m?.carried && match.id) {
       const pic = items.find((x) => x.id === "carried" && x.kind === "picture");
-      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}) };
+      slide.carried = { picture: pic && pic.kind === "picture" ? pic.picture : null, why: m.carried.why, ...(m.carried.sha256 ? { source: { file: m.carried.file, sha256: m.carried.sha256, text: m.carried.text } } : {}), ...(m.carried.walked ? { walked: true } : {}) };
       slide.items = items.filter((x) => x !== pic);
       slide.layout = m.layout || null;
     }

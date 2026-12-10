@@ -127,7 +127,7 @@ describe("exportPptx", () => {
     const renderer = fakeRenderer();
     const { report, bytes } = await exportPptx({ dir, out: join(root, "carried.pptx"), renderer });
     expect(report.ok).toBe(true);
-    expect(report.counts).toEqual({ native: 1, free: 0, carried: 2 });
+    expect(report.counts).toEqual({ native: 1, free: 0, drawn: 0, carried: 2 });
     expect(report.slides[1]).toMatchObject({ became: "picture", carried: [{ part: "slide", reason: "custom-component" }] });
     expect(report.slides[2]).toMatchObject({ became: "picture", carried: [{ part: "slide", reason: "plugin" }] });
     expect(reportLines(report).some((l) => l.includes("slide 3: carried (plugin)"))).toBe(true);

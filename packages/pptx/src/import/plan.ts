@@ -483,7 +483,14 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     let out: SlideOut;
     const extra: CarriedEntry[] = [];
     let became: ReportSlide["became"];
-    if (s.carried) {
+    if (s.carried?.walked) {
+      // A slide of code that left as what the browser drew comes into a new deck as that:
+      // its text boxes, shapes and pictures on the free layer (its source returns only
+      // into the deck it came from).
+      out = pictureSlide(s, id);
+      became = "free";
+      extra.push({ part: "slide", reason: "custom-component", detail: `${s.carried.why || "a slide drawn by code"}; it comes in as its drawn text, shapes and pictures (its source returns only into the deck it came from)` });
+    } else if (s.carried) {
       // Our own carried slide comes into a new deck as its picture: its source is in the
       // manifest, which is never written into a deck.
       out = pictureSlide(s, id);
@@ -677,8 +684,9 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
       const b = state.get(k) ?? ABSENT;
       const f = fileHash.get(k) ?? ABSENT;
       const dv = deckHash.get(k) ?? ABSENT;
-      // A carried slide's picture is drawn anew on export; the deck side is its source.
-      const deckChanged = k === "carried" ? false : dv !== b;
+      // A carried slide's picture is drawn anew on export, and so are a drawn slide's items:
+      // the deck side is its source.
+      const deckChanged = k === "carried" || (s.carried?.walked && k !== "slide") ? false : dv !== b;
       if (f !== b && deckChanged && f !== dv) conflicts.push({ slide: s.id, piece: k });
       else if (f !== b) fromFile.push(k);
     }
@@ -688,6 +696,16 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
       reportSlides.push({ ...current_, hidden });
       planned.push({ n, id: s.id, file: d.source.file ?? "", change: "keep" });
       order.push({ id: s.id, binding: d.binding, file: d.source.file ?? "", hidden, fresh: false });
+      return;
+    }
+    if (d.model.carried && s.carried?.walked) {
+      // A slide of code that left as what the browser drew, changed on the other side: its
+      // source stays as it is, and the change is said, piece by piece.
+      reportSlides.push({ ...current_, hidden: d.model.hidden });
+      planned.push({ n, id: s.id, file: d.source.file ?? "", change: "keep" });
+      order.push({ id: s.id, binding: d.binding, file: d.source.file ?? "", hidden: d.model.hidden, fresh: false });
+      const what = fromFile.map((k) => (k === "slide" ? "its settings" : k.replace(/^(item|part):/, ""))).join(", ");
+      warnings.push({ code: "dropped", slide: n, message: `the slide is drawn by its code, and the file's changes to it (${what}) were not taken; its source is kept as it is` });
       return;
     }
     if (d.model.carried) {
