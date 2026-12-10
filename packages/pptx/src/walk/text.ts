@@ -95,6 +95,7 @@ export function runStyle(s: CapTextStyle, href?: string): WalkRun {
     underline: /underline/.test(s.decoration),
     strike: /line-through/.test(s.decoration),
     ...(href ? { href } : {}),
+    ...(s.variation && s.variation !== "normal" ? { variation: s.variation } : {}),
   };
 }
 

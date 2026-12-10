@@ -4,10 +4,12 @@
 // here; `putEcho` puts it on the page.
 //
 // It holds the nodes to the format's limits, as the file does: words at 400 or 700, no
-// optical sizing or font variations, the browser's line breaks and no wrapping, a text box at
+// automatic optical sizing, the browser's line breaks and no wrapping, a text box at
 // the file's frame (with its slack), a shape's stroke on its outline, pictures stretched over
 // their frames. What it cannot see is what only another application draws differently (its
-// text engine, its gradients); that is what the rules (rules.ts) are for.
+// text engine, its gradients); that is what the rules (rules.ts) are for. A font's variation
+// axes set by the slide (`"opsz" 144`) are kept: the file names the font and leaves its face to
+// the application, so the check judges where the words sit, not which face draws them.
 
 import type { Box, Paint, WalkNode, WalkText } from "./types";
 import { textFrame } from "./drawingml";
@@ -36,11 +38,13 @@ function textHtml(t: WalkText): string {
       const runs = p.runs
         .map((r) => {
           const deco = [r.underline ? "underline" : "", r.strike ? "line-through" : ""].filter(Boolean).join(" ") || "none";
-          return `<span style="font-family:'${esc(r.family)}';font-size:${n2(r.size)}px;font-weight:${r.bold ? 700 : 400};font-style:${r.italic ? "italic" : "normal"};color:${rgba(r.color, r.alpha)};letter-spacing:${n2(r.spacing)}px;text-transform:${r.caps ? "uppercase" : "none"};text-decoration:${deco}">${esc(r.text)}</span>`;
+          return `<span style="font-family:'${esc(r.family)}';font-size:${n2(r.size)}px;font-weight:${r.bold ? 700 : 400};font-style:${r.italic ? "italic" : "normal"};font-variation-settings:${r.variation ? esc(r.variation) : "normal"};color:${rgba(r.color, r.alpha)};letter-spacing:${n2(r.spacing)}px;text-transform:${r.caps ? "uppercase" : "none"};text-decoration:${deco}">${esc(r.text)}</span>`;
         })
         .join("");
       const indent = b ? `padding-left:${n2(b.marL)}px;text-indent:${n2(b.indent)}px;` : "";
-      return `<div style="${indent}line-height:${lh};margin-top:${k === 0 ? 0 : n2(p.spaceBefore ?? 0)}px">${lead}${runs || "&#8203;"}</div>`;
+      // The paragraph is set in the box's own font, so its line boxes (the strut) are as high
+      // as its words' and the lines sit at the stated pitch, as in the file.
+      return `<div style="${indent}font-family:'${esc(t.family)}';font-size:${n2(t.size)}px;line-height:${lh};margin-top:${k === 0 ? 0 : n2(p.spaceBefore ?? 0)}px">${lead}${runs || "&#8203;"}</div>`;
     })
     .join("");
   return `<div style="${pos(f)};white-space:pre;text-align:${align};font-optical-sizing:none;font-variation-settings:normal;font-variant-numeric:normal">${paras}</div>`;

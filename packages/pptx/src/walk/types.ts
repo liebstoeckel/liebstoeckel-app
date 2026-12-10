@@ -170,6 +170,10 @@ export interface WalkRun {
   underline: boolean;
   strike: boolean;
   href?: string;
+  /** The font's variation axes as the browser drew them (`"opsz" 144`). The file cannot state
+   *  them: the application draws the font's own face. Kept so the self-check draws the words
+   *  in the face the slide shows, and judges their place, not the font's axes. */
+  variation?: string;
 }
 
 export interface WalkParagraph {
