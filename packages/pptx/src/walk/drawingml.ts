@@ -20,6 +20,7 @@ import { esc } from "../xml";
 import { baselineShift } from "../fonts";
 import { parseColor } from "./css";
 import { matchColor, matchTone } from "./structure";
+import { PITCH_FAMILY, type Generic } from "./font";
 import type { Box, Paint, WalkNode, WalkParagraph, WalkRun, WalkShape, WalkText } from "./types";
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -91,6 +92,15 @@ export function typeface(family: string, brand: BrandModel): string {
   return family.replace(/["']/g, "").trim();
 }
 
+/** A font element (`a:latin`, `a:buFont`): the typeface, and for a named face the kind of
+ *  face it is (`pitchFamily`), so an application without it substitutes one of that kind. A
+ *  theme font (`+mj-lt`) takes the theme's own. */
+export function fontXml(tag: string, family: string, generic: Generic | undefined, brand: BrandModel): string {
+  const face = typeface(family, brand);
+  const pitch = generic && !face.startsWith("+") ? ` pitchFamily="${PITCH_FAMILY[generic]}"` : "";
+  return `<${tag} typeface="${esc(face)}"${pitch}/>`;
+}
+
 function runPr(r: WalkRun, o: Out, tag = "a:rPr"): string {
   const at = [' lang="en-US"', ` sz="${Math.max(100, pxToSz(r.size))}"`, r.bold ? ' b="1"' : ' b="0"', r.italic ? ' i="1"' : ' i="0"'];
   if (r.underline) at.push(' u="sng"');
@@ -98,7 +108,7 @@ function runPr(r: WalkRun, o: Out, tag = "a:rPr"): string {
   if (r.caps) at.push(' cap="all"');
   if (r.spacing) at.push(` spc="${Math.round(r.spacing * 75)}"`);
   at.push(' kern="100"');
-  let inner = `<a:solidFill>${color(r.color, r.alpha, o.brand)}</a:solidFill><a:latin typeface="${esc(typeface(r.family, o.brand))}"/>`;
+  let inner = `<a:solidFill>${color(r.color, r.alpha, o.brand)}</a:solidFill>${fontXml("a:latin", r.family, r.generic, o.brand)}`;
   if (r.href) {
     const id = `rId${o.rels.length + 1}`;
     o.rels.push({ id, type: REL.hyperlink, target: { external: r.href } });
@@ -115,7 +125,7 @@ function paragraphXml(p: WalkParagraph, t: WalkText, o: Out): string {
   const bullet = b
     ? `<a:buClr>${color(parseColor(b.color)?.hex ?? "000000", 1, o.brand)}</a:buClr>` +
       `<a:buSzPct val="${Math.min(400000, Math.max(25000, Math.round(((b.size / (first?.size ?? b.size)) * 100000) / 1000) * 1000))}"/>` +
-      `<a:buFont typeface="${esc(typeface(b.family, o.brand))}"/><a:buChar char="${esc(b.char)}"/>`
+      `${fontXml("a:buFont", b.family, b.generic, o.brand)}<a:buChar char="${esc(b.char)}"/>`
     : "<a:buNone/>";
   const marg = b ? ` marL="${pxToEmu(b.marL)}" indent="${pxToEmu(b.indent)}"` : ' marL="0" indent="0"';
   const algn = { l: "l", ctr: "ctr", r: "r", just: "just" }[t.align];

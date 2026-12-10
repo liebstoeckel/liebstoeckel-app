@@ -13,6 +13,7 @@ import type { SlidePage, SlideRenderer } from "../source/model";
 import type { Box, Capture, WalkNode } from "./types";
 import { checkPage, checkSlide, drawPlanned, isolate, unisolate, type LoopLog, type LoopOptions } from "./check";
 import { putEcho, takeEcho } from "./echo";
+import { resolveFonts } from "./font";
 
 /** Read the slide shown in the capture stage. Runs in the page: self-contained. */
 export function capturePage(): (Capture & { origin: { x: number; y: number }; k: number }) | null {
@@ -27,6 +28,38 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
   const px = (v: string) => parseFloat(v) || 0;
   const els: Capture["els"] = [];
   const inline: Capture["inline"] = [];
+  // The named families of each font stack the page can draw: a loaded web font, or a face
+  // installed here (it draws the sample at another width than two generic faces do, against
+  // which it is the first choice). A quoted keyword is a name no face has, so it is never
+  // usable; the Bun side skips the keywords themselves (font.ts).
+  const loadedFaces = new Set<string>();
+  document.fonts.forEach((f) => {
+    if (f.status === "loaded") loadedFaces.add(f.family.replace(/["']/g, "").trim().toLowerCase());
+  });
+  const probeCtx = document.createElement("canvas").getContext("2d");
+  const faceSeen = new Map<string, boolean>();
+  const faces: string[] = [];
+  const probeStack = (stack: string) => {
+    for (const raw of stack.split(",")) {
+      const name = raw.replace(/["']/g, "").trim();
+      const key = name.toLowerCase();
+      if (!name || faceSeen.has(key)) continue;
+      let ok = loadedFaces.has(key);
+      if (!ok && probeCtx) {
+        for (const g of ["monospace", "serif"]) {
+          probeCtx.font = `72px ${g}`;
+          const base = probeCtx.measureText("mmmmmmmmmmlli10WQ@").width;
+          probeCtx.font = `72px "${name.replace(/["\\]/g, "")}", ${g}`;
+          if (Math.abs(probeCtx.measureText("mmmmmmmmmmlli10WQ@").width - base) > 0.01) {
+            ok = true;
+            break;
+          }
+        }
+      }
+      faceSeen.set(key, ok);
+      if (ok) faces.push(name);
+    }
+  };
   const REPLACED = new Set(["img", "canvas", "video", "iframe", "object", "embed", "picture", "audio", "math"]);
   const pseudo = (el: Element, which: string) => {
     const c = getComputedStyle(el, which).content;
@@ -187,6 +220,7 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
         }
         segs.push((cur = { text: ch, box: b }));
       }
+      probeStack(cs.fontFamily);
       const lh = cs.lineHeight === "normal" ? 0 : r2(px(cs.lineHeight) * k);
       const ls = cs.letterSpacing === "normal" ? 0 : r2(px(cs.letterSpacing) * k);
       inline.push({
@@ -195,6 +229,7 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
         segs,
         style: {
           family: (cs.fontFamily.split(",")[0] ?? "").replace(/["']/g, "").trim(),
+          stack: cs.fontFamily,
           size: r2(px(cs.fontSize) * k),
           weight: parseInt(cs.fontWeight, 10) || 400,
           italic: cs.fontStyle !== "normal",
@@ -213,7 +248,7 @@ export function capturePage(): (Capture & { origin: { x: number; y: number }; k:
     }
   };
   visit(frame, null, 1, false);
-  return { els, inline, origin: { x: fb.x, y: fb.y }, k };
+  return { els, inline, faces, origin: { x: fb.x, y: fb.y }, k };
 }
 
 /** A signature of the slide's layout and words, to see it has stopped moving. Runs in the page. */
@@ -408,7 +443,8 @@ async function walkOne(page: SlidePage, index: number, opts: WalkOptions): Promi
   await finalState(page);
   const cap = await page.evaluate(capturePage);
   if (!cap) throw new Error(`slide ${index + 1}: no slide frame in the capture stage`);
-  const capture: Capture = { els: cap.els, inline: cap.inline };
+  // Each text's face: the first of its stack the page could draw, not a CSS keyword.
+  const capture: Capture = resolveFonts({ els: cap.els, inline: cap.inline, ...(cap.faces ? { faces: cap.faces } : {}) });
   const initial = opts.plan(capture);
   const at = checkPage(page, cap);
   await drawPlanned(initial, at.draw);

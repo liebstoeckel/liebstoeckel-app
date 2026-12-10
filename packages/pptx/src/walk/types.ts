@@ -124,8 +124,16 @@ export interface CapText {
   stamp?: string;
 }
 
+/** The kind of face a font stack asks for (its CSS generic keyword's). */
+export type Generic = "mono" | "serif" | "sans";
+
 export interface CapTextStyle {
+  /** The face the file names: the first family of the stack the page can draw (see font.ts). */
   family: string;
+  /** The computed font-family as the browser gave it (absent in older captures). */
+  stack?: string;
+  /** The kind of face the stack asks for, when it says. */
+  generic?: Generic;
   /** Font size in canvas pixels. */
   size: number;
   weight: number;
@@ -156,6 +164,9 @@ export interface CapBreak {
 export interface Capture {
   els: CapEl[];
   inline: Array<({ kind: "text" } & CapText) | ({ kind: "br" } & CapBreak)>;
+  /** The named families of the slide's font stacks the page can draw (a loaded web font or a
+   *  face installed where it was drawn); absent in older captures. */
+  faces?: string[];
 }
 
 // ---- what the walk makes ----
@@ -163,6 +174,8 @@ export interface Capture {
 export interface WalkRun {
   text: string;
   family: string;
+  /** The kind of face, written beside the name so a missing face is replaced in kind. */
+  generic?: Generic;
   size: number;
   bold: boolean;
   italic: boolean;
@@ -185,7 +198,7 @@ export interface WalkParagraph {
   runs: WalkRun[];
   /** A bullet before the paragraph: its character and colour, and where the text starts
    *  and the bullet hangs (canvas pixels from the box's left edge). */
-  bullet?: { char: string; color: string; size: number; family: string; marL: number; indent: number };
+  bullet?: { char: string; color: string; size: number; family: string; generic?: Generic; marL: number; indent: number };
   /** Space above the paragraph, in canvas pixels. */
   spaceBefore?: number;
 }
@@ -201,6 +214,7 @@ export interface WalkText {
   /** The size and family the first line is set in (for the baseline shift). */
   size: number;
   family: string;
+  generic?: Generic;
   /** The slide's title: written as the title placeholder. */
   title?: boolean;
 }

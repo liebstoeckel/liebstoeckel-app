@@ -2,7 +2,8 @@
 // document order, each with its style and the line each piece landed on. A run is a stretch
 // of equally styled characters; where the browser wrapped a line, the run takes a line break
 // (so the file breaks its lines where the slide does, whatever its own text engine would do);
-// a `<br>` is a line break too. Whitespace collapses as CSS collapses it.
+// a `<br>` is a line break too, and so is a newline where white-space keeps it (pre,
+// pre-wrap, break-spaces, pre-line). Whitespace collapses as CSS collapses it.
 
 import type { Box, CapTextSeg, CapTextStyle, WalkRun } from "./types";
 import { parseColor } from "./css";
@@ -36,8 +37,12 @@ export function runsOf(pieces: readonly InlinePiece[]): WalkRun[] {
       if (seg.box && line && !sameLine(line, seg.box)) chars.push({ c: BREAK, s: null, pre: false });
       if (seg.box && (!line || !sameLine(line, seg.box))) line = seg.box;
       for (const ch of seg.text) {
-        if ((pre || preLine) && ch === "\n") chars.push({ c: BREAK, s: null, pre: false });
-        else chars.push({ c: style.caps || p.style.transform === "none" ? ch : transformed(ch, p.style.transform), s: style, pre });
+        if ((pre || preLine) && ch === "\n") {
+          // A hard line break, as a `<br>` is one: the line after it starts fresh, so the
+          // next piece's new line box is not a wrap as well.
+          chars.push({ c: BREAK, s: null, pre: false });
+          line = null;
+        } else chars.push({ c: style.caps || p.style.transform === "none" ? ch : transformed(ch, p.style.transform), s: style, pre });
       }
     }
   }
@@ -85,6 +90,7 @@ export function runStyle(s: CapTextStyle, href?: string): WalkRun {
   return {
     text: "",
     family: s.family,
+    ...(s.generic ? { generic: s.generic } : {}),
     size: s.size,
     bold: s.weight >= 600,
     italic: s.italic,
@@ -100,7 +106,7 @@ export function runStyle(s: CapTextStyle, href?: string): WalkRun {
 }
 
 export function sameStyle(a: WalkRun, b: WalkRun): boolean {
-  return a.family === b.family && a.size === b.size && a.bold === b.bold && a.italic === b.italic && a.caps === b.caps && a.color === b.color && a.alpha === b.alpha && a.spacing === b.spacing && a.underline === b.underline && a.strike === b.strike && a.href === b.href;
+  return a.family === b.family && a.generic === b.generic && a.size === b.size && a.bold === b.bold && a.italic === b.italic && a.caps === b.caps && a.color === b.color && a.alpha === b.alpha && a.spacing === b.spacing && a.underline === b.underline && a.strike === b.strike && a.href === b.href;
 }
 
 /** The paragraph's alignment from CSS `text-align`. */

@@ -18,7 +18,7 @@
 // What the walk leaves to the browser's own picture: `backdrop-filter` is drawn as the
 // element's fill alone (the blur of what lies behind is not in the file).
 
-import type { Box, CapEl, Capture, Paint, WalkGroup, WalkNode, WalkParagraph, WalkPicture, WalkShape, WalkText } from "./types";
+import type { Box, CapEl, Capture, Generic, Paint, WalkGroup, WalkNode, WalkParagraph, WalkPicture, WalkShape, WalkText } from "./types";
 import { bleedOf, borderOf, parseColor, parseGradient, radiusPx, translatesOnly } from "./css";
 import { alignOf, runsOf, sameLine, type InlinePiece } from "./text";
 import { bounds, primitive, scaleOf, transform, type Cmd } from "./svg";
@@ -319,7 +319,7 @@ function textBox(c: Ctx, block: number): WalkText | null {
   const first = pieces.find((p) => p.kind === "text") as Extract<InlinePiece, { kind: "text" }>;
   const lines = lineBoxes(pieces);
   if (!lines.length) return null;
-  return { kind: "text", el: block, frame: wordsFrame(lines, first.style.lineHeight), paragraphs: [{ runs }], align: alignOf(first.style.align), lineHeight: first.style.lineHeight, size: first.style.size, family: first.style.family };
+  return { kind: "text", el: block, frame: wordsFrame(lines, first.style.lineHeight), paragraphs: [{ runs }], align: alignOf(first.style.align), lineHeight: first.style.lineHeight, size: first.style.size, family: first.style.family, ...(first.style.generic ? { generic: first.style.generic } : {}) };
 }
 
 /** A list whose items are plain rows (words only, or a marker and words) as one text box. */
@@ -330,7 +330,7 @@ function listBox(c: Ctx, i: number): WalkText | null {
   if (!items.length || items.some((k) => c.cap.els[k]!.tag !== "li")) return null;
   const paras: WalkParagraph[] = [];
   let prevBottom: number | null = null;
-  let style: { lineHeight: number; size: number; family: string; align: string } | null = null;
+  let style: { lineHeight: number; size: number; family: string; generic?: Generic; align: string } | null = null;
   for (const k of items) {
     const li = c.cap.els[k]!;
     if (ownNodes(c, k).length || treeReason(c, li)) return null;
@@ -343,7 +343,7 @@ function listBox(c: Ctx, i: number): WalkText | null {
       if (ch) {
         const t = c.flow.get(k)?.find((p) => p.kind === "text") as Extract<InlinePiece, { kind: "text" }> | undefined;
         if (!t) return null;
-        bullet = { char: ch, color: li.markerColor, size: t.style.size, family: t.style.family, marL: round(li.content.x - el.box.x), indent: -round(li.content.x - el.box.x) };
+        bullet = { char: ch, color: li.markerColor, size: t.style.size, family: t.style.family, ...(t.style.generic ? { generic: t.style.generic } : {}), marL: round(li.content.x - el.box.x), indent: -round(li.content.x - el.box.x) };
       }
     } else if (boxes.length === 2 && !c.flow.has(k)) {
       // A marker and the words beside it (the MDX list's row).
@@ -355,20 +355,20 @@ function listBox(c: Ctx, i: number): WalkText | null {
       words = w;
       const mEl = c.cap.els[m]!;
       const wEl = c.cap.els[w]!;
-      bullet = { char: marker, color: mr[0]!.color, size: mr[0]!.size, family: mr[0]!.family, marL: round(wEl.content.x - el.box.x), indent: round(mEl.content.x - wEl.content.x) };
+      bullet = { char: marker, color: mr[0]!.color, size: mr[0]!.size, family: mr[0]!.family, ...(mr[0]!.generic ? { generic: mr[0]!.generic } : {}), marL: round(wEl.content.x - el.box.x), indent: round(mEl.content.x - wEl.content.x) };
     } else return null;
     const pieces = c.flow.get(words);
     if (!pieces) return null;
     const runs = runsOf(pieces);
     if (!runs.length) return null;
     const first = pieces.find((p) => p.kind === "text") as Extract<InlinePiece, { kind: "text" }>;
-    style ??= { lineHeight: first.style.lineHeight, size: first.style.size, family: first.style.family, align: first.style.align };
+    style ??= { lineHeight: first.style.lineHeight, size: first.style.size, family: first.style.family, ...(first.style.generic ? { generic: first.style.generic } : {}), align: first.style.align };
     if (first.style.lineHeight !== style.lineHeight) return null;
     paras.push({ runs, ...(bullet ? { bullet } : {}), ...(prevBottom !== null ? { spaceBefore: round(Math.max(0, li.box.y - prevBottom)) } : {}) });
     prevBottom = li.box.y + li.box.h;
   }
   if (!style) return null;
-  return { kind: "text", el: i, frame: { x: round(el.box.x), y: round(el.content.y), w: round(el.box.w), h: round(el.content.h) }, paragraphs: paras, align: alignOf(style.align), lineHeight: style.lineHeight, size: style.size, family: style.family };
+  return { kind: "text", el: i, frame: { x: round(el.box.x), y: round(el.content.y), w: round(el.box.w), h: round(el.content.h) }, paragraphs: paras, align: alignOf(style.align), lineHeight: style.lineHeight, size: style.size, family: style.family, ...(style.generic ? { generic: style.generic } : {}) };
 }
 
 /** Where a box child falls in its parent's painting: behind (negative z-index), in flow,

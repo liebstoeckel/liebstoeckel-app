@@ -83,6 +83,39 @@ describe("text from a captured layout", () => {
     expect(runs.map((r) => r.text)).toEqual(["  a  b\nc"]);
   });
 
+  test("a hard newline breaks the line once: Shiki's line spans with newline text between them", () => {
+    const pre = style({ whiteSpace: "pre", family: "JetBrains Mono" });
+    const pieces: InlinePiece[] = [
+      { kind: "text", segs: [{ text: "const a", box: line(0) }], style: pre },
+      { kind: "text", segs: [{ text: "\n", box: null }], style: pre },
+      { kind: "text", segs: [{ text: "const b", box: line(32) }], style: pre },
+      { kind: "text", segs: [{ text: "\n", box: null }], style: pre },
+      { kind: "text", segs: [{ text: "const c", box: line(64) }], style: pre },
+    ];
+    expect(wordsOf(runsOf(pieces))).toBe("const a\nconst b\nconst c");
+  });
+
+  test("a single text node with a newline, and blank lines, break once per newline", () => {
+    for (const ws of ["pre", "pre-wrap", "break-spaces", "pre-line"]) {
+      const one = runsOf([{ kind: "text", segs: [{ text: "a\n", box: line(0) }, { text: "b", box: line(32) }], style: style({ whiteSpace: ws }) }]);
+      expect(wordsOf(one)).toBe("a\nb");
+      const blank = runsOf([{ kind: "text", segs: [{ text: "a\n\n", box: line(0) }, { text: "b", box: line(64) }], style: style({ whiteSpace: ws }) }]);
+      expect(wordsOf(blank)).toBe("a\n\nb");
+    }
+  });
+
+  test("a pre-wrap line that wraps after a hard break still breaks where it wrapped", () => {
+    const runs = runsOf([{ kind: "text", segs: [{ text: "a\n", box: line(0) }, { text: "bbbb ", box: line(32) }, { text: "cccc", box: line(64) }], style: style({ whiteSpace: "pre-wrap" }) }]);
+    expect(wordsOf(runs)).toBe("a\nbbbb \ncccc");
+  });
+
+  test("a <br> and a soft wrap each break once, as before", () => {
+    const br = runsOf([{ kind: "text", segs: [{ text: "a", box: line(0) }], style: style() }, { kind: "br" }, { kind: "text", segs: [{ text: "b", box: line(32) }], style: style() }]);
+    expect(wordsOf(br)).toBe("a\nb");
+    const wrap = runsOf([{ kind: "text", segs: [{ text: "one ", box: line(0) }, { text: "two", box: line(32) }], style: style() }]);
+    expect(wordsOf(wrap)).toBe("one\ntwo");
+  });
+
   test("a block's frame runs from the first line box to the last", () => {
     const lines = lineBoxes([{ kind: "text", segs: [{ text: "one ", box: { x: 10, y: 4, w: 50, h: 24 } }, { text: "two", box: { x: 10, y: 36, w: 80, h: 24 } }], style: style() }]);
     expect(lines).toHaveLength(2);

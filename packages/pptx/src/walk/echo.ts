@@ -13,6 +13,7 @@
 
 import type { Box, Paint, WalkNode, WalkText } from "./types";
 import { textFrame } from "./drawingml";
+import { cssFamily } from "./font";
 import type { Cmd } from "./svg";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -33,18 +34,18 @@ function textHtml(t: WalkText): string {
       const lh = t.lineHeight > 0 ? `${n2(t.lineHeight)}px` : "normal";
       const b = p.bullet;
       const lead = b
-        ? `<span style="display:inline-block;width:${n2(Math.max(0, -b.indent))}px;text-indent:0;font-family:'${esc(b.family)}';font-size:${n2(b.size)}px;color:${esc(b.color)}">${esc(b.char)}</span>`
+        ? `<span style="display:inline-block;width:${n2(Math.max(0, -b.indent))}px;text-indent:0;font-family:${esc(cssFamily(b.family, b.generic))};font-size:${n2(b.size)}px;color:${esc(b.color)}">${esc(b.char)}</span>`
         : "";
       const runs = p.runs
         .map((r) => {
           const deco = [r.underline ? "underline" : "", r.strike ? "line-through" : ""].filter(Boolean).join(" ") || "none";
-          return `<span style="font-family:'${esc(r.family)}';font-size:${n2(r.size)}px;font-weight:${r.bold ? 700 : 400};font-style:${r.italic ? "italic" : "normal"};font-variation-settings:${r.variation ? esc(r.variation) : "normal"};color:${rgba(r.color, r.alpha)};letter-spacing:${n2(r.spacing)}px;text-transform:${r.caps ? "uppercase" : "none"};text-decoration:${deco}">${esc(r.text)}</span>`;
+          return `<span style="font-family:${esc(cssFamily(r.family, r.generic))};font-size:${n2(r.size)}px;font-weight:${r.bold ? 700 : 400};font-style:${r.italic ? "italic" : "normal"};font-variation-settings:${r.variation ? esc(r.variation) : "normal"};color:${rgba(r.color, r.alpha)};letter-spacing:${n2(r.spacing)}px;text-transform:${r.caps ? "uppercase" : "none"};text-decoration:${deco}">${esc(r.text)}</span>`;
         })
         .join("");
       const indent = b ? `padding-left:${n2(b.marL)}px;text-indent:${n2(b.indent)}px;` : "";
       // The paragraph is set in the box's own font, so its line boxes (the strut) are as high
       // as its words' and the lines sit at the stated pitch, as in the file.
-      return `<div style="${indent}font-family:'${esc(t.family)}';font-size:${n2(t.size)}px;line-height:${lh};margin-top:${k === 0 ? 0 : n2(p.spaceBefore ?? 0)}px">${lead}${runs || "&#8203;"}</div>`;
+      return `<div style="${indent}font-family:${esc(cssFamily(t.family, t.generic))};font-size:${n2(t.size)}px;line-height:${lh};margin-top:${k === 0 ? 0 : n2(p.spaceBefore ?? 0)}px">${lead}${runs || "&#8203;"}</div>`;
     })
     .join("");
   return `<div style="${pos(f)};white-space:pre;text-align:${align};font-optical-sizing:none;font-variation-settings:normal;font-variant-numeric:normal">${paras}</div>`;
