@@ -234,20 +234,35 @@ export const settled = (): boolean =>
  *  (run on the compositor) does not lay it out again when it ends: the text keeps whatever
  *  scale the last layout during the entry saw, which differs from run to run by thousandths
  *  of a pixel and shows in the antialiasing of its pictures. Taking each SVG out of the
- *  layout and putting it back lays its text out at the final scale. Runs in the page. */
+ *  layout and putting it back lays its text out at the final scale. That restarts the CSS
+ *  animations inside it (an arrow drawn in, a card popping up), so those are brought to their
+ *  end again before the layout that puts it back. Runs in the page. */
 export function relayoutSvg(): number {
   const frame = document.querySelector("[data-capture-stage]")?.lastElementChild;
   if (!frame) return 0;
   const roots = Array.from(frame.querySelectorAll("svg")).filter((s) => !s.parentElement?.closest("svg"));
-  for (const svg of roots) {
-    const prev = svg.style.getPropertyValue("display");
-    const prio = svg.style.getPropertyPriority("display");
-    svg.style.setProperty("display", "none", "important");
-    svg.getBoundingClientRect();
-    if (prev) svg.style.setProperty("display", prev, prio);
+  if (!roots.length) return 0;
+  const prev = roots.map((svg) => [svg.style.getPropertyValue("display"), svg.style.getPropertyPriority("display")] as const);
+  for (const svg of roots) svg.style.setProperty("display", "none", "important");
+  frame.getBoundingClientRect();
+  roots.forEach((svg, i) => {
+    const [value, prio] = prev[i]!;
+    if (value) svg.style.setProperty("display", value, prio);
     else svg.style.removeProperty("display");
-    svg.getBoundingClientRect();
+  });
+  // Reading the animations brings the style up to date (the restarted ones exist from then
+  // on) without laying out; the layout comes after they are at their end.
+  for (const a of document.getAnimations()) {
+    if (a.playState === "finished" || a.playState === "idle") continue;
+    const end = a.effect?.getComputedTiming().endTime;
+    if (typeof end !== "number" || !Number.isFinite(end)) continue;
+    try {
+      a.finish();
+    } catch {
+      // left as it is
+    }
   }
+  frame.getBoundingClientRect();
   return roots.length;
 }
 
