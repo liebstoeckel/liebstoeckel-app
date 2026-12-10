@@ -19,3 +19,4 @@ export {
 export { LOCAL, bunfigProblems, isScaffoldBunPlugin, BUN_PLUGIN_WAY_OUT, type Profile, type HostedSettings, type ToolingProblem } from "./profile.ts";
 export { stampGenerator, bundledEngineVersion, deckPluginWarnings } from "./stamp.ts";
 export { stripDevMode } from "./core/html.ts";
+export { buildDeckWith, type BuildWithOptions } from "./with.ts";
