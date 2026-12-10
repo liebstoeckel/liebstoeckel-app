@@ -95,6 +95,22 @@ Manage all of this on the dashboard's **Team** page:
 - **Change roles** or **remove** members.
 - **Leave** a team you no longer need (your personal workspace always stays).
 
+### Limits on teams and invitations
+
+Every invitation is an email, so the hosted service limits how many go out:
+
+| Limit | Free | Pro / Team |
+| --- | --- | --- |
+| Teams one account can own (besides the personal workspace) | 5 | 5 |
+| Invitations a team can send per day | 20 | 100 |
+| Open invitations a team can have at once | 20 | 100 |
+| Invitations one account can send per day, across its teams | 100 | 100 |
+
+A day starts at midnight UTC. Resending an invitation counts like a new one, and so does
+cancelling an invitation and sending it again. A team you delete stops counting towards
+the five. When a limit is reached, the dashboard says which one and when it resets; the
+API answers with an `error` message and a `code` (`TEAM_LIMIT` or `INVITATION_LIMIT`).
+
 ### Deleting a workspace
 
 An **owner** can delete a workspace, a team or their personal one, at the foot of the
