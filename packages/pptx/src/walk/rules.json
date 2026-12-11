@@ -145,15 +145,23 @@
     {
       "feature": "text/font:Hanken Grotesk",
       "rule": "native",
-      "native": 23,
-      "picture": 0,
+      "native": 22,
+      "picture": 1,
       "absorbed": 0,
       "floor": 0
     },
     {
       "feature": "text/font:JetBrains Mono",
       "rule": "native",
-      "native": 80,
+      "native": 79,
+      "picture": 1,
+      "absorbed": 0,
+      "floor": 0
+    },
+    {
+      "feature": "text/font:Liberation Mono",
+      "rule": "native",
+      "native": 4,
       "picture": 0,
       "absorbed": 0,
       "floor": 0
@@ -163,14 +171,6 @@
       "rule": "native",
       "native": 46,
       "picture": 0,
-      "absorbed": 0,
-      "floor": 0
-    },
-    {
-      "feature": "text/font:ui-monospace",
-      "rule": "native",
-      "native": 3,
-      "picture": 1,
       "absorbed": 0,
       "floor": 0
     },
@@ -234,8 +234,8 @@
     {
       "feature": "text/translucent",
       "rule": "native",
-      "native": 7,
-      "picture": 1,
+      "native": 8,
+      "picture": 0,
       "absorbed": 0,
       "floor": 0
     }
