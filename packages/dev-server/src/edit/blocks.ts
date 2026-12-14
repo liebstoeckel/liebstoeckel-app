@@ -155,6 +155,55 @@ function exprEnd(src: string, start: number): number {
   return -1;
 }
 
+/** Reads JavaScript a piece at a time and says whether something is still open after
+ *  what it read: a template string (with its `${}`) or a block comment, which run on
+ *  past a blank line. Quoted strings and line comments end with their line. Enough to
+ *  tell where an ESM block may end; not a parser. */
+function jsScanner(): { feed(text: string): void; open(): boolean } {
+  const stack: string[] = [];
+  let escaped = false;
+  const CLOSE: Record<string, string> = { "{": "}", "${": "}" };
+  return {
+    feed(text: string) {
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i]!;
+        const top = stack[stack.length - 1];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (top === "//") {
+          if (c === "\n") stack.pop();
+          continue;
+        }
+        if (top === "/*") {
+          if (c === "*" && text[i + 1] === "/") (stack.pop(), i++);
+          continue;
+        }
+        if (top === "'" || top === '"') {
+          if (c === "\\") escaped = true;
+          else if (c === top || c === "\n") stack.pop();
+          continue;
+        }
+        if (top === "`") {
+          if (c === "\\") escaped = true;
+          else if (c === "`") stack.pop();
+          else if (c === "$" && text[i + 1] === "{") (stack.push("${"), i++);
+          continue;
+        }
+        if (c === "'" || c === '"' || c === "`") stack.push(c);
+        else if (c === "/" && text[i + 1] === "/") (stack.push("//"), i++);
+        else if (c === "/" && text[i + 1] === "*") (stack.push("/*"), i++);
+        // Braces count only inside a template's `${}` (to find its end): open brackets
+        // of the code itself are left to the compiler, which reads JSX text too.
+        else if (top !== undefined && c === "{") stack.push(c);
+        else if (top !== undefined && c === "}" && CLOSE[top] === c) stack.pop();
+      }
+    },
+    open: () => stack.length > 0,
+  };
+}
+
 /** The blocks in `lines` (all at one level), in order. */
 function scan(src: string, lines: Line[], level: number): Block[] {
   const out: Block[] = [];
@@ -179,9 +228,18 @@ function scan(src: string, lines: Line[], level: number): Block[] {
       continue;
     }
     if (top && ESM.test(t)) {
+      // To the first blank line outside a template string or a block comment: the
+      // compiler reads on past a blank line inside one (notes in several paragraphs).
+      const js = jsScanner();
+      js.feed(`${t}\n`);
       let j = i;
-      while (j + 1 < lines.length && !blankLine(lines[j + 1]!)) j++;
-      out.push({ kind: "esm", from: l.at, to: endOf(lines[j]!) });
+      let last = i;
+      while (j + 1 < lines.length && (!blankLine(lines[j + 1]!) || js.open())) {
+        j++;
+        js.feed(`${lines[j]!.text}\n`);
+        if (!blankLine(lines[j]!)) last = j;
+      }
+      out.push({ kind: "esm", from: l.at, to: endOf(lines[last]!) });
       i = j + 1;
       continue;
     }

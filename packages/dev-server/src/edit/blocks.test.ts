@@ -56,6 +56,9 @@ const FIXTURES: Record<string, string> = {
   expr: "Before\n\n{[1, 2].map((n) => (\n  <p key={n}>{n}</p>\n))}\n\nAfter\n",
   table: "| a | b |\n| - | - |\n| 1 | 2 |\n\nEnd\n",
   plusStar: "* star\n* star two\n\n+ plus\n",
+  notesParagraphs: "# Hi\n\nexport const notes = `para one\n\npara two`\n\nText after.\n\n- One\n",
+  esmComment: "import x from \"./x\"\n/* a note\n\nover lines */\n\nText after.\n",
+  esmJsxText: "export const P = () => <p>Don't (see</p>\n\nText after.\n",
 };
 
 describe("the block scan agrees with the compiler's stamps", () => {

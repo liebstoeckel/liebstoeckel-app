@@ -231,6 +231,22 @@ describe("speaker notes as a node of the slide", () => {
     expect(m).toBe("# Hi\n\nSome words.\n\nexport const notes = `Pause.\nThen go on.`\n");
     expect(words("s.mdx", m)).toBe("Pause.\nThen go on.");
     expect(set("s.mdx", m, "")).toBe(mdx);
+    // Notes in two paragraphs: a blank line inside the template string. They read back
+    // as the words, and a later change still goes through (the compiler reads the export
+    // on past the blank line, and so does the block scan).
+    const paras = set("s.mdx", mdx, "para one\n\npara two");
+    expect(paras).toBe("# Hi\n\nSome words.\n\nexport const notes = `para one\n\npara two`\n");
+    expect(words("s.mdx", paras)).toBe("para one\n\npara two");
+    const again = set("s.mdx", paras, "para one\n\n\npara two, longer");
+    expect(words("s.mdx", again)).toBe("para one\n\n\npara two, longer");
+    expect(set("s.mdx", again, "")).toBe(mdx);
+    // A file saved that way before, with slide text after the notes: editable again, and
+    // the text after them is no part of the export.
+    const old = "# Hi\n\nexport const notes = `para one\n\npara two`\n\nSome words.\n";
+    expect(words("s.mdx", old)).toBe("para one\n\npara two");
+    expect(set("s.mdx", old, "Short.")).toBe('# Hi\n\nexport const notes = "Short."\n\nSome words.\n');
+    // A one-line export ends at the blank line after it, as before.
+    expect(words("s.mdx", 'export const notes = "x"\n\nexport const notes = `y`\n')).toBe("code");
     const code = planOp("s.tsx", `${TSX}export const notes = <p>Hi</p>;\n`, { op: "set", path: "notes", value: "x" });
     expect(code).toMatchObject({ ok: false, code: "code", words: NOTES_WORDS.code });
   });
