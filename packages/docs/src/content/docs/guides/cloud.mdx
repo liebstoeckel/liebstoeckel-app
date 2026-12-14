@@ -263,7 +263,9 @@ so you can bookmark or share a link to it. From there:
 `/d/<id>?v=N`), under a slim bar with the way back to the deck's page and **Presenter view**.
 
 The deck runs in a sandbox of its own, because it is code its author wrote and the person
-opening it is often someone else. Inside the sandbox it cannot use your sign-in: it cannot
+opening it is often someone else. It is loaded from the same separate domain as share links,
+never from the dashboard's, through a link the page makes for you and that works for about a
+minute. Inside the sandbox it cannot use your sign-in: it cannot
 call the dashboard or its API, read cookies or storage, submit forms, open windows, move the
 page somewhere else or reach the network. Everything a deck built with liebstoeckel needs is
 inside its file, so it works as usual: slides, steps, keys, fonts, pictures, fullscreen and
@@ -276,6 +278,9 @@ plugins, which show their offline version as on a share link.
   [Present live from the dashboard](#present-live-from-the-dashboard)).
 - A deck that loads data from the network while it runs gets none here. Build the data into
   the deck instead.
+- If the deck area says **This view has expired** (for example after you reloaded only the
+  frame, or opened its address a while later), reload the page: it opens the deck with a fresh
+  link.
 
 ## Share a deck publicly
 
