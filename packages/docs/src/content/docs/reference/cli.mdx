@@ -97,8 +97,8 @@ for every one of them.
 | `not_linked` | `pull`, `sync` | the folder is not linked to a cloud deck; `push --source` first, or name the deck in `package.json` (see [the deck id in `package.json`](#the-deck-id-in-packagejson)) |
 | `invalid_deck_field` | `push`, `pull`, `sync`, `dev --live`, `attach` | the `liebstoeckel` field in `package.json` holds a `deck` that is not a deck id, or a `server` that is not an http(s) URL |
 | `deck_mismatch` | `push`, `pull`, `sync`, `dev --live`, `attach` | `package.json` names one deck and this machine's `.liebstoeckel/sync.json` another; `details` names both (`packageJson`, `syncState`), the hint both ways out. From `attach`: the folder given with `--dir` is linked to another deck |
-| `server_mismatch` | `push`, `pull`, `sync`, `dev --live`, `attach` | the deck is on another server than the one you are signed in to (named by the workspace link, `--api` or `package.json`); your sign-in is never sent there. `details` has `server` and `signedIn`; sign in to that server with the hint, `liebstoeckel login --api <origin>` |
-| `insecure_server` | `push`, `pull`, `sync`, `dev --live`, `attach` | the server named is not https (plain http only reaches this machine); fix the link or `package.json` |
+| `server_mismatch` | every cloud command, `dev --live` | a server other than the one you are signed in to was named: by the workspace link, `--api`, `package.json` or this machine's `.liebstoeckel/sync.json`. Your sign-in is never sent there, and nothing else is either. `details` has `server` and `signedIn`; sign in to that server with the hint, `liebstoeckel login --api <origin>` (for a `sync.json` copied from someone else, delete it instead) |
+| `insecure_server` | every cloud command, `dev --live`, `login` | the server named (or the one your stored sign-in is for) is not https; plain http only reaches this machine (`localhost`, `127.0.0.1`, `[::1]`). Fix the link, `--api` or `package.json`, or sign in again over https |
 | `attach_question` | `attach` | attach needs an answer before it changes anything (exit 2): where to clone, or which folder to continue in. `question` and `choices` say what to ask; see [`attach`](#attach) |
 | `empty_deck` | `attach` | the deck has no source files to clone yet; push them with `push --source` from the folder that has them |
 | `no_live_source` | `attach` | the deck has no live source yet, and only someone who may manage it can turn it on |
@@ -545,7 +545,7 @@ liebstoeckel dev poll --reply <batchId> done --data '{"applied":["<id>"],"files"
 | `--dir <deck>` | deck directory (default: current directory) |
 | `--port N` | port (default: 3000) |
 | `--host <addr>` | bind hostname (default `127.0.0.1`) |
-| `--live` | mirror the folder with its cloud deck's live sources while the server runs (coming soon, see [`pull` and `sync`](#pull-and-sync)). The deck is the one the folder's `package.json` names, else the one `push --source` linked on this machine. The deck's workspace shows the folder by its name (never its path), whose account it runs under, a person or [an agent](#who-runs-the-cli-a-person-or-an-agent), and the slides of the files changed there in the last minute ([Who works where](/guides/cloud/#who-works-where)) |
+| `--live` | mirror the folder with its cloud deck's live sources while the server runs (coming soon, see [`pull` and `sync`](#pull-and-sync)). The deck is the one the folder's `package.json` names, else the one `push --source` linked on this machine. The deck's workspace shows the folder by its name (never its path), whose account it runs under, a person or [an agent](#who-runs-the-cli-a-person-or-an-agent), and the slides of the files changed there in the last minute ([Who works where](/guides/cloud/#who-works-where)). It catches up with a pull first; edits made in the cloud deck while it then connects come into the folder like any later edit, never undone |
 | `--org <slug>` | with `--live`: the workspace the deck is in (default: the one that holds it, among yours) |
 | `--json` | machine-readable startup info: `{ ok, url, port, pluginProblems? }`, or the error object (`not_a_deck`, `port_in_use`, `live_failed`, …) |
 
@@ -1276,7 +1276,11 @@ liebstoeckel login --api https://<your-control-plane-host>
 
 | Flag | Meaning |
 | --- | --- |
-| `--api <url>` | the control-plane base URL (or set `LIEBSTOECKEL_API`) |
+| `--api <url>` | the control-plane base URL (or set `LIEBSTOECKEL_API`); https, or plain http only to this machine (`localhost`), else `insecure_server` |
+
+The sign-in is for that one server: every later command sends the token there and nowhere
+else. A command asked to use another server, by `--api`, a link, a folder's `package.json`
+or its `.liebstoeckel/sync.json`, stops with `server_mismatch` before it sends anything.
 
 ### `push`
 
@@ -1309,7 +1313,7 @@ the deck's built-in thumbnails.
 | `--new` | create a separate deck instead of updating the matching one |
 | `--folder <path>` | put a **new** deck into this folder (e.g. `"Sales/Q4"`), creating missing folders; ignored, with a note, for a deck that already exists |
 | `--org <slug>` | push into this organization (default: the one set by `orgs use`, else personal) |
-| `--api <url>` | override the stored control-plane host |
+| `--api <url>` | the control-plane host; must be the one you are signed in to (`server_mismatch` otherwise) |
 | `--json` | machine-readable result (default when piped); progress goes to stderr |
 
 With `--json`:
@@ -1352,7 +1356,10 @@ files your Git ignores (the `.gitignore` files from the repository root down to 
 folder, and any inside it) and files named like credentials (`.env*`, `*.pem`, `*.key`,
 `*secret*`, `*credential*`, `id_rsa*` and other SSH keys, `.npmrc`, `.netrc`). The same rule
 applies to `pull` and `dev --live`: such files are never uploaded, and never written from
-the live deck either.
+the live deck either. Symlinks are not followed: a linked file or folder in the deck is not
+uploaded, and `pull` and `dev --live` never read, write or delete a file through one, even
+when the live deck names a file under it (`dev --live` says so once per file: *not synced
+(the path goes through a symlink, which can lead outside the deck)*).
 
 **Pictures.** Each picture the cloud deck does not have yet is uploaded before the sources
 (progress on stderr: *uploading pictures 3/12*; when the service's upload limit is reached
@@ -1592,7 +1599,9 @@ they are.
   sign-in is only sent to the server you signed in to: a folder whose `server` is another one
   stops with `server_mismatch`, and `liebstoeckel login --api <origin>` signs you in there. A
   `server` that is not https (plain http works only for `localhost`) stops with
-  `insecure_server`.
+  `insecure_server`. The same holds for the server `.liebstoeckel/sync.json` recorded and for
+  `--api`: each must be the one you are signed in to, none is ever where the sign-in goes on
+  its own.
 - **What stays on this machine.** The last checkpoint the folder matched stays in
   `.liebstoeckel/sync.json`, which Git ignores. A fresh clone has none yet, so its first
   `pull`, `push --source`, `sync` or `dev --live` looks for the newest checkpoint of the deck
