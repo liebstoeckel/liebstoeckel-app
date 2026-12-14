@@ -7,6 +7,9 @@ export interface Esbuild {
   build: typeof build;
   transform: typeof transform;
   version: string;
+  /** The working directory this esbuild takes (see `esbuildRoot`). Only the native
+   *  adapter sets it; any other esbuild, the wasm build above all, works on `/`. */
+  root?: string;
 }
 
 export type { Loader, Plugin, PluginBuild };

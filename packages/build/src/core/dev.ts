@@ -23,7 +23,7 @@
 import type { Esbuild } from "./esbuild.ts";
 import { readText, type Files } from "./files.ts";
 import { htmlEntries } from "./html.ts";
-import { formatMessage, toMessages, type BuildMessage, commonOptions } from "./build.ts";
+import { formatMessage, toMessages, type BuildMessage, commonOptions, esbuildRoot } from "./build.ts";
 import { extractCandidates, isAsset, loadModule, newLoadContext, type LoadContext, type Notice } from "./load.ts";
 import { dirname, extname, join, virtualDir } from "./path.ts";
 import { NS, resolveFor } from "./plugin.ts";
@@ -319,7 +319,7 @@ export class DevCore {
     let result;
     try {
       result = await this.esbuild.build({
-        ...commonOptions("development"),
+        ...commonOptions("development", esbuildRoot(this.esbuild)),
         jsxDev: true,
         entryPoints: [path],
         outdir: "/out",
@@ -473,7 +473,7 @@ export class DevCore {
     let result;
     try {
       result = await this.esbuild.build({
-        ...commonOptions("development"),
+        ...commonOptions("development", esbuildRoot(this.esbuild)),
         entryPoints: [path],
         outdir: "/out",
         plugins: [

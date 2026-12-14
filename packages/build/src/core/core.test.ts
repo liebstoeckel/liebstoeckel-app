@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { outputRelative, toMessages } from "./build.ts";
+import { ESBUILD_ROOT, esbuildRoot, outputRelative, toMessages } from "./build.ts";
 import { virtualDir } from "./path.ts";
 import { codeBlocks, compileCodeFile } from "./code-file.ts";
 import { cssProblem } from "./css-gate.ts";
@@ -229,6 +229,15 @@ describe("outputRelative", () => {
     expect(outputRelative("deps/chunks/X1.js", "/deps")).toBe("chunks/X1.js");
     expect(outputRelative("C:\\deps\\chunks\\X1.js", "/deps")).toBe("chunks/X1.js");
     expect(outputRelative("C:/deps/a.css", "/deps")).toBe("a.css");
+  });
+});
+
+describe("esbuildRoot", () => {
+  test("only an esbuild that names its root gets one; the wasm build works on / in any host", () => {
+    const stub = { build: (() => {}) as never, transform: (() => {}) as never, version: "0" };
+    expect(esbuildRoot(stub)).toBe("/");
+    expect(esbuildRoot({ ...stub, root: "C:\\" })).toBe("C:\\");
+    expect(ESBUILD_ROOT).toBe(process.platform === "win32" ? "C:\\" : "/");
   });
 });
 

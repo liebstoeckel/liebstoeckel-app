@@ -96,10 +96,13 @@ async function run<T>(fn: () => Promise<T>): Promise<T> {
 
 const now = () => performance.now();
 
-/** esbuild's working directory. Every file is read through the virtual tree, so
- *  this only has to be an absolute path to esbuild: `/` everywhere but on
- *  Windows, where native esbuild only takes a path with a drive. Output paths
- *  (`/out`, `/deps`) are resolved against it, so they start with `C:\` there. */
+/** Native esbuild's working directory. Every file is read through the virtual
+ *  tree, so this only has to be an absolute path to esbuild: `/` everywhere but on
+ *  Windows, where the native binary only takes a path with a drive. Output paths
+ *  (`/out`, `/deps`) are resolved against it, so they start with `C:\` there.
+ *  esbuild-wasm is Go's js/wasm port, which knows only POSIX paths in any host
+ *  (in Bun on Windows too), so it takes `/`: pass `esbuildRoot(esbuild)` wherever
+ *  the esbuild is a parameter. */
 export const ESBUILD_ROOT = (globalThis as { process?: { platform?: string } }).process?.platform === "win32" ? "C:\\" : "/";
 
 /** An esbuild output path relative to its output directory (`/deps/a.js` or
@@ -112,12 +115,18 @@ export function outputRelative(path: string, outdir: string): string {
   return p.startsWith(prefix) ? p.slice(prefix.length) : p.slice(1);
 }
 
+/** The working directory to give this esbuild: its own when it names one (the
+ *  native adapter), `/` for any other. */
+export function esbuildRoot(esbuild: Esbuild): string {
+  return esbuild.root ?? "/";
+}
+
 /** The options both passes share, and the dev transform reuses where it can. */
-export function commonOptions(mode: "production" | "development") {
+export function commonOptions(mode: "production" | "development", root: string) {
   return {
     bundle: true,
     write: false,
-    absWorkingDir: ESBUILD_ROOT,
+    absWorkingDir: root,
     format: "esm" as const,
     platform: "browser" as const,
     target: "esnext",
@@ -148,7 +157,7 @@ export async function buildDeck(opts: DeckBuildOptions): Promise<DeckBuildResult
   ctx.onSource = (path, text) => sources.set(path, text);
   ctx.onNotice = (n) => notices.set(`${n.file}\0${n.message}`, n);
 
-  const common = { ...commonOptions("production"), entryPoints, outdir: "/out" };
+  const common = { ...commonOptions("production", esbuildRoot(opts.esbuild)), entryPoints, outdir: "/out" };
 
   // Pass 1: the module graph, for Tailwind's candidates.
   await run(() => opts.esbuild.build({ ...common, minify: false, plugins: [vfsPlugin(ctx)] }));
