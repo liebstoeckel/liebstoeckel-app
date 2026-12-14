@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as Y from "yjs";
 import { useTheme } from "@liebstoeckel/plugin-ui";
 import { themeToCss, type Theme } from "@liebstoeckel/theme";
-import { registerPluginInstance, type PluginDef, type Refusal } from "@liebstoeckel/plugin-sdk";
+import { registerPluginInstance, type Delivery, type PluginDef, type Refusal } from "@liebstoeckel/plugin-sdk";
 import { Deck, type DeckProps } from "./Deck";
 import { BackdropProvider } from "./backdrop";
 import { PresenterView } from "./PresenterView";
@@ -56,6 +56,7 @@ export function Present(props: DeckProps) {
   const [doc, setDoc] = useState<Y.Doc>(() => conn?.doc ?? new Y.Doc());
   const [connection, setConnection] = useState<LiveState | undefined>(undefined);
   const [refusals, setRefusals] = useState<ReadonlyMap<string, Refusal> | undefined>(undefined);
+  const [delivery, setDelivery] = useState<ReadonlyMap<string, Delivery> | undefined>(undefined);
   const [synced, setSynced] = useState(() => conn?.synced ?? true);
   // The device's own word on the network. It knows at once when a phone goes offline,
   // while the live connection only notices a dead socket at its next keepalive.
@@ -82,6 +83,7 @@ export function Present(props: DeckProps) {
     setDoc(conn.doc);
     conn.onDoc(setDoc);
     conn.onRefusals(setRefusals);
+    conn.onDelivery(setDelivery);
     conn.onState(setConnection);
     // Plugins see the session state only once it has arrived; their writes wait for it.
     return conn.onSynced(() => setSynced(true));
@@ -111,6 +113,7 @@ export function Present(props: DeckProps) {
     online: info ? online : undefined,
     audience,
     refusals: info ? refusals : undefined,
+    delivery: info ? delivery : undefined,
     synced: conn ? synced : true,
     gate: conn ?? undefined,
     plugins: registry,

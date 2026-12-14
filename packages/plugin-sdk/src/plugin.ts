@@ -53,7 +53,20 @@ export interface ClientProps<T> {
    *  written, and what was sent before arrived. Absent outside a live session and from
    *  older engines: treat absent as true. */
   connected?: boolean;
+  /** Where this client's latest write to this instance stands, when the live server
+   *  acknowledges writes: `sending` until the server says it has it, `received` once it
+   *  does (the server's copy of the session holds it), `offline` when that has not
+   *  happened in time or the connection is down (the write is kept and goes out again
+   *  once the connection is back, then reads `sending` again). Only writes that add
+   *  something count; a deletion leaves it as it was. Absent before this client has
+   *  written to the instance, after a refused write (see `refusal`), outside a live
+   *  session, after the talk has ended, from older engines and with servers that do not
+   *  acknowledge writes: then fall back to `connected`. */
+  delivery?: Delivery;
 }
+
+/** Where a client's latest write stands with the live server (see `ClientProps.delivery`). */
+export type Delivery = "sending" | "received" | "offline";
 
 /** Why the live server refused a viewer's write. `busy`: the server is short of memory
  *  and takes no audience input for now, trying again later can work. `full`: the field

@@ -145,3 +145,59 @@ describe("the audience count on the LAN server", () => {
     presenter.ws.close();
   });
 });
+
+describe("acknowledged writes on the LAN server (protocol 4)", () => {
+  /** Open a socket and keep every frame it gets, text (parsed) and binary, in order. */
+  const listen = async (url: string) => {
+    const ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    const frames: Array<Record<string, unknown> | "binary"> = [];
+    ws.addEventListener("message", (e) => frames.push(typeof e.data === "string" ? JSON.parse(e.data) : "binary"));
+    await new Promise((r) => ws.addEventListener("open", r));
+    return { ws, frames };
+  };
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(20);
+    expect(check()).toBe(true);
+  };
+  /** One client's votes, each an update on its own doc, so a later vote replaces an earlier one. */
+  const voter = () => {
+    const mine = new Y.Doc();
+    return (v: string) => {
+      const before = Y.encodeStateVector(mine);
+      mine.getMap("plugin:poll").set("v", v);
+      return new Uint8Array(Y.encodeStateAsUpdate(mine, before));
+    };
+  };
+
+  test("`acks` before the session state, then one ack per binary frame counted from 1, an oversized one refused", async () => {
+    live = await startServer({ html: BASE_HTML, hostname: "127.0.0.1", publicHost: "127.0.0.1" });
+    const sync = `ws://127.0.0.1:${live.port}/sync?t=${live.session.viewerToken}`;
+    const c = await listen(`${sync}&v=4`);
+    await until(() => c.frames.includes("binary"));
+    expect(c.frames[0]).toEqual({ t: "acks" });
+    expect(c.frames[1]).toBe("binary");
+    const vote = voter();
+    c.ws.send(vote("A"));
+    c.ws.send(new Uint8Array(4 * 1024 * 1024 + 1)); // over the frame cap
+    c.ws.send(vote("B"));
+    await until(() => c.frames.filter((f) => f !== "binary" && f.t === "ack").length === 3);
+    expect(c.frames.filter((f) => f !== "binary" && f.t === "ack")).toEqual([
+      { t: "ack", n: 1 },
+      { t: "ack", n: 2, refused: true },
+      { t: "ack", n: 3 },
+    ]);
+    expect(live.hub.doc.getMap("plugin:poll").get("v")).toBe("B");
+    c.ws.close();
+  });
+
+  test("a protocol 3 client hears neither `acks` nor `ack`, and its writes still apply", async () => {
+    live = await startServer({ html: BASE_HTML, hostname: "127.0.0.1", publicHost: "127.0.0.1" });
+    const c = await listen(`ws://127.0.0.1:${live.port}/sync?t=${live.session.viewerToken}&v=3`);
+    c.ws.send(voter()("A"));
+    await until(() => live!.hub.doc.getMap("plugin:poll").get("v") === "A");
+    await Bun.sleep(50);
+    expect(c.frames).toEqual(["binary"]);
+    c.ws.close();
+  });
+});

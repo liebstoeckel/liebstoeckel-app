@@ -282,3 +282,46 @@ describe("viewers' Yjs client ids (protocol 3 resume token)", () => {
     }
   });
 });
+
+describe("acknowledged writes (protocol 4)", () => {
+  // the resume token a current viewer gets is not about writes
+  const said = (c: { texts: () => Array<Record<string, unknown>> }) => c.texts().filter((t) => t.t !== "resume");
+  test("`acks` comes before the state; each frame gets its ack, a refused one after its `refused` and `reset`", async () => {
+    const s = await start();
+    const v = await s.viewer(4);
+    expect(said(v)[0]).toEqual({ t: "acks" });
+    v.write(vote("p1", "A")); // frame 1
+    v.write((d) => d.getMap("deck").set("index", 9)); // frame 2, out of scope
+    v.write(vote("p1", "B")); // frame 3
+    await settle();
+    expect(said(v).slice(1)).toEqual([
+      { t: "ack", n: 1 },
+      { t: "refused", reason: "invalid", roots: ["deck"] },
+      { t: "reset" },
+      { t: "ack", n: 2, refused: true },
+      { t: "ack", n: 3 },
+    ]);
+  });
+
+  test("a refused deletion is told only by its ack: no `refused` notice, no state", async () => {
+    let room = true;
+    const s = await start({ admitAudience: () => room });
+    const v = await s.viewer(4);
+    v.write(vote("p1", "A"));
+    await settle();
+    room = false;
+    v.write((d) => (d.getMap("plugin:poll").get("votes") as Y.Map<string>).delete("p1"));
+    await settle();
+    expect(said(v)).toEqual([{ t: "acks" }, { t: "ack", n: 1 }, { t: "ack", n: 2, refused: true }]);
+  });
+
+  test("a presenter's writes are acknowledged too; a protocol 3 viewer hears no ack", async () => {
+    const s = await start();
+    const old = await s.viewer(3);
+    old.write(vote("p2", "A"));
+    await settle();
+    expect(old.texts().filter((t) => t.t === "acks" || t.t === "ack")).toEqual([]);
+    // the presenter from `start` is on protocol 2: none either
+    expect(s.presenter.texts().filter((t) => t.t === "acks" || t.t === "ack")).toEqual([]);
+  });
+});

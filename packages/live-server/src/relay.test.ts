@@ -218,6 +218,29 @@ describe("Hub, refused audience updates", () => {
     expect(hub.doc.store.pendingStructs).toBeNull();
   });
 
+  test("recv says what became of each update, for the servers' acks", () => {
+    let room = true;
+    const { peer, frames, vote, viewer } = setup({ capacity: 3, refillPerSec: 0 }, () => room);
+    vote("a", "A");
+    expect(peer.recv(frames[0]!)).toBe("applied");
+    viewer.getMap("nav").set("slide", 9); // presenter-only
+    expect(peer.recv(frames[1]!)).toBe("refused");
+    room = false;
+    vote("b", "B");
+    expect(peer.recv(frames[2]!)).toBe("refused"); // the memory stop
+    room = true;
+    vote("c", "C");
+    expect(peer.recv(frames[3]!)).toBe("dropped"); // over the rate: not looked at
+    expect(peer.recv(frames[3]!)).toBe("dropped"); // nor anything after, until the resync
+    // a trusted peer: applied, and a malformed update is refused rather than thrown
+    const hub = new Hub();
+    const trusted = hub.join(() => {});
+    const ext = new Y.Doc();
+    ext.getMap("plugin:poll").set("x", 1);
+    expect(trusted.recv(Y.encodeStateAsUpdate(ext))).toBe("applied");
+    expect(trusted.recv(new Uint8Array([1, 2, 3, 255, 99, 7]))).toBe("refused");
+  });
+
   test("while the relay has no room, audience writes are refused as `full` and later ones still apply", () => {
     let room = true;
     const { frames, peer, drops, votes, vote } = setup(undefined, () => room);

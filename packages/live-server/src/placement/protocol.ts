@@ -34,7 +34,7 @@ export function isFatalClose(code: number): boolean {
 
 /** The live-talk protocol (decks in the browser, the relay's create API) the
  *  servers speak: the browser sends `v`, the control plane `x-live-protocol`. */
-export const LIVE_PROTOCOL: SupportedVersions = { min: 1, max: 3 };
+export const LIVE_PROTOCOL: SupportedVersions = { min: 1, max: 4 };
 
 /** The first protocol version whose clients take {@link LiveNotice}s. Older clients
  *  never get one, so what they receive stays exactly what it was. */
@@ -46,6 +46,26 @@ export const NOTICES_SINCE = 2;
  *  send. Older clients keep their id across reconnects and are recognised by their
  *  participant id instead. */
 export const RESUME_SINCE = 3;
+
+/** The first protocol version whose clients hear which of their writes the server has.
+ *  The server says so first (`acks`, before the session state), then numbers every
+ *  binary frame the client sends on the connection, from 1, and answers each one it
+ *  processed with an `ack`. A client that never hears `acks` is talking to an older
+ *  server and keeps treating "connected" as "received". */
+export const ACKS_SINCE = 4;
+
+/** What became of one binary frame a client sent: `applied` (the session's doc on this
+ *  server has it), `refused` (it was not applied, and never will be on this
+ *  connection), `dropped` (not looked at: the server is closing the connection, and the
+ *  client sends its whole state again on the next one). */
+export type FrameOutcome = "applied" | "refused" | "dropped";
+
+/** The `ack` for the client's `n`th binary frame on a connection, or null for none (a
+ *  dropped frame gets no answer, its connection is being closed). */
+export function ackNotice(n: number, outcome: FrameOutcome): LiveNotice | null {
+  if (outcome === "dropped") return null;
+  return outcome === "refused" ? { t: "ack", n, refused: true } : { t: "ack", n };
+}
 
 /** Why the relay refused an audience write, as a client hears it. `busy`: the relay is
  *  short of memory and takes no audience writes for now; `full`: the field the write
@@ -73,7 +93,9 @@ export type LiveNotice =
   | { t: "reset" }
   | { t: "refusing"; reason: Exclude<RefusalReason, "invalid"> | null }
   | { t: "resume"; token: string }
-  | { t: "audience"; n: number; cap?: number };
+  | { t: "audience"; n: number; cap?: number }
+  | { t: "acks" }
+  | { t: "ack"; n: number; refused?: true };
 
 /** A close reason must fit 123 bytes; the full message goes where there is room. */
 export const TOO_OLD_REASON = "This page is out of date. Reload it to reconnect.";

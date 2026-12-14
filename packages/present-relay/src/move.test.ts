@@ -332,7 +332,11 @@ describe("a talk that moves to another relay", () => {
     const made = "0123456789abcdef0123456789abcdef";
     const ws = new WebSocket(`${a.base.replace("http", "ws")}/sync/s1?t=${viewerGrant}&p=p2&v=${LIVE_PROTOCOL.max}&r=${made}`);
     const notice = await new Promise<{ t: string; token: string }>((r) =>
-      ws.addEventListener("message", (e) => typeof e.data === "string" && r(JSON.parse(e.data))),
+      ws.addEventListener("message", (e) => {
+        if (typeof e.data !== "string") return;
+        const m = JSON.parse(e.data) as { t: string; token: string };
+        if (m.t === "resume") r(m);
+      }),
     );
     ws.close();
     expect(notice.t).toBe("resume");

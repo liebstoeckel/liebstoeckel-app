@@ -22,4 +22,5 @@ export {
   type GlobalComponent,
   type PanelController,
   type Refusal,
+  type Delivery,
 } from "./plugin";

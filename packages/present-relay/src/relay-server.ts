@@ -22,13 +22,16 @@ import { closeReason, createRelayMetrics } from "./metrics";
 import { containerMemoryLimit, memoryRoom, MEMORY_CEILING_SHARE } from "./memory";
 import { withSpan, SpanKind, ctxFromHeaders } from "./tracing";
 import {
+  ACKS_SINCE,
   CLOSE,
   LIVE_PROTOCOL,
   NOTICES_SINCE,
   RESUME_SINCE,
   TOO_OLD_REASON,
+  ackNotice,
   negotiateVersion,
   type LiveNotice,
+  type SupportedVersions,
 } from "@liebstoeckel/live-server/placement/protocol";
 import type { ServerWebSocket } from "bun";
 import { createHash } from "node:crypto";
@@ -110,6 +113,9 @@ export interface RelayOptions {
   resetMinGapMs?: number;
   /** image tag for the `liebstoeckel_relay_build_info` metric. */
   version?: string;
+  /** The live protocol versions this relay speaks. Defaults to the current ones; tests
+   *  pass an older range to stand in for a relay that predates a version. */
+  liveProtocol?: SupportedVersions;
   /** The holder identity of this process's liveness lease (hosted). Reported with
    *  every created session and in /stats, so the control plane can tell a restarted
    *  pod (a new holder, empty memory) from the one it placed the session on. */
@@ -216,6 +222,8 @@ type WSData = {
   tooOld?: boolean;
   /** the negotiated live protocol version */
   version: number;
+  /** binary frames this client sent on this connection, for its acks (protocol 4+) */
+  frames: number;
   /** a presenter by grant (not the runner): gets the `refusing` notices */
   presenter: boolean;
   /** viewers: who this client is across reconnects, for the Yjs client ids it may
@@ -516,7 +524,7 @@ export function createRelay(opts: RelayOptions): RelayServer {
     }
     // The control plane names the live protocol it expects (`x-live-protocol`; none
     // means version 1): one this relay no longer speaks is refused before any work.
-    const version = negotiateVersion(req.headers.get("x-live-protocol"), LIVE_PROTOCOL);
+    const version = negotiateVersion(req.headers.get("x-live-protocol"), cfg.liveProtocol ?? LIVE_PROTOCOL);
     if (!version.ok) {
       metrics.sessionRejects.inc({ reason: "protocol" });
       return json({ error: version.message }, version.status);
@@ -976,7 +984,7 @@ export function createRelay(opts: RelayOptions): RelayServer {
       const role: PeerRole = relRole === "viewer" ? "audience" : "presenter";
       // A browser cannot read the body of a refused upgrade, so an old client is let
       // in and then closed with a code that tells it why.
-      const negotiated = negotiateVersion(url.searchParams.get("v"), LIVE_PROTOCOL);
+      const negotiated = negotiateVersion(url.searchParams.get("v"), cfg.liveProtocol ?? LIVE_PROTOCOL);
       const version = negotiated.ok ? negotiated.version : 0;
       const data: WSData = {
         sessionId: s.id,
@@ -984,6 +992,7 @@ export function createRelay(opts: RelayOptions): RelayServer {
         role,
         tooOld: !negotiated.ok,
         version,
+        frames: 0,
         presenter: relRole === "presenter",
       };
       // Which Yjs client ids a viewer may write follows who it is across reconnects. A
@@ -1071,6 +1080,9 @@ export function createRelay(opts: RelayOptions): RelayServer {
         if (s.refusing && socket.data.presenter) notify(socket, { t: "refusing", reason: s.refusing.reason });
         metrics.wsOpens.inc({ role: socket.data.role });
         metrics.wsConnections.inc({ role: socket.data.role });
+        // Before the session state: this relay acknowledges the client's writes. Only a
+        // client that asked for protocol 4 or newer hears it, so older ones see nothing new.
+        if (socket.data.version >= ACKS_SINCE) notify(socket, { t: "acks" });
         socket.data.peer = s.hub.join(
           (d) => {
             metrics.wsFrames.inc({ dir: "out" });
@@ -1110,10 +1122,22 @@ export function createRelay(opts: RelayOptions): RelayServer {
       message(socket, msg) {
         if (typeof msg === "string") return;
         const bytes = new Uint8Array(msg as unknown as ArrayBufferLike);
-        if (bytes.byteLength > cfg.maxFrameBytes) return;
-        metrics.wsFrames.inc({ dir: "in" });
-        metrics.wsBytes.inc({ dir: "in" }, bytes.byteLength);
-        socket.data.peer?.recv(bytes);
+        // Every binary frame counts, an oversized one too, so the client's numbers and
+        // the relay's stay the same.
+        const n = ++socket.data.frames;
+        const peer = socket.data.peer;
+        if (!peer) return;
+        let outcome: ReturnType<Peer["recv"]> = "refused";
+        if (bytes.byteLength <= cfg.maxFrameBytes) {
+          metrics.wsFrames.inc({ dir: "in" });
+          metrics.wsBytes.inc({ dir: "in" }, bytes.byteLength);
+          outcome = peer.recv(bytes);
+        }
+        // One ack per processed frame, to the socket that sent it, carrying only its
+        // own count: the write rate limit bounds them like the frames themselves.
+        if (socket.data.version < ACKS_SINCE) return;
+        const ack = ackNotice(n, outcome);
+        if (ack) notify(socket, ack);
       },
       close(socket, code) {
         if (socket.data.resetTimer) clearTimeout(socket.data.resetTimer);

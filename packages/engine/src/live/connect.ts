@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import type { LiveInfo } from "./detect";
-import type { Refusal } from "@liebstoeckel/plugin-sdk";
+import type { Delivery, Refusal } from "@liebstoeckel/plugin-sdk";
 import { LIVE_CLOSE, type AudienceCount, type LiveState, parseNotice, withLiveProtocol } from "./protocol";
 
 export interface LiveConnection {
@@ -20,6 +20,11 @@ export interface LiveConnection {
   /** This viewer's refused writes by doc root (e.g. `plugin:poll`), called at once and
    *  on every change. An entry stays until the viewer writes to that root again. */
   onRefusals(cb: (refusals: ReadonlyMap<string, Refusal>) => void): void;
+  /** Where this client's latest write to each doc root stands (`sending`, `received`,
+   *  `offline`), called at once and on every change. Only while the server acknowledges
+   *  writes (protocol 4): with an older server the map stays empty, and "connected"
+   *  goes on meaning "received". A refused write leaves its root out. */
+  onDelivery(cb: (delivery: ReadonlyMap<string, Delivery>) => void): void;
   onStatus(cb: (connected: boolean) => void): void;
   /** The detailed state (reconnecting, ended, outdated), called with the current
    *  state at once and on every change. */
@@ -64,6 +69,9 @@ export interface ConnectOptions {
    *  one connection bring in a limited number of client ids, and each replacement
    *  writes under a new one. */
   maxResetsPerConnection?: number;
+  /** A write the server has not acknowledged within this long (ms) reads `offline`
+   *  rather than `sending`. It is still sent, and resent on the next connection. */
+  ackTimeoutMs?: number;
 }
 
 /** The doc roots a transaction changed, by name. */
@@ -80,6 +88,21 @@ function changedRoots(doc: Y.Doc, tr: Y.Transaction): Set<string> {
     }
   }
   return out;
+}
+
+/** Whether a transaction wrote anything new (not only deletions). */
+function adds(tr: Y.Transaction): boolean {
+  for (const [client, clock] of tr.afterState) if (clock > (tr.beforeState.get(client) ?? 0)) return true;
+  return false;
+}
+
+/** A write of this client the server has not acknowledged yet. */
+interface PendingWrite {
+  /** the binary frame on the current connection that carries it, null while there is
+   *  no connection (the next connection's first frame, its whole state, will) */
+  frame: number | null;
+  /** when that frame went out */
+  sentAt: number;
 }
 
 /** A fresh Yjs client id (Yjs itself uses a random uint32). */
@@ -108,6 +131,7 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
   const dropWindowMs = opts.dropWindowMs ?? 15_000;
   const sendingHintMs = opts.sendingHintMs ?? 2000;
   const maxResets = opts.maxResetsPerConnection ?? 16;
+  const ackTimeoutMs = opts.ackTimeoutMs ?? 5000;
   /** When the server last closed us for a dropped update, and how many such closes
    *  came in a row, each within `dropWindowMs` of the one before. */
   let lastDropAt = -Infinity;
@@ -129,6 +153,53 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
   const setRefusals = (next: ReadonlyMap<string, Refusal>) => {
     refusals = next;
     refusalCbs.forEach((cb) => cb(refusals));
+  };
+  /** The reason of the last refusal the server sent, for writes a doc replacement drops. */
+  let lastRefusal: Refusal["reason"] = "invalid";
+  // Acknowledged writes (protocol 4). The server numbers the binary frames this client
+  // sends on a connection from 1 and acknowledges each one it processed; `received`
+  // means the server's copy of the session has the write.
+  /** Whether the server acknowledges writes: said by `acks` before the first state
+   *  frame of a connection. A connection whose state arrives without it is with an
+   *  older server. Kept between connections, so a write made while reconnecting reads
+   *  as the last server would have it. */
+  let acking = false;
+  /** Whether the current connection said `acks` / sent its first binary frame. */
+  let sawAcks = false;
+  let gotState = false;
+  /** Binary frames sent on the current connection. */
+  let frames = 0;
+  /** The latest write to each root that the server has not acknowledged yet. */
+  const pending = new Map<string, PendingWrite>();
+  /** Roots whose latest write the server acknowledged. */
+  const received = new Set<string>();
+  let delivery: ReadonlyMap<string, Delivery> = new Map();
+  const deliveryCbs: Array<(d: ReadonlyMap<string, Delivery>) => void> = [];
+  let deliveryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Work out where each root's latest write stands, tell the listeners if that
+   *  changed, and wake up again when a `sending` write runs out of time. */
+  const updateDelivery = () => {
+    if (deliveryTimer) clearTimeout(deliveryTimer);
+    deliveryTimer = undefined;
+    const next = new Map<string, Delivery>();
+    if (acking) {
+      const now = Date.now();
+      const up = !!ws && ws.readyState === ws.OPEN;
+      let wake = Infinity;
+      for (const root of received) next.set(root, "received");
+      for (const [root, w] of pending) {
+        const due = w.sentAt + ackTimeoutMs;
+        if (!up || w.frame === null || now >= due) next.set(root, "offline");
+        else {
+          next.set(root, "sending");
+          wake = Math.min(wake, due);
+        }
+      }
+      if (wake < Infinity && !closed) deliveryTimer = setTimeout(updateDelivery, wake - now);
+    }
+    if (next.size === delivery.size && [...next].every(([k, v]) => delivery.get(k) === v)) return;
+    delivery = next;
+    deliveryCbs.forEach((cb) => cb(delivery));
   };
   /** Set by a `reset` notice: the next binary frame is the state that replaces the doc. */
   let resetNext = false;
@@ -176,8 +247,22 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
   let lastMsgAt = Date.now();
   let watchdog: ReturnType<typeof setInterval> | undefined;
 
-  const onUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin !== "remote" && ws && ws.readyState === ws.OPEN) ws.send(new Uint8Array(update));
+  const onUpdate = (update: Uint8Array, origin: unknown, _doc?: Y.Doc, tr?: Y.Transaction) => {
+    if (origin === "remote") return;
+    let frame: number | null = null;
+    if (ws && ws.readyState === ws.OPEN) {
+      ws.send(new Uint8Array(update));
+      frame = ++frames;
+    }
+    // A write that adds something is the root's latest; a deletion alone (a plugin's
+    // own housekeeping) leaves where the root stands as it was.
+    if (!tr || !adds(tr)) return;
+    const now = Date.now();
+    for (const root of changedRoots(tr.doc, tr)) {
+      pending.set(root, { frame, sentAt: now });
+      received.delete(root);
+    }
+    updateDelivery();
   };
   // A refusal stays shown until the viewer writes to the same place again.
   const onTransaction = (tr: Y.Transaction) => {
@@ -211,10 +296,24 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
     doc.on("afterTransaction", onTransaction);
     docCbs.forEach((cb) => cb(doc));
     old.destroy();
+    // The writes the server had not acknowledged were made on the old doc, and the new
+    // one does not hold them: they count as refused, never as still being sent.
+    if (pending.size > 0) {
+      const at = Date.now();
+      const next = new Map(refusals);
+      for (const [root, w] of pending) {
+        const r = next.get(root);
+        if (!r || r.at < w.sentAt) next.set(root, { reason: lastRefusal, at });
+      }
+      pending.clear();
+      setRefusals(next);
+      updateDelivery();
+    }
   }
 
   /** Remember a refused write per root, for the viewer's message. */
   function refused(reason: Refusal["reason"], roots: string[]) {
+    lastRefusal = reason;
     const at = Date.now();
     const next = new Map(refusals);
     for (const root of roots) next.set(root, { reason, at });
@@ -295,8 +394,16 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
     } catch {
       /* already closing */
     }
+    connectionLost();
     emit(false);
     schedule();
+  }
+
+  /** The connection is gone: the writes it did not acknowledge go out again with the
+   *  next connection's state, and read `offline` until then. */
+  function connectionLost() {
+    for (const w of pending.values()) w.frame = null;
+    updateDelivery();
   }
 
   function open() {
@@ -312,11 +419,22 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
       attempt = 0;
       quickUntil = 0;
       lastMsgAt = Date.now();
+      sawAcks = false;
+      gotState = false;
+      frames = 0;
       try {
         sock.send(new Uint8Array(Y.encodeStateAsUpdate(doc)));
+        // This first frame, the whole state, carries every write not yet acknowledged.
+        frames = 1;
+        const now = Date.now();
+        for (const w of pending.values()) {
+          w.frame = 1;
+          w.sentAt = now;
+        }
       } catch {
         /* ignore */
       }
+      updateDelivery();
       emit(true);
       // a presenter hears again whether audience input is being refused
       setState(withHint({ status: "connected" }));
@@ -339,6 +457,11 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
         else if (notice?.t === "reset") resetNext = true;
         else if (notice?.t === "refusing") setState({ ...state, refusing: notice.reason ?? undefined });
         else if (notice?.t === "resume") resume = notice.token;
+        else if (notice?.t === "acks" && ws === sock) {
+          sawAcks = true;
+          acking = true;
+          updateDelivery();
+        } else if (notice?.t === "ack" && ws === sock) acked(notice.n, notice.refused === true);
         else if (notice?.t === "audience") {
           if (audience?.n !== notice.n || audience?.cap !== notice.cap) {
             audience = notice.cap !== undefined ? { n: notice.n, cap: notice.cap } : { n: notice.n };
@@ -348,6 +471,14 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
         return;
       }
       const bytes = new Uint8Array(e.data as ArrayBuffer);
+      if (!gotState && ws === sock) {
+        gotState = true;
+        // the server said nothing about acks before its state: it does not send them
+        if (!sawAcks && acking) {
+          acking = false;
+          updateDelivery();
+        }
+      }
       if (resetNext) {
         resetNext = false;
         reset(bytes);
@@ -367,6 +498,7 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
     });
     sock.addEventListener("close", (e?: CloseEvent) => {
       if (ws !== sock) return; // an older socket closing late
+      connectionLost();
       emit(false);
       // the server says again on the next connection if it is still refusing
       if (state.refusing) setState({ ...state, refusing: undefined });
@@ -414,6 +546,22 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
     });
   }
 
+  /** The server processed this connection's frames up to the `n`th, and applied the
+   *  `n`th unless `refusedN`. */
+  function acked(n: number, refusedN: boolean) {
+    let changed = false;
+    for (const [root, w] of pending) {
+      if (w.frame === null || w.frame > n) continue;
+      pending.delete(root);
+      changed = true;
+      // A refused write is neither received nor sent again; a `refused` notice before
+      // the ack says why when the write added something.
+      if (refusedN && w.frame === n) continue;
+      received.add(root);
+    }
+    if (changed) updateDelivery();
+  }
+
   /** Stop reconnecting for good (the talk ended, the session is full, or this client
    *  is refused) but keep the doc: its state stays readable for the end card and
    *  results. */
@@ -424,6 +572,8 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
     if (sendingTimer) clearTimeout(sendingTimer);
     sendingSince = 0;
     if (watchdog) clearInterval(watchdog);
+    if (deliveryTimer) clearTimeout(deliveryTimer);
+    deliveryTimer = undefined;
   }
 
   open();
@@ -452,6 +602,10 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
       refusalCbs.push(cb);
       cb(refusals);
     },
+    onDelivery(cb) {
+      deliveryCbs.push(cb);
+      cb(delivery);
+    },
     onStatus(cb) {
       statusCbs.push(cb);
     },
@@ -474,6 +628,7 @@ export function connectLive(info: LiveInfo, participant: string, opts: ConnectOp
       if (timer) clearTimeout(timer);
       if (sendingTimer) clearTimeout(sendingTimer);
       if (watchdog) clearInterval(watchdog);
+      if (deliveryTimer) clearTimeout(deliveryTimer);
       doc.off("update", onUpdate);
       doc.off("afterTransaction", onTransaction);
       try {

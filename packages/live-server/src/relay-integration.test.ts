@@ -1,4 +1,5 @@
 import { test, expect, describe, afterEach } from "bun:test";
+import * as Y from "yjs";
 // Relative import (not the `@liebstoeckel/present-relay` package name) on purpose:
 // present-relay depends on live-server, so declaring present-relay as a live-server
 // (dev)dependency would re-form the release-please workspace cycle. This is a
@@ -36,8 +37,8 @@ afterEach(() => {
   relay = null;
 });
 
-function startRelay() {
-  relay = createRelay({ accountTokens: [TOKEN], hostname: "127.0.0.1", port: 0 });
+function startRelay(opts: Partial<Parameters<typeof createRelay>[0]> = {}) {
+  relay = createRelay({ accountTokens: [TOKEN], hostname: "127.0.0.1", port: 0, ...opts });
   return `http://127.0.0.1:${relay.port}`;
 }
 
@@ -171,5 +172,160 @@ describe("relay end-to-end (deck code stays local)", () => {
     expect((await fetch(`${base}/s/${info.id}?t=${info.viewerToken}`)).status).toBe(200);
     await endSession(base, TOKEN, info.id);
     expect((await fetch(`${base}/s/${info.id}?t=${info.viewerToken}`)).status).toBe(403);
+  });
+});
+
+/** A TCP proxy in front of the relay that can stop forwarding without closing anything,
+ *  as a phone that lost its signal but still says it is online: the bytes wait, the
+ *  sockets on both sides stay open. `release` sends on what waited. */
+function holdingProxy(target: number) {
+  type Side = { upstream?: import("bun").Socket<unknown>; early: Uint8Array[] };
+  let holding = false;
+  const held: Array<() => void> = [];
+  const pass = (fn: () => void) => (holding ? held.push(fn) : fn());
+  const server = Bun.listen<Side>({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(client) {
+        client.data = { early: [] };
+        void Bun.connect({
+          hostname: "127.0.0.1",
+          port: target,
+          socket: {
+            open(up) {
+              client.data.upstream = up as import("bun").Socket<unknown>;
+              for (const b of client.data.early.splice(0)) up.write(b);
+            },
+            data(_up, d) {
+              const copy = new Uint8Array(d);
+              pass(() => client.write(copy));
+            },
+            close() {
+              client.end();
+            },
+          },
+        });
+      },
+      data(client, d) {
+        const copy = new Uint8Array(d);
+        pass(() => (client.data.upstream ? client.data.upstream.write(copy) : client.data.early.push(copy)));
+      },
+      close(client) {
+        client.data.upstream?.end();
+      },
+    },
+  });
+  return {
+    port: server.port,
+    hold: () => void (holding = true),
+    release: () => {
+      holding = false;
+      for (const f of held.splice(0)) f();
+    },
+    stop: () => server.stop(true),
+  };
+}
+
+describe("acknowledged writes across client and relay versions", () => {
+  const vote = (c: LiveConnection, option: string) => pluginState(c.doc, "vote", voteSchema).recordSet("votes", "view", option);
+  const opened = (c: LiveConnection) => new Promise<void>((r) => c.onStatus((up) => up && r()));
+  const watch = (c: LiveConnection) => {
+    const seen: string[] = [];
+    let now: string | undefined;
+    c.onDelivery((d) => {
+      now = d.get("plugin:vote");
+      if (now && seen.at(-1) !== now) seen.push(now);
+    });
+    return { seen, now: () => now };
+  };
+
+  test("a current client and relay: a vote reads `sending`, then `received` once the relay has it", async () => {
+    const base = startRelay();
+    const info = await uploadDeck(base, TOKEN, VOTE_DECK);
+    const viewer = track(connectLive({ ws: `${info.urls.sync}?t=${info.viewerToken}`, session: info.id, role: "viewer", token: info.viewerToken }, "view"));
+    await opened(viewer);
+    await new Promise<void>((r) => viewer.onSynced(r));
+    const d = watch(viewer);
+    vote(viewer, "A");
+    expect(d.now()).toBe("sending");
+    await waitUntil(() => d.now() === "received");
+    expect(d.seen).toEqual(["sending", "received"]);
+    expect(relay!.sessions.get(info.id)!.hub.doc.getMap("plugin:vote").toJSON().votes).toEqual({ view: "A" });
+  });
+
+  test("a current client against an older relay (no acks): nothing is reported, the vote still arrives", async () => {
+    const base = startRelay({ liveProtocol: { min: 1, max: 3 } });
+    const info = await uploadDeck(base, TOKEN, VOTE_DECK);
+    const viewer = track(connectLive({ ws: `${info.urls.sync}?t=${info.viewerToken}`, session: info.id, role: "viewer", token: info.viewerToken }, "view"));
+    await opened(viewer);
+    await new Promise<void>((r) => viewer.onSynced(r));
+    let reported = 0;
+    viewer.onDelivery((m) => (reported += m.size));
+    vote(viewer, "B");
+    const hub = relay!.sessions.get(info.id)!.hub;
+    await waitUntil(() => (hub.doc.getMap("plugin:vote").toJSON().votes as Record<string, string> | undefined)?.view === "B");
+    await Bun.sleep(100);
+    expect(reported).toBe(0);
+  });
+
+  test("an older client (protocol 3) against the current relay hears no acks; its vote arrives", async () => {
+    const base = startRelay();
+    const info = await uploadDeck(base, TOKEN, VOTE_DECK);
+    const ws = new WebSocket(`${info.urls.sync}?t=${info.viewerToken}&v=3&p=old`);
+    ws.binaryType = "arraybuffer";
+    const texts: Array<{ t: string }> = [];
+    let state: Uint8Array | undefined;
+    ws.addEventListener("message", (e) => {
+      if (typeof e.data === "string") texts.push(JSON.parse(e.data));
+      else state ??= new Uint8Array(e.data as ArrayBuffer);
+    });
+    closers.push(() => ws.close());
+    await waitUntil(() => state !== undefined);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, state!);
+    doc.on("update", (u: Uint8Array) => ws.send(new Uint8Array(u)));
+    pluginState(doc, "vote", voteSchema).recordSet("votes", "old", "A");
+    const hub = relay!.sessions.get(info.id)!.hub;
+    await waitUntil(() => (hub.doc.getMap("plugin:vote").toJSON().votes as Record<string, string> | undefined)?.old === "A");
+    await Bun.sleep(100);
+    expect(texts.map((t) => t.t)).toEqual(["resume"]);
+  });
+
+  test("a write the relay refuses is never `received`", async () => {
+    const base = startRelay();
+    const info = await uploadDeck(base, TOKEN, VOTE_DECK);
+    const viewer = track(connectLive({ ws: `${info.urls.sync}?t=${info.viewerToken}`, session: info.id, role: "viewer", token: info.viewerToken }, "view"));
+    await opened(viewer);
+    await new Promise<void>((r) => viewer.onSynced(r));
+    const d = watch(viewer);
+    pluginState(viewer.doc, "vote", voteSchema).set("options", ["X"]); // presenter-only
+    expect(d.now()).toBe("sending");
+    let refused = false;
+    viewer.onRefusals((r) => (refused ||= r.has("plugin:vote")));
+    await waitUntil(() => refused);
+    await Bun.sleep(100);
+    expect(d.seen).not.toContain("received");
+  });
+
+  test("packets that stop on the way (a proxy holds them): no `received` without the ack, `offline` in time, `received` once it comes", async () => {
+    const base = startRelay();
+    const info = await uploadDeck(base, TOKEN, VOTE_DECK);
+    const proxy = holdingProxy(relay!.port);
+    closers.push(proxy.stop);
+    const ws = `${info.urls.sync.replace(`:${relay!.port}/`, `:${proxy.port}/`)}?t=${info.viewerToken}`;
+    const viewer = track(connectLive({ ws, session: info.id, role: "viewer", token: info.viewerToken }, "view", { ackTimeoutMs: 400 }));
+    await opened(viewer);
+    await new Promise<void>((r) => viewer.onSynced(r));
+    const d = watch(viewer);
+    proxy.hold();
+    vote(viewer, "A");
+    expect(d.now()).toBe("sending");
+    await waitUntil(() => d.now() === "offline");
+    await Bun.sleep(300);
+    expect(d.seen).toEqual(["sending", "offline"]);
+    proxy.release();
+    await waitUntil(() => d.now() === "received");
+    expect(relay!.sessions.get(info.id)!.hub.doc.getMap("plugin:vote").toJSON().votes).toEqual({ view: "A" });
   });
 });

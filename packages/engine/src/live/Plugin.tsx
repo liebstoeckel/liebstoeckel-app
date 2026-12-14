@@ -7,6 +7,7 @@ import {
   pluginState,
   registerPluginInstance,
   type ClientProps,
+  type Delivery,
   type PluginDef,
   type Refusal,
   type Role,
@@ -47,6 +48,9 @@ export interface LiveContextValue {
   audience?: AudienceSource;
   /** this viewer's refused writes by doc root (live only) */
   refusals?: ReadonlyMap<string, Refusal>;
+  /** where this client's latest write to each doc root stands, while the server
+   *  acknowledges writes (live only) */
+  delivery?: ReadonlyMap<string, Delivery>;
   /** live only: whether the session state has arrived yet (absent means it has) */
   synced?: boolean;
   /** live only: holds plugin state writes back until the session state has arrived */
@@ -97,7 +101,19 @@ export function usePluginProps(
     refusal: ctx.refusals?.get(instanceStateKey(id, instance)),
     synced: ctx.synced ?? true,
     connected: connectedOf(ctx),
+    delivery: deliveryOf(ctx, instanceStateKey(id, instance)),
   };
+}
+
+/** Where this client's latest write to a plugin instance stands (see
+ *  `ClientProps.delivery`). A write waiting for the server's word reads `offline` as soon
+ *  as the device says it is offline. After the talk has ended there is nothing more to
+ *  send or wait for, so it is left out, and `connected` (true then) speaks for it. */
+export function deliveryOf(ctx: Pick<LiveContextValue, "connection" | "online" | "delivery">, root: string): Delivery | undefined {
+  if (ctx.connection?.status === "ended") return undefined;
+  const d = ctx.delivery?.get(root);
+  if (d === "sending" && ctx.online === false) return "offline";
+  return d;
 }
 
 /** Whether this client's writes are reaching the live server now (see `ClientProps.connected`).
@@ -228,6 +244,7 @@ export function Plugin({
           refusal={ctx.refusals?.get(instanceStateKey(id, instance))}
           synced={ctx.synced ?? true}
           connected={connectedOf(ctx)}
+          delivery={deliveryOf(ctx, instanceStateKey(id, instance))}
         />
       </PluginBoundary>
       </div>

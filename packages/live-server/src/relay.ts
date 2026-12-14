@@ -8,13 +8,17 @@ import {
   type TokenBucket,
 } from "@liebstoeckel/plugin-sdk/authorize";
 import { newRanges, tombstoneUpdate } from "./tombstone";
+import type { FrameOutcome } from "./placement/protocol";
 
 export type Send = (data: Uint8Array) => void;
 
 export interface Peer {
   key: symbol;
-  /** feed an update received from this peer into the shared doc */
-  recv(data: Uint8Array): void;
+  /** Feed an update received from this peer into the shared doc. Says what became of
+   *  it: `applied`, `refused` (the scope, the memory stop, or a malformed update), or
+   *  `dropped` (the peer is waiting to send its whole state again after a rate drop, so
+   *  the update was not looked at). The servers acknowledge the frame from this. */
+  recv(data: Uint8Array): FrameOutcome;
   /** detach this peer */
   leave(): void;
 }
@@ -474,7 +478,7 @@ export class Hub {
     return {
       key,
       recv: (data) => {
-        if (awaitingResync) return;
+        if (awaitingResync) return "dropped";
         // a malformed/garbage frame must never crash the relay or other peers
         try {
           if (enforced) {
@@ -483,30 +487,32 @@ export class Hub {
               // reconnects (its later updates would otherwise wait for this one forever)
               awaitingResync = true;
               opts.onDrop?.("rate", { tombstoned: false, roots: [], adds: false });
-              return;
+              return "dropped";
             }
             const own = ownPart(data);
             if (this.audience!.admit && !this.audience!.admit()) {
               const seen = describeUpdate(own.update, this.doc);
               opts.onDrop?.("full", { tombstoned: tombstone(own.update, own.claimed), ...seen });
-              return;
+              return "refused";
             }
             if (!this.gate!.check(own.update)) {
               // out-of-scope or out-of-bounds write → never applied or broadcast
               const seen = describeUpdate(own.update, this.doc);
               const fieldFull = this.gate!.lastRefusal === "cap";
               opts.onDrop?.("scope", { tombstoned: tombstone(own.update, own.claimed), fieldFull, ...seen });
-              return;
+              return "refused";
             }
             this.gate!.apply(own.update, key);
             bind(own.claimed);
             opts.onAccept?.();
-            return;
+            return "applied";
           }
           if (this.audience) this.trust(data);
           Y.applyUpdate(this.doc, data, key);
+          return "applied";
         } catch {
           /* ignore bad update */
+          return "refused";
         }
       },
       leave: () => {

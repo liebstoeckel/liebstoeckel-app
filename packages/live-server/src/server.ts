@@ -3,7 +3,16 @@ import type { ServerWebSocket } from "bun";
 import { Hub } from "./relay";
 import { createSession, roleForToken, buildLinks, type Session, type Links } from "./session";
 import { injectBootstrap } from "./inject";
-import { CLOSE, LIVE_PROTOCOL, NOTICES_SINCE, TOO_OLD_REASON, negotiateVersion, type LiveNotice } from "./placement/protocol";
+import {
+  ACKS_SINCE,
+  CLOSE,
+  LIVE_PROTOCOL,
+  NOTICES_SINCE,
+  TOO_OLD_REASON,
+  ackNotice,
+  negotiateVersion,
+  type LiveNotice,
+} from "./placement/protocol";
 import { AudienceCounter } from "./audience";
 import { extractManifest, rehydrateServerBundle } from "./manifest";
 
@@ -41,8 +50,10 @@ type WSData = {
   tooOld?: boolean;
   /** the presenter's link (it hears the audience count) rather than a viewer's */
   presenter?: boolean;
-  /** the negotiated live protocol version (notices from 2 on) */
+  /** the negotiated live protocol version (notices from 2 on, acks from 4 on) */
   version?: number;
+  /** binary frames this client sent on this connection, for its acks */
+  frames?: number;
 };
 
 /** cap inbound WS frames (Yjs updates for a poll-class deck are tiny) */
@@ -134,6 +145,8 @@ export async function startServer(opts: ServeOptions): Promise<LiveServer> {
           ws.close(CLOSE.PROTOCOL_TOO_OLD, TOO_OLD_REASON);
           return;
         }
+        // before the session state: this server acknowledges the client's writes
+        if ((ws.data.version ?? 1) >= ACKS_SINCE) tell(ws, { t: "acks" });
         ws.data.peer = hub.join((d) => ws.send(d));
         if (ws.data.presenter) {
           presenters.add(ws);
@@ -143,8 +156,15 @@ export async function startServer(opts: ServeOptions): Promise<LiveServer> {
       message(ws, msg) {
         if (typeof msg === "string") return;
         const bytes = new Uint8Array(msg as unknown as ArrayBufferLike);
-        if (bytes.byteLength > MAX_FRAME_BYTES) return; // drop oversized frames
-        ws.data.peer?.recv(bytes); // recv is internally guarded
+        // Every binary frame counts, a refused one too, so the client's numbers and
+        // ours stay the same.
+        const n = (ws.data.frames = (ws.data.frames ?? 0) + 1);
+        if (!ws.data.peer) return;
+        // drop oversized frames; recv is internally guarded
+        const outcome = bytes.byteLength > MAX_FRAME_BYTES ? "refused" : ws.data.peer.recv(bytes);
+        if ((ws.data.version ?? 1) < ACKS_SINCE) return;
+        const ack = ackNotice(n, outcome);
+        if (ack) tell(ws, ack);
       },
       close(ws) {
         if (!ws.data.peer) return;

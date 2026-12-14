@@ -4,7 +4,7 @@
 // engine), so a live-server test keeps the two equal.
 
 /** The live protocol this client speaks, sent as `v` on the socket URL. */
-export const LIVE_PROTOCOL = 3;
+export const LIVE_PROTOCOL = 4;
 
 /** Why a server refused an audience write (see the live server's protocol). */
 export type RefusalReason = "busy" | "full" | "invalid";
@@ -12,13 +12,18 @@ export type RefusalReason = "busy" | "full" | "invalid";
 /** Control messages servers send as text frames to protocol 2 clients. After `reset`
  *  the next binary frame is the whole session state, which replaces the client's doc.
  *  `resume` (protocol 3) is a secret the client sends back as `r` when it reconnects.
- *  `audience` (to presenters) is how many audience connections are open, and the cap. */
+ *  `audience` (to presenters) is how many audience connections are open, and the cap.
+ *  `acks` (protocol 4, before the session state) says the server acknowledges writes;
+ *  then `ack` says it processed this client's binary frames up to the `n`th on the
+ *  connection, counted from 1, and applied the `n`th unless `refused`. */
 export type LiveNotice =
   | { t: "refused"; reason: RefusalReason; roots: string[] }
   | { t: "reset" }
   | { t: "refusing"; reason: Exclude<RefusalReason, "invalid"> | null }
   | { t: "resume"; token: string }
-  | { t: "audience"; n: number; cap?: number };
+  | { t: "audience"; n: number; cap?: number }
+  | { t: "acks" }
+  | { t: "ack"; n: number; refused?: true };
 
 /** How many people are connected to a live session, as presenters hear it. */
 export interface AudienceCount {
@@ -54,6 +59,8 @@ export function parseNotice(text: string): LiveNotice | null {
   if (m.t === "resume" && typeof m.token === "string" && /^[0-9a-f]{16,128}$/.test(m.token)) {
     return { t: "resume", token: m.token };
   }
+  if (m.t === "acks") return { t: "acks" };
+  if (m.t === "ack" && count(m.n) && m.n > 0) return m.refused === true ? { t: "ack", n: m.n, refused: true } : { t: "ack", n: m.n };
   if (m.t === "audience" && count(m.n)) {
     return count(m.cap) && m.cap > 0 ? { t: "audience", n: m.n, cap: m.cap } : { t: "audience", n: m.n };
   }

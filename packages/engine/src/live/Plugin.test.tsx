@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as Y from "yjs";
 import { definePlugin, schema, t, pluginState, type ClientProps } from "@liebstoeckel/plugin-sdk";
 import { readTheme } from "@liebstoeckel/plugin-ui";
-import { Plugin, LiveProvider, connectedOf, type LiveContextValue } from "./Plugin";
+import { Plugin, LiveProvider, connectedOf, deliveryOf, type LiveContextValue } from "./Plugin";
 
 const counter = definePlugin<{ n: number }>({
   id: "counter",
@@ -117,5 +117,30 @@ describe("connectedOf (what a plugin may call delivered)", () => {
     expect(connectedOf({ connection: { status: "connected" }, online: false })).toBe(false);
     // after the end nothing more is written; what was sent arrived ("Vote received", not "Sending")
     expect(connectedOf({ connection: { status: "ended" }, online: false })).toBe(true);
+  });
+});
+
+describe("deliveryOf (where a plugin instance's latest write stands)", () => {
+  const delivery = new Map([
+    ["plugin:poll", "received" as const],
+    ["plugin:qa", "sending" as const],
+    ["plugin:reactions", "offline" as const],
+  ]);
+  test("as the connection reports it, per instance root", () => {
+    const ctx = { connection: { status: "connected" as const }, delivery };
+    expect(deliveryOf(ctx, "plugin:poll")).toBe("received");
+    expect(deliveryOf(ctx, "plugin:qa")).toBe("sending");
+    expect(deliveryOf(ctx, "plugin:reactions")).toBe("offline");
+    expect(deliveryOf(ctx, "plugin:poll:second")).toBeUndefined();
+    // a server that does not acknowledge writes, or no live session: absent
+    expect(deliveryOf({ connection: { status: "connected" } }, "plugin:poll")).toBeUndefined();
+  });
+  test("a write still waiting reads offline once the device says it is offline", () => {
+    const ctx = { connection: { status: "connected" as const }, online: false, delivery };
+    expect(deliveryOf(ctx, "plugin:qa")).toBe("offline");
+    expect(deliveryOf(ctx, "plugin:poll")).toBe("received");
+  });
+  test("left out after the talk has ended", () => {
+    expect(deliveryOf({ connection: { status: "ended" }, delivery }, "plugin:qa")).toBeUndefined();
   });
 });

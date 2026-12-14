@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import * as Y from "yjs";
 import { connectLive } from "./connect";
-import { LIVE_CLOSE, LIVE_PROTOCOL, type LiveState } from "./protocol";
+import { LIVE_CLOSE, LIVE_PROTOCOL, parseNotice, type LiveState } from "./protocol";
 
 // Minimal WebSocket stand-in so we can unit-test connect without a server.
 class MockWS {
@@ -464,10 +464,10 @@ describe("connectLive: refused writes (protocol 2 notices)", () => {
     return { conn, created, sock: () => created[created.length - 1]! };
   };
 
-  test("asks for protocol 3", () => {
+  test("asks for protocol 4", () => {
     const { sock } = setup();
-    expect(LIVE_PROTOCOL).toBe(3);
-    expect(sock().url).toContain("v=3");
+    expect(LIVE_PROTOCOL).toBe(4);
+    expect(sock().url).toContain("v=4");
   });
 
   test("`refused` then `reset` + state: the doc is replaced by the server's, the viewer is told, no reconnect", () => {
@@ -666,4 +666,188 @@ describe("connectLive: backoff spread and the network coming back", () => {
     globalThis.dispatchEvent(new Event("online"));
     expect(created).toHaveLength(2);
   });
+});
+
+describe("connectLive: acknowledged writes (protocol 4)", () => {
+  const setup = (opts: Parameters<typeof connectLive>[2] = {}) => {
+    const created: MockWS[] = [];
+    const WS = function (url: string) {
+      const s = new MockWS(url);
+      created.push(s);
+      return s;
+    } as unknown as typeof WebSocket;
+    const conn = connectLive(info, "p1", { WS, staleMs: 0, reconnectBaseMs: 5, ackTimeoutMs: 1000, ...opts });
+    let delivery: ReadonlyMap<string, string> = new Map();
+    let changes = 0;
+    conn.onDelivery((d) => {
+      delivery = d;
+      changes++;
+    });
+    let refusals: ReadonlyMap<string, { reason: string; at: number }> = new Map();
+    conn.onRefusals((r) => (refusals = r));
+    const sock = () => created[created.length - 1]!;
+    /** The server side of a connection: open, say whether it acks, send its state. */
+    const connect = (acks = true) => {
+      sock().open();
+      if (acks) sock().deliverText(JSON.stringify({ t: "acks" }));
+      sock().deliver(Y.encodeStateAsUpdate(new Y.Doc()));
+    };
+    const vote = (option: string) => conn.doc.getMap("plugin:vote").set("p1", option);
+    const ack = (n: number, refused = false) =>
+      sock().deliverText(JSON.stringify(refused ? { t: "ack", n, refused: true } : { t: "ack", n }));
+    return { conn, created, sock, connect, vote, ack, delivery: () => delivery, changes: () => changes, refusals: () => refusals };
+  };
+
+  test("a write reads `sending` until its frame is acknowledged, then `received`", () => {
+    const t = setup();
+    t.connect();
+    expect(t.delivery().size).toBe(0);
+    t.vote("A"); // frame 2: the state went out as frame 1
+    expect(t.sock().sent.length).toBe(2);
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.ack(1); // the state frame: the vote is not in it
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.ack(2);
+    expect(t.delivery().get("plugin:vote")).toBe("received");
+    // the next write on the same root starts over
+    t.vote("B");
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.ack(3);
+    expect(t.delivery().get("plugin:vote")).toBe("received");
+    t.conn.close();
+  });
+
+  test("an ack that does not come in time: `offline`; the write goes out with the next connection and is acknowledged there", async () => {
+    const t = setup();
+    t.connect();
+    t.vote("A");
+    await advance(999);
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    await advance(2);
+    expect(t.delivery().get("plugin:vote")).toBe("offline");
+    // the watchdog (or the network) ends the silent connection; the next one resends
+    t.sock().serverClose(1006);
+    await advance(30);
+    expect(t.created.length).toBe(2);
+    t.connect();
+    // the vote travels in the new connection's first frame, the whole state
+    const resent = new Y.Doc();
+    Y.applyUpdate(resent, t.sock().sent[0]!);
+    expect(resent.getMap("plugin:vote").get("p1")).toBe("A");
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.ack(1);
+    expect(t.delivery().get("plugin:vote")).toBe("received");
+    t.conn.close();
+  });
+
+  test("a write while the connection is down reads `offline` at once, then `sending` once a connection carries it", async () => {
+    const t = setup();
+    t.connect();
+    t.sock().serverClose(1006);
+    t.vote("A");
+    expect(t.delivery().get("plugin:vote")).toBe("offline");
+    await advance(30);
+    t.connect();
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.ack(1);
+    expect(t.delivery().get("plugin:vote")).toBe("received");
+    t.conn.close();
+  });
+
+  test("a pending write turns `offline` as soon as its connection drops", () => {
+    const t = setup();
+    t.connect();
+    t.vote("A");
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.sock().serverClose(1006);
+    expect(t.delivery().get("plugin:vote")).toBe("offline");
+    t.conn.close();
+  });
+
+  test("a refused frame is never `received`, even when only the ack says so (a deletion)", () => {
+    const t = setup();
+    t.connect();
+    t.vote("A");
+    t.ack(2, true);
+    expect(t.delivery().has("plugin:vote")).toBe(false);
+    t.conn.close();
+  });
+
+  test("a deletion alone leaves where the root stands", () => {
+    const t = setup();
+    t.connect();
+    t.vote("A");
+    t.ack(2);
+    t.conn.doc.getMap("plugin:vote").delete("p1");
+    expect(t.delivery().get("plugin:vote")).toBe("received");
+    t.conn.close();
+  });
+
+  test("a server that does not say `acks`: nothing is reported, and connected keeps meaning received", () => {
+    const t = setup();
+    t.connect(false);
+    t.vote("A");
+    expect(t.delivery().size).toBe(0);
+    expect(t.changes()).toBe(1); // the empty map, at once
+    // an ack it never announced does not count either: the protocol has it come first
+    t.conn.close();
+  });
+
+  test("moving to a server without acks drops the reports; one with acks brings them back", async () => {
+    const t = setup();
+    t.connect();
+    t.vote("A");
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.sock().serverClose(4004); // moved
+    await advance(300);
+    t.connect(false);
+    expect(t.delivery().size).toBe(0);
+    t.sock().serverClose(4004);
+    await advance(300);
+    t.connect(true);
+    expect(t.delivery().get("plugin:vote")).toBe("sending");
+    t.ack(1);
+    expect(t.delivery().get("plugin:vote")).toBe("received");
+    t.conn.close();
+  });
+
+  test("an ack from a connection given up on does not count on the next one", async () => {
+    const t = setup({ staleMs: 100, connectTimeoutMs: 100 });
+    t.connect();
+    t.vote("A");
+    const old = t.sock();
+    old.hung = true;
+    await advance(200); // silent: given up, a new connection is opened
+    expect(t.created.length).toBe(2);
+    old.deliverText(JSON.stringify({ t: "ack", n: 2 }));
+    expect(t.delivery().get("plugin:vote")).not.toBe("received");
+    t.conn.close();
+  });
+
+  test("a doc replacement after a refusal: writes not yet acknowledged count as refused, not as sending", () => {
+    const t = setup();
+    t.connect();
+    t.vote("A"); // frame 2, refused
+    t.conn.doc.getMap("plugin:other").set("k", 1); // frame 3, not processed yet
+    t.sock().deliverText(JSON.stringify({ t: "refused", reason: "busy", roots: ["plugin:vote"] }));
+    t.sock().deliverText(JSON.stringify({ t: "reset" }));
+    t.sock().deliver(Y.encodeStateAsUpdate(new Y.Doc()));
+    expect(t.delivery().size).toBe(0);
+    expect(t.refusals().get("plugin:vote")?.reason).toBe("busy");
+    expect(t.refusals().get("plugin:other")?.reason).toBe("busy");
+    t.ack(2, true);
+    t.ack(3);
+    expect(t.delivery().size).toBe(0);
+    t.conn.close();
+  });
+});
+
+test("parseNotice reads `acks` and `ack`, and nothing malformed", () => {
+  expect(parseNotice(JSON.stringify({ t: "acks" }))).toEqual({ t: "acks" });
+  expect(parseNotice(JSON.stringify({ t: "ack", n: 7 }))).toEqual({ t: "ack", n: 7 });
+  expect(parseNotice(JSON.stringify({ t: "ack", n: 7, refused: true }))).toEqual({ t: "ack", n: 7, refused: true });
+  expect(parseNotice(JSON.stringify({ t: "ack", n: 7, refused: "yes" }))).toEqual({ t: "ack", n: 7 });
+  for (const bad of [{ t: "ack" }, { t: "ack", n: 0 }, { t: "ack", n: -1 }, { t: "ack", n: 1.5 }, { t: "ack", n: "3" }]) {
+    expect(parseNotice(JSON.stringify(bad))).toBeNull();
+  }
 });
