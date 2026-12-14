@@ -76,6 +76,13 @@ describe("Enter in a list item", () => {
     }
   });
 
+  test("text moved onto its own line starting with import or export stays an item's text", async () => {
+    const r = key("- duties import rose\n", "block.0.item.0", "split", 7);
+    expect(r.text).toBe("- duties\n- &#105;mport rose\n");
+    expect(r.selection!.text).toEqual({ from: 0, to: 0, expect: "import rose" });
+    expect(await itemsOf(r.text!)).toEqual(["duties", "import rose"]);
+  });
+
   test("an item over several lines, or with a list inside, does not take the keys", () => {
     expect(key("- a\n  more\n- b\n", "block.0.item.0", "split", 1).words).toContain("more than one line");
     expect(key("- a\n  - inner\n- b\n", "block.0.item.0", "split", 1).words).toContain("more than one line");

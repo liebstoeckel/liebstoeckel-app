@@ -6,7 +6,9 @@
 // still be plain prose that renders as what the page showed, the string must still be
 // there with that value. What is written is always plain text inside the text it
 // replaces, escaped so it can never become markup or code (a character that would
-// start a heading, a list or a quote at a line's start gets a backslash). Several
+// start a heading, a list or a quote at a line's start gets a backslash; a line that
+// would start with `import` or `export`, module code to MDX, gets its first letter as
+// a character reference: `&#105;mport`). Several
 // texts of one file are planned on the same text and go as one change. Pure and
 // browser-safe.
 
@@ -150,7 +152,19 @@ export function proseOf(typed: string, lead: string | null): string {
   return k < 0 ? escaped : `${escaped.slice(0, k)}\\${escaped.slice(k)}`;
 }
 
-const ENTITIES: Record<string, string> = { nbsp: "\u00a0", lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
+const ENTITIES: Record<string, string> = { nbsp: "\u00a0", lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&", "#101": "e", "#105": "i" };
+
+/** A word at a line's start (or the text's) that MDX reads as module code when it
+ *  starts a line: `import duties rose` fails the build, `export const x = 1` runs. */
+const ESM_WORD = /(^|\n)([ \t]*)(import|export)\b/g;
+/** The first letter of an ESM word as a character reference: it shows as the letter
+ *  and keeps the line prose. */
+const ESM_REF: Record<string, string> = { i: "&#105;", e: "&#101;" };
+
+/** The ESM words of a text (as offsets of their first letter). */
+export function esmWordsAt(text: string): number[] {
+  return [...text.matchAll(ESM_WORD)].map((m) => m.index + m[1]!.length + m[2]!.length);
+}
 
 /** What a slice of MDX prose renders as, with each rendered character's offset in
  *  the slice (and the slice's length at the end): MDX's backslash escapes and the
@@ -167,7 +181,7 @@ export function renderMap(slice: string): { text: string; map: number[] } {
       continue;
     }
     if (c === "&") {
-      const m = /^&(nbsp|lt|gt|quot|amp|#39);/.exec(slice.slice(i, i + 8));
+      const m = /^&(nbsp|lt|gt|quot|amp|#39|#101|#105);/.exec(slice.slice(i, i + 8));
       if (m) {
         map.push(i);
         text += ENTITIES[m[1]!];
@@ -267,7 +281,17 @@ function stampSplice(source: string, range: { from: number; to: number }, t: { o
       next = `${next.slice(0, guard)}\\${next.slice(guard)}`;
     }
   }
-  const shift = (pos: number) => (guard >= 0 && pos > guard ? pos + 1 : pos);
+  // A line of the text that now starts with `import` or `export`: its first letter as
+  // a character reference, so MDX keeps it prose and it reads back as such. The edit
+  // is on one line, so one such word at most is new; the text had none before.
+  const esm = esmWordsAt(next);
+  if (esm.length > 1) return { problem: "invalid" };
+  const ref = esm.length ? ESM_REF[next[esm[0]!]!]! : "";
+  if (ref) next = `${next.slice(0, esm[0]!)}${ref}${next.slice(esm[0]! + 1)}`;
+  const shift = (pos: number) => {
+    const p = guard >= 0 && pos > guard ? pos + 1 : pos;
+    return ref && p > esm[0]! ? p + ref.length - 1 : p;
+  };
   if (wrap) {
     const markers = wrapMarkers(wrap.with);
     if (!markers) return { problem: "invalid" };

@@ -14,7 +14,7 @@
 
 import { BLOCK_WORDS, type Block } from "../blocks";
 import { applySplices, minimalSplice, orderedSplices, splicesFit, type Splice } from "../splice";
-import { blockStartAt } from "./mdx-text";
+import { blockStartAt, esmWordsAt } from "./mdx-text";
 import { MDX_WORDS, mdxListItems, mdxNodeAt, readMdx, type MdxDoc, type MdxNode } from "./read-mdx";
 import { refuse, type OpPlanned, type OpSelection } from "./result";
 import type { ListKey } from "./keys";
@@ -180,10 +180,10 @@ export function inlineCuts(s: string): { text: string; cuts: Array<number | null
       continue;
     }
     if (c === "&") {
-      const m = /^&(nbsp|lt|gt|quot|amp|#39);/.exec(s.slice(p, p + 8));
+      const m = /^&(nbsp|lt|gt|quot|amp|#39|#101|#105);/.exec(s.slice(p, p + 8));
       if (m) {
         starts.push(p);
-        text += { nbsp: " ", lt: "<", gt: ">", quot: '"', amp: "&", "#39": "'" }[m[1]!];
+        text += { nbsp: " ", lt: "<", gt: ">", quot: '"', amp: "&", "#39": "'", "#101": "e", "#105": "i" }[m[1]!];
         p += m[0].length;
         continue;
       }
@@ -268,8 +268,11 @@ function parentOf(list: string): string | null {
   return m ? m[1]! : null;
 }
 
-/** A line's source that starts a heading, a list or a quote, escaped as prose. */
+/** A line's source that starts a heading, a list or a quote, escaped as prose; one
+ *  that starts with `import` or `export` gets its first letter as a character
+ *  reference (as typed text does), so the item's text reads as prose. */
 function escapeStart(line: string): string {
+  if (esmWordsAt(line)[0] === 0) return `${line[0] === "i" ? "&#105;" : "&#101;"}${line.slice(1)}`;
   const at = blockStartAt(line);
   return at < 0 ? line : `${line.slice(0, at)}\\${line.slice(at)}`;
 }

@@ -299,6 +299,44 @@ describe("text typed at the start of an MDX paragraph", () => {
     expect(d.files["slides/a.mdx"]).toBe("*1\\.* Hello\n");
   });
 
+  for (const [typed, source] of [
+    ["import duties rose", "&#105;mport duties rose\n"],
+    ["export const x = 1", "&#101;xport const x = 1\n"],
+    ["export default 1", "&#101;xport default 1\n"],
+  ] as const) {
+    test(`"${typed}" stays prose: no module code, and the next edit finds it`, async () => {
+      const c = ctx({ "slides/a.mdx": "Hello\n" });
+      const shown = await typeOver(c, typed);
+      expect(c.files["slides/a.mdx"]).toBe(source);
+      expect(shown).toMatchObject({ tag: "p", text: typed });
+      const built = String(await compile(c.files["slides/a.mdx"]!));
+      expect(built).not.toMatch(/^export const x|^export default 1/m);
+      expect(built).toContain(JSON.stringify(typed));
+      const again = await typeOver(c, `${typed} again`);
+      expect(c.files["slides/a.mdx"]).toBe(`${source.slice(0, -1)} again\n`);
+      expect(again).toMatchObject({ tag: "p", text: `${typed} again` });
+    });
+  }
+
+  test("a word deleted before `import` escapes it; a mark over it keeps the escape inside", async () => {
+    const c = ctx({ "slides/a.mdx": "Duties: import rose\n" });
+    expect(await typeOver(c, "import rose")).toMatchObject({ tag: "p", text: "import rose" });
+    expect(c.files["slides/a.mdx"]).toBe("&#105;mport rose\n");
+    const d = ctx({ "slides/a.mdx": "Hello\n" });
+    await typeOver(d, "export now", { op: "wrap", a: 7, b: 10, with: { kind: "format", format: "bold" } });
+    expect(d.files["slides/a.mdx"]).toBe("&#101;xport **now**\n");
+    const e = ctx({ "slides/a.mdx": "Hello\n" });
+    await typeOver(e, "export now", { op: "wrap", a: 0, b: 6, with: { kind: "format", format: "italic" } });
+    expect(e.files["slides/a.mdx"]).toBe("*&#101;xport* now\n");
+    expect(String(await compile(e.files["slides/a.mdx"]!))).toContain("_components.em");
+  });
+
+  test("`important` and `Import` are prose already and stay as typed", async () => {
+    const c = ctx({ "slides/a.mdx": "Hello\n" });
+    expect(await typeOver(c, "important Imports")).toMatchObject({ tag: "p", text: "important Imports" });
+    expect(c.files["slides/a.mdx"]).toBe("important Imports\n");
+  });
+
   test("away from a line's start nothing is escaped", async () => {
     const c = ctx({ "slides/a.mdx": "Step one\n" });
     expect(await typeOver(c, "Step 1. - # Go")).toMatchObject({ tag: "p", text: "Step 1. - # Go" });
