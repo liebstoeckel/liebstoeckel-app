@@ -469,6 +469,39 @@ describe("hosted relay: plan limits", () => {
     expect(outcomes.filter((o) => o === "full").length).toBe(5);
     for (const s of socks) s.ws.close();
   });
+
+  test("a session keeps the cap it started with: a plan change reaches only sessions started after it", async () => {
+    // The control plane reads the plan's cap when it starts a session and sends it once,
+    // with the create; nothing changes it on a running session. So when the free cap
+    // went from 30 to 50, a talk already running stayed at 30 and the next one got 50.
+    const base = start();
+    const join = (id: string, token: string, n: number) =>
+      Promise.all(
+        Array.from({ length: n }, () => {
+          const ws = new WebSocket(`ws://127.0.0.1:${relay!.port}/sync/${id}?t=${token}`);
+          ws.binaryType = "arraybuffer";
+          return new Promise<{ ws: WebSocket; got: "in" | "full" }>((r) => {
+            ws.addEventListener("message", () => r({ ws, got: "in" }), { once: true });
+            ws.addEventListener("close", (e) => r({ ws, got: e.code === CLOSE.FULL ? "full" : "in" }), { once: true });
+          });
+        }),
+      );
+    const count = (socks: Array<{ got: string }>, got: string) => socks.filter((s) => s.got === got).length;
+
+    const running = await create(base, { "x-audience-cap": "30" });
+    const before = await join(running.id!, running.viewerToken!, 31);
+    expect([count(before, "in"), count(before, "full")]).toEqual([30, 1]);
+
+    const next = await create(base, { "x-audience-cap": "50" });
+    const after = await join(next.id!, next.viewerToken!, 51);
+    expect([count(after, "in"), count(after, "full")]).toEqual([50, 1]);
+    // the running session still turns the 31st away
+    const late = await join(running.id!, running.viewerToken!, 1);
+    expect(late[0]!.got).toBe("full");
+    expect(relay!.sessions.get(running.id!)!.audienceCap).toBe(30);
+    expect(relay!.sessions.get(next.id!)!.audienceCap).toBe(50);
+    for (const s of [...before, ...after, ...late]) s.ws.close();
+  });
 });
 
 describe("hosted relay: audience white-label", () => {
