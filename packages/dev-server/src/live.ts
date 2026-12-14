@@ -155,8 +155,9 @@ export async function startLive(deckDir: string, log: (line: string) => void, op
     async upload(path) {
       if (access.role === "read") return { ok: false, error: "read-only access: your pictures are not shared" };
       const { readFileSync } = await import("node:fs");
-      const { join } = await import("node:path");
-      const bytes = new Uint8Array(readFileSync(join(deckDir, path)));
+      const { deckFilePath } = await import("./source-files.ts");
+      // Never through a symlink: the bytes behind one may be outside the deck.
+      const bytes = new Uint8Array(readFileSync(deckFilePath(deckDir, path, true)));
       const problem = await src.imageFileProblem(path, bytes);
       if (problem) return { ok: false, error: problem.error };
       const up = await src.uploadImage(await fresh(), bytes, (s) => log(`${path}: the upload limit is reached; waiting ${s} s`));
@@ -198,7 +199,9 @@ export async function startLive(deckDir: string, log: (line: string) => void, op
       log(`the deck's checkpoint history was rewritten on the server (${head.kind === "purge" ? "history purged" : "older checkpoints compacted or a name replaced"}); now at ${head.commit.slice(0, 8)}`);
     },
   });
-  mirror.start();
+  // From the tree the pull ended with: what the deck gained since (a collaborator
+  // typing while this folder connected) is merged into the files, not reverted.
+  mirror.start(pulled.agreed);
   return {
     stop() {
       presence?.stop();

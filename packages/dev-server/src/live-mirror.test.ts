@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Y from "yjs";
@@ -297,5 +297,86 @@ describe("LiveMirror with pictures", () => {
     expect(lines.filter((l) => l.startsWith("assets/spin.gif: not synced")).length).toBe(1);
     expect(doc.getMap("assets").has("assets/spin.gif")).toBe(false);
     expect(existsSync(join(dir, "assets/spin.gif"))).toBe(true);
+  });
+});
+
+describe("LiveMirror start", () => {
+  /** A folder holding what a pull wrote, and a document that moved after the pull. */
+  function pulledThenMoved(pulled: Record<string, string>, moved: Record<string, string>) {
+    const dir = mkdtempSync(join(tmpdir(), "live-mirror-start-"));
+    dirs.push(dir);
+    for (const [path, content] of Object.entries(pulled)) {
+      mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+    const doc = new Y.Doc();
+    applyTree(doc, moved);
+    const client = { doc, awareness: new Awareness(doc) } as unknown as SyncClient;
+    const mirror = new LiveMirror({ dir, client, pollMs: 60_000 });
+    mirrors.push(mirror);
+    return { dir, doc, mirror };
+  }
+
+  test("edits made in the deck between the pull and the start are kept, not reverted", () => {
+    // Someone typed a line and added a slide while this folder installed and connected.
+    const pulled = { "slides/a.mdx": "# A\n", "slides/old.mdx": "old\n" };
+    const { dir, doc, mirror } = pulledThenMoved(pulled, { "slides/a.mdx": "# A\n\ntheir line\n", "slides/b.mdx": "# B\n" });
+    mirror.start({ files: pulled });
+    expect(readTree(doc)).toEqual({ "slides/a.mdx": "# A\n\ntheir line\n", "slides/b.mdx": "# B\n" });
+    expect(read(dir, "slides/a.mdx")).toBe("# A\n\ntheir line\n");
+    expect(read(dir, "slides/b.mdx")).toBe("# B\n");
+    // A slide they deleted meanwhile goes from the folder too.
+    expect(existsSync(join(dir, "slides/old.mdx"))).toBe(false);
+  });
+
+  test("a local edit made in the same window is merged with theirs", () => {
+    const pulled = { "a.mdx": "1\n2\n3\n4\n5\n" };
+    const { dir, doc, mirror } = pulledThenMoved(pulled, { "a.mdx": "1\n2\n3\n4\nFIVE\n" });
+    writeFileSync(join(dir, "a.mdx"), "ONE\n2\n3\n4\n5\n");
+    mirror.start({ files: pulled });
+    expect(read(dir, "a.mdx")).toBe("ONE\n2\n3\n4\nFIVE\n");
+    expect(readTree(doc)["a.mdx"]).toBe("ONE\n2\n3\n4\nFIVE\n");
+  });
+});
+
+describe("LiveMirror and symlinks", () => {
+  test("never reads, writes or deletes through a link that leaves the deck", () => {
+    const outside = mkdtempSync(join(tmpdir(), "live-mirror-outside-"));
+    dirs.push(outside);
+    writeFileSync(join(outside, "secret.ts"), "export const key = 1;\n");
+    writeFileSync(join(outside, "keep.ts"), "keep\n");
+    const { dir, doc, mirror, lines } = setup({ "a.mdx": "a\n" });
+    symlinkSync(outside, join(dir, "shared"));
+    symlinkSync(join(outside, "keep.ts"), join(dir, "linked.ts"));
+
+    // A collaborator adds a file under the link, and names the files behind it.
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    setFile(remote, "shared/x.ts", "planted\n");
+    setFile(remote, "shared/secret.ts", "export const key = 2;\n");
+    setFile(remote, "linked.ts", "overwritten\n");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote, Y.encodeStateVector(doc)), "remote");
+    expect(existsSync(join(outside, "x.ts"))).toBe(false);
+    expect(readFileSync(join(outside, "secret.ts"), "utf8")).toBe("export const key = 1;\n");
+    expect(readFileSync(join(outside, "keep.ts"), "utf8")).toBe("keep\n");
+    // Nothing behind the links reached the document either.
+    mirror.poll();
+    expect(readTree(doc)["shared/secret.ts"]).toBe("export const key = 2;\n");
+    expect(readTree(doc)["linked.ts"]).toBe("overwritten\n");
+
+    // Deleting them in the deck deletes nothing behind the links.
+    const again = new Y.Doc();
+    Y.applyUpdate(again, Y.encodeStateAsUpdate(doc));
+    again.getMap("files").delete("shared/secret.ts");
+    again.getMap("files").delete("linked.ts");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(again, Y.encodeStateVector(doc)), "remote");
+    expect(existsSync(join(outside, "secret.ts"))).toBe(true);
+    expect(existsSync(join(outside, "keep.ts"))).toBe(true);
+
+    // Said once per path, and the deck's own files still sync.
+    expect(lines.filter((l) => l.startsWith("shared/x.ts: not synced (the path goes through a symlink"))).toHaveLength(1);
+    writeFileSync(join(dir, "a.mdx"), "A\n");
+    mirror.poll();
+    expect(readTree(doc)["a.mdx"]).toBe("A\n");
   });
 });

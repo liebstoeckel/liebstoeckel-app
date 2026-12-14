@@ -3,7 +3,7 @@
 // and committing others' edits with their names (`sync commit`). Shared by the
 // cloud commands and `liebstoeckel dev --live`.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -22,7 +22,7 @@ import {
   scanTree,
   withProtocol,
 } from "@liebstoeckel/dev-server/sync";
-import { type SourceListing, listDeckSources } from "@liebstoeckel/dev-server/source-files";
+import { OutsideDeck, type SourceListing, deckFilePath, listDeckSources } from "@liebstoeckel/dev-server/source-files";
 import { checkServer, loadCreds, resolveOrg, signedInApi } from "./creds";
 import { CliError, termsFailure } from "./output";
 
@@ -288,24 +288,15 @@ export function safeTree(tree: FileTree): FileTree {
 }
 
 /** The absolute path for a deck-relative path, refusing anything that would
- *  land outside the deck folder. `image`: the path is one of the deck's images
- *  (an image extension instead of a source one). */
+ *  land outside the deck folder or go through a symlink (`deckFilePath`), as a
+ *  `SyncError`. `image`: the path is one of the deck's images. */
 function insideDeck(deckDir: string, path: string, image = false): string {
-  const root = resolve(deckDir);
-  const abs = resolve(root, path);
-  if (!(image ? isImagePath(path) : isSyncPath(path)) || !abs.startsWith(root + sep)) throw new SyncError(`refusing to write outside the deck: ${path}`);
-  // A symlinked folder (or file) on the way would lead outside the deck.
-  let at = root;
-  for (const segment of path.split("/")) {
-    at = join(at, segment);
-    try {
-      if (lstatSync(at).isSymbolicLink()) throw new SyncError(`refusing to write through a symlink: ${path}`);
-    } catch (err) {
-      if (err instanceof SyncError) throw err;
-      break; // does not exist yet: nothing below it can be a symlink
-    }
+  try {
+    return deckFilePath(deckDir, path, image);
+  } catch (err) {
+    if (err instanceof OutsideDeck) throw new SyncError(err.message);
+    throw err;
   }
-  return abs;
 }
 
 /** Write the differences between `from` (what is on disk) and `to`. */
@@ -1006,6 +997,11 @@ export interface PullResult {
   /** The folder had no sync history (a fresh clone): the checkpoint it matched, which
    *  it was merged from. */
   matched?: string;
+  /** The live deck's source files and pictures (path to hash) as the pull left it,
+   *  the content folder and deck last agreed on: what `dev --live`'s mirror starts
+   *  from, so an edit made in the deck after the pull is merged in, never reverted.
+   *  Absent after a conflict. Not part of `pull --json`'s document. */
+  agreed?: { files: FileTree; images: Record<string, string> };
 }
 
 /** Bring local files and the live deck together. With read access nothing is
@@ -1057,10 +1053,11 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
   const images = await pullImages(deckDir, baseImages, live.images, access, state.promoted);
   const withImages = images.written.length || images.removed.length || images.kept.length ? { images } : {};
 
+  const agreed = { files: live.files, images: live.images };
   if (plan.kind === "in-sync") {
     writeSyncState(deckDir, { ...state, base: live.commit, pending: null });
     const moved = images.written.length + images.removed.length > 0;
-    return { kind: moved ? "pulled" : "in-sync", written: [], conflicts: [], head: live.commit, ...extra, ...withImages };
+    return { kind: moved ? "pulled" : "in-sync", written: [], conflicts: [], head: live.commit, ...extra, ...withImages, agreed };
   }
   if (plan.kind === "merged") {
     const share = plan.upload && access.role === "edit";
@@ -1069,7 +1066,8 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
     let head = live.commit;
     if (!share && plan.upload) {
       writeSyncState(deckDir, { ...state, base: head, pending: null });
-      return { kind: "pulled", written, conflicts: [], head, unshared: true, ...extra, ...withImages };
+      // The folder's own changes stay its own: the deck is as the pull found it.
+      return { kind: "pulled", written, conflicts: [], head, unshared: true, ...extra, ...withImages, agreed };
     }
     if (share) {
       const imported = await importFiles(access, live.commit, plan.tree, "Merge local changes");
@@ -1081,7 +1079,8 @@ export async function pullDeck(deckDir: string, state: SyncState, access: SyncAc
       head = imported.commit;
     }
     writeSyncState(deckDir, { ...state, base: head, pending: null });
-    return { kind: share ? "merged" : "pulled", written, conflicts: [], head, ...extra, ...withImages };
+    // Shared: the deck now holds the merged tree (with the files this folder does not sync).
+    return { kind: share ? "merged" : "pulled", written, conflicts: [], head, ...extra, ...withImages, agreed: share ? { ...agreed, files: plan.tree } : agreed };
   }
 
   // Conflicts: write everything that merged, plus markers where it did not.

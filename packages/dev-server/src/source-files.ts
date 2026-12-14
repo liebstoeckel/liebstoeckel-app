@@ -10,7 +10,7 @@
 // Without a repository around it, only the deck folder's own files count. Global
 // excludes (`core.excludesFile`, `.git/info/exclude`) are not read.
 
-import { type Dirent, existsSync, readFileSync, readdirSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { SKIP_DIRS, isImagePath, isSyncPath } from "./sync/sources.ts";
@@ -145,4 +145,34 @@ export function exclusionOf(deckDir: string, rel: string): SkipReason | null {
     dir = abs;
   }
   return null;
+}
+
+/** A deck-relative path that would lead outside the deck folder: not a source (or
+ *  picture) path, or one that goes through a symlink. */
+export class OutsideDeck extends Error {}
+
+/**
+ * The absolute path for a deck-relative path, refusing anything that would land
+ * outside the deck folder: a path that is not a source (or with `image`, a picture)
+ * path, one that climbs out, and one with a symlink on the way (a linked folder or
+ * file can point anywhere, so the files behind it are never read, written or
+ * deleted). Throws `OutsideDeck`. Every place that touches a synced file on disk
+ * goes through it: pull, the pictures, the `dev --live` mirror.
+ */
+export function deckFilePath(deckDir: string, path: string, image = false): string {
+  const root = resolve(deckDir);
+  const abs = resolve(root, path);
+  if (!(image ? isImagePath(path) : isSyncPath(path)) || !abs.startsWith(root + sep)) throw new OutsideDeck(`refusing to write outside the deck: ${path}`);
+  let at = root;
+  for (const segment of path.split("/")) {
+    at = join(at, segment);
+    let link: boolean;
+    try {
+      link = lstatSync(at).isSymbolicLink();
+    } catch {
+      break; // does not exist yet: nothing below it can be a symlink
+    }
+    if (link) throw new OutsideDeck(`refusing to write through a symlink: ${path}`);
+  }
+  return abs;
 }

@@ -16,7 +16,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as Y from "yjs";
-import { exclusionOf, listDeckSources } from "./source-files.ts";
+import { OutsideDeck, deckFilePath, exclusionOf, listDeckSources } from "./source-files.ts";
 import {
   type AssetRecord,
   type CheckpointRecord,
@@ -120,12 +120,16 @@ export class LiveMirror {
     this.doc = opts.client.doc;
   }
 
-  /** Start mirroring. The folder and the document should already agree
-   *  (the CLI catches up first); anything that differs is reconciled. */
-  start(): void {
+  /** Start mirroring. `agreed` is the content folder and deck last agreed on: the
+   *  tree the CLI's catch-up pull ended with. The document may have moved since (a
+   *  collaborator typing while the folder installed and connected); measured against
+   *  the pull's tree, that reads as a change of the document and is merged in, never
+   *  reverted. Without it, the document as it is now counts as agreed. */
+  start(agreed?: { files: Record<string, string>; images?: Record<string, string> }): void {
     const files = filesMap(this.doc);
-    for (const [path, text] of files.entries()) this.agreed.set(path, text.toString());
-    for (const path of new Set([...listSourcePaths(this.opts.dir), ...files.keys()])) this.sync(path, false);
+    if (agreed) for (const [path, text] of Object.entries(agreed.files)) this.agreed.set(path, text);
+    else for (const [path, text] of files.entries()) this.agreed.set(path, text.toString());
+    for (const path of new Set([...listSourcePaths(this.opts.dir), ...files.keys(), ...this.agreed.keys()])) this.sync(path, false);
 
     files.observeDeep((events, txn) => {
       if (txn.origin === LOCAL) return;
@@ -141,8 +145,9 @@ export class LiveMirror {
     });
     if (this.opts.images) {
       const assets = assetsMap(this.doc);
-      for (const [path, record] of assets.entries()) if (assetRecordProblem(record) === null) this.imageAgreed.set(path, record.hash);
-      for (const path of new Set([...listDeckSources(this.opts.dir).images, ...assets.keys()])) this.queueImage(path);
+      if (agreed?.images) for (const [path, hash] of Object.entries(agreed.images)) this.imageAgreed.set(path, hash);
+      else for (const [path, record] of assets.entries()) if (assetRecordProblem(record) === null) this.imageAgreed.set(path, record.hash);
+      for (const path of new Set([...listDeckSources(this.opts.dir).images, ...assets.keys(), ...this.imageAgreed.keys()])) this.queueImage(path);
       assets.observe((event, txn) => {
         if (txn.origin === LOCAL) return;
         for (const path of event.keysChanged) this.queueImage(path, true);
@@ -206,9 +211,8 @@ export class LiveMirror {
 
   /** File content, undefined when absent, or TOO_LARGE for a file over the
    *  cap, which is left alone rather than read as a deletion. */
-  private readDisk(path: string): string | undefined | typeof TOO_LARGE {
+  private readDisk(abs: string): string | undefined | typeof TOO_LARGE {
     try {
-      const abs = join(this.opts.dir, path);
       if (statSync(abs).size > MAX_SOURCE_BYTES) return TOO_LARGE;
       return readFileSync(abs, "utf8");
     } catch {
@@ -218,14 +222,13 @@ export class LiveMirror {
 
   /** Write remote content to disk; `replaced` is what was there, which a tool
    *  may still hold as its stale copy. */
-  private writeDisk(path: string, content: string | undefined, replaced: string | undefined): void {
+  private writeDisk(path: string, abs: string, content: string | undefined, replaced: string | undefined): void {
     if (replaced !== undefined) {
       const now = Date.now();
       const versions = (this.history.get(path) ?? []).filter((v) => now - v.at < HISTORY_MS);
       versions.push({ content: replaced, at: now });
       this.history.set(path, versions.slice(-HISTORY_VERSIONS));
     }
-    const abs = join(this.opts.dir, path);
     if (content === undefined) {
       rmSync(abs, { force: true });
       this.seen.delete(path);
@@ -255,6 +258,8 @@ export class LiveMirror {
   /** Reconcile one file between disk, document and the last agreed content. */
   private reconcile(path: string, remote: boolean): void {
     if (!isSyncPath(path)) return;
+    const abs = this.onDisk(path, false);
+    if (abs === null) return;
     // A file this folder does not sync (ignored by Git, or a credentials file) is
     // not the mirror's: it neither writes the live version nor deletes it.
     const excluded = exclusionOf(this.opts.dir, path);
@@ -262,7 +267,7 @@ export class LiveMirror {
       this.warnOnce(`${path}:excluded`, `${path}: not synced (${excluded === "gitignore" ? "ignored by .gitignore" : "looks like a credentials file"})`);
       return;
     }
-    const disk = this.readDisk(path);
+    const disk = this.readDisk(abs);
     if (disk === TOO_LARGE) {
       this.warnOnce(`${path}:large`, `${path}: over ${MAX_SOURCE_BYTES / 1024} KB, not synced`);
       return;
@@ -285,7 +290,7 @@ export class LiveMirror {
     }
     if (disk === agreed) {
       // Only the document moved: take it.
-      this.writeDisk(path, live, disk);
+      this.writeDisk(path, abs, live, disk);
       this.remember(path, live);
       if (remote) this.announce(path, live === undefined ? "deleted" : "changed");
       return;
@@ -298,7 +303,7 @@ export class LiveMirror {
       this.opts.onLocalChange?.(path);
       const m = mergeText(base, disk!, live!, { preferOurs: true });
       const merged = m.ok ? m.text : disk!;
-      if (merged !== disk) this.writeDisk(path, merged, disk);
+      if (merged !== disk) this.writeDisk(path, abs, merged, disk);
       if (merged !== live) this.writeDoc(path, merged);
       this.remember(path, merged);
       this.opts.log?.(`${path}: kept remote lines over a stale save`);
@@ -324,7 +329,7 @@ export class LiveMirror {
     } else {
       merged = disk ?? live;
     }
-    if (merged !== disk) this.writeDisk(path, merged, disk);
+    if (merged !== disk) this.writeDisk(path, abs, merged, disk);
     if (merged !== live) this.writeDoc(path, merged);
     this.remember(path, merged);
     if (remote) this.announce(path, "merged");
@@ -372,6 +377,7 @@ export class LiveMirror {
   private async reconcileImage(path: string, remote: boolean): Promise<void> {
     const images = this.opts.images!;
     if (!isImagePath(path)) return;
+    if (this.onDisk(path, true) === null) return;
     const excluded = exclusionOf(this.opts.dir, path);
     if (excluded) {
       this.warnOnce(`${path}:excluded`, `${path}: not synced (${excluded === "gitignore" ? "ignored by .gitignore" : "looks like a credentials file"})`);
@@ -424,6 +430,19 @@ export class LiveMirror {
       this.imageSeen.set(path, { mtimeMs: s.mtimeMs, size: s.size });
     } catch {
       this.imageSeen.delete(path);
+    }
+  }
+
+  /** Where a synced path is on disk, or null (with a notice, once) when a symlink is
+   *  on the way: a linked folder or file can lead anywhere, so the mirror never
+   *  reads, writes or deletes behind one, whatever the document names. */
+  private onDisk(path: string, image: boolean): string | null {
+    try {
+      return deckFilePath(this.opts.dir, path, image);
+    } catch (err) {
+      if (!(err instanceof OutsideDeck)) throw err;
+      this.warnOnce(`${path}:link`, `${path}${image ? " (picture)" : ""}: not synced (the path goes through a symlink, which can lead outside the deck)`);
+      return null;
     }
   }
 

@@ -430,7 +430,8 @@ export const pullCommand = defineCommand({
         for (const p of result.images.kept) console.log(`  ${p}: kept your own copy; the cloud deck has another picture there`);
       }
       if (json) {
-        console.log(JSON.stringify({ ok: result.kind !== "conflict", deckId: link.deckId, deckFrom, ...(packageJson ? { packageJson } : {}), ...result }));
+        const { agreed: _agreed, ...shown } = result;
+        console.log(JSON.stringify({ ok: result.kind !== "conflict", deckId: link.deckId, deckFrom, ...(packageJson ? { packageJson } : {}), ...shown }));
       } else if (result.kind === "in-sync") {
         console.log("✓ already in sync");
       } else if (result.kind === "conflict") {
