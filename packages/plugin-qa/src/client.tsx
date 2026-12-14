@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { definePlugin, type ClientProps, type GlobalProps, type Refusal } from "@liebstoeckel/plugin-sdk";
+import { definePlugin, type ClientProps, type Delivery, type GlobalProps, type Refusal } from "@liebstoeckel/plugin-sdk";
 import { browserLocale } from "@liebstoeckel/plugin-sdk/messages";
-import { Button, Card, Eyebrow, RefusalNote, ScrollArea, Stack } from "@liebstoeckel/plugin-ui";
+import { Button, Card, DeliveryNote, Eyebrow, RefusalNote, ScrollArea, Stack } from "@liebstoeckel/plugin-ui";
 import {
   qaSchema,
   hasVoted,
@@ -11,6 +11,7 @@ import {
   rankedQuestions,
   keptHint,
   sentQuestionFate,
+  questionStatus,
   qaMessages,
   type QaState,
   type RankedQuestion,
@@ -147,6 +148,9 @@ const sentQuestions = new Map<string, SentQuestion>();
 /** The refusal (by its time) that sent a question back, by instance, so the message
  *  says "question" rather than "upvote". */
 const questionRefusedAt = new Map<string, number>();
+/** When this tab last sent a question, by instance, while that question is its latest
+ *  write (an upvote after it ends that): the line by the ask box follows it. */
+const lastQuestionAt = new Map<string, number>();
 /** What is typed but not sent yet, by instance. The ask box unmounts when its sheet
  *  closes or the slide moves on (on a phone the Q&A leaves with its slide), and a half
  *  typed question should still be there when it comes back. */
@@ -159,10 +163,12 @@ function useQaActions(p: Pick<ClientProps<QaState>, "snapshot" | "state" | "part
     if (!t) return;
     const ts = Date.now();
     sentQuestions.set(p.instance ?? "", { text: t, ts });
+    lastQuestionAt.set(p.instance ?? "", ts);
     p.state.recordSet("questions", crypto.randomUUID(), { text: t, author: `viewer-${p.participantId.slice(0, 4)}`, ts });
   };
   const toggleVote = (qid: string) => {
     const key = voteKey(qid, p.participantId);
+    lastQuestionAt.delete(p.instance ?? "");
     if (hasVoted(p.snapshot, qid, p.participantId)) p.state.recordDelete("votes", key);
     else p.state.recordSet("votes", key, true);
   };
@@ -181,6 +187,8 @@ function Composer({
   snapshot,
   instance = "",
   refusal,
+  delivery,
+  connected,
 }: {
   onSubmit: (text: string) => void;
   autoFocus?: boolean;
@@ -188,6 +196,8 @@ function Composer({
   snapshot: QaState;
   instance?: string;
   refusal?: Refusal;
+  delivery?: Delivery;
+  connected?: boolean;
 }) {
   const [draft, setDraftState] = useState(() => drafts.get(instance) ?? "");
   const setDraft = (next: string | ((d: string) => string)) =>
@@ -214,6 +224,13 @@ function Composer({
   const m = qaMessages(locale);
   const hint = keptHint(keptDays, locale);
   const what = refusal && questionRefusedAt.get(instance) === refusal.at ? "question" : "upvote";
+  const status = questionStatus({
+    sentAt: lastQuestionAt.get(instance),
+    refusalAt: refusal?.at,
+    delivery,
+    connected: connected !== false,
+    locale,
+  });
   return (
     <div>
       <RefusalNote refusal={refusal} what={what} message={(reason) => m.refused(what, reason)} style={{ marginBottom: "0.45rem" }} />
@@ -225,6 +242,7 @@ function Composer({
           {hint}
         </div>
       )}
+      <DeliveryNote status={status} testId="qa-question-status" style={{ marginBottom: "0.45rem" }} />
       <div style={{ display: "flex", gap: "0.5rem" }}>
         <input
           value={draft}
@@ -257,7 +275,10 @@ function Composer({
 
 /** The live, springy, ranked queue. Moderation buttons appear only for `role==="presenter"`.
  *  Bounded + internally scrolling so it never overflows the fixed slide canvas. */
-function Queue({ fill, ...p }: Pick<ClientProps<QaState>, "snapshot" | "state" | "participantId" | "role" | "synced"> & { fill?: boolean }) {
+function Queue({
+  fill,
+  ...p
+}: Pick<ClientProps<QaState>, "snapshot" | "state" | "participantId" | "role" | "synced"> & { fill?: boolean; instance?: string }) {
   const { snapshot, state, participantId, role } = p;
   const { toggleVote } = useQaActions(p);
   const ranked = rankedQuestions(snapshot);
@@ -304,7 +325,15 @@ function QaSlide(p: ClientProps<QaState>) {
         {prompt}
       </div>
       <div style={{ marginBottom: "1.3rem" }}>
-        <Composer onSubmit={submit} keptDays={p.audienceInputKeptDays} snapshot={p.snapshot} instance={p.instance} refusal={p.refusal} />
+        <Composer
+          onSubmit={submit}
+          keptDays={p.audienceInputKeptDays}
+          snapshot={p.snapshot}
+          instance={p.instance}
+          refusal={p.refusal}
+          delivery={p.delivery}
+          connected={p.connected}
+        />
       </div>
       <Queue {...p} />
     </Card>
@@ -351,9 +380,11 @@ function QaPanel(p: GlobalProps<QaState>) {
           snapshot={p.snapshot}
           instance={p.instance}
           refusal={p.refusal}
+          delivery={p.delivery}
+          connected={p.connected}
         />
       </div>
-      <Queue snapshot={p.snapshot} state={p.state} participantId={p.participantId} role="viewer" synced={p.synced} />
+      <Queue snapshot={p.snapshot} state={p.state} participantId={p.participantId} role="viewer" synced={p.synced} instance={p.instance} />
     </div>
   );
 }

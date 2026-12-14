@@ -1,6 +1,6 @@
 import { schema, t, type Infer } from "@liebstoeckel/plugin-sdk";
 import { defineMessages, type Locale } from "@liebstoeckel/plugin-sdk/messages";
-import type { Refusal } from "@liebstoeckel/plugin-sdk";
+import type { Delivery, Refusal } from "@liebstoeckel/plugin-sdk";
 
 // Shared state. Audience submits questions (keyed by a generated id) and upvotes
 // them; the presenter can mark answered / dismiss. Votes are stored top-level keyed
@@ -87,6 +87,9 @@ export const qaMessages = defineMessages({
     anonymous: "anonymous",
     answered: "answered",
     upvote: (text: string, n: number) => `Upvote: ${text} (${n})`,
+    sending: "Sending your question…",
+    received: "Question received.",
+    offline: "Not sent yet. Your question goes out once the connection is back.",
     kept: (years: number | null, days: number) =>
       `Your question may be saved by the presenter's organisation for up to ${
         years !== null ? (years === 1 ? "a year" : `${years} years`) : days === 1 ? "a day" : `${days} days`
@@ -111,6 +114,9 @@ export const qaMessages = defineMessages({
     anonymous: "anonym",
     answered: "beantwortet",
     upvote: (text: string, n: number) => `Unterstützen: ${text} (${n})`,
+    sending: "Frage wird gesendet…",
+    received: "Frage angekommen.",
+    offline: "Noch nicht gesendet. Die Frage wird gesendet, sobald wieder Verbindung besteht.",
     kept: (years: number | null, days: number) =>
       `Die Frage kann von der Organisation der vortragenden Person bis zu ${
         years !== null ? (years === 1 ? "einem Jahr" : `${years} Jahren`) : days === 1 ? "einem Tag" : `${days} Tagen`
@@ -132,6 +138,24 @@ export function keptHint(days: number | undefined, locale?: Locale): string | nu
   if (!days || days <= 0) return null;
   const years = days / 365;
   return qaMessages(locale).kept(Number.isInteger(years) ? years : null, days);
+}
+
+/** Where the question this viewer sent last stands, for the line by the ask box, or null
+ *  for none: before any question, after an upvote (the latest write is then not the
+ *  question), and once the question was refused (the refusal says so). `delivery` is
+ *  the server's word when it acknowledges writes; without it, connected reads as
+ *  received. */
+export function questionStatus(opts: {
+  sentAt: number | undefined;
+  refusalAt: number | undefined;
+  delivery?: Delivery;
+  connected: boolean;
+  locale?: Locale;
+}): { state: Delivery; text: string } | null {
+  if (opts.sentAt === undefined) return null;
+  if (opts.refusalAt !== undefined && opts.refusalAt >= opts.sentAt) return null;
+  const state = opts.delivery ?? (opts.connected ? "received" : "sending");
+  return { state, text: qaMessages(opts.locale)[state] };
 }
 
 /** A question this viewer sent and has not yet seen in the shared state. */

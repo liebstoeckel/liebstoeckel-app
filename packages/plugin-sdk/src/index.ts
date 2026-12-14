@@ -23,4 +23,5 @@ export {
   type PanelController,
   type Refusal,
   type Delivery,
+  writeDelivery,
 } from "./plugin";

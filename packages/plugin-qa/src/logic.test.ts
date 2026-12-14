@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import * as Y from "yjs";
 import { pluginState } from "@liebstoeckel/plugin-sdk";
-import { qaSchema, voteKey, voteCount, hasVoted, rankedQuestions, keptHint, sentQuestionFate, qaMessages, type QaState } from "./logic";
+import { qaSchema, voteKey, voteCount, hasVoted, rankedQuestions, keptHint, sentQuestionFate, questionStatus, qaMessages, type QaState } from "./logic";
 
 const make = (over: Partial<QaState> = {}): QaState => ({
   questions: {},
@@ -159,5 +159,34 @@ describe("in German", () => {
   });
   test("English and German carry the same messages", () => {
     expect(Object.keys(qaMessages("de")).sort()).toEqual(Object.keys(qaMessages("en")).sort());
+  });
+});
+
+describe("questionStatus: the line by the ask box", () => {
+  const base = { sentAt: 100, refusalAt: undefined, connected: true };
+  test("nothing before a question was sent", () => {
+    expect(questionStatus({ ...base, sentAt: undefined })).toBeNull();
+  });
+  test("with a server that acknowledges writes: sending, received, offline", () => {
+    expect(questionStatus({ ...base, delivery: "sending" })).toEqual({ state: "sending", text: "Sending your question…" });
+    expect(questionStatus({ ...base, delivery: "received" })).toEqual({ state: "received", text: "Question received." });
+    expect(questionStatus({ ...base, delivery: "offline" })).toEqual({
+      state: "offline",
+      text: "Not sent yet. Your question goes out once the connection is back.",
+    });
+  });
+  test("without one, connected reads as received", () => {
+    expect(questionStatus(base)?.state).toBe("received");
+    expect(questionStatus({ ...base, connected: false })?.state).toBe("sending");
+  });
+  test("a refusal that came after the question takes its place; an older one does not", () => {
+    expect(questionStatus({ ...base, refusalAt: 150, delivery: "received" })).toBeNull();
+    expect(questionStatus({ ...base, refusalAt: 50, delivery: "received" })?.state).toBe("received");
+  });
+  test("in German", () => {
+    expect(questionStatus({ ...base, delivery: "received", locale: "de" })?.text).toBe("Frage angekommen.");
+    expect(questionStatus({ ...base, delivery: "offline", locale: "de" })?.text).toBe(
+      "Noch nicht gesendet. Die Frage wird gesendet, sobald wieder Verbindung besteht.",
+    );
   });
 });

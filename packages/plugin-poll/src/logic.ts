@@ -1,6 +1,6 @@
 import { schema, t, type Infer } from "@liebstoeckel/plugin-sdk";
 import { defineMessages, type Locale } from "@liebstoeckel/plugin-sdk/messages";
-import type { Refusal } from "@liebstoeckel/plugin-sdk";
+import type { Delivery, Refusal } from "@liebstoeckel/plugin-sdk";
 
 /** What the poll says to the room, in English and German. The German never addresses
  *  the reader, so it fits a meeting and a conference alike. */
@@ -12,6 +12,7 @@ export const pollMessages = defineMessages({
     closed: "Voting is closed.",
     closedMine: (choice: string) => `Voting is closed. Your vote: ${choice}.`,
     sending: (choice: string) => `Sending your vote: ${choice}…`,
+    offline: (choice: string) => `Not sent yet: ${choice}. Your vote goes out once the connection is back.`,
     received: (choice: string) => `Vote received: ${choice}. Tap another option to change it.`,
     resultsAfterVote: "Results appear after you vote.",
     refused: (reason: Refusal["reason"]) =>
@@ -28,6 +29,7 @@ export const pollMessages = defineMessages({
     closed: "Die Abstimmung ist beendet.",
     closedMine: (choice: string) => `Die Abstimmung ist beendet. Gewählt: ${choice}.`,
     sending: (choice: string) => `Stimme wird gesendet: ${choice}…`,
+    offline: (choice: string) => `Noch nicht gesendet: ${choice}. Die Stimme wird gesendet, sobald wieder Verbindung besteht.`,
     received: (choice: string) => `Stimme angekommen: ${choice}. Zum Ändern eine andere Option antippen.`,
     resultsAfterVote: "Die Ergebnisse erscheinen nach der Stimmabgabe.",
     refused: (reason: Refusal["reason"]) =>
@@ -100,10 +102,12 @@ export function resultsVisible(opts: { mode: ResultsMode; role: string; voted: b
 }
 
 /** The line under the options that tells this person where their vote stands, or null
- *  for none. "Received" only while the connection is up: a vote made offline is kept
- *  and sent later, so until then it says "sending". */
+ *  for none. "Received" only once the live server has the vote (`delivery`, from servers
+ *  that acknowledge writes; with older ones, while the connection is up). Until then it
+ *  says "sending", and "offline" when the server's word did not come in time or the
+ *  connection is down: the vote is kept and sent once it is back. */
 export interface VoteStatus {
-  state: "received" | "sending" | "closed";
+  state: "received" | "sending" | "offline" | "closed";
   text: string;
 }
 
@@ -112,14 +116,18 @@ export function voteStatus(opts: {
   closed: boolean;
   synced: boolean;
   connected: boolean;
+  /** where this client's latest vote stands, from a server that acknowledges writes */
+  delivery?: Delivery;
   refused: boolean;
   locale?: Locale;
 }): VoteStatus | null {
-  const { mine, closed, synced, connected, refused } = opts;
+  const { mine, closed, synced, connected, refused, delivery } = opts;
   const m = pollMessages(opts.locale);
   if (!synced || refused) return null;
   if (closed) return { state: "closed", text: mine ? m.closedMine(mine) : m.closed };
   if (!mine) return null;
-  if (!connected) return { state: "sending", text: m.sending(mine) };
+  const d = delivery ?? (connected ? "received" : "sending");
+  if (d === "sending") return { state: "sending", text: m.sending(mine) };
+  if (d === "offline") return { state: "offline", text: m.offline(mine) };
   return { state: "received", text: m.received(mine) };
 }

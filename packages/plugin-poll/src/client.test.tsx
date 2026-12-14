@@ -84,6 +84,16 @@ describe("poll: one tap and a confirmation", () => {
     expect(html).not.toContain("Vote received");
   });
 
+  test("with a server that acknowledges writes: sending, then received, then offline when its word is late", () => {
+    const sending = renderToStaticMarkup(<poll.client.Slide {...voted({ connected: true, delivery: "sending" })} />);
+    expect(sending).toContain("Sending your vote: B…");
+    expect(sending).not.toContain("Vote received");
+    expect(renderToStaticMarkup(<poll.client.Slide {...voted({ delivery: "received" })} />)).toContain("Vote received: B.");
+    const offline = renderToStaticMarkup(<poll.client.Slide {...voted({ delivery: "offline" })} />);
+    expect(offline).toContain("Not sent yet: B. Your vote goes out once the connection is back.");
+    expect(offline).toContain('data-state="offline"');
+  });
+
   test("no confirmation before a vote, or when the vote was refused", () => {
     expect(renderToStaticMarkup(<poll.client.Slide {...clientProps()} />)).not.toContain("poll-vote-status");
     const refused = renderToStaticMarkup(<poll.client.Slide {...voted({ refusal: { reason: "full", at: 1 } })} />);

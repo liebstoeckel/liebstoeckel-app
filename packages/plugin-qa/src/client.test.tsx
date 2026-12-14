@@ -80,4 +80,8 @@ describe("qa: accessible names", () => {
     expect(html).toContain('aria-label="Upvote: Why Yjs? (1)"');
     expect(html).toContain('aria-pressed="true"');
   });
+
+  test("no question status before this tab sent a question", () => {
+    expect(renderToStaticMarkup(<qa.client.Slide {...clientProps()} delivery="received" />)).not.toContain("qa-question-status");
+  });
 });

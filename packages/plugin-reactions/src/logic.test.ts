@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import * as Y from "yjs";
 import { pluginState } from "@liebstoeckel/plugin-sdk";
-import { reactionsSchema, EMOJI, WINDOW_MS, recent, expired, allowEmit, overCapIds, type ReactionsState } from "./logic";
+import { reactionsSchema, EMOJI, WINDOW_MS, recent, expired, allowEmit, overCapIds, reactionStatus, RECEIVED_SHOWN_MS, type ReactionsState } from "./logic";
 
 const make = (over: Partial<ReactionsState> = {}): ReactionsState => ({
   reactions: {},
@@ -112,5 +112,30 @@ describe("reactions over shared Yjs state (Hub convergence)", () => {
     a.recordDelete("reactions", id);
     expect(recent(b.snapshot(), now)).toHaveLength(0);
     expect(b.snapshot().reactions[id]).toBeUndefined();
+  });
+});
+
+describe("reactionStatus: the line under the palette", () => {
+  const base = { sentAt: 100, refusalAt: undefined, connected: true, now: 200 };
+  test("nothing before a reaction", () => {
+    expect(reactionStatus({ ...base, sentAt: undefined })).toBeNull();
+  });
+  test("with a server that acknowledges writes: sending, received, offline", () => {
+    expect(reactionStatus({ ...base, delivery: "sending" })).toEqual({ state: "sending", text: "Sending your reaction…" });
+    expect(reactionStatus({ ...base, delivery: "received" })?.text).toBe("Reaction received.");
+    expect(reactionStatus({ ...base, delivery: "offline" })?.text).toBe("Not sent yet. Your reaction is waiting for the connection.");
+  });
+  test("received goes away after a moment; sending and offline stay", () => {
+    expect(reactionStatus({ ...base, delivery: "received", receivedAt: 200, now: 200 + RECEIVED_SHOWN_MS - 1 })?.state).toBe("received");
+    expect(reactionStatus({ ...base, delivery: "received", receivedAt: 200, now: 200 + RECEIVED_SHOWN_MS })).toBeNull();
+    expect(reactionStatus({ ...base, delivery: "offline", receivedAt: 200, now: 10_000 })?.state).toBe("offline");
+  });
+  test("without acks, connected reads as received; a newer refusal takes its place", () => {
+    expect(reactionStatus(base)?.state).toBe("received");
+    expect(reactionStatus({ ...base, connected: false })?.state).toBe("sending");
+    expect(reactionStatus({ ...base, refusalAt: 150 })).toBeNull();
+  });
+  test("in German", () => {
+    expect(reactionStatus({ ...base, delivery: "sending", locale: "de" })?.text).toBe("Reaktion wird gesendet…");
   });
 });

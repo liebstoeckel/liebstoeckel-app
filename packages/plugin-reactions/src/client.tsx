@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { definePlugin, type ClientProps, type GlobalProps, type PluginState } from "@liebstoeckel/plugin-sdk";
+import { definePlugin, writeDelivery, type ClientProps, type GlobalProps, type PluginState } from "@liebstoeckel/plugin-sdk";
 import { browserLocale } from "@liebstoeckel/plugin-sdk/messages";
-import { Card, Eyebrow, RefusalNote } from "@liebstoeckel/plugin-ui";
+import { Card, DeliveryNote, Eyebrow, RefusalNote } from "@liebstoeckel/plugin-ui";
 import {
   reactionsSchema,
   EMOJI,
@@ -13,6 +13,8 @@ import {
   expired,
   allowEmit,
   overCapIds,
+  reactionStatus,
+  RECEIVED_SHOWN_MS,
   type ReactionsState,
   type Reaction,
 } from "./logic";
@@ -79,15 +81,44 @@ function FloatLayer({ snapshot, state }: { snapshot: ReactionsState; state: Plug
   );
 }
 
+/** When this tab last sent a reaction, by instance, for the line under the palette.
+ *  Outside any component: the panel unmounts when it closes. */
+const lastReactionAt = new Map<string, number>();
+
 /** A rate-limited emit, shared by the slide, the panel and any other surface. */
-function useEmit(state: PluginState<ReactionsState>, participantId: string) {
+function useEmit(state: PluginState<ReactionsState>, participantId: string, instance = "") {
   const lastEmit = useRef(0);
   return (emoji: string) => {
     const now = Date.now();
     if (!allowEmit(lastEmit.current, now)) return;
     lastEmit.current = now;
+    lastReactionAt.set(instance, now);
     state.recordSet("reactions", crypto.randomUUID(), { emoji, pid: participantId, ts: now });
   };
+}
+
+/** The line under the palette: sending, received (for a moment), offline. */
+function SentNote(p: Pick<ClientProps<ReactionsState>, "instance" | "refusal" | "delivery" | "connected">) {
+  const sentAt = lastReactionAt.get(p.instance);
+  const delivery = writeDelivery(p);
+  const [receivedAt, setReceivedAt] = useState<number | undefined>(undefined);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (delivery !== "received" || sentAt === undefined) return setReceivedAt(undefined);
+    setReceivedAt(Date.now());
+    const h = setTimeout(() => tick((n) => n + 1), RECEIVED_SHOWN_MS);
+    return () => clearTimeout(h);
+  }, [delivery, sentAt]);
+  const status = reactionStatus({
+    sentAt,
+    refusalAt: p.refusal?.at,
+    delivery: p.delivery,
+    connected: p.connected !== false,
+    receivedAt,
+    now: Date.now(),
+    locale: browserLocale(),
+  });
+  return <DeliveryNote status={status} testId="reactions-status" style={{ marginTop: "0.7rem" }} />;
 }
 
 /** The springy row of emoji buttons. */
@@ -124,7 +155,7 @@ function EmojiPalette({ onEmit }: { onEmit: (emoji: string) => void }) {
 /** In-deck slide: a palette over an in-card float layer (a showcase surface). */
 function ReactionsSlide(p: ClientProps<ReactionsState>) {
   const { snapshot, state, participantId } = p;
-  const emit = useEmit(state, participantId);
+  const emit = useEmit(state, participantId, p.instance);
   return (
     <Card style={{ position: "relative", width: "100%", maxWidth: 420, overflow: "visible" }}>
       <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden", borderRadius: "1rem" }}>
@@ -140,6 +171,7 @@ function ReactionsSlide(p: ClientProps<ReactionsState>) {
         message={reactionsMessages(browserLocale()).refused}
         style={{ marginTop: "0.7rem" }}
       />
+      <SentNote instance={p.instance} refusal={p.refusal} delivery={p.delivery} connected={p.connected} />
     </Card>
   );
 }
@@ -168,7 +200,7 @@ function ReactionsIcon() {
 
 /** Global panel: the palette, reachable from anywhere via the chrome control. */
 function ReactionsPanel(p: GlobalProps<ReactionsState>) {
-  const emit = useEmit(p.state, p.participantId);
+  const emit = useEmit(p.state, p.participantId, p.instance);
   return (
     <>
       <Eyebrow>{reactionsMessages(browserLocale()).react}</Eyebrow>
@@ -179,6 +211,7 @@ function ReactionsPanel(p: GlobalProps<ReactionsState>) {
         message={reactionsMessages(browserLocale()).refused}
         style={{ marginTop: "0.7rem" }}
       />
+      <SentNote instance={p.instance} refusal={p.refusal} delivery={p.delivery} connected={p.connected} />
     </>
   );
 }

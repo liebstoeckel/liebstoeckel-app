@@ -76,6 +76,19 @@ describe("voteStatus", () => {
     expect(voteStatus({ ...base, synced: false })).toBeNull();
     expect(voteStatus({ ...base, refused: true })).toBeNull();
   });
+  test("with a server that acknowledges writes: sending until it has the vote, received after, offline when its word is late", () => {
+    expect(voteStatus({ ...base, delivery: "sending" })).toEqual({ state: "sending", text: "Sending your vote: A…" });
+    expect(voteStatus({ ...base, delivery: "received" })?.state).toBe("received");
+    expect(voteStatus({ ...base, delivery: "offline" })).toEqual({
+      state: "offline",
+      text: "Not sent yet: A. Your vote goes out once the connection is back.",
+    });
+    // the server's word beats the connection's: connected is not received
+    expect(voteStatus({ ...base, connected: true, delivery: "sending" })?.state).toBe("sending");
+    expect(voteStatus({ ...base, connected: false, delivery: "received" })?.state).toBe("received");
+    // a refusal still wins
+    expect(voteStatus({ ...base, delivery: "sending", refused: true })).toBeNull();
+  });
   test("closed voting says so, with the vote if there is one", () => {
     expect(voteStatus({ ...base, closed: true })?.text).toBe("Voting is closed. Your vote: A.");
     expect(voteStatus({ ...base, closed: true, mine: undefined })?.text).toBe("Voting is closed.");
@@ -103,6 +116,9 @@ describe("in German", () => {
   test("the status lines and the count", () => {
     expect(voteStatus(base)?.text).toBe("Stimme angekommen: A. Zum Ändern eine andere Option antippen.");
     expect(voteStatus({ ...base, connected: false })).toEqual({ state: "sending", text: "Stimme wird gesendet: A…" });
+    expect(voteStatus({ ...base, delivery: "offline" })?.text).toBe(
+      "Noch nicht gesendet: A. Die Stimme wird gesendet, sobald wieder Verbindung besteht.",
+    );
     expect(voteStatus({ ...base, closed: true })?.text).toBe("Die Abstimmung ist beendet. Gewählt: A.");
     expect(votesLabel(1, "de")).toBe("1 Stimme");
     expect(votesLabel(3, "de")).toBe("3 Stimmen");

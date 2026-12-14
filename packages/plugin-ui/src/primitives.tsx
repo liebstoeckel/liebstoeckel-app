@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { Refusal } from "@liebstoeckel/plugin-sdk";
+import type { Delivery, Refusal } from "@liebstoeckel/plugin-sdk";
 
 // Primitives style against brand CSS variables directly (var(--brand-*)), so they
 // inherit the active brand under [data-brand] without depending on Tailwind class
@@ -268,3 +268,56 @@ export function RefusalNote({
     </div>
   );
 }
+
+/** A short line saying where the viewer's last write stands (`sending`, `received`,
+ *  `offline`), with the plugin's own words in `text`; nothing visible for null. The
+ *  live region is always there and tells a screen reader `received` and `offline`
+ *  politely; `sending` is passing, and would make every tap speak twice. */
+export function DeliveryNote({
+  status,
+  style,
+  testId = "delivery-note",
+}: {
+  status: { state: Delivery; text: string } | null;
+  style?: CSSProperties;
+  testId?: string;
+}) {
+  const received = status?.state === "received";
+  return (
+    <>
+      {status && (
+        <div
+          aria-hidden
+          data-testid={testId}
+          data-state={status.state}
+          style={{
+            color: received ? v("accent", "#62e8ff") : v("muted", "#8b93a7"),
+            fontFamily: v("font-body", "sans-serif"),
+            fontSize: "0.85rem",
+            lineHeight: 1.35,
+            ...style,
+          }}
+        >
+          {received ? "\u2713 " : ""}
+          {status.text}
+        </div>
+      )}
+      <div role="status" aria-live="polite" style={SR_ONLY}>
+        {status && status.state !== "sending" ? status.text : ""}
+      </div>
+    </>
+  );
+}
+
+/** Visually hidden, still read by screen readers. */
+const SR_ONLY: CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};

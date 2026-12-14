@@ -68,6 +68,14 @@ export interface ClientProps<T> {
 /** Where a client's latest write stands with the live server (see `ClientProps.delivery`). */
 export type Delivery = "sending" | "received" | "offline";
 
+/** Where this client's latest write to a plugin instance stands, for its confirmation:
+ *  `delivery` when the server acknowledges writes, else what `connected` says (connected
+ *  reads as received, as it did before servers acknowledged writes). Check `refusal`
+ *  first: a refused write is neither. */
+export function writeDelivery(p: Pick<ClientProps<unknown>, "delivery" | "connected">): Delivery {
+  return p.delivery ?? (p.connected === false ? "sending" : "received");
+}
+
 /** Why the live server refused a viewer's write. `busy`: the server is short of memory
  *  and takes no audience input for now, trying again later can work. `full`: the field
  *  written to is at its entry cap, trying again will not work. `invalid`: the write was

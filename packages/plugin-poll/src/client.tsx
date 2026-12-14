@@ -78,6 +78,7 @@ function PollSlide(p: ClientProps<PollState>) {
     closed: snapshot.closed,
     synced: !connecting,
     connected: p.connected !== false,
+    delivery: p.delivery,
     refused: !!p.refusal,
     locale,
   });

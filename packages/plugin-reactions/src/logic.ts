@@ -1,4 +1,4 @@
-import { schema, t, type Infer, type Refusal } from "@liebstoeckel/plugin-sdk";
+import { schema, t, type Delivery, type Infer, type Refusal } from "@liebstoeckel/plugin-sdk";
 import { defineMessages, type Locale } from "@liebstoeckel/plugin-sdk/messages";
 
 // Ephemeral floating-emoji reactions. Each entry is one reaction "burst", keyed by
@@ -37,6 +37,9 @@ export const reactionsMessages = defineMessages({
     react: "React",
     label: (name: string) => `React: ${name}`,
     name: (emoji: string) => EMOJI_NAMES[emoji] ?? emoji,
+    sending: "Sending your reaction…",
+    received: "Reaction received.",
+    offline: "Not sent yet. Your reaction is waiting for the connection.",
     refused: (reason: Refusal["reason"]) =>
       reason === "busy"
         ? "Your reaction didn't reach the presenter. The live server is busy, try again in a moment."
@@ -48,6 +51,9 @@ export const reactionsMessages = defineMessages({
     react: "Reagieren",
     label: (name: string) => `Reagieren: ${name}`,
     name: (emoji: string) => EMOJI_NAMES_DE[emoji] ?? emoji,
+    sending: "Reaktion wird gesendet…",
+    received: "Reaktion angekommen.",
+    offline: "Noch nicht gesendet. Die Reaktion wartet auf die Verbindung.",
     refused: (reason: Refusal["reason"]) =>
       reason === "busy"
         ? "Die Reaktion ist nicht angekommen. Der Live-Server ist ausgelastet, gleich noch einmal versuchen."
@@ -104,4 +110,28 @@ export function overCapIds(state: ReactionsState, max = MAX_ENTRIES): string[] {
   const sorted = all(state).sort((a, b) => a.ts - b.ts);
   if (sorted.length <= max) return [];
   return sorted.slice(0, sorted.length - max).map((r) => r.id);
+}
+
+/** How long "Reaction received" stays up once the server has the reaction (ms). */
+export const RECEIVED_SHOWN_MS = 2500;
+
+/** Where this viewer's last reaction stands, for the line under the palette, or null for
+ *  none: before any reaction, once the reaction was refused (the refusal says so), and a
+ *  little while after it was received. `delivery` is the server's word when it
+ *  acknowledges writes; without it, connected reads as received. */
+export function reactionStatus(opts: {
+  sentAt: number | undefined;
+  refusalAt: number | undefined;
+  delivery?: Delivery;
+  connected: boolean;
+  /** when the line turned to received, if it has */
+  receivedAt?: number;
+  now: number;
+  locale?: Locale;
+}): { state: Delivery; text: string } | null {
+  if (opts.sentAt === undefined) return null;
+  if (opts.refusalAt !== undefined && opts.refusalAt >= opts.sentAt) return null;
+  const state = opts.delivery ?? (opts.connected ? "received" : "sending");
+  if (state === "received" && opts.receivedAt !== undefined && opts.now - opts.receivedAt >= RECEIVED_SHOWN_MS) return null;
+  return { state, text: reactionsMessages(opts.locale)[state] };
 }
