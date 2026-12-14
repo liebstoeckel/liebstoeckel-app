@@ -37,7 +37,7 @@ const stamp = (source: string, text: string, file = "slides/a.mdx", nth = 0): Ex
 describe("splices", () => {
   test("all or nothing; a stale splice is refused; the inverse undoes", () => {
     const r = applySplices("hello world", [{ from: 0, to: 5, expect: "hello", insert: "HELLO" }]);
-    expect(r).toEqual({ ok: true, text: "HELLO world", inverse: [{ from: 0, to: 5, expect: "HELLO", insert: "hello" }] });
+    expect(r).toEqual({ ok: true, text: "HELLO world", inverse: [{ from: 0, to: 5, expect: "HELLO", insert: "hello", before: "", after: " world" }] });
     expect(applySplices("hallo world", [{ from: 0, to: 5, expect: "hello", insert: "x" }])).toEqual({ ok: false, reason: "stale" });
     expect(applySplices("abc", [{ from: 0, to: 2, expect: "ab", insert: "" }, { from: 1, to: 3, expect: "bc", insert: "" }])).toEqual({ ok: false, reason: "invalid" });
     expect(minimalSplice(10, "deck", "slide")).toEqual({ from: 10, to: 14, expect: "deck", insert: "slide" });

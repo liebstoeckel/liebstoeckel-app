@@ -3,7 +3,10 @@
 // hosted) checks every `expect` before touching anything, so an edit worked out
 // against an older version of the file is refused instead of landing in the wrong
 // place. The inverse of an applied edit is an edit too: undo is "apply the
-// inverse", checked the same way. Pure and browser-safe.
+// inverse", checked the same way. An inverse also carries the text around it: the
+// undo of a deletion expects nothing at its place, which any file has anywhere, so
+// without its neighbours it would land at a stale offset after a change it did not
+// see (an agent's batch, an IDE save) and report success. Pure and browser-safe.
 
 export interface Splice {
   from: number;
@@ -11,6 +14,10 @@ export interface Splice {
   /** The text at [from, to) the splice was worked out against. */
   expect: string;
   insert: string;
+  /** The text right before `from` the splice expects (checked, never written). */
+  before?: string;
+  /** The text right after `to` the splice expects (checked, never written). */
+  after?: string;
 }
 
 export type ApplyResult = { ok: true; text: string; inverse: Splice[] } | { ok: false; reason: "stale" | "invalid" };
@@ -18,11 +25,17 @@ export type ApplyResult = { ok: true; text: string; inverse: Splice[] } | { ok: 
 /** Upper bounds for one edit: a hand edit touches a few characters. */
 export const MAX_SPLICES = 16;
 export const MAX_INSERT = 20_000;
+/** The neighbouring characters an inverse carries on each side. */
+export const CONTEXT = 32;
 
 export function isSplice(s: unknown): s is Splice {
   if (!s || typeof s !== "object") return false;
-  const { from, to, expect, insert } = s as Record<string, unknown>;
+  const { from, to, expect, insert, before, after } = s as Record<string, unknown>;
+  const context = (c: unknown) => c === undefined || (typeof c === "string" && c.length <= CONTEXT);
   return (
+    context(before) &&
+    context(after) &&
+    (before === undefined || (before as string).length <= (from as number)) &&
     Number.isInteger(from) &&
     Number.isInteger(to) &&
     (from as number) >= 0 &&
@@ -42,18 +55,29 @@ export function orderedSplices(splices: readonly Splice[]): Splice[] | null {
   return sorted;
 }
 
-/** Whether every splice still finds the text it expects in `text`. */
+/** Whether every splice still finds the text it expects in `text`, and the text it
+ *  expects around it. */
 export function splicesFit(text: string, sorted: readonly Splice[]): boolean {
-  return sorted.every((s) => s.to <= text.length && text.slice(s.from, s.to) === s.expect);
+  return sorted.every(
+    (s) =>
+      s.to <= text.length &&
+      text.slice(s.from, s.to) === s.expect &&
+      (s.before === undefined || (s.before.length <= s.from && text.slice(s.from - s.before.length, s.from) === s.before)) &&
+      (s.after === undefined || text.slice(s.to, s.to + s.after.length) === s.after),
+  );
 }
 
-/** The inverse of sorted splices, in the coordinates of the text after them. */
-export function inverseOf(sorted: readonly Splice[]): Splice[] {
+/** The inverse of sorted splices, in the coordinates of the text after them. Given
+ *  that text, each one carries up to `CONTEXT` characters on either side of it. */
+export function inverseOf(sorted: readonly Splice[], textAfter?: string): Splice[] {
   let delta = 0;
   return sorted.map((s) => {
     const from = s.from + delta;
     delta += s.insert.length - s.expect.length;
-    return { from, to: from + s.insert.length, expect: s.insert, insert: s.expect };
+    const to = from + s.insert.length;
+    const inv: Splice = { from, to, expect: s.insert, insert: s.expect };
+    if (textAfter === undefined) return inv;
+    return { ...inv, before: textAfter.slice(Math.max(0, from - CONTEXT), from), after: textAfter.slice(to, to + CONTEXT) };
   });
 }
 
@@ -69,7 +93,7 @@ export function applySplices(text: string, splices: readonly Splice[]): ApplyRes
     cursor = s.to;
   }
   out += text.slice(cursor);
-  return { ok: true, text: out, inverse: inverseOf(sorted) };
+  return { ok: true, text: out, inverse: inverseOf(sorted, out) };
 }
 
 /** The shortest splice turning `before` (found at `offset`) into `after`: the

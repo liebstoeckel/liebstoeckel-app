@@ -564,6 +564,39 @@ test("Redo pressed before the Undo's answer came back waits for it and puts the 
   expect(host.state().canRedo).toBe(false);
 });
 
+test("an Undo refused as stale drops the file's steps and says so; one refused while the agent works stays", async () => {
+  const block = { kind: "block", file: "slides/01.mdx", from: 10, to: 16 };
+  let undoAnswer: Record<string, unknown> = { ok: false, code: "busy", words: "Your agent is changing the deck. Your edit is kept; try again once it replied." };
+  const undos: unknown[] = [];
+  handler = (b) => {
+    if (b.action === "hit") return { ok: true, kind: "block", options: { up: true, down: true, remove: true }, why: null };
+    if (b.action === "ops" && b.request) return { ok: true, file: "slides/01.mdx", inverse: [{ from: 18, to: 18, expect: "", insert: "Big ", before: "x", after: "y" }], select: { file: "slides/01.mdx", from: 18, to: 24, kind: "block" } };
+    if (b.action === "ops" && b.undo) return undos.push(b.undo), undoAnswer;
+    return { ok: false };
+  };
+  fromFrame({ type: "edit-hit", how: "pick", seq: 9, slide: 0, what: { ...block, tag: "p" }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
+  await settle();
+  pageKey("ArrowDown", { alt: true });
+  await settle();
+  pageKey("ArrowDown", { alt: true });
+  await settle();
+  // Busy: the step stays, and the words are the server's.
+  host.undo();
+  await settle();
+  expect(undos).toHaveLength(1);
+  expect(host.view().canUndo).toBe(true);
+  expect(host.view().notice?.text).toContain("Your agent is changing the deck");
+  // Stale: the file changed outside the editor; every step of it goes, the person is told.
+  undoAnswer = { ok: false, code: "stale", words: "That edit cannot be undone: the text changed since." };
+  host.undo();
+  await settle();
+  expect(undos).toHaveLength(2);
+  expect(host.view().canUndo).toBe(false);
+  expect(host.view().notice?.text).toBe("That edit cannot be undone: slides/01.mdx changed since. Undo and Redo start over for that file.");
+  // The context went with the step, as the server checks it.
+  expect((undos[1] as { splices: unknown[] }).splices).toEqual([{ from: 18, to: 18, expect: "", insert: "Big ", before: "x", after: "y" }]);
+});
+
 test("Ctrl+Z pressed while a fresh text box left as it came is taken back undoes the change before it", async () => {
   let release: (() => void) | null = null;
   const undos: Array<{ splices: unknown }> = [];

@@ -207,6 +207,15 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
     if (undo.length > 200) undo.shift();
     redo.length = 0;
   };
+  /** Every undo and redo step of a file goes (it changed in a way no step fits). */
+  const dropSteps = (file: string) => {
+    for (const stack of [undo, redo]) {
+      const kept = stack.filter((s) => s.file !== file);
+      stack.length = 0;
+      stack.push(...kept);
+    }
+    if (fresh && fresh.step.file === file) fresh = null;
+  };
   /** The page's newest ask to type in a text (its seq): the only one it opens. A double
    *  click asks twice, and the answers can come back in either order; the older one
    *  taken as the session would refuse every save of the text the page opened and
@@ -352,7 +361,17 @@ export function createEditHost(iframe: HTMLIFrameElement, transport: DevTranspor
       stack.pop();
       const a = await ask({ action: "ops", undo: { file: item.file, splices: item.splices } });
       if (a.ok !== true || !Array.isArray(a.inverse)) {
-        set({ notice: { text: fromRedo ? "That edit cannot be redone: the text changed since." : "That edit cannot be undone: the text changed since." } });
+        if (a.code === "stale") {
+          // The file changed since in a way this tab did not make (the agent, an IDE, a
+          // Revert): none of its steps fits it any more, so they all go, and the person
+          // is told once instead of at every later Undo.
+          dropSteps(item.file);
+          set({ notice: { text: `${fromRedo ? "That edit cannot be redone" : "That edit cannot be undone"}: ${item.file} changed since. Undo and Redo start over for that file.` } });
+        } else {
+          // Refused for now (the agent is changing the deck): the step stays for later.
+          stack.push(item);
+          set({ notice: { text: typeof a.words === "string" ? a.words : fromRedo ? "That edit cannot be redone now." : "That edit cannot be undone now." } });
+        }
         break;
       }
       (fromRedo ? undo : redo).push({ ...item, splices: a.inverse as Splice[] });

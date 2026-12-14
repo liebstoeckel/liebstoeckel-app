@@ -1,6 +1,6 @@
 // The changes between two texts as splices: each place that changed on its own.
 import { describe, expect, test } from "bun:test";
-import { applySplices, charSplices, diffSplices, MAX_SPLICES } from "./splice";
+import { applySplices, charSplices, CONTEXT, diffSplices, isSplice, MAX_SPLICES } from "./splice";
 
 const apply = (a: string, b: string) => {
   const sp = diffSplices(a, b);
@@ -67,5 +67,53 @@ describe("charSplices", () => {
     }
     check("😀😃", "😃😀");
     check("x".repeat(2000), "y".repeat(2000));
+  });
+});
+
+describe("the inverse after an outside change", () => {
+  const SRC = 'import { Title } from "@liebstoeckel/components";\n\nexport default function S() {\n  return <Title>Big news</Title>;\n}\n';
+  const deleted = () => {
+    const at = SRC.indexOf("Big ");
+    const r = applySplices(SRC, [{ from: at, to: at + 4, expect: "Big ", insert: "" }]);
+    if (!r.ok) throw new Error("expected the deletion to apply");
+    return r;
+  };
+
+  test("undo of a deletion gives the file back while nothing else changed", () => {
+    const r = deleted();
+    expect(r.inverse[0]).toMatchObject({ expect: "", insert: "Big " });
+    expect(r.inverse[0]!.before!.length).toBe(CONTEXT);
+    expect(applySplices(r.text, r.inverse)).toMatchObject({ ok: true, text: SRC });
+  });
+
+  test("a line added above it makes the undo stale instead of a write at the old offset", () => {
+    const r = deleted();
+    // The review's scenario: the file changes above the deletion (an agent batch, an IDE
+    // save), so the old offset now falls inside `function`.
+    const outside = r.text.replace("\n\nexport default", "\n// A note\n\nexport default");
+    expect(applySplices(outside, r.inverse)).toEqual({ ok: false, reason: "stale" });
+    // A Revert to the file before the deletion: stale too, never "Big Big".
+    expect(applySplices(SRC, r.inverse)).toEqual({ ok: false, reason: "stale" });
+  });
+
+  test("a change far from it leaves the undo possible", () => {
+    const r = deleted();
+    const below = `${r.text}\n// ${"x".repeat(80)}\n`;
+    expect(applySplices(below, r.inverse)).toMatchObject({ ok: true, text: `${SRC}\n// ${"x".repeat(80)}\n` });
+  });
+
+  test("redo carries context too, and a step at the file's edges has short context", () => {
+    const r = applySplices("abc", [{ from: 0, to: 0, expect: "", insert: "X" }]);
+    expect(r).toMatchObject({ ok: true, text: "Xabc", inverse: [{ from: 0, to: 1, expect: "X", insert: "", before: "", after: "abc" }] });
+    if (!r.ok) return;
+    const back = applySplices(r.text, r.inverse);
+    expect(back).toMatchObject({ ok: true, text: "abc", inverse: [{ from: 0, to: 0, expect: "", insert: "X", before: "", after: "abc" }] });
+  });
+
+  test("context is checked as a splice's shape: bounded, and never before the file's start", () => {
+    expect(isSplice({ from: 2, to: 2, expect: "", insert: "x", before: "ab", after: "" })).toBe(true);
+    expect(isSplice({ from: 1, to: 1, expect: "", insert: "x", before: "ab" })).toBe(false);
+    expect(isSplice({ from: 40, to: 40, expect: "", insert: "x", after: "y".repeat(CONTEXT + 1) })).toBe(false);
+    expect(isSplice({ from: 0, to: 0, expect: "", insert: "x", after: 3 })).toBe(false);
   });
 });

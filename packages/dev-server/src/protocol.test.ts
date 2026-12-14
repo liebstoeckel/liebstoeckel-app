@@ -799,6 +799,25 @@ describe("hand edits (Edit mode)", () => {
     p.stop();
   });
 
+  test("undo of a deletion after an outside change above it is refused, the file untouched", async () => {
+    const { files, p } = editable();
+    const edit = async (b: Record<string, unknown>) => body<{ ok: boolean; file: string; inverse: unknown[]; code?: string }>(await p.handleDevRequest(post("/__dev/edit", b)));
+    // "Hello " deleted from the heading by typing.
+    const done = await edit({ action: "ops", slideIndex: 0, request: { kind: "text", commit: { changes: [{ target: target("Hello deck"), now: "deck" }] } } });
+    expect(done).toMatchObject({ ok: true, file: "slides/01.mdx" });
+    expect(files["slides/01.mdx"]).toBe("# deck\n\nA code-first deck engine.\n");
+    // The agent (or an IDE save) puts a line above it: the old offset now lies elsewhere.
+    const outside = `{/* note */}\n${files["slides/01.mdx"]}`;
+    files["slides/01.mdx"] = outside;
+    expect(await edit({ action: "ops", undo: { file: done.file, splices: done.inverse } })).toMatchObject({ ok: false, code: "stale" });
+    expect(files["slides/01.mdx"]).toBe(outside);
+    // A Revert to the text before the deletion: refused too, never "Hello Hello".
+    files["slides/01.mdx"] = MDX;
+    expect(await edit({ action: "ops", undo: { file: done.file, splices: done.inverse } })).toMatchObject({ ok: false, code: "stale" });
+    expect(files["slides/01.mdx"]).toBe(MDX);
+    p.stop();
+  });
+
   test("ops on an MDX file on disk: a block moved and deleted by its stamp, a list item cut in two by Enter, each undone", async () => {
     const { files, p } = editable();
     const src = "# Hello deck\n\nFirst.\n\n- One two\n- Three\n";
