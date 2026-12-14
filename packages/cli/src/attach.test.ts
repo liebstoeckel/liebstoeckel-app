@@ -59,15 +59,15 @@ describe("checkServer: the sign-in only goes to its own server", () => {
   const creds = { api: "https://app.example.com", token: "t" };
 
   test("the same origin passes", () => {
-    expect(() => checkServer("https://app.example.com", "link", creds, src)).not.toThrow();
-    expect(() => checkServer("https://app.example.com/", "--api", creds, src)).not.toThrow();
+    expect(() => checkServer("https://app.example.com", "link", creds)).not.toThrow();
+    expect(() => checkServer("https://app.example.com/", "--api", creds)).not.toThrow();
   });
 
   test("another origin is refused with a login hint for it", () => {
     for (const server of ["https://evil.example", "https://app.example.com:8443", "http://localhost:3000"]) {
       let err: unknown;
       try {
-        checkServer(server, "link", creds, src);
+        checkServer(server, "link", creds);
       } catch (e) {
         err = e;
       }
@@ -79,10 +79,10 @@ describe("checkServer: the sign-in only goes to its own server", () => {
   });
 
   test("plain http is refused outside localhost", () => {
-    expect(() => checkServer("http://app.example.com", "link", { api: "http://app.example.com", token: "t" }, src)).toThrow(
+    expect(() => checkServer("http://app.example.com", "link", { api: "http://app.example.com", token: "t" })).toThrow(
       expect.objectContaining({ code: "insecure_server" }),
     );
-    expect(() => checkServer("http://localhost:3000", "link", { api: "http://localhost:3000", token: "t" }, src)).not.toThrow();
+    expect(() => checkServer("http://localhost:3000", "link", { api: "http://localhost:3000", token: "t" })).not.toThrow();
   });
 });
 

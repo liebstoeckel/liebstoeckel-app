@@ -7,7 +7,7 @@ import { defineCommand } from "citty";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { bunBin } from "./bun";
-import { loadCreds, resolveOrg, saveCreds } from "./creds";
+import { loadCreds, resolveOrg, saveCreds, serverOrigin, signedInApi } from "./creds";
 import { CliError, bodyExcerpt, reporting, termsFailure, usageError, wantsJson } from "./output";
 import type { DeckFieldWrite, DeckFrom } from "./source";
 
@@ -95,6 +95,14 @@ export async function runLogin(api: string): Promise<void> {
       "no control plane given: liebstoeckel login --api <https://app-host>",
       "liebstoeckel cloud is coming soon; this command needs a hosted control plane",
     );
+  }
+  // The device flow ends with a token, so plain http is only for this machine.
+  if (!serverOrigin(api)) {
+    throw new CliError(`${api} is not https; the sign-in is only sent over https (or to localhost)`, {
+      code: "insecure_server",
+      hint: "liebstoeckel login --api https://<app-host>",
+      details: { server: api },
+    });
   }
 
   const codeRes = await fetch(`${api}/api/auth/device/code`, {
@@ -206,11 +214,11 @@ async function runPush(args: {
   // linked to (its package.json, then this machine's sync state), else by the
   // folder's name as a key.
   const link = args.name || args.new ? null : src.resolveDeckLink(deckDir);
-  // A server the committed field names is only checked, never followed: the stored
-  // sign-in goes to the server it was made for, or nowhere.
-  if (creds && !args.api && link?.field?.server) src.checkFieldServer(link.field.server, creds.api);
-  const api = (args.api ?? link?.state?.api ?? creds?.api ?? "").replace(/\/+$/, "");
-  if (!creds || !api) notLoggedIn();
+  if (!creds?.api) notLoggedIn();
+  // A server --api, the committed field or this machine's sync state names is only
+  // checked, never followed: the stored sign-in goes to the server it was made for,
+  // or nowhere.
+  const api = signedInApi(creds, { "--api": args.api, "package.json": link?.field?.server, "sync state": link?.state?.api });
   // The workspace: --org, else the one this machine's sync state recorded, else the default.
   let org = resolveOrg(args, link?.state?.org ?? creds.org);
 
@@ -510,13 +518,13 @@ async function fetchOrgs(api: string, token: string): Promise<OrgList> {
   return (await res.json()) as OrgList;
 }
 
-/** Auth preamble shared by the org/deck/brand commands: load creds, resolve the
- *  API host (`--api` > stored), and bail with the "coming soon" notice if absent. */
+/** Auth preamble shared by the org/deck/brand commands: load creds, the API host
+ *  (the stored sign-in's; a different `--api` is `server_mismatch`), and bail with the "coming soon" notice if absent. */
 export async function requireCreds(apiArg?: string) {
   const creds = await loadCreds();
-  const api = (apiArg ?? creds?.api ?? "").replace(/\/+$/, "");
-  if (!creds || !api) notLoggedIn();
-  return { creds, api };
+  if (!creds?.api) notLoggedIn();
+  // `--api` only has to agree with the sign-in: the token never goes anywhere else.
+  return { creds, api: signedInApi(creds, { "--api": apiArg }) };
 }
 
 const orgsUseCommand = defineCommand({

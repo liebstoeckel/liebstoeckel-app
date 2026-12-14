@@ -9,7 +9,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLOUD_ARGS, JSON_ARG, notLoggedIn, resolveOrg, runLogin, slugifyKey } from "./cloud";
-import { type Creds, loadCreds } from "./creds";
+import { type Creds, checkServer as checkSignedInServer, loadCreds, signedInApi } from "./creds";
 import { CliError, bodyExcerpt, fail, reporting, termsFailure, usageError, wantsJson, withLogToStderr } from "./output";
 import type { SyncAccess } from "./source";
 
@@ -263,28 +263,8 @@ export function questionInWords(ask: Question, ref: string): string {
  * (or `--api`, or the folder's package.json) on another origin is refused with
  * `server_mismatch`, one that is not https (outside localhost) with `insecure_server`.
  */
-export function checkServer(server: string, from: "link" | "--api", creds: Creds, src: typeof import("./source")): void {
-  const origin = src.serverOrigin(server);
-  const what = from === "link" ? "the link names the server" : "--api names the server";
-  if (!origin) {
-    throw new CliError(`${what} ${server}, which is not https; the sign-in is only sent over https (or to localhost)`, {
-      code: "insecure_server",
-      details: { server },
-    });
-  }
-  let signedIn: string | null = null;
-  try {
-    signedIn = new URL(creds.api).origin;
-  } catch {
-    // no usable sign-in: a mismatch like any other
-  }
-  if (origin !== signedIn) {
-    throw new CliError(`the deck is on ${origin}, but you are signed in to ${signedIn ?? creds.api}; your sign-in is never sent to another server`, {
-      code: "server_mismatch",
-      hint: `liebstoeckel login --api ${origin}`,
-      details: { server: origin, signedIn: signedIn ?? creds.api },
-    });
-  }
+export function checkServer(server: string, from: "link" | "--api", creds: Creds): void {
+  checkSignedInServer(server, from, creds.api);
 }
 
 // ---- talking to the control plane -----------------------------------------------------
@@ -488,10 +468,9 @@ async function runAttach(args: AttachArgs, json: boolean, interactive: boolean):
     creds = await loadCreds();
     if (!creds) notLoggedIn();
   }
-  if (ref.server) checkServer(ref.server, "link", creds, src);
-  if (args.api) checkServer(args.api, "--api", creds, src);
-  if (fieldServer && !ref.server && !args.api) src.checkFieldServer(fieldServer, creds.api);
-  const api = creds.api.replace(/\/+$/, "");
+  // The token goes to the sign-in's own server. The link and --api must agree with it;
+  // a found folder's field is checked when neither names the server.
+  const api = signedInApi(creds, { link: ref.server, "--api": args.api, "package.json": ref.server || args.api ? null : fieldServer });
   const foundState = found.length === 1 ? src.readSyncState(found[0]!) : null;
   const org = resolveOrg(args, foundState?.org ?? creds.org);
   // The deck (a read: nothing changes on a question round), in the workspace --org

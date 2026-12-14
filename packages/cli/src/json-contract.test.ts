@@ -478,6 +478,64 @@ describe("a folder linked by package.json", () => {
     clearCreds();
   }, T);
 
+  test("the token only goes to the sign-in's server: a sync state or --api naming another one is refused, and that server hears nothing", async () => {
+    // The server the sign-in is for, and one a cloned folder's committed
+    // .liebstoeckel/sync.json (or a pasted --api) points at.
+    const own: string[] = [];
+    server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (own.push(new URL(req.url).pathname), Response.json({ error: "not found" }, { status: 404 })) });
+    const heard: Array<{ path: string; authorization: string | null }> = [];
+    const other = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => (heard.push({ path: new URL(req.url).pathname, authorization: req.headers.get("authorization") }), Response.json({ error: "not found" }, { status: 404 })),
+    });
+    const elsewhere = `http://127.0.0.1:${other.port}`;
+    try {
+      writeCreds(`http://127.0.0.1:${server.port}`);
+      const deck = join(work, "planted-state");
+      mkdirSync(join(deck, "dist"), { recursive: true });
+      mkdirSync(join(deck, ".liebstoeckel"), { recursive: true });
+      writeFileSync(join(deck, "dist", "index.html"), "<!doctype html><title>Talk</title>");
+      writeFileSync(join(deck, "index.html"), "<!doctype html><title>Talk</title>");
+      writeFileSync(join(deck, "package.json"), JSON.stringify({ name: "talk" }));
+      writeFileSync(join(deck, ".liebstoeckel", "sync.json"), JSON.stringify({ deckId: "d7", api: elsewhere, base: null, committed: null }));
+      for (const cmd of [["push"], ["push", "--source"], ["pull"], ["sync", "status"], ["sync", "commit"]]) {
+        const doc = expectError(await run([...cmd, "--json"], { cwd: deck }), "server_mismatch");
+        expect(doc.error).toContain(".liebstoeckel/sync.json");
+        expect(doc.hint).toContain(`liebstoeckel login --api ${elsewhere}`);
+      }
+      // dev --live refuses before it starts, with the same sentence.
+      const live = await run(["dev", "--live", "--port", "0", "--json"], { cwd: deck });
+      expect(live.code).not.toBe(0);
+      expect(`${live.stdout}${live.stderr}`).toContain("your sign-in is never sent to another server");
+
+      // --api naming another server, on every kind of cloud command.
+      rmSync(join(deck, ".liebstoeckel"), { recursive: true, force: true });
+      writeFileSync(join(deck, "package.json"), JSON.stringify({ name: "talk", liebstoeckel: { deck: "d7" } }));
+      for (const cmd of [["push"], ["pull"], ["orgs", "list"], ["decks", "list"], ["folders", "list"], ["brand", "list"]]) {
+        const doc = expectError(await run([...cmd, "--api", elsewhere, "--json"], { cwd: deck }), "server_mismatch");
+        expect(doc.hint).toBe(`liebstoeckel login --api ${elsewhere}`);
+      }
+      expectError(await run(["orgs", "list", "--api", "http://elsewhere.example", "--json"], { cwd: deck }), "insecure_server");
+      expect(heard).toEqual([]);
+
+      // A sign-in stored for plain http to another host is not used either.
+      writeCreds("http://elsewhere.example");
+      expectError(await run(["orgs", "list", "--json"], { cwd: deck }), "insecure_server");
+      // And `login` will not make one.
+      clearCreds();
+      const login = await run(["login", "--api", "http://elsewhere.example"]);
+      expect(login.code).toBe(1);
+      expect(login.stderr).toContain("not https");
+      expect(heard).toEqual([]);
+    } finally {
+      other.stop(true);
+      server.stop(true);
+      server = undefined;
+      clearCreds();
+    }
+  }, T);
+
   test("a deck in a team that is not the default is found by its id: push lands there, pull asks there", async () => {
     const seen: Array<{ method: string; path: string; org: string | null }> = [];
     server = Bun.serve({

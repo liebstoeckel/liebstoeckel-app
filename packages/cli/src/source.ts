@@ -23,7 +23,7 @@ import {
   withProtocol,
 } from "@liebstoeckel/dev-server/sync";
 import { type SourceListing, listDeckSources } from "@liebstoeckel/dev-server/source-files";
-import { loadCreds, resolveOrg } from "./creds";
+import { checkServer, loadCreds, resolveOrg, signedInApi } from "./creds";
 import { CliError, termsFailure } from "./output";
 
 // ---- sync state -------------------------------------------------------------
@@ -208,61 +208,20 @@ export function linkedState(link: DeckLink, cloud: { api: string; org?: string }
   return { deckId: link.deckId, api: cloud.api, ...(cloud.org ? { org: cloud.org } : {}), base: null, committed: null };
 }
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export { serverOrigin } from "./creds";
 
-/** A server's origin (`https://host[:port]`), or null when it is not a URL the
- *  sign-in may travel to: https only, plain http only to this machine. */
-export function serverOrigin(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.protocol === "https:") return url.origin;
-  if (url.protocol === "http:" && LOCAL_HOSTS.has(url.hostname)) return url.origin;
-  return null;
-}
-
-/**
- * Check a server named by a folder's package.json before anything signed is sent.
- * The field is committed, so whoever wrote the repo chose it: the stored sign-in
- * (one server, one token) is only ever sent to the server it was made for. Throws
- * `insecure_server` for a field that is not https (or localhost), `server_mismatch`
- * when the field and the sign-in are on different origins.
- */
+/** Check a server named by a folder's package.json before anything signed is sent
+ *  (`checkServer` in creds.ts): `insecure_server` for a field that is not https (or
+ *  localhost), `server_mismatch` when the field and the sign-in are on different origins. */
 export function checkFieldServer(fieldServer: string, signedInApi: string): void {
-  const field = serverOrigin(fieldServer);
-  if (!field) {
-    throw new CliError(`package.json names the server ${fieldServer}, which is not https; the sign-in is only sent over https (or to localhost)`, {
-      code: "insecure_server",
-      hint: 'set "liebstoeckel": { "server": "https://<app-host>" } in package.json',
-      details: { server: fieldServer },
-    });
-  }
-  let signedIn: string | null = null;
-  try {
-    signedIn = new URL(signedInApi).origin;
-  } catch {
-    // no usable sign-in: a mismatch like any other
-  }
-  if (field !== signedIn) {
-    throw new CliError(`this folder's deck is on ${field}, but you are signed in to ${signedIn ?? signedInApi}; your sign-in is never sent to another server`, {
-      code: "server_mismatch",
-      hint: `liebstoeckel login --api ${field}`,
-      details: { server: field, signedIn: signedIn ?? signedInApi },
-    });
-  }
+  checkServer(fieldServer, "package.json", signedInApi);
 }
 
-/** Sign-in for a linked folder: `--api` first, then this machine's sync state, then
- *  the stored sign-in's. A server the package.json field names must be the stored
- *  sign-in's own (`checkFieldServer`); it is never a reason to send the token elsewhere. */
+/** Sign-in for a linked folder. The token goes to the stored sign-in's server only:
+ *  `--api`, the package.json field and this machine's sync state are each checked
+ *  against it (`server_mismatch`, `insecure_server`), never followed. */
 export async function linkedCloud(args: { api?: string; org?: string }, link: DeckLink): Promise<Cloud | null> {
-  const creds = await loadCreds();
-  if (!creds) return null;
-  if (link.field?.server && !args.api) checkFieldServer(link.field.server, creds.api);
-  return cloudFromCreds(args, link.state);
+  return cloudFromCreds(args, link.state, link.field?.server);
 }
 
 /** Give a folder linked only by its sync state the field, so its next commit links
@@ -482,11 +441,13 @@ export class HistoryReset extends SyncError {
   }
 }
 
-export async function cloudFromCreds(args: { api?: string; org?: string }, state?: SyncState | null): Promise<Cloud | null> {
+/** The signed-in cloud for a command, or null without a sign-in. The destination is
+ *  always the stored sign-in's own server (`signedInApi`): `--api`, the folder's
+ *  package.json field and its sync state only have to agree with it. */
+export async function cloudFromCreds(args: { api?: string; org?: string }, state?: SyncState | null, fieldServer?: string | null): Promise<Cloud | null> {
   const creds = await loadCreds();
-  if (!creds) return null;
-  const api = (args.api ?? state?.api ?? creds.api ?? "").replace(/\/+$/, "");
-  if (!api) return null;
+  if (!creds?.api) return null;
+  const api = signedInApi(creds, { "--api": args.api, "package.json": fieldServer, "sync state": state?.api });
   return { api, token: creds.token, org: resolveOrg(args, state?.org ?? creds.org) };
 }
 
