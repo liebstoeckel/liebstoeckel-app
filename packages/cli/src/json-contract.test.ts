@@ -522,12 +522,47 @@ describe("a folder linked by package.json", () => {
       // A sign-in stored for plain http to another host is not used either.
       writeCreds("http://elsewhere.example");
       expectError(await run(["orgs", "list", "--json"], { cwd: deck }), "insecure_server");
+      // Nor by add, for the org's registry or a registry on the sign-in's own host.
+      expectError(await run(["add", "@org/x", "--json"], { cwd: deck }), "insecure_server");
+      writeFileSync(join(deck, "liebstoeckel.json"), JSON.stringify({ registries: { "@acme": "http://elsewhere.example/r" } }));
+      expectError(await run(["add", "@acme/x", "--json"], { cwd: deck }), "insecure_server");
+      rmSync(join(deck, "liebstoeckel.json"));
       // And `login` will not make one.
       clearCreds();
       const login = await run(["login", "--api", "http://elsewhere.example"]);
       expect(login.code).toBe(1);
       expect(login.stderr).toContain("not https");
       expect(heard).toEqual([]);
+    } finally {
+      other.stop(true);
+      server.stop(true);
+      server = undefined;
+      clearCreds();
+    }
+  }, T);
+
+  test("a redirect to another server does not carry the token", async () => {
+    const heard: Array<{ path: string; authorization: string | null }> = [];
+    const other = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => (heard.push({ path: new URL(req.url).pathname, authorization: req.headers.get("authorization") }), Response.json({ error: "not found" }, { status: 404 })),
+    });
+    let status = 307;
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => Response.redirect(`http://127.0.0.1:${other.port}${new URL(req.url).pathname}`, status),
+    });
+    try {
+      writeCreds(`http://127.0.0.1:${server.port}`);
+      for (const code of [307, 302]) {
+        status = code;
+        await run(["orgs", "list", "--json"]);
+      }
+      // The redirect was followed, and never with the sign-in.
+      expect(heard.length).toBeGreaterThan(0);
+      expect(heard.filter((h) => h.authorization !== null)).toEqual([]);
     } finally {
       other.stop(true);
       server.stop(true);

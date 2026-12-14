@@ -86,14 +86,16 @@ export function httpTransport(baseUrl: string, headers: Record<string, string>, 
 
 /** Auth headers for the logged-in org's registry (`@org`). Throws if not logged in. */
 export async function orgRegistryAuth(): Promise<{ baseUrl: string; headers: Record<string, string> }> {
-  const { loadCreds } = await import("./creds");
+  const { loadCreds, signedInApi } = await import("./creds");
   const creds = await loadCreds();
   if (!creds?.token || !creds.api) {
     throw new Error("the @org registry needs login, run `liebstoeckel login --api <host>`");
   }
+  // The sign-in's own server, refused when it is not https: the token goes nowhere else.
+  const api = signedInApi(creds);
   const headers: Record<string, string> = { authorization: `Bearer ${creds.token}` };
   if (creds.org) headers["x-org-slug"] = creds.org;
-  return { baseUrl: `${creds.api.replace(/\/+$/, "")}/api/v1/orgs/registry`, headers };
+  return { baseUrl: `${api}/api/v1/orgs/registry`, headers };
 }
 
 // ── resolver core (pure given a transport) ───────────────────────────────────
@@ -212,9 +214,11 @@ async function transportFor(ns: string, deckDir: string, config: DeckConfig): Pr
     // `api.example.com.evil.com` or a `https://api.example.com@evil.com` userinfo URL,
     // leaking the token to the attacker.
     const headers: Record<string, string> = {};
-    const { loadCreds } = await import("./creds");
+    // A sign-in that is not https (outside this machine) is refused, not sent.
+    const { loadCreds, signedInApi } = await import("./creds");
     const creds = await loadCreds();
     if (creds?.token && creds.api && sameOrigin(spec, creds.api)) {
+      signedInApi(creds);
       headers.authorization = `Bearer ${creds.token}`;
     }
     return httpTransport(spec, headers, ns);

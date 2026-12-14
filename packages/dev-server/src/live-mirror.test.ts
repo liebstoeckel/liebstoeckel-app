@@ -375,8 +375,129 @@ describe("LiveMirror and symlinks", () => {
 
     // Said once per path, and the deck's own files still sync.
     expect(lines.filter((l) => l.startsWith("shared/x.ts: not synced (the path goes through a symlink"))).toHaveLength(1);
-    writeFileSync(join(dir, "a.mdx"), "A\n");
+    // Another size, so the change shows even within one mtime tick.
+    writeFileSync(join(dir, "a.mdx"), "A, changed\n");
     mirror.poll();
-    expect(readTree(doc)["a.mdx"]).toBe("A\n");
+    expect(readTree(doc)["a.mdx"]).toBe("A, changed\n");
+  });
+
+  test("never writes, deletes or uploads a picture through a linked folder", async () => {
+    const src = await import("@liebstoeckel/cli/source");
+    const { deckFilePath } = await import("./source-files.ts");
+    const outside = mkdtempSync(join(tmpdir(), "live-mirror-outside-img-"));
+    dirs.push(outside);
+    const kept = new TextEncoder().encode("png kept");
+    writeFileSync(join(outside, "logo.png"), kept);
+    const dir = mkdtempSync(join(tmpdir(), "live-mirror-img-link-"));
+    dirs.push(dir);
+    symlinkSync(outside, join(dir, "assets"));
+    const doc = new Y.Doc();
+    const client = { doc, awareness: new Awareness(doc) } as unknown as SyncClient;
+    const store = new Map<string, Uint8Array>();
+    const uploads: string[] = [];
+    const lines: string[] = [];
+    // The same calls `dev --live` makes, with the sync service as an in-memory store.
+    const mirror = new LiveMirror({
+      dir,
+      client,
+      pollMs: 60_000,
+      log: (l) => lines.push(l),
+      images: {
+        localHash: (p) => src.localImageHash(dir, p),
+        async upload(p) {
+          const b = new Uint8Array(readFileSync(deckFilePath(dir, p, true)));
+          uploads.push(p);
+          return { ok: true, record: record(b) };
+        },
+        async write(p, h) {
+          src.writeDeckImage(dir, p, store.get(h)!, h);
+        },
+        remove: (p) => src.removeDeckImage(dir, p),
+      },
+    });
+    mirrors.push(mirror);
+    const record = (b: Uint8Array) => ({ hash: src.imageHash(b), type: "image/png" as const, bytes: b.length, width: 10, height: 10, added: { by: "dev@x.io", via: "import" as const, at: 1 } });
+    const remote = (change: (assets: Y.Map<unknown>) => void) => {
+      const r = new Y.Doc();
+      Y.applyUpdate(r, Y.encodeStateAsUpdate(doc));
+      change(r.getMap("assets"));
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(r, Y.encodeStateVector(doc)), "remote");
+    };
+    mirror.start();
+    mirror.poll();
+    await mirror.settled();
+
+    // The document names a new picture and a new version of the one behind the link.
+    const planted = new TextEncoder().encode("png planted");
+    const replaced = new TextEncoder().encode("png replaced");
+    store.set(src.imageHash(planted), planted);
+    store.set(src.imageHash(replaced), replaced);
+    remote((m) => {
+      m.set("assets/new.png", record(planted));
+      m.set("assets/logo.png", record(replaced));
+    });
+    await mirror.settled();
+    expect(existsSync(join(outside, "new.png"))).toBe(false);
+    expect(new Uint8Array(readFileSync(join(outside, "logo.png")))).toEqual(kept);
+
+    // Then deletes them: the file behind the link stays.
+    remote((m) => {
+      m.delete("assets/new.png");
+      m.delete("assets/logo.png");
+    });
+    await mirror.settled();
+    expect(new Uint8Array(readFileSync(join(outside, "logo.png")))).toEqual(kept);
+
+    // A picture changed behind the link is not sent up either.
+    writeFileSync(join(outside, "logo.png"), new TextEncoder().encode("png changed"));
+    mirror.poll();
+    await mirror.settled();
+    expect(uploads).toEqual([]);
+    expect(doc.getMap("assets").has("assets/logo.png")).toBe(false);
+    expect(lines.some((l) => l.startsWith("assets/new.png (picture): not synced (the path goes through a symlink"))).toBe(true);
+  });
+
+  test("a folder replaced by a link while a picture downloads is not written through", async () => {
+    const src = await import("@liebstoeckel/cli/source");
+    const outside = mkdtempSync(join(tmpdir(), "live-mirror-outside-img-"));
+    dirs.push(outside);
+    const dir = mkdtempSync(join(tmpdir(), "live-mirror-img-race-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, "assets"));
+    const doc = new Y.Doc();
+    const client = { doc, awareness: new Awareness(doc) } as unknown as SyncClient;
+    const lines: string[] = [];
+    const picture = new TextEncoder().encode("png slow");
+    const mirror = new LiveMirror({
+      dir,
+      client,
+      pollMs: 60_000,
+      log: (l) => lines.push(l),
+      images: {
+        localHash: (p) => src.localImageHash(dir, p),
+        async upload() {
+          return { ok: false, error: "not expected" };
+        },
+        async write(p, h) {
+          // The download, during which the folder becomes a link out of the deck.
+          const bytes = await Promise.resolve().then(() => {
+            rmSync(join(dir, "assets"), { recursive: true });
+            symlinkSync(outside, join(dir, "assets"));
+            return picture;
+          });
+          src.writeDeckImage(dir, p, bytes, h);
+        },
+        remove: (p) => src.removeDeckImage(dir, p),
+      },
+    });
+    mirrors.push(mirror);
+    mirror.start();
+    const r = new Y.Doc();
+    Y.applyUpdate(r, Y.encodeStateAsUpdate(doc));
+    r.getMap("assets").set("assets/slow.png", { hash: src.imageHash(picture), type: "image/png", bytes: picture.length, width: 10, height: 10, added: { by: "dev@x.io", via: "import", at: 1 } });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(r, Y.encodeStateVector(doc)), "remote");
+    await mirror.settled();
+    expect(existsSync(join(outside, "slow.png"))).toBe(false);
+    expect(lines.some((l) => l.startsWith("assets/slow.png: not synced (refusing to write through a symlink"))).toBe(true);
   });
 });

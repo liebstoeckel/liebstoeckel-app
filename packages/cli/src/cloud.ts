@@ -757,7 +757,8 @@ export async function fetchDefaultBrand(): Promise<{ name: string; source: strin
   try {
     const creds = await loadCreds();
     if (!creds?.token || !creds.api) return null;
-    const api = creds.api.replace(/\/+$/, "");
+    // Throws for a sign-in that is not https; caught below like any other failure.
+    const api = signedInApi(creds);
     const list = await fetch(`${api}/api/v1/orgs/brands`, { headers: brandHeaders(creds.token, creds.org) });
     if (!list.ok) return null;
     const def = ((await list.json()) as { brands: BrandRow[] }).brands.find((b) => b.isDefault);
