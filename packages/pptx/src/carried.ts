@@ -64,6 +64,8 @@ interface RelJson {
   type: string;
   external?: string;
   file?: number;
+  /** A link to another slide of the deck, by its id. */
+  slide?: string;
 }
 interface FileJson {
   name: string;
@@ -79,6 +81,7 @@ export function keptFiles(slide: string, key: string, part: CarriedPart, meta: K
   const rels = (list: readonly CarriedRel[]): RelJson[] =>
     list.map((r) => {
       if ("external" in r.target) return { id: r.id, type: r.type, external: r.target.external };
+      if ("slide" in r.target) return { id: r.id, type: r.type, slide: r.target.slide };
       const f = r.target.part;
       let n = index.get(f);
       if (n === undefined) {
@@ -159,6 +162,7 @@ export function readKept(deckDir: string, slide: string, key: string): Kept | nu
       const v = r as RelJson;
       if (!v || typeof v.id !== "string" || typeof v.type !== "string" || !/^[\w.-]{1,64}$/.test(v.id)) return null;
       if (typeof v.external === "string") out.push({ id: v.id, type: v.type, target: { external: v.external } });
+      else if (typeof v.slide === "string" && slideId(v.slide)) out.push({ id: v.id, type: v.type, target: { slide: v.slide } });
       else if (typeof v.file === "number" && Number.isInteger(v.file) && v.file >= 0 && v.file < files.length) out.push({ id: v.id, type: v.type, target: { part: files[v.file]! } });
       else return null;
     }
@@ -374,4 +378,23 @@ export function restoreKept(deckDir: string, given: SlideModel): SlideModel {
     if (v) out.slideXml = { ...out.slideXml, [name]: v.part };
   }
   return out;
+}
+
+/** Slide links of every carried part in `v` (a deck's model, read from a file) pointed at
+ *  the ids the slides take in the deck: an import names a slide new to the deck anew. A link
+ *  to a slide `ids` does not name is left as it is (the export leaves it out). */
+export function relinkSlides(v: unknown, ids: ReadonlyMap<string, string>): void {
+  const seen = new Set<object>();
+  const walk = (x: unknown): void => {
+    if (!x || typeof x !== "object" || x instanceof Uint8Array || seen.has(x)) return;
+    seen.add(x);
+    if (Array.isArray(x)) return x.forEach(walk);
+    const t = (x as { target?: unknown }).target as { slide?: unknown } | undefined;
+    if (t && typeof t === "object" && typeof t.slide === "string" && typeof (x as { id?: unknown }).id === "string") {
+      const to = ids.get(t.slide);
+      if (to) t.slide = to;
+    }
+    for (const y of Object.values(x)) walk(y);
+  };
+  walk(v);
 }

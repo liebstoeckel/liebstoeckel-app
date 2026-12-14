@@ -8,12 +8,12 @@ import { plainText } from "@liebstoeckel/components/markup";
 import type { BrandModel, CarriedItem, Color, DeckModel, Item, LayoutModel, PartValue, Picture, SlideModel } from "../model";
 import { CANVAS_EMU, EMU_PER_PX } from "../emu";
 import { restoreCarried, sha256, slideId } from "../ids";
-import { chartNamesFile, KEPT_DECK, keptDeckFile, keptFiles, KEPT_DIR, readKeptDeck, SLIDE_XML_KEYS, type KeptDeck } from "../carried";
+import { chartNamesFile, KEPT_DECK, keptDeckFile, keptFiles, KEPT_DIR, readKeptDeck, relinkSlides, SLIDE_XML_KEYS, type KeptDeck } from "../carried";
 import { TABLE_STYLES_MAX } from "../table";
 import type { CarriedEntry, CarriedReason, PptxReport, ReportFont, ReportSlide, ReportWarning } from "../report";
 import { countSlides } from "../report";
 import type { ReadResult } from "../read/deck";
-import { slidePieces, stateHash } from "../state";
+import { slidePieces, stable, stateHash } from "../state";
 import type { DeckSource } from "../source/deck";
 import type { ModelResult } from "../source/model";
 import { brandId, brandSource, bundledBrand, nearestBrand, sameBrand, twinsCss, type Twin } from "./brand";
@@ -239,7 +239,7 @@ interface Looks {
 function looksOf(deck: DeckModel, fit: Fit, draw?: (slide: string, item: CarriedItem) => Picture | null): Looks {
   const layouts = new Map(deck.layouts.map((l) => [l.name, l]));
   const toCanvas = (r: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(r.x * fit.k) + fit.dx, y: Math.round(r.y * fit.k) + fit.dy, w: Math.round(r.w * fit.k), h: Math.round(r.h * fit.k) });
-  const digest = (v: unknown) => JSON.stringify(v, (_, x) => (x instanceof Uint8Array ? sha256(x) : x));
+  const digest = (v: unknown) => stable(v);
   const byKey = new Map<string, BackdropLook & { slides: number; first: number }>();
   const pictures = new Map<CarriedItem, Picture | null>();
   const drawn = (it: CarriedItem) => {
@@ -480,6 +480,8 @@ export function planNewDeck(read: ReadResult, name: string, opts: PlanOptions): 
     return number ? { ...shown, number } : shown;
   });
   const ids = newIds(deck, own, mapped.map((o) => o?.parts ?? []));
+  // A carried slide link names the slide by the id it takes in the deck.
+  relinkSlides(deck, new Map(deck.slides.map((s, i) => [s.id, ids[i]!])));
   const reportSlides: ReportSlide[] = [];
   const planned: PlannedSlide[] = [];
   const deckPreset = commonTransition(deck);
@@ -612,6 +614,8 @@ export interface CurrentDeck {
   id: string;
   /** SHA-256 of a deck file's text, or null when it is not there. */
   fileHash: (rel: string) => string | null;
+  /** A deck file's bytes, or null when nothing is there. */
+  fileBytes: (rel: string) => Uint8Array | null;
 }
 
 /** The changes of a file of ours to the deck it came from. */
@@ -628,7 +632,7 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
   const deckById = new Map(deckSlides.map((s, i) => [s.id, { model: s, source: current.source.slides[i]!, binding: bindingOf(list.elements[i]!) }]));
   const base = new Map(m.slides.map((s) => [s.id, s.state]));
   const files = new Map<string, string | Uint8Array>();
-  const env: WriteEnv = { brand: current.model.deck.brand, pictures: new Map(), files, chartItems: new Set(), ...(opts.drawCarried ? { drawCarried: (slide, item) => opts.drawCarried!(deck, slide, item) } : {}) };
+  const env: WriteEnv = { brand: current.model.deck.brand, pictures: new Map(), files, chartItems: new Set(), onDisk: current.fileBytes, ...(opts.drawCarried ? { drawCarried: (slide, item) => opts.drawCarried!(deck, slide, item) } : {}) };
   const layouts = new Map(deck.layouts.map((l) => [l.name, l]));
   const maps = new Map(deck.layouts.map((l) => [l.name, mapLayout(l)]));
   const conflicts: Array<{ slide: string; piece: string }> = [];
@@ -659,6 +663,13 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     if (changed.length || carriedChanged) conflicts.push({ slide: id, piece: "deleted in the file, changed in the deck" });
   }
 
+  // The id each slide takes in the deck: its own, or a fresh one for a slide new in the file
+  // (or one the deck has since deleted). A carried slide link names the slide by it.
+  const isNew = (s: SlideModel) => !deckById.has(s.id) || !base.has(s.id);
+  const finalIds: string[] = [];
+  deck.slides.forEach((s, i) => finalIds.push(isNew(s) ? freshId(s, i + 1, new Set([...deckById.keys(), ...finalIds])) : s.id));
+  relinkSlides(deck, new Map(deck.slides.map((s, i) => [s.id, finalIds[i]!])));
+
   type Final = { id: string; binding: string | null; file: string; hidden: boolean; fresh: boolean };
   const order: Final[] = [];
   let n = 0;
@@ -668,7 +679,7 @@ export function planUpdate(read: ReadResult, current: CurrentDeck, opts: PlanOpt
     const state = base.get(s.id);
     if (!d || !state) {
       // A slide new in the file (or one the deck has since deleted): added.
-      const id = freshId(s, n, new Set([...deckById.keys(), ...order.map((o) => o.id)]));
+      const id = finalIds[n - 1]!;
       const out = s.carried ? pictureSlide(s, id) : asOurs(s, id, layouts, maps, { k: 1, dx: 0, dy: 0 });
       const t = transitionOf(s, null, true);
       if (t) out.transition = t;

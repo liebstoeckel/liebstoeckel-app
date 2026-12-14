@@ -9,15 +9,26 @@
 import { createHash } from "node:crypto";
 import type { Paragraph, PartValue, SlideModel } from "./model";
 
-/** A value as text with its keys in a fixed order and its bytes as their digest. */
-function stable(v: unknown): string {
+/** Whether a value is a part a carried element reaches (`CarriedFile`): parts may reach each
+ *  other, and several may reach one. */
+const isPart = (v: object): boolean => (v as { data?: unknown }).data instanceof Uint8Array && Array.isArray((v as { rels?: unknown }).rels) && typeof (v as { contentType?: unknown }).contentType === "string";
+
+/** A value as text with its keys in a fixed order and its bytes as their digest. A carried
+ *  part is written out where it is first reached and named by its number after that, so
+ *  parts that reach each other end and a shared one is written once. */
+export function stable(v: unknown, parts: Map<object, number> = new Map()): string {
   if (v instanceof Uint8Array) return JSON.stringify({ $bytes: createHash("sha256").update(v).digest("hex") });
-  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (Array.isArray(v)) return `[${v.map((x) => stable(x, parts)).join(",")}]`;
   if (v && typeof v === "object") {
+    if (isPart(v)) {
+      const n = parts.get(v);
+      if (n !== undefined) return JSON.stringify({ $part: n });
+      parts.set(v, parts.size);
+    }
     const entries = Object.entries(v as Record<string, unknown>)
       .filter(([, x]) => x !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, x]) => `${JSON.stringify(k)}:${stable(x)}`).join(",")}}`;
+    return `{${entries.map(([k, x]) => `${JSON.stringify(k)}:${stable(x, parts)}`).join(",")}}`;
   }
   return JSON.stringify(v ?? null);
 }

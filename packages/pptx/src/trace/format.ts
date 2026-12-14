@@ -195,7 +195,7 @@ function xmlWords(root: XmlEl): string {
  *  it means when absent (a picture fill turning with its shape), or the relationship ids
  *  (each stands for what it points at, a picture by its bytes). */
 function xmlLook(root: XmlEl, rels: readonly CarriedRel[]): string {
-  const target = new Map(rels.map((r) => [r.id, "part" in r.target ? createHash("sha256").update(r.target.part.data).digest("hex") : `external:${r.target.external}`]));
+  const target = new Map(rels.map((r) => [r.id, "part" in r.target ? createHash("sha256").update(r.target.part.data).digest("hex") : "slide" in r.target ? `slide:${r.target.slide}` : `external:${r.target.external}`]));
   let placed = false;
   const canon = (el: XmlEl): unknown => {
     const attrs = Object.entries(el.attrs)

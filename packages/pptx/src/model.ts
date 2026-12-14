@@ -284,8 +284,10 @@ export interface CarriedRel {
   /** The id the XML uses (`rId7`). */
   id: string;
   type: string;
-  /** A part of the closure, or an outside address (`external`), never followed. */
-  target: { part: CarriedFile } | { external: string };
+  /** A part of the closure, an outside address (`external`, never followed), or another
+   *  slide of the deck by its id (a slide link: an action button, an agenda entry), which
+   *  the writer points at that slide's part, or leaves out when the deck has no such slide. */
+  target: { part: CarriedFile } | { external: string } | { slide: string };
 }
 
 export interface CarriedFile {

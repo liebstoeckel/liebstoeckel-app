@@ -65,6 +65,9 @@ export interface WriteEnv {
   chartItems: Set<string>;
   /** A picture of a carried element, or null when nothing can draw one. */
   drawCarried?: (slide: string, item: CarriedItem) => Picture | null;
+  /** What the deck folder already holds at a deck-relative path (null: nothing), in an
+   *  update: a picture never takes a name another slide's picture has on disk. */
+  onDisk?: (path: string) => Uint8Array | null;
   /** Where a frame of the file's slide shows on the canvas, when the file's slide is
    *  fitted onto it (a 4:3 file): a carried element keeps its file's frame, for its XML and
    *  its picture, while its stand-in is drawn where the slide shows it. */
@@ -219,8 +222,19 @@ class SlideCtx {
     if (!path) {
       const base = `assets/${this.slide.id}-${hint.replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture"}`;
       path = `${base}.${EXT[p.contentType]}`;
-      for (let n = 2; this.env.files.has(path); n++) path = `${base}-${n}.${EXT[p.contentType]}`;
-      this.env.files.set(path, p.data);
+      // A name this import writes, or one the deck has for other bytes, is taken; the deck's
+      // own copy of these very bytes is used as it is.
+      for (let n = 2; ; n++) {
+        if (!this.env.files.has(path)) {
+          const disk = this.env.onDisk?.(path) ?? null;
+          if (!disk) {
+            this.env.files.set(path, p.data);
+            break;
+          }
+          if (sha256(disk) === key) break;
+        }
+        path = `${base}-${n}.${EXT[p.contentType]}`;
+      }
       this.env.pictures.set(key, path);
     }
     let binding = this.pictures.get(path);

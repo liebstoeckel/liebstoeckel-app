@@ -101,3 +101,24 @@ export function relsPartOf(part: string): string {
   const base = part.slice(part.lastIndexOf("/") + 1);
   return `${f ? `${f}/` : ""}_rels/${base}.rels`;
 }
+
+/** A relationship type's last segment (`slide`, `image`), the same under the transitional
+ *  and the strict namespace. */
+export const relKind = (type: string): string => type.slice(type.lastIndexOf("/") + 1);
+
+/** Relationships to the presentation's own structure: a carried element never takes their
+ *  targets along (a slide link would pull in the slide, its layout and the master, which
+ *  point at each other). A link to a slide is kept as a link to that slide of the deck; the
+ *  others are left out. */
+export const STRUCTURE_RELS: ReadonlySet<string> = new Set(["officeDocument", "slide", "slideLayout", "slideMaster", "notesSlide", "notesMaster", "handoutMaster", "theme", "presProps", "viewProps", "tableStyles"]);
+
+/** An element's XML without its hyperlinks (`a:hlinkClick`, `a:hlinkHover`,
+ *  `a:hlinkMouseOver`) whose relationship id is one of `ids`: a link left out goes whole,
+ *  so the XML names no relationship its part does not have. */
+export function dropLinks(xml: string, ids: ReadonlySet<string>): string {
+  if (!ids.size) return xml;
+  return xml.replace(/<((?:[\w.-]+:)?hlink(?:Click|Hover|MouseOver))\b([^>]*?)(?:\/>|>[\s\S]*?<\/\1\s*>)/g, (m, _tag: string, attrs: string) => {
+    const id = /\s[\w.-]+:id\s*=\s*(["'])([^"']*)\1/.exec(attrs)?.[2];
+    return id !== undefined && ids.has(id) ? "" : m;
+  });
+}

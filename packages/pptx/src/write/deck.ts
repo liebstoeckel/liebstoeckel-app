@@ -15,7 +15,7 @@ import { BLANK_LAYOUT, TITLE_ONLY_LAYOUT, type Background, type BrandModel, type
 import { clrMapAttrs, colorXml, schemeOf } from "../colors";
 import { CANVAS_EMU, NOTES_EMU, pxToEmu } from "../emu";
 import { DECK_TAG, MANIFEST_NS, SLIDE_TAG, sha256, shapeName, slideName } from "../ids";
-import { CT, REL } from "../opc";
+import { CT, dropLinks, REL } from "../opc";
 import { slideState } from "../state";
 import { esc, XML_HEAD } from "../xml";
 import { traceXml } from "../trace/format";
@@ -103,15 +103,26 @@ function chartRel(c: SlideCtx, chart: ChartModel): string {
   return c.pkg.relate(c.part, REL.chart, part);
 }
 
+/** The part of the deck's slide at `i` (from 0). */
+const slidePart = (i: number) => `ppt/slides/slide${i + 1}.xml`;
+
+/** Where the deck has the slide of an id, or -1. */
+const slideRef = (deck: DeckModel, id: string): number => deck.slides.findIndex((s) => s.id === id);
+
 /** A carried part's closure written into the package; its XML with the relationship ids of
  *  the part it now sits in. */
 function writeCarried(c: SlideCtx, cp: CarriedPart, written = new Map<object, string>()): string {
   const ids = new Map<string, string>();
-  for (const rel of cp.rels) ids.set(rel.id, relateCarried(c.pkg, c.part, rel, written, null));
+  const dropped = new Set<string>();
+  for (const rel of cp.rels) {
+    const id = relateCarried(c, c.part, rel, written, null);
+    if (id === null) dropped.add(rel.id);
+    else ids.set(rel.id, id);
+  }
   // A SmartArt graphic's data names its drawing by an id of this slide's relationships (a
   // plain `relId`, outside the relationships namespace): its copy here names the new one.
   for (const rel of cp.rels) {
-    if (rel.type !== REL.diagramData || "external" in rel.target) continue;
+    if (rel.type !== REL.diagramData || !("part" in rel.target)) continue;
     const name = written.get(rel.target.part);
     const part = name ? c.pkg.parts.get(name) : undefined;
     if (!part) continue;
@@ -119,7 +130,7 @@ function writeCarried(c: SlideCtx, cp: CarriedPart, written = new Map<object, st
     const next = renumberDrawingRef(xml, ids);
     if (next !== xml) part.data = next;
   }
-  return renumber(cp.xml, ids);
+  return renumber(dropLinks(cp.xml, dropped), ids);
 }
 
 /** A diagram data part's `relId` on its `dataModelExt` renamed by `ids`. */
@@ -127,12 +138,19 @@ export function renumberDrawingRef(xml: string, ids: ReadonlyMap<string, string>
   return xml.replace(/(<(?:[\w.-]+:)?dataModelExt\b[^>]*?\srelId\s*=\s*)(["'])([^"']*)\2/g, (m, head: string, q: string, v: string) => (ids.has(v) ? `${head}${q}${ids.get(v)}${q}` : m));
 }
 
-function relateCarried(pkg: PackageWriter, from: string, rel: CarriedRel, written: Map<object, string>, keepId: string | null): string {
+/** A carried relationship written from the part `from`: its id there, or null for a link to
+ *  a slide the deck does not have (left out). */
+function relateCarried(c: SlideCtx, from: string, rel: CarriedRel, written: Map<object, string>, keepId: string | null): string | null {
+  const pkg = c.pkg;
   let target: string;
   let external = false;
   if ("external" in rel.target) {
     target = rel.target.external;
     external = true;
+  } else if ("slide" in rel.target) {
+    const at = slideRef(c.deck, rel.target.slide);
+    if (at < 0) return null;
+    target = slidePart(at);
   } else {
     const f = rel.target.part;
     let name = written.get(f);
@@ -144,7 +162,7 @@ function relateCarried(pkg: PackageWriter, from: string, rel: CarriedRel, writte
       pkg.add(name, f.contentType, f.data);
       written.set(f, name);
       // The part's own relationships keep their ids: its XML uses them.
-      for (const r of f.rels) relateCarried(pkg, name, r, written, r.id);
+      for (const r of f.rels) relateCarried(c, name, r, written, r.id);
     }
     target = name;
   }
@@ -398,7 +416,7 @@ export function writePptx(deck: DeckModel, opts: { states?: ReadonlyMap<string, 
   const sldIds: string[] = [];
   const manifestSlides: string[] = [];
   deck.slides.forEach((s, i) => {
-    const part = `ppt/slides/slide${i + 1}.xml`;
+    const part = slidePart(i);
     const sldId = 256 + i;
     pkg.add(part, CT.slide, "");
     const c: SlideCtx = { pkg, deck, part, nextId: 2, media, shapes: [], slideId: s.id };

@@ -204,6 +204,13 @@ deck folder (`.liebstoeckel/pptx/<slide>/`), and a picture of it stands in on th
 - animations other than on-click appear and fade entrances, and other transitions: kept for
   the next export, not shown in the deck.
 
+A link from one slide to another (an action button, an agenda entry, a "back to the
+overview" link) stays a link to that slide: an element kept with its XML keeps its link, and
+the next export points it at the same slide of the deck, wherever that slide is by then. If
+the slide is gone from the deck, the export leaves the link out and keeps the element. Words
+in the deck's own text link only to web and mail addresses, so a slide link in a text the
+import converts is left out, and the report says so once.
+
 The stand-in picture is drawn by DeckCraft's command line (`deckcraft-cli`), an open-source
 PowerPoint renderer, when it is on the `PATH`. Without it a marked box stands in; the
 original is kept either way. Keep `.liebstoeckel/pptx/` under version control (a new deck's
@@ -238,6 +245,12 @@ When the file comes back with `import --dir <deck>`:
   the pieces: keep one side and import again;
 - a file exported from another deck, or from none, is refused with `deck_mismatch`: import it
   as a new deck instead. An import never merges two decks.
+- a picture that changed in the file gets a name of its own under `assets/` when the deck
+  already has a different picture under the name it would take, so a picture another slide
+  uses is never written over;
+- a slide written anew in another file (an MDX slide that comes back as TSX) keeps the
+  elements it carries under `.liebstoeckel/pptx/<slide>/`, and `--dry` lists exactly the files
+  the import adds, changes and removes there.
 
 The same holds the other way round for an imported file: while a stand-in or an item that came
 from the file stays as the import wrote it, the next export writes the original XML back.
@@ -367,6 +380,10 @@ loop.
   in their app and save as `.pptx` first. Password-protected files are refused too.
 - Macros and ActiveX controls: a file with them is refused. Embedded objects and video play
   nowhere in the deck; they are carried.
+- A slide, layout or master with more than 10,000 shapes (members of groups counted) is
+  refused with `invalid_pptx`, naming the part: split the slide or simplify its drawing in
+  PowerPoint, then import again. The limit keeps any file within the size limits quick to
+  read.
 - Edit mode in [dev mode](/guides/dev-mode/) shows tables locked and leaves block arrows, braces,
   words in a shape and turned items to code: change them in the slide file or ask your agent.
 

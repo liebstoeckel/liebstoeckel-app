@@ -3,11 +3,12 @@
 // (the format by its first bytes, not its name), read only through the hardened reader,
 // and every path written is built from our own ids under the deck root.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { under } from "../ids";
-import { readPptx } from "../read/deck";
+import { slideIdOfFile, under } from "../ids";
+import { KEPT_DIR } from "../carried";
+import { readPptx, TooManyShapes } from "../read/deck";
 import { PptxError } from "../read/package";
 import { DeckSourceError, readDeckSource } from "../source/deck";
 import { deckModel, type SlideRenderer } from "../source/model";
@@ -60,6 +61,7 @@ function read(file: string, bytes: Uint8Array, knownSlides?: ReadonlySet<string>
   } catch (e) {
     if (e instanceof PptxError) {
       if (/macros|ActiveX/.test(e.message)) throw new PptxImportError("unsupported_format", `${file}: ${e.message}`, SAVE_AS);
+      if (e instanceof TooManyShapes) throw new PptxImportError("invalid_pptx", `${file} could not be read: ${e.message}`, "split the slide or simplify its drawing in PowerPoint, then import it again");
       throw new PptxImportError("invalid_pptx", `${file} could not be read: ${e.message}`, "the file is damaged or not a presentation; save it again as .pptx and import that");
     }
     throw e;
@@ -120,7 +122,22 @@ export async function planImport(opts: ImportOptions): Promise<ImportPlan> {
       return null;
     }
   };
-  const plan = planUpdate(read(opts.file, bytes, new Set(model.deck.slides.map((s) => s.id))), { source, model, id: model.deck.id, fileHash }, common);
+  const fileBytes = (rel: string): Uint8Array | null => {
+    let path: string;
+    try {
+      path = under(dir, ...rel.split("/"));
+    } catch {
+      return null;
+    }
+    if (!existsSync(path)) return null;
+    try {
+      return statSync(path).isFile() ? new Uint8Array(readFileSync(path)) : new Uint8Array(0);
+    } catch {
+      // There but not readable: taken all the same.
+      return new Uint8Array(0);
+    }
+  };
+  const plan = planUpdate(read(opts.file, bytes, new Set(model.deck.slides.map((s) => s.id))), { source, model, id: model.deck.id, fileHash, fileBytes }, common);
   const walked = plan.walked;
   delete plan.walked;
   if (!walked?.length) return plan;
@@ -139,33 +156,69 @@ export async function planImport(opts: ImportOptions): Promise<ImportPlan> {
   return plan;
 }
 
-/** Write a plan into its deck folder. Every path is checked to stay under the folder. */
+/** The deck-relative files a plan's removals delete: each file it names, and the carried
+ *  parts kept for the slide it held (`.liebstoeckel/pptx/<slide>/`) that the plan does not
+ *  write again. A slide rewritten into another file (an MDX slide coming back as TSX) keeps
+ *  the parts its new file needs: the plan writes those. */
+function removals(plan: ImportPlan, root: string): { files: string[]; dirs: string[] } {
+  const out = new Set<string>();
+  const dirs: string[] = [];
+  for (const rel of plan.remove) {
+    if (!plan.write.has(rel) && existsSync(under(root, ...rel.split("/")))) out.add(rel);
+    // A slide's carried parts go with it.
+    const id = slideIdOfFile(rel);
+    if (!id) continue;
+    const kept = under(root, ...KEPT_DIR.split("/"), id);
+    if (!existsSync(kept)) continue;
+    dirs.push(kept);
+    const walk = (abs: string, at: string): void => {
+      for (const e of readdirSync(abs, { withFileTypes: true })) {
+        const r = `${at}/${e.name}`;
+        if (e.isDirectory()) walk(join(abs, e.name), r);
+        else if (!plan.write.has(r)) out.add(r);
+      }
+    };
+    walk(kept, `${KEPT_DIR}/${id}`);
+  }
+  return { files: [...out].sort(), dirs };
+}
+
+/** A folder's empty folders removed, and the folder itself when that leaves it empty. */
+function pruneEmpty(abs: string): void {
+  let entries;
+  try {
+    entries = readdirSync(abs, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) if (e.isDirectory()) pruneEmpty(join(abs, e.name));
+  try {
+    if (readdirSync(abs).length === 0) rmdirSync(abs);
+  } catch {
+    // not ours to remove
+  }
+}
+
+/** Write a plan into its deck folder. Every path is checked to stay under the folder. What
+ *  the plan removes goes first, so nothing it writes is deleted after. */
 export function applyPlan(plan: ImportPlan, dir: string): void {
   const root = resolve(dir);
   mkdirSync(root, { recursive: true });
+  const gone = removals(plan, root);
+  for (const rel of gone.files) rmSync(under(root, ...rel.split("/")), { force: true });
+  for (const dir of gone.dirs) pruneEmpty(dir);
   for (const [rel, content] of plan.write) {
     const path = under(root, ...rel.split("/"));
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
   }
-  for (const rel of plan.remove) {
-    const path = under(root, ...rel.split("/"));
-    rmSync(path, { force: true });
-    // A slide's carried parts go with it.
-    const stem = rel.split("/").pop()!.replace(/\.[^.]*$/, "");
-    try {
-      rmSync(under(root, ".liebstoeckel", "pptx", stem), { recursive: true, force: true });
-    } catch {
-      // not an id of ours: nothing kept for it
-    }
-  }
 }
 
-/** What an import changes, as lists of deck-relative paths. */
+/** What an import changes, as lists of deck-relative paths: what `applyPlan` does. */
 export function planFiles(plan: ImportPlan, dir: string): { add: string[]; change: string[]; remove: string[] } {
   const root = resolve(dir);
   const add: string[] = [];
   const change: string[] = [];
   for (const rel of [...plan.write.keys()].sort()) (existsSync(join(root, rel)) ? change : add).push(rel);
-  return { add, change, remove: [...plan.remove].sort() };
+  return { add, change, remove: removals(plan, root).files };
 }

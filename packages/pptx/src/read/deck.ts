@@ -12,7 +12,7 @@ import { alphaOf, hex6, toneOfHex, toneOfSlot } from "../colors";
 import { CANVAS_EMU, emuToPx, szToPx } from "../emu";
 import { readTrace, type SlideTrace } from "../trace/format";
 import { itemId, matchItems, matchSlides, parseShapeName, parseSlideName, SLIDE_TAG, slideId, type IdMatch, type ItemCarrier, type SlideCarrier } from "../ids";
-import { REL } from "../opc";
+import { dropLinks, REL, relKind, STRUCTURE_RELS } from "../opc";
 import { STATE_KEY } from "../state";
 import { attr, intAttr, kid, kids, path, rawElement, textOf, type XmlEl } from "../xml";
 import { openPackage, PptxError, safeHref, type PackageReader, type Rel } from "./package";
@@ -162,6 +162,9 @@ interface Ctx {
   notes: string[];
   /** Whether a chart is one the reader's caller keeps as a chart (else it is carried). */
   coreChart?: (chart: ChartModel) => boolean;
+  /** The id each slide of the presentation is read as, by its part: a carried slide link
+   *  names the slide by it. Filled before the slides are read; shared by every context. */
+  slideIds?: Map<string, string>;
 }
 
 /** Colours read from an element that changes them (a tint, a shade, a lighter or darker
@@ -257,6 +260,7 @@ function marksOf(rpr: XmlEl | undefined, base: number, rels: readonly Rel[], c: 
     const href = safeHref(link.external);
     if (href) m.href = href;
     else if (link.external) c.notes.push("a link that is not a web or mail address was left out");
+    else if (link.part && relKind(link.type) === "slide") note(c, "a link to another slide in a text was left out (the deck's text links only to web and mail addresses)");
   }
   return m;
 }
@@ -302,7 +306,15 @@ function rIdsIn(el: XmlEl, out = new Set<string>()): Set<string> {
   return out;
 }
 
-function closure(pkg: PackageReader, rels: readonly Rel[], ids: Iterable<string>, seen: Map<string, CarriedFile>): CarriedRel[] {
+/** A note for the report, once however often the file gives a reason for it. */
+const note = (c: Ctx, text: string) => {
+  if (!c.notes.includes(text)) c.notes.push(text);
+};
+
+/** The relationships `ids` of `rels` with every part they reach, transitively. A relationship
+ *  to the presentation's structure is never followed: a slide link stays a link to that slide
+ *  of the deck (by its id), and anything else of the kind is left out (its id in `dropped`). */
+function closure(c: Ctx, rels: readonly Rel[], ids: Iterable<string>, seen: Map<string, CarriedFile>, dropped: Set<string>): CarriedRel[] {
   const out: CarriedRel[] = [];
   for (const id of ids) {
     const r = relOf(rels, id);
@@ -312,12 +324,22 @@ function closure(pkg: PackageReader, rels: readonly Rel[], ids: Iterable<string>
       continue;
     }
     if (!r.part) continue;
+    const kind = relKind(r.type);
+    if (STRUCTURE_RELS.has(kind)) {
+      const slide = kind === "slide" ? c.slideIds?.get(r.part) : undefined;
+      if (slide) out.push({ id, type: r.type, target: { slide } });
+      else {
+        dropped.add(id);
+        if (kind === "slide") note(c, "a link to a slide that is not part of the presentation was left out");
+      }
+      continue;
+    }
     let f = seen.get(r.part);
     if (!f) {
-      f = { name: r.part, contentType: pkg.contentType(r.part) ?? "application/octet-stream", data: pkg.bytes(r.part), rels: [] };
+      f = { name: r.part, contentType: c.pkg.contentType(r.part) ?? "application/octet-stream", data: c.pkg.bytes(r.part), rels: [] };
       seen.set(r.part, f);
-      const own = pkg.rels(r.part);
-      f.rels = closure(pkg, own, own.map((x) => x.id), seen);
+      const own = c.pkg.rels(r.part);
+      f.rels = closure(c, own, own.map((x) => x.id), seen, new Set());
     }
     out.push({ id, type: r.type, target: { part: f } });
   }
@@ -327,7 +349,9 @@ function closure(pkg: PackageReader, rels: readonly Rel[], ids: Iterable<string>
 function carry(c: Ctx, src: string, el: XmlEl, rels: readonly Rel[]): CarriedPart {
   const ids = rIdsIn(el);
   for (const id of diagramDrawingIds(c.pkg, rels, ids)) ids.add(id);
-  return { xml: rawElement(src, el), rels: closure(c.pkg, rels, ids, new Map()) };
+  const dropped = new Set<string>();
+  const out = closure(c, rels, ids, new Map(), dropped);
+  return { xml: dropLinks(rawElement(src, el), dropped), rels: out };
 }
 
 /** The relationships of the holding part that a SmartArt graphic's data reaches outside the
@@ -958,11 +982,37 @@ interface Found {
 
 /** The elements of a slide's shape tree. `drawing`: a master's or layout's tree, read for
  *  what it draws on its slides (its placeholders are left out: they hold no slide's text). */
+/** The most shapes a slide's, layout's or master's shape tree may hold, its groups' members
+ *  counted: a file within the size limits stays readable in bounded time. */
+export const SHAPES_MAX = 10_000;
+
+/** The elements of a shape tree, its groups' members included, counted until past the cap. */
+function shapeCount(tree: XmlEl | undefined): number {
+  let n = 0;
+  const stack = tree ? [tree] : [];
+  while (stack.length && n <= SHAPES_MAX) {
+    for (const k of kids(stack.pop()!)) {
+      n++;
+      if (k.name === "p:grpSp") stack.push(k);
+    }
+  }
+  return n;
+}
+
+/** A file beyond what the reader takes: a shape tree of more than `SHAPES_MAX` shapes. */
+export class TooManyShapes extends PptxError {}
+
+/** Refuses a shape tree of more than `SHAPES_MAX` shapes, with what to do about it. */
+function checkShapes(part: string, tree: XmlEl | undefined): void {
+  if (shapeCount(tree) > SHAPES_MAX) throw new TooManyShapes(`${part} holds more than ${SHAPES_MAX} shapes, more than a slide this reader takes; split the slide or simplify its drawing, then import it again`);
+}
+
 function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = false) {
   const { root, src } = c.pkg.xml(part);
   const rels = c.pkg.rels(part);
   const cSld = kid(root, "p:cSld");
   const tree = kid(cSld, "p:spTree");
+  checkShapes(part, tree);
   const found: Found[] = [];
   const carriedWhy: Array<{ el: XmlEl; why: string }> = [];
   /** The slide's own slide-number field: it shows its layout's (no place of its own). */
@@ -1058,14 +1108,22 @@ function readSlide(c: Ctx, part: string, layout: LayoutModel | null, drawing = f
   }
 
   // Carried elements become items too, in their place in the drawing order.
+  const foundOf = new Map<XmlEl, Found[]>();
+  for (const x of found) {
+    const list = foundOf.get(x.el);
+    if (list) list.push(x);
+    else foundOf.set(x.el, [x]);
+  }
+  const whyOf = new Map<XmlEl, { el: XmlEl; why: string }>();
+  for (const x of carriedWhy) if (!whyOf.has(x.el)) whyOf.set(x.el, x);
   const all: Found[] = [];
   for (const el of kids(tree)) {
-    const f = found.filter((x) => x.el === el);
-    if (f.length) {
+    const f = foundOf.get(el);
+    if (f) {
       all.push(...f);
       continue;
     }
-    const cw = carriedWhy.find((x) => x.el === el);
+    const cw = whyOf.get(el);
     if (!cw) continue;
     if (drawing && kid(kid(kids(el).find((k) => k.name.startsWith("p:nv")), "p:nvPr"), "p:ph")) continue;
     const nvEl = kids(el).find((k) => k.name.startsWith("p:nv"));
@@ -1289,7 +1347,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   };
   const bgFills = (th: XmlEl | null) => kids(path(th, "a:themeElements", "a:fmtScheme", "a:bgFillStyleLst"));
   const styles = (th: XmlEl | null) => ({ fills: kids(path(th, "a:themeElements", "a:fmtScheme", "a:fillStyleLst")), lines: kids(path(th, "a:themeElements", "a:fmtScheme", "a:lnStyleLst")) });
-  const c: Ctx = { pkg, brand, clrMap, bgFills: bgFills(theme), ...styles(theme), notes, ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
+  const c: Ctx = { pkg, brand, clrMap, bgFills: bgFills(theme), ...styles(theme), notes, slideIds: new Map(), ...(opts.coreChart ? { coreChart: opts.coreChart } : {}) };
   c.wordsPx = styleOf(path(pres, "p:defaultTextStyle", "a:lvl1pPr"), c).size ?? szToPx(1800);
   // The table styles the file holds, by id.
   const tsPart = relByType(presRels, REL.tableStyles)?.part;
@@ -1437,6 +1495,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
     const rels = pkg.rels(part);
     const { root } = pkg.xml(part);
     const cSld = kid(root, "p:cSld");
+    // Refused before anything else reads it (a slide's part is parsed again for its content).
+    checkShapes(part, kid(cSld, "p:spTree"));
     let tag: string | null = null;
     const tagRel = relOf(rels, attr(path(cSld, "p:custDataLst", "p:tags"), "r:id"));
     if (tagRel?.part) for (const t of kids(pkg.xml(tagRel.part).root, "p:tag")) if (attr(t, "name") === SLIDE_TAG) tag = attr(t, "val") ?? null;
@@ -1455,9 +1515,12 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   };
 
   const report: ReadReport = { size: { w: intAttr(sz, "cx") ?? 0, h: intAttr(sz, "cy") ?? 0 }, manifest: manifest ? { deck: manifest.deck, slides: manifest.slides.map((m) => ({ id: m.id, state: m.state })) } : null, slides: [], notes };
+  // Every slide's id before any is read: a carried slide link names another slide by it.
+  const slideIdList = matches.map((m) => m.id ?? newSlideId());
+  raw.forEach((r, i) => c.slideIds!.set(r.part, slideIdList[i]!));
   const slides: SlideModel[] = raw.map((r, i) => {
     const match = matches[i]!;
-    const id = match.id ?? newSlideId();
+    const id = slideIdList[i]!;
     const m = match.id ? manifest?.slides.find((s) => s.id === match.id) ?? r.m : r.m;
     const layoutRel = relByType(r.rels, REL.slideLayout);
     const layout = layoutRel?.part ? (layoutByPart.get(layoutRel.part) ?? null) : null;
@@ -1471,6 +1534,8 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       }),
     );
     const usedItems = new Set<string>();
+    // The ids the file's shapes claim: a fresh id is none of them.
+    const claimed = new Set(itemMatches.flatMap((im) => (im.id ? [im.id] : [])));
     // What each of the file's shapes became, by its id there: an item or a part.
     const keyOf = new Map<number, string>();
     const itemOf = new Map<number, Item>();
@@ -1492,7 +1557,7 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
       let iid = im.id && !usedItems.has(im.id) ? im.id : null;
       if (!iid) {
         do iid = `layer.n${++freshItem}`;
-        while (usedItems.has(iid) || read.found.some((g, j) => j !== k && itemMatches[j]!.id === iid));
+        while (usedItems.has(iid) || claimed.has(iid));
       }
       usedItems.add(iid);
       const item = { ...f.item!, id: iid, ...(firstPart >= 0 && k < firstPart ? { behind: true } : {}) } as Item;
@@ -1582,8 +1647,11 @@ export function readPptx(bytes: Uint8Array, opts: { limits?: ZipLimits; knownSli
   };
   // The file's own table styles that the tables it keeps or carries as they came name.
   const named = new Set<string>();
+  // Carried parts may reach each other (and share parts): each object is walked once.
+  const walked = new Set<object>();
   const walk = (v: unknown): void => {
-    if (!v || typeof v !== "object" || v instanceof Uint8Array) return;
+    if (!v || typeof v !== "object" || v instanceof Uint8Array || walked.has(v)) return;
+    walked.add(v);
     if (Array.isArray(v)) return v.forEach(walk);
     for (const [k, x] of Object.entries(v)) {
       if (k === "xml" && typeof x === "string") for (const id of tableStyleIds(x)) named.add(id);
