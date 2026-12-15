@@ -4,7 +4,8 @@ import { dashboardOnly, END, GUIDE, shortcutTable, START, withTable } from "./ge
 
 describe("the shortcut reference in the docs", () => {
   test("the cloud guide holds the table the editor's commands make (else: bun run gen:shortcuts)", () => {
-    const page = readFileSync(GUIDE, "utf8");
+    // A Windows checkout may turn the committed page's line ends into CRLF; the table is written with LF.
+    const page = readFileSync(GUIDE, "utf8").replace(/\r\n/g, "\n");
     expect(page).toContain(START);
     expect(page).toContain(END);
     expect(withTable(page, shortcutTable())).toBe(page);

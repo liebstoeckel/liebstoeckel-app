@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { applyPlan, exportPptx, planFiles, planImport, PptxImportError } from ".";
 import { readKept } from "../carried";
 import { sampleModel, PNG } from "../fixtures/model";
@@ -59,14 +59,14 @@ function stripManifest(bytes: Uint8Array): Uint8Array {
   return writeZip(zip.names.filter((x) => !x.startsWith("customXml/")).map((name) => ({ name, data: zip.read(name) })));
 }
 
-/** Every file under a folder, deck-relative, with its bytes' hash. */
+/** Every file under a folder, deck-relative with "/" as the plan writes it (on Windows too), with its bytes' hash. */
 function tree(dir: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (abs: string) => {
     for (const e of readdirSync(abs, { withFileTypes: true })) {
       const p = join(abs, e.name);
       if (e.isDirectory()) walk(p);
-      else out.set(relative(dir, p), stateHash(new Uint8Array(readFileSync(p))));
+      else out.set(relative(dir, p).split(sep).join("/"), stateHash(new Uint8Array(readFileSync(p))));
     }
   };
   walk(dir);

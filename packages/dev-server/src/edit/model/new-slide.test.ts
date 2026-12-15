@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import catalogJson from "@liebstoeckel/registry/catalog.json";
@@ -60,6 +60,9 @@ const dir = mkdtempSync(join(tmpdir(), "lst-new-slide-"));
 symlinkSync(join(import.meta.dir, "../../../node_modules"), join(dir, "node_modules"), "dir");
 mkdirSync(join(dir, "charts"), { recursive: true });
 writeFileSync(join(dir, "charts/BarChart.tsx"), `export function BarChart(p: { data?: unknown[]; width?: number; height?: number }) {\n  return <svg data-chart="bar" data-rows={p.data?.length ?? 0} width={p.width} height={p.height} />;\n}\n`);
+// The stub's path as the slide's import names it: with "/" on Windows too, since a backslash inside the
+// import's string literal would be read as an escape.
+const BAR_CHART = join(dir, "charts", "BarChart").split(sep).join("/");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the gallery", () => {
@@ -118,7 +121,7 @@ describe("a new slide's file", () => {
       // Compiled and rendered as the deck would.
       const at = join(dir, `${l.layout}-${Math.random().toString(36).slice(2)}`, file);
       mkdirSync(dirname(at), { recursive: true });
-      writeFileSync(at, text.replaceAll("../charts/BarChart", join(dir, "charts/BarChart")));
+      writeFileSync(at, text.replaceAll("../charts/BarChart", BAR_CHART));
       const mod = (await import(at)) as { default: ComponentType };
       const html = renderToStaticMarkup(createElement(mod.default));
       const title = newSlideTitle(l.layout)!;

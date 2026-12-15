@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LAYOUT_SCHEMA } from "@liebstoeckel/components/markup";
@@ -89,11 +89,14 @@ symlinkSync(join(import.meta.dir, "../../../node_modules"), join(dir, "node_modu
 mkdirSync(join(dir, "charts"), { recursive: true });
 writeFileSync(join(dir, "charts/BarChart.tsx"), `export function BarChart(p: { data?: unknown[] }) {\n  return <svg data-chart="bar" data-rows={p.data?.length ?? 0} />;\n}\n`);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+// The stub's path as the slide's import names it: with "/" on Windows too, since a backslash inside the
+// import's string literal would be read as an escape.
+const BAR_CHART = join(dir, "charts", "BarChart").split(sep).join("/");
 
 async function render(text: string, name: string): Promise<string> {
   const at = join(dir, name, FILE);
   mkdirSync(dirname(at), { recursive: true });
-  const code = text.replaceAll("../charts/BarChart", join(dir, "charts/BarChart")).replace(/import (\w+) from "\.\.\/assets\/[^"]+";/g, 'const $1 = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";');
+  const code = text.replaceAll("../charts/BarChart", BAR_CHART).replace(/import (\w+) from "\.\.\/assets\/[^"]+";/g, 'const $1 = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";');
   writeFileSync(at, code);
   const mod = (await import(at)) as { default: ComponentType };
   return renderToStaticMarkup(createElement(mod.default));

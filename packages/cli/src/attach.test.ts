@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   ATTACH_QUESTION,
   type Spot,
@@ -134,12 +134,15 @@ describe("probeSpot", () => {
 });
 
 describe("decideAttach", () => {
-  const cwd = "/work";
+  // Folders built with node:path, so they match what decideAttach resolves on Windows too,
+  // where "/work" becomes a drive path such as D:\work.
+  const cwd = resolve("/work");
+  const at = (...parts: string[]) => resolve(cwd, ...parts);
   const spots = (map: Record<string, Spot>) => (dir: string) => map[dir] ?? "missing";
   const base = { deckId: "d1", title: "Q3 Talk", slug: "q3-talk", cwd, found: [] as string[], spot: spots({}) };
 
   test("found: one folder names the deck, continue there without asking", () => {
-    expect(decideAttach({ ...base, found: ["/work/repo/slides"] })).toEqual({ kind: "continue", dir: "/work/repo/slides" });
+    expect(decideAttach({ ...base, found: [at("repo", "slides")] })).toEqual({ kind: "continue", dir: at("repo", "slides") });
   });
 
   test("not found: ask where, offering ./<slug> and a path of your own", () => {
@@ -152,36 +155,36 @@ describe("decideAttach", () => {
   });
 
   test("not found, and ./<slug> is taken: the next free name is offered", () => {
-    const d = decideAttach({ ...base, spot: spots({ "/work/q3-talk": "taken", "/work/q3-talk-2": "other-deck" }) });
+    const d = decideAttach({ ...base, spot: spots({ [at("q3-talk")]: "taken", [at("q3-talk-2")]: "other-deck" }) });
     expect(d.kind === "question" && d.ask.choices[0]!.args).toEqual(["--into", "./q3-talk-3"]);
   });
 
   test("several folders name the deck: ask which", () => {
-    const d = decideAttach({ ...base, found: ["/work/a", "/work/b"] });
+    const d = decideAttach({ ...base, found: [at("a"), at("b")] });
     expect(d.kind === "question" && d.ask.choices.map((c) => c.args)).toEqual([["--dir", "./a"], ["--dir", "./b"]]);
   });
 
   test("--into a missing or empty folder clones; into the deck's own folder continues", () => {
-    expect(decideAttach({ ...base, into: "./talk" })).toEqual({ kind: "clone", dir: "/work/talk" });
-    expect(decideAttach({ ...base, into: "/elsewhere/x", spot: spots({ "/elsewhere/x": "empty" }) })).toEqual({ kind: "clone", dir: "/elsewhere/x" });
-    expect(decideAttach({ ...base, into: "mine", spot: spots({ "/work/mine": "deck" }) })).toEqual({ kind: "continue", dir: "/work/mine" });
+    expect(decideAttach({ ...base, into: "./talk" })).toEqual({ kind: "clone", dir: at("talk") });
+    expect(decideAttach({ ...base, into: resolve("/elsewhere/x"), spot: spots({ [resolve("/elsewhere/x")]: "empty" }) })).toEqual({ kind: "clone", dir: resolve("/elsewhere/x") });
+    expect(decideAttach({ ...base, into: "mine", spot: spots({ [at("mine")]: "deck" }) })).toEqual({ kind: "continue", dir: at("mine") });
   });
 
   test("--into a folder that holds something else: refused with the reason, as a question", () => {
-    const d = decideAttach({ ...base, into: "./repo", spot: spots({ "/work/repo": "taken" }) });
+    const d = decideAttach({ ...base, into: "./repo", spot: spots({ [at("repo")]: "taken" }) });
     expect(d.kind).toBe("question");
     if (d.kind !== "question") return;
     expect(d.ask.question).toBe("target_exists");
     expect(d.ask.text).toContain("./repo already holds files that are not this deck");
     expect(d.ask.choices.map((c) => c.args)).toEqual([["--into", "./repo/q3-talk"], ["--into", "<path>"]]);
-    const other = decideAttach({ ...base, into: "./old", spot: spots({ "/work/old": "other-deck" }) });
+    const other = decideAttach({ ...base, into: "./old", spot: spots({ [at("old")]: "other-deck" }) });
     expect(other.kind === "question" && other.ask.text).toContain("is linked to another deck");
     expect(other.kind === "question" && other.ask.choices.map((c) => c.id)).toEqual(["path"]);
   });
 
   test("--dir: the deck continues; another deck is refused; a folder without it asks", () => {
-    expect(decideAttach({ ...base, dir: "repo", spot: spots({ "/work/repo": "deck" }) })).toEqual({ kind: "continue", dir: "/work/repo" });
-    expect(() => decideAttach({ ...base, dir: "repo", spot: spots({ "/work/repo": "other-deck" }) })).toThrow(expect.objectContaining({ code: "deck_mismatch" }));
+    expect(decideAttach({ ...base, dir: "repo", spot: spots({ [at("repo")]: "deck" }) })).toEqual({ kind: "continue", dir: at("repo") });
+    expect(() => decideAttach({ ...base, dir: "repo", spot: spots({ [at("repo")]: "other-deck" }) })).toThrow(expect.objectContaining({ code: "deck_mismatch" }));
     const d = decideAttach({ ...base, dir: "new" });
     expect(d.kind === "question" && d.ask.choices.map((c) => c.args)).toEqual([["--into", "./new"], ["--into", "./q3-talk"], ["--into", "<path>"]]);
   });
@@ -220,7 +223,7 @@ describe("paths", () => {
   });
 
   test("freeFolder skips names that are taken", () => {
-    expect(freeFolder("/w", "t", () => "missing")).toBe("/w/t");
-    expect(freeFolder("/w", "t", (d) => (d === "/w/t" ? "deck" : "empty"))).toBe("/w/t-2");
+    expect(freeFolder("/w", "t", () => "missing")).toBe(join("/w", "t"));
+    expect(freeFolder("/w", "t", (d) => (d === join("/w", "t") ? "deck" : "empty"))).toBe(join("/w", "t-2"));
   });
 });

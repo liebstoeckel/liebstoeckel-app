@@ -49,11 +49,13 @@ describe("props schemas (generated from each component's own types)", () => {
   test("the committed manifests and catalog are what the generator derives from the sources (no drift)", async () => {
     const { deriveItems, itemText, catalogText } = await import("./gen.ts");
     const derived = await deriveItems();
+    // A Windows checkout may turn the committed files' line ends into CRLF; the generator writes LF.
+    const lf = (text: string) => text.replace(/\r\n/g, "\n");
     for (const item of derived) {
-      const committed = await Bun.file(join(REGISTRY_ROOT, "items", `${item.name}.json`)).text();
+      const committed = lf(await Bun.file(join(REGISTRY_ROOT, "items", `${item.name}.json`)).text());
       expect(committed, `${item.name}: run \`bun run packages/registry/src/gen.ts\``).toBe(itemText(item));
     }
-    expect(await Bun.file(join(REGISTRY_ROOT, "src", "catalog.json")).text()).toBe(catalogText(derived));
+    expect(lf(await Bun.file(join(REGISTRY_ROOT, "src", "catalog.json")).text())).toBe(catalogText(derived));
   });
 
   test("every chart has a props schema and names its data prop", () => {

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { applyPlan, exportPptx, planImport, PptxImportError, readDeckSource, deckModel, type ImportPlan } from ".";
 import { readPptx } from "../read";
 import { renderDeck, type DeckShape, type SlideSpec } from "../spec";
@@ -104,7 +104,7 @@ async function modelOf(dir: string) {
 const shape = (d: DeckModel) => ({ slides: d.slides.map((s) => ({ id: s.id, state: Object.fromEntries(slideState(s)) })) });
 
 async function exported(dir: string): Promise<{ file: string; bytes: Uint8Array }> {
-  const file = join(dir, "..", `${dir.split("/").pop()}.pptx`);
+  const file = join(dir, "..", `${basename(dir)}.pptx`);
   const { bytes } = await exportPptx({ dir, out: file, renderer: null });
   return { file, bytes };
 }
@@ -465,7 +465,7 @@ describe("hostile and wrong input", () => {
     const { dir, plan } = await importNew(file, "evil");
     for (const path of plan.write.keys()) {
       expect(path.startsWith("/")).toBe(false);
-      expect(path.split("/")).not.toContain("..");
+      expect(path.split(/[\\/]/)).not.toContain("..");
     }
     expect(existsSync(join(root, "evil.tsx"))).toBe(false);
     const all = [...plan.write.values()].filter((v): v is string => typeof v === "string").join("\n");

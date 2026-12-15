@@ -257,7 +257,8 @@ describe("the shipped rules", () => {
   });
 
   test("rules.json is the bytes rulesJson writes, and text/italic stays native", () => {
-    expect(rulesJson(RULES)).toBe(readFileSync(join(import.meta.dir, "rules.json"), "utf8"));
+    // A Windows checkout may turn the committed file's line ends into CRLF; the bytes compared are LF.
+    expect(rulesJson(RULES)).toBe(readFileSync(join(import.meta.dir, "rules.json"), "utf8").replace(/\r\n/g, "\n"));
     const italic = RULES.rules.find((r) => r.feature === "text/italic")!;
     expect(italic.rule).toBe("native");
     expect(italic.override).toContain("PowerPoint");

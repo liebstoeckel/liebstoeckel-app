@@ -94,6 +94,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # The tree as committed, with LF line ends on Windows too (the runner's git
+      # turns them into CRLF by default): the drift checks compare committed
+      # generated files byte for byte with what their generators write, and the
+      # tarballs are packed from LF files on Linux.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || 'main' }}
