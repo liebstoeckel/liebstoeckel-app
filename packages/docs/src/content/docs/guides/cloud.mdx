@@ -15,7 +15,7 @@ For teams, it adds a shared library with members, roles, and invitations.
 
 <Aside type="caution" title="Coming soon">
 liebstoeckel cloud is not generally available yet. The CLI already ships the cloud
-commands (`login`, `push`, `orgs`, `decks`, `brand`, `attach`), but there is no public hosted
+commands (`login`, `push`, `pull`, `sync`, `attach`, `orgs`, `decks`, `folders`, `brand`), but there is no public hosted
 service to sign in to. Everything on this page describes the hosted layer as it will
 launch; the rest of the framework works fully offline today.
 </Aside>
@@ -165,7 +165,7 @@ The sign-in page runs a short, invisible check in your browser before it sends a
 the page. To keep inboxes from being flooded, an address gets at most five codes in 15
 minutes: use the newest one.
 
-A new workspace's free AI credits start once you have accepted the terms of service. Until an
+A new workspace's AI credits start once you have accepted the terms of service. Until an
 account has accepted them, it can look at what it has but not create or change anything, in
 the dashboard as in the CLI and the API; leaving a team, cancelling a plan and everything on
 the **Account** page keep working. Buying something (a plan, a change to it, extra credit)
@@ -365,8 +365,7 @@ can hold is whatever a participant writes into a question.
   runs out.
 - **Pro / Team**: results are saved for **365 days** after the session ends. Each past
   session on the deck's page shows the date it is saved until.
-- **After a paid plan ends**: however it ends (a cancellation at the end of the paid month,
-  a [withdrawal](#withdrawing-within-14-days), or a plan taken back by us), saved results are
+- **After a paid plan ends**: however it ends, saved results are
   **kept for 30 more days** and stay readable and exportable, even though the workspace is on
   Free by then. Subscribe again within those 30 days and nothing is lost; after them the free
   plan's rule applies. The Billing page and the confirmation mail show the date.
@@ -832,7 +831,7 @@ word, without marks.
 
 On a big-number slide a click on a figure's number selects that figure, and the toolbar shows the
 number as the slide states it (`40%`): click it and type the figure as it should show, then
-press Enter or **Save**. One number, with text around it that holds no digits (`45%`, `€1.2M`,
+press Enter or **Save**. One number, with text around it that holds no digits (`45%`, `$1.2M`,
 `+12`), counts up to it when the slide opens; anything else (`24/7`, `1,200`) shows exactly as
 typed, without counting up. The line under the field says which it will be before you save.
 **Undo** takes it back like any other edit; a figure the slide works out in code is for the
@@ -1623,146 +1622,26 @@ abuse that doubles as the upgrade nudge; paid plans are uncapped.
 
 Workspaces are **free** by default. Paid plans (**Pro** / **Team**) unlock uncapped share
 views, view history with longer retention, public links without the liebstoeckel banner,
-longer/no-expiry links, and
-larger live sessions with **persisted results**.
-Plans attach to the **organization** (one subscription per workspace). The CLI shows your
-current plan under `liebstoeckel orgs`. **Pro** is for your personal workspace and **Team**
-for a team workspace, from two seats.
+longer/no-expiry links, larger and longer live sessions with **persisted results**, full
+version history, the shared brand, and more assistant credits. Plans attach to the
+**organization** (one subscription per workspace): **Pro** for your personal workspace,
+**Team** for a team workspace. The CLI shows your current plan under `liebstoeckel orgs`, and
+owners and admins manage it on the workspace's **Billing** page.
+
+Prices are on the [pricing page](https://liebstoeckel.app/pricing). Ordering, cancelling,
+withdrawal and refunds follow the [terms of service](https://liebstoeckel.app/agb) and the
+policies linked from the footer of the website and the dashboard; a plan can also be cancelled
+without signing in, at [liebstoeckel.app/cancel](https://liebstoeckel.app/cancel).
 
 ### Assistant credits
 
-The hosted assistant spends **credits**: one credit is a tenth of a US cent of model cost,
-counted exactly per request. A deck from scratch costs about **3 credits** with today's
-model, so the Billing page and the assistant show every amount with "about N decks",
-worked out from what your own decks have cost so far.
+The hosted assistant spends **credits**, counted exactly per request from what the model
+used. The Billing page and the assistant show every amount with "about N decks", worked out
+from what your own decks have cost so far. Each plan includes credits, and a paid plan can add
+more; the [pricing page](https://liebstoeckel.app/pricing) lists both.
 
-| Plan | Credits | About |
-|---|---|---|
-| Free | 15 a calendar month | 5 decks |
-| Pro | 100 per billing period | 30 decks |
-| Team | 50 per seat per billing period, one pool for the team | 15 decks per seat |
-
-A paid plan's credits renew on the day it renews, and they do not carry over. Owners and
-admins see what each member spent this period on the Billing page. When the credits run out,
-the assistant stops and says so; your deck stays as it is.
-
-**More credit**, for owners and admins of a paid plan:
-
-- **Monthly credit add-on**: Credits S (500 a month, 5 EUR), M (1,100, 10 EUR) or L (2,400,
-  20 EUR), on the same subscription as the plan. A larger size starts at once: you pay the
-  difference for the rest of the period and get the difference in credits.
-- **One-off credit**: 200 credits for 2 EUR, as many blocks as the workspace's limit
-  allows. They are yours at once, until the end of the billing period, and the amount is
-  added to your next bill. If the plan is cancelled before that bill, the amount is
-  charged at once instead (see [Cancelling a plan](#cancelling-a-plan)). An owner sets the
-  limit per billing period on the Billing page (10 EUR unless changed). One-off credit
-  cannot be added while the plan is set to end.
-
-The assistant's out-of-credit card offers one-off credit first and a larger add-on second.
-In the last 30 minutes before your plan renews, the payment provider takes no orders, so the
-card says instead when the plan renews, with fresh credits; you can add credit after that.
-
-Every order shows, before its button, what you order, what you pay today, the monthly price
-including VAT from your next bill, and who sells it (the payment provider, for us). The button
-itself names the payment ("Order and pay €3.33 now", "Order and pay €2 with your next bill").
-The order dialog follows your browser's language: German if your browser asks for German first,
-English otherwise. For one-off credit you tick a box first: the credits start at once, and the
-right to withdraw from a block ends once all its credits are used. After every order a
-confirmation arrives by email with what you ordered, the prices, the last day to withdraw and
-the withdrawal notice with the model form, which is also on the **withdrawal** page of the app
-(`/withdrawal`).
-
-### Changing seats or the add-on
-
-More seats and a larger add-on start at once and are charged for the rest of the period. The
-confirmation shows the amount before anything is charged; amounts too small for the payment
-provider to charge go through free.
-
-**Fewer seats, a smaller add-on or none** start with your **next bill**. Until then you keep
-what you paid for: the seats (and the invitations they allow) and this period's credits. The
-Billing page shows the change as scheduled, with its date, and **Undo** takes it back before
-then. Seats never go below the people in the team plus open invitations.
-
-### Cancelling a plan
-
-Owners and admins cancel from the workspace's **Billing** page (**Cancel plan**), or in the
-payment provider's portal linked from there. You can also cancel without signing in, on the
-**Verträge hier kündigen** page at `liebstoeckel.app/cancel`, linked from the footer of every
-dashboard page and of the website, and from the sign-in screen: enter the email you sign in
-with and, optionally, the workspace's name. A confirmation arrives by email either way.
-
-A cancelled plan runs until the end of the month you paid for. Nothing more is charged, with
-one exception: one-off credit added this billing period is normally billed with the next
-renewal, and a cancelled plan has none, so the amount is charged when the plan is set to cancel,
-however you cancel (the Billing page, the page without sign-in, or the payment provider's
-portal). The confirmation on the Billing page names the amount before you confirm, and the
-confirmation mail names it for each workspace. If that charge does not go through, the plan is
-still cancelled and we get in touch to settle it. Until the end of the month, **Keep my plan**
-on the Billing page undoes the cancellation; any one-off credit charged when you cancelled is
-then refunded and billed with the renewal instead, so it is paid once. When the page without
-sign-in is used, every owner of the workspace, and the address the payment provider bills if it
-is a different one, also gets a mail with the end date and the way to keep the plan. After that the workspace
-moves to the free plan: your decks stay, the free limits apply, and saved live results and
-older versions stay readable for 30 days, then the free plan's rule applies as described
-above. The confirmation before you cancel says how many past sessions that affects and until
-when they are kept.
-
-The page without sign-in runs a short check in your browser that you are not a bot while it
-opens (a proof of work, with no cookies and nothing sent to anyone else), so sending the
-cancellation still takes one click once the check shows as done.
-
-### Withdrawing within 14 days
-
-Subscribed less than 14 days ago? On the same page, **Vertrag widerrufen** withdraws from the
-contract instead of cancelling it. Enter the email you sign in with and, optionally, the
-workspace's name, choose what you withdraw from, then press **Widerruf bestätigen**. The
-confirmation arrives by email at once, and every other owner of the workspace gets a mail
-saying someone withdrew.
-
-Each later booking has 14 days of its own, counted from the booking: a monthly credit add-on or
-a larger one, more seats, a block of one-off credit. Withdrawing from one of them keeps your plan:
-
-- **Credit add-on**: the add-on goes back to what you had before, what you paid for it is
-  refunded (the charge when you booked it and, if a renewal came in between, its share of that
-  renewal), and its credits are taken back at once.
-- **Extra seats**: the seats you added come off again and are refunded the same way. If the team
-  then has more members than seats, nobody is removed for you: the owners get a mail saying how
-  many to remove, and no one new can be invited until it fits.
-- **One-off credit**: the credit is taken back and refunded. A block whose credits you have all
-  used cannot be withdrawn any more (you agreed to that when ordering). Credits count as used in
-  this order: your plan's and your add-on's first, then one-off credit in the order you bought
-  it. A block withdrawn before it was billed is still on your next bill at the payment provider,
-  which cannot drop it; it is refunded the day that bill is paid.
-
-The Billing page lists, for owners and admins, the plan and each booking still inside its 14
-days with the last day, and a **Withdraw** link that opens this form with the kind and the
-workspace filled in. The page without sign-in never shows what a workspace bought; the
-confirmation mail does. If nothing of the kind you chose was booked in the last 14 days, nothing
-changes and the mail lists what you can still withdraw from.
-
-A withdrawal is carried out 48 hours after it was received: the plan ends and everything you
-paid for it is refunded to the card or account you paid with (the refund can take a few days
-to show). A payment that was partly refunded before gets the rest, and one-off credit not
-billed yet is not charged. Until then, **Keep my plan** on the Billing page stops it, and the plan carries
-on as before; a withdrawal from a later booking has its own **Keep** button there. A mail confirms when the withdrawal is carried out. If the 14 days have already
-passed, the request counts as an ordinary cancellation at the end of the paid month, and the
-confirmation says so.
-
-After a withdrawal is carried out, the workspace's saved live results are kept for **30 days**
-instead of being deleted with the move to Free, and you can still open them. Choosing Pro or
-Team again within those 30 days keeps them for good. The mails and the Billing page give the
-date.
-
-### Payments and refunds
-
-If a renewal payment does not go through, the owners and admins of the workspace get a mail
-and the Billing page says so. The plan keeps running while the payment provider tries the card
-again over the next days; update the card under **Manage payment and invoices** on the Billing
-page. If every try fails, the workspace moves to Free.
-
-A workspace has one subscription. If a second one is bought for the same workspace by
-accident (two checkouts at the same time), it is ended at once and refunded in full, and the
-owners and admins get a mail saying so. When a payment is refunded, or disputed with your bank,
-the assistant credits it bought are taken back.
+Owners and admins see what each member spent this period on the Billing page. When the credits
+run out, the assistant stops and says so, and offers more credit where the plan allows it;
+your deck stays as it is.
 
 <LinkCard title="CLI reference: login · push · orgs · decks · folders" href="/reference/cli/#login" />
