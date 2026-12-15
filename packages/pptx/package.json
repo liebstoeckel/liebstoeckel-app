@@ -1,6 +1,6 @@
 {
   "name": "@liebstoeckel/pptx",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": ".pptx files (Office Open XML presentations) in and out for liebstoeckel decks: the shared deck model, its ids, a hardened .pptx reader and a writer of its own.",
   "keywords": [
     "liebstoeckel",

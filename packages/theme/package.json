@@ -1,6 +1,6 @@
 {
   "name": "@liebstoeckel/theme",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Design tokens and the Tailwind v4 theme that style liebstoeckel decks.",
   "keywords": [
     "liebstoeckel",

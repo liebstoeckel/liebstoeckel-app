@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/cli-v0.4.1...cli-v0.5.0) (2026-12-15)
+
+
+### Bug Fixes
+
+* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @liebstoeckel/build bumped to 0.5.0
+    * @liebstoeckel/components bumped to 0.5.0
+    * @liebstoeckel/dev-server bumped to 0.5.0
+    * @liebstoeckel/engine bumped to 0.5.0
+    * @liebstoeckel/live-server bumped to 0.5.0
+    * @liebstoeckel/pptx bumped to 0.5.0
+    * @liebstoeckel/present-relay bumped to 0.5.0
+    * @liebstoeckel/registry bumped to 0.5.0
+    * @liebstoeckel/theme bumped to 0.5.0
+    * @liebstoeckel/thumbnails bumped to 0.5.0
+
 ## [0.4.1](https://github.com/liebstoeckel/liebstoeckel-app/compare/cli-v0.4.0...cli-v0.4.1) (2026-10-25)
 
 

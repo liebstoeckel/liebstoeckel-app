@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/dev-server-v0.4.1...dev-server-v0.5.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **components:** `LAYOUT_PARTS` is no longer exported from `@liebstoeckel/components` or `@liebstoeckel/components/markup`. Use `LAYOUT_SCHEMA` and `layoutLists` instead.
+
+### Features
+
+* **components:** remove the deprecated LAYOUT_PARTS export ([744f578](https://github.com/liebstoeckel/liebstoeckel-app/commit/744f57803845b580d110d85ce055663ad0362172))
+
+
+### Bug Fixes
+
+* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @liebstoeckel/build bumped to 0.5.0
+    * @liebstoeckel/components bumped to 0.5.0
+    * @liebstoeckel/live-server bumped to 0.5.0
+    * @liebstoeckel/registry bumped to 0.5.0
+  * peerDependencies
+    * @liebstoeckel/cli bumped to 0.5.0
+
 ## [0.4.1](https://github.com/liebstoeckel/liebstoeckel-app/compare/dev-server-v0.4.0...dev-server-v0.4.1) (2026-10-25)
 
 

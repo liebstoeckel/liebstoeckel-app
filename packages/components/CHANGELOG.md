@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/components-v0.3.4...components-v0.5.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **components:** `LAYOUT_PARTS` is no longer exported from `@liebstoeckel/components` or `@liebstoeckel/components/markup`. Use `LAYOUT_SCHEMA` and `layoutLists` instead.
+
+### Features
+
+* **components:** remove the deprecated LAYOUT_PARTS export ([744f578](https://github.com/liebstoeckel/liebstoeckel-app/commit/744f57803845b580d110d85ce055663ad0362172))
+
+
+### Bug Fixes
+
+* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+
 ## [0.3.4](https://github.com/liebstoeckel/liebstoeckel-app/compare/components-v0.3.3...components-v0.3.4) (2026-08-31)
 
 
