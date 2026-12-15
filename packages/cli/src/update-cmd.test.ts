@@ -9,6 +9,7 @@ import {
   planUpdate,
   reportAutoPatches,
   restoreExactPins,
+  upgradeNotes,
   versionChanges,
 } from "./update-cmd";
 
@@ -227,5 +228,28 @@ describe("reportAutoPatches", () => {
     expect(lines[0]).toBe("↻ migrated removed build.ts (0003-scaffold-tooling-files): the CLI builds");
     expect(lines[1]).toContain("⚠ migration needed (0003-scaffold-tooling-files)");
     expect(lines[2]).toBe("    server.ts differs from the scaffold");
+  });
+});
+
+describe("upgradeNotes (pure)", () => {
+  const url = (m: number) => `https://docs.liebstoeckel.app/guides/upgrading-to-0-${m}/`;
+  test("links the page of each minor the engine crosses, in order", () => {
+    expect(upgradeNotes(["@liebstoeckel/engine 0.4.1 -> 0.5.0"])).toEqual([`moving to 0.5: what changed and what to check: ${url(5)}`]);
+    expect(upgradeNotes(["@liebstoeckel/cli 0.3.12 -> 0.5.0", "@liebstoeckel/engine 0.3.12 -> 0.5.0"])).toEqual([
+      `moving to 0.4: what changed and what to check: ${url(4)}`,
+      `moving to 0.5: what changed and what to check: ${url(5)}`,
+    ]);
+    expect(upgradeNotes(["@liebstoeckel/engine 0.3.10 -> 0.4.0"])).toEqual([`moving to 0.4: what changed and what to check: ${url(4)}`]);
+  });
+
+  test("an engine new to the deck links the page of the minor it lands on", () => {
+    expect(upgradeNotes(["@liebstoeckel/engine (new) -> 0.5.0"])).toEqual([`moving to 0.5: what changed and what to check: ${url(5)}`]);
+  });
+
+  test("nothing for a patch, another package, or a minor without a page", () => {
+    expect(upgradeNotes(["@liebstoeckel/engine 0.5.0 -> 0.5.1"])).toEqual([]);
+    expect(upgradeNotes(["@liebstoeckel/components 0.3.4 -> 0.5.0"])).toEqual([]);
+    expect(upgradeNotes(["@liebstoeckel/engine 0.5.1 -> 0.6.0"])).toEqual([]);
+    expect(upgradeNotes([])).toEqual([]);
   });
 });

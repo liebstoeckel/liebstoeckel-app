@@ -1086,8 +1086,9 @@ What it does, in order:
    which the build requires. An **exact pin stays exact**: a dependency written as
    `"0.3.10"` becomes `"0.4.0"`, not `"^0.4.0"`, and the lockfile follows; a range
    (`"^0.3.10"`) moves as `bun` moves it. The command then prints one line per package
-   that moved (`@liebstoeckel/engine 0.3.10 -> 0.4.0`), and a link to
-   [Upgrading to 0.4](/guides/upgrading-to-0-4/) when the engine crosses into 0.4.
+   that moved (`@liebstoeckel/engine 0.3.10 -> 0.4.0`), and a link to each upgrade page
+   the engine's move crosses: [Upgrading to 0.4](/guides/upgrading-to-0-4/) into 0.4,
+   [Upgrading to 0.5](/guides/upgrading-to-0-5/) into 0.5 (from 0.3 to 0.5, both).
 3. **The CLI's own install root**, when the running CLI lives in a different
    project than the deck (for example a project root holding `@liebstoeckel/cli`
    with decks in subdirectories): that root's declared `@liebstoeckel/*`

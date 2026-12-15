@@ -205,14 +205,30 @@ async function updateRoot(root: string, deps: string[]): Promise<boolean> {
   }
   const changes = versionChanges(was, await installedVersions(root, deps));
   for (const line of changes) console.error(`  ${line}`);
-  if (changes.some((l) => /@liebstoeckel\/engine (?:\(new\)|0\.3\.\d+) -> 0\.4\./.test(l))) {
-    console.error(`  moving to 0.4: what changed and what to check: ${UPGRADE_DOCS}`);
-  }
+  for (const line of upgradeNotes(changes)) console.error(`  ${line}`);
   return true;
 }
 
-/** The public "upgrading to 0.4" page. */
-export const UPGRADE_DOCS = "https://docs.liebstoeckel.app/guides/upgrading-to-0-4/";
+/** The public "upgrading to 0.x" pages, by the minor they move to. */
+export const UPGRADE_DOCS: Record<number, string> = {
+  4: "https://docs.liebstoeckel.app/guides/upgrading-to-0-4/",
+  5: "https://docs.liebstoeckel.app/guides/upgrading-to-0-5/",
+};
+
+/** One line per upgrade page the engine's move crosses: from 0.3 to 0.5 both the 0.4 and
+ *  the 0.5 page, in order. An engine new to the deck links the page of the minor it lands on. */
+export function upgradeNotes(changes: string[]): string[] {
+  const line = changes.find((l) => l.startsWith("@liebstoeckel/engine "));
+  const m = line && /^@liebstoeckel\/engine (?:\(new\)|0\.(\d+)\.\S+) -> 0\.(\d+)\./.exec(line);
+  if (!m) return [];
+  const to = Number(m[2]);
+  const from = m[1] === undefined ? to - 1 : Number(m[1]);
+  return Object.entries(UPGRADE_DOCS)
+    .map(([minor, url]) => [Number(minor), url] as const)
+    .filter(([minor]) => minor > from && minor <= to)
+    .sort(([a], [b]) => a - b)
+    .map(([minor, url]) => `moving to 0.${minor}: what changed and what to check: ${url}`);
+}
 
 /** Every resolved @liebstoeckel/* copy under the deck: top-level plus copies
  *  nested one level under another scope package (where bun places a conflicting
