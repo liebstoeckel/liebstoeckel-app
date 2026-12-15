@@ -4,7 +4,7 @@
 // frame and the dev server are stand-ins.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { DevTransport } from "../drawer/bridge";
-import { CLIP_WORDS, LOCK_WORDS } from "../src/edit";
+import { CLIP_WORDS, isMac, LOCK_WORDS } from "../src/edit";
 import { createEditHost, DEV_EDIT_FRAME, type EditHost } from "./edit-host";
 
 const ORIGIN = "http://dev.local";
@@ -122,6 +122,11 @@ test("a slide half rewritten keeps the selection as it was", async () => {
 // Keys: the shell's own and the page's reported ones take the same route.
 const pageKey = (key: string, mods: Record<string, unknown> = {}) => fromFrame({ type: "edit-key", key, code: "", ctrl: false, meta: false, alt: false, shift: false, typing: false, unsaved: false, ...mods });
 const shellKey = (key: string, mods: Record<string, unknown> = {}) => host.key({ key, ...mods }, "editor");
+// The command key as this platform presses it: Cmd on a Mac, Ctrl elsewhere, the same rule the host
+// follows. Both the frame's field names (ctrl, meta) and the DOM's (ctrlKey, metaKey), so one value
+// serves pageKey and shellKey alike.
+const MAC = isMac();
+const CMD = MAC ? { meta: true, metaKey: true } : { ctrl: true, ctrlKey: true };
 
 test("Edit mode names the keys the page holds back", () => {
   const fresh = createEditHost(iframe, { handEdit: async () => ({}) } as unknown as DevTransport, () => 0);
@@ -155,8 +160,8 @@ for (const [name, press] of [
     expect(host.view().on).toBe(false);
   });
 
-  test(`Ctrl+B from ${name} bolds all of the selected part; arrows nudge it`, async () => {
-    press("b", { ctrl: true, ctrlKey: true });
+  test(`Mod+B from ${name} bolds all of the selected part; arrows nudge it`, async () => {
+    press("b", CMD);
     press("ArrowLeft", { shift: true, shiftKey: true });
     await settle();
     expect(changes).toBe(1);
@@ -186,26 +191,26 @@ test("a key the page posts while it does not have the focus is dropped", async (
 });
 
 test("keys from the page that change the source are rate limited", async () => {
-  for (let i = 0; i < 12; i++) pageKey("b", { ctrl: true });
+  for (let i = 0; i < 12; i++) pageKey("b", CMD);
   await settle();
   expect(changes).toBe(8);
   // The shell's own keys are the person's: not limited.
-  for (let i = 0; i < 3; i++) shellKey("b", { ctrlKey: true });
+  for (let i = 0; i < 3; i++) shellKey("b", CMD);
   await settle();
   expect(changes).toBe(11);
 });
 
 test("a key that is off says why under the bar", async () => {
-  // No text is being edited: Ctrl+B has nothing to do on a part without text.
+  // No text is being edited: Mod+B has nothing to do on a part without text.
   answer = { ok: true, noun: "the picture", text: false, figure: null, current: { bold: false, italic: false, hidden: false, moved: false } };
   fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "image" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
   await settle();
-  expect(shellKey("b", { ctrlKey: true })).toBe(false);
+  expect(shellKey("b", CMD)).toBe(false);
   answer = { ok: true, marks: true };
   fromFrame({ type: "edit-hit", how: "pick", seq: 3, slide: 0, what: { kind: "text", target: { kind: "literal", original: "Hi", nth: 0, of: 1 } }, rect: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
   await settle();
   // A caret only, no words selected: bold is off, with the reason.
-  expect(shellKey("b", { ctrlKey: true })).toBe(true);
+  expect(shellKey("b", CMD)).toBe(true);
   expect(host.view().notice?.text).toBe("Select some words first.");
 });
 
@@ -404,7 +409,7 @@ test("an ask to type answered after Esc let go of it opens no session", async ()
   h.destroy();
 });
 
-test("Ctrl+C right after two parts are selected copies both once their clip is in, and a paste pressed meanwhile waits for it", async () => {
+test("Mod+C right after two parts are selected copies both once their clip is in, and a paste pressed meanwhile waits for it", async () => {
   // Only this test's host answers the page.
   host.destroy();
   posted = [];
@@ -436,11 +441,11 @@ test("Ctrl+C right after two parts are selected copies both once their clip is i
   expect(h.view().many?.names).toEqual(["layer.t1", "layer.s1"]);
   expect(h.view().notice?.text).toStartWith("Two parts selected.");
   // Copied before the clip is in: no word that they do not copy together.
-  expect(h.key({ key: "c", ctrlKey: true }, "editor")).toBe(true);
+  expect(h.key({ key: "c", ...CMD }, "editor")).toBe(true);
   await settle();
   expect(h.view().notice?.text).not.toBe(CLIP_WORDS.many);
   // A paste right after, with what the clipboard held before the copy.
-  fromFrame({ type: "edit-key", key: "v", code: "KeyV", ctrl: true, meta: false, alt: false, shift: false, typing: false, unsaved: false, clip: { plain: "Thank you" } });
+  fromFrame({ type: "edit-key", key: "v", code: "KeyV", ctrl: !MAC, meta: MAC, alt: false, shift: false, typing: false, unsaved: false, clip: { plain: "Thank you" } });
   await settle();
   expect(requests).toEqual([]);
   clipNow!();
@@ -546,8 +551,8 @@ test("Redo pressed before the Undo's answer came back waits for it and puts the 
   pageKey("ArrowDown", { alt: true });
   await settle();
   expect(host.view().canUndo).toBe(true);
-  pageKey("z", { ctrl: true });
-  pageKey("Z", { ctrl: true, shift: true });
+  pageKey("z", CMD);
+  pageKey("Z", { ...CMD, shift: true });
   await settle();
   // Only the Undo is on its way; the Redo is taken, not refused, and says nothing.
   expect(undos).toHaveLength(1);
@@ -597,7 +602,7 @@ test("an Undo refused as stale drops the file's steps and says so; one refused w
   expect((undos[1] as { splices: unknown[] }).splices).toEqual([{ from: 18, to: 18, expect: "", insert: "Big ", before: "x", after: "y" }]);
 });
 
-test("Ctrl+Z pressed while a fresh text box left as it came is taken back undoes the change before it", async () => {
+test("Mod+Z pressed while a fresh text box left as it came is taken back undoes the change before it", async () => {
   let release: (() => void) | null = null;
   const undos: Array<{ splices: unknown }> = [];
   const prev = [{ from: 1, to: 1, expect: "", insert: "before" }];
@@ -630,8 +635,8 @@ test("Ctrl+Z pressed while a fresh text box left as it came is taken back undoes
   await settle();
   expect(undos).toHaveLength(1);
   expect(undos[0]!.splices).toEqual(insert);
-  // The box is back off the file, its answer not in yet: Ctrl+Z waits for it.
-  pageKey("z", { ctrl: true });
+  // The box is back off the file, its answer not in yet: Mod+Z waits for it.
+  pageKey("z", CMD);
   await settle();
   expect(undos).toHaveLength(1);
   release!();
@@ -683,17 +688,17 @@ test("Copy, Paste and Duplicate on a bullet: the copy as the dev server read it,
   handler = (body) => (body.action === "hit" ? bullet : { ok: true, file: "slides/01.tsx", inverse: [{ from: 0, to: 1, expect: "x", insert: "" }], selection: { path: "bullets.2" } });
   fromFrame({ type: "edit-hit", how: "pick", seq: 2, slide: 0, what: { kind: "part", part: "bullets.1" }, rect: { x: 10, y: 10, w: 100, h: 20 }, vw: 1000, vh: 500 });
   await settle();
-  pageKey("c", { ctrl: true });
+  pageKey("c", CMD);
   await settle();
   expect(host.view().notice?.text).toBe("Bullet 2 copied.");
   // A paste on the page brings the strings it was handed; this side reads them.
-  fromFrame({ type: "edit-key", key: "v", code: "KeyV", ctrl: true, clip: { plain: "one\ntwo" } });
+  fromFrame({ type: "edit-key", key: "v", code: "KeyV", ctrl: !MAC, meta: MAC, clip: { plain: "one\ntwo" } });
   await settle();
   expect(sent.at(-1)).toMatchObject({ action: "ops", request: { kind: "paste", path: "bullets.1", clip: { kind: "text", lines: ["one", "two"] } } });
   // The shell's own Paste takes this tab's last copy.
   await host.run("paste");
   expect(sent.at(-1)).toMatchObject({ action: "ops", request: { kind: "paste", path: "bullets.2", clip: { kind: "item", value: "Two [fast]{tone=accent}" } } });
-  pageKey("d", { ctrl: true });
+  pageKey("d", CMD);
   await settle();
   expect(sent.at(-1)).toMatchObject({ action: "ops", request: { kind: "duplicate" } });
   expect(host.view().canUndo).toBe(true);

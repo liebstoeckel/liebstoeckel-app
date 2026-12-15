@@ -31,7 +31,7 @@ describe("promoteImage", () => {
   }, 30_000);
 
   test("a PNG with transparency stays a PNG; one without becomes a WebP", async () => {
-    const clear = await promoteImage(await new Bun.Image(photoBmp(300, 200, 5, true)).png().bytes());
+    const clear = await promoteImage(rgbPng(300, 200, true));
     expect(clear.ok && clear.type).toBe("image/png");
     const opaque = await promoteImage(rgbPng(300, 200));
     expect(opaque.ok && opaque.type).toBe("image/webp");
@@ -46,6 +46,8 @@ describe("promoteImage", () => {
     expect(await promoteImage(heic)).toMatchObject({ ok: false, code: "heic" });
     expect(await promoteImage(enc("%PDF-1.7 a document, renamed to photo.jpg"))).toMatchObject({ ok: false, code: "not_an_image" });
     expect(await promoteImage(enc("just text"))).toMatchObject({ ok: false, code: "not_an_image" });
+    // A BMP is refused by its bytes before any decoder sees it, so no system's BMP decoder decides.
+    expect(await promoteImage(photoBmp(64, 48))).toMatchObject({ ok: false, code: "not_an_image" });
   });
 
   test("a header claiming too many pixels is refused before decoding", async () => {
@@ -120,11 +122,18 @@ describe("promoteImage with keep (a file pushed from a deck folder)", () => {
 });
 
 /** An opaque RGB PNG (colour type 2), a smooth gradient. */
-function rgbPng(width: number, height: number): Uint8Array {
-  const raw = new Uint8Array((width * 3 + 1) * height);
+function rgbPng(width: number, height: number, alpha = false): Uint8Array {
+  // With alpha: RGBA (colour type 6), opaque inside a centred circle and clear outside it.
+  // Written by hand rather than decoded from another format, so it reads the same on every system.
+  const bpp = alpha ? 4 : 3;
+  const raw = new Uint8Array((width * bpp + 1) * height);
   for (let y = 0; y < height; y++) {
-    const row = y * (width * 3 + 1);
-    for (let x = 0; x < width; x++) raw.set([(x * 255) / width, (y * 255) / height, 128], row + 1 + x * 3);
+    const row = y * (width * bpp + 1);
+    for (let x = 0; x < width; x++) {
+      const px = [(x * 255) / width, (y * 255) / height, 128];
+      if (alpha) px.push(Math.hypot(x - width / 2, y - height / 2) < Math.min(width, height) * 0.45 ? 255 : 0);
+      raw.set(px, row + 1 + x * bpp);
+    }
   }
   const chunk = (type: string, data: Uint8Array) => {
     const body = new Uint8Array([...new TextEncoder().encode(type), ...data]);
@@ -139,7 +148,7 @@ function rgbPng(width: number, height: number): Uint8Array {
   const dv = new DataView(ihdr.buffer);
   dv.setUint32(0, width);
   dv.setUint32(4, height);
-  ihdr.set([8, 2, 0, 0, 0], 8);
+  ihdr.set([8, alpha ? 6 : 2, 0, 0, 0], 8);
   const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", new Uint8Array(deflateSync(raw))), chunk("IEND", new Uint8Array())];
   return new Uint8Array(parts.flatMap((p) => [...p]));
 }
@@ -227,10 +236,10 @@ function withExif(jpeg: Uint8Array, orientation = 0): Uint8Array {
 
 /** A photo-like picture (smooth light, texture, grain) as an uncompressed BMP, so
  *  it compresses like a photo and not like a flat test card. Deterministic. */
-function photoBmp(width: number, height: number, seed = 1, alpha = false): Uint8Array {
-  const bpp = alpha ? 4 : 3;
+function photoBmp(width: number, height: number, seed = 1): Uint8Array {
+  const bpp = 3;
   const row = Math.ceil((width * bpp) / 4) * 4;
-  const header = alpha ? 122 : 54;
+  const header = 54;
   const size = header + row * height;
   const b = new Uint8Array(size);
   const dv = new DataView(b.buffer);
@@ -242,15 +251,8 @@ function photoBmp(width: number, height: number, seed = 1, alpha = false): Uint8
   dv.setInt32(22, height, true);
   dv.setUint16(26, 1, true);
   dv.setUint16(28, bpp * 8, true);
-  dv.setUint32(30, alpha ? 3 : 0, true);
+  dv.setUint32(30, 0, true);
   dv.setUint32(34, row * height, true);
-  if (alpha) {
-    dv.setUint32(54, 0x00ff0000, true);
-    dv.setUint32(58, 0x0000ff00, true);
-    dv.setUint32(62, 0x000000ff, true);
-    dv.setUint32(66, 0xff000000, true);
-    dv.setUint32(70, 0x73524742, true); // 'sRGB'
-  }
   let s = seed * 2654435761;
   const rnd = () => ((s = (s * 1103515245 + 12345) >>> 0) / 0xffffffff);
   // A few soft blobs of colour over a gradient, plus texture and grain.
@@ -271,7 +273,6 @@ function photoBmp(width: number, height: number, seed = 1, alpha = false): Uint8
       const v = (n: number) => Math.max(0, Math.min(255, n + tex + grain)) | 0;
       const p = off + x * bpp;
       b[p] = v(bl), b[p + 1] = v(g), b[p + 2] = v(r);
-      if (alpha) b[p + 3] = Math.hypot(x - width / 2, y - height / 2) < Math.min(width, height) * 0.45 ? 255 : 0;
     }
   }
   return b;
