@@ -140,7 +140,9 @@ if (!old) await check("a vote sent offline goes out once back online (German)", 
   await de.context().setOffline(true);
   await de.evaluate(() => window.dispatchEvent(new Event("offline")));
   await de.getByRole("button", { name: /^Not yet/ }).first().click();
-  await waitText(de, "Stimme wird gesendet: Not yet");
+  // The poll first says it is sending, then that the vote has not gone out yet; which
+  // one the check sees depends on timing, so either counts (wording as in plugin-poll).
+  await waitText(de, /Stimme wird gesendet: Not yet|Noch nicht gesendet: Not yet\. Die Stimme wird gesendet, sobald wieder Verbindung besteht/);
   await waitText(de, "Offline. Eingaben werden gesendet");
   await de.screenshot({ path: `${html}.offline-de.png` });
   await de.context().setOffline(false);
