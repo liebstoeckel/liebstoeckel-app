@@ -33,6 +33,7 @@
     "!**/*.test.ts",
     "!**/*.test.tsx",
     "!ui/fixtures.ts",
+    "!**/fixtures",
     "!**/.impeccable",
     "LICENSE"
   ],

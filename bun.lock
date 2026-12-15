@@ -109,6 +109,7 @@
       },
       "dependencies": {
         "@liebstoeckel/build": "workspace:^",
+        "@liebstoeckel/components": "workspace:^",
         "@liebstoeckel/dev-server": "workspace:^",
         "@liebstoeckel/engine": "workspace:^",
         "@liebstoeckel/live-server": "workspace:^",
