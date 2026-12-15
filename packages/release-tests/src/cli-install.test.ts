@@ -95,6 +95,25 @@ async function waitForHttp(url: string, timeoutMs: number): Promise<string> {
   throw new Error(`timed out waiting for ${url}: ${last}`);
 }
 
+/**
+ * A long-running CLI command with both streams read as they come (an unread
+ * stderr pipe can fill and stall the child), and a report of what it said and
+ * whether it is still running, for the failure message.
+ */
+function spawnServer(cmd: string[], opts: { cwd: string; env: Record<string, string | undefined> }) {
+  const proc = Bun.spawn(cmd, { ...opts, stdout: "pipe", stderr: "pipe" });
+  const streams = { stdout: "", stderr: "" };
+  const read = async (stream: ReadableStream<Uint8Array>, key: keyof typeof streams) => {
+    const decoder = new TextDecoder();
+    for await (const chunk of stream) streams[key] += decoder.decode(chunk, { stream: true });
+  };
+  const drain = Promise.all([read(proc.stdout, "stdout"), read(proc.stderr, "stderr")]).catch(() => {});
+  const exitState = () =>
+    proc.exitCode === null && !proc.signalCode ? "still running" : `exited (${proc.signalCode ? `signal ${proc.signalCode}` : `code ${proc.exitCode}`})`;
+  const report = () => `${exitState()}\nstdout:\n${streams.stdout}\nstderr:\n${streams.stderr}`;
+  return { proc, streams, drain, report };
+}
+
 describe.skipIf(!REGISTRY)("installed CLI, offline surface (registry e2e)", () => {
   let sandbox: string; // acts as $HOME and workdir; nothing leaks into the real one
   let deck: string;
@@ -349,57 +368,46 @@ describe.skipIf(!REGISTRY)("installed CLI, offline surface (registry e2e)", () =
   }, MIN);
 
   test("live serves the deck over HTTP", async () => {
-    const port = 43000 + (process.pid % 1000);
-    const proc = Bun.spawn([BUN, bin, "live", "testdeck", "--port", String(port), "--no-thumbnails"], {
-      cwd: sandbox,
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    let out = "";
-    const drain = (async () => {
-      for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk);
-    })();
+    // No --port: the server takes a free port from the OS and prints it in its links.
+    const live = spawnServer([BUN, bin, "live", "testdeck", "--no-thumbnails"], { cwd: sandbox, env });
     try {
       // The server prints token-gated presenter/viewer links (a bare `/` is 403).
       const deadline = Date.now() + 2 * MIN;
       let link: string | undefined;
-      while (!link && Date.now() < deadline) {
-        link = out.match(/http:\/\/\S+\?t=[\w-]+/)?.[0];
+      while (!link && Date.now() < deadline && live.proc.exitCode === null) {
+        link = live.streams.stdout.match(/http:\/\/\S+\?t=[\w-]+/)?.[0];
         if (!link) await Bun.sleep(500);
       }
-      if (!link) throw new Error(`live printed no session link; output so far:\n${out}`);
-      const page = await waitForHttp(link.replace(/(localhost|\d+\.\d+\.\d+\.\d+)/, "127.0.0.1"), MIN);
+      link ??= live.streams.stdout.match(/http:\/\/\S+\?t=[\w-]+/)?.[0];
+      if (!link) throw new Error(`live printed no session link; ${live.report()}`);
+      let page: string;
+      try {
+        page = await waitForHttp(link.replace(/(localhost|\d+\.\d+\.\d+\.\d+)/, "127.0.0.1"), MIN);
+      } catch (e) {
+        throw new Error(`${(e as Error).message}; live ${live.report()}`);
+      }
       expect(page).toContain("<script");
     } finally {
-      await stopTree(proc);
-      await drain.catch(() => {});
+      await stopTree(live.proc);
+      await live.drain;
     }
   }, 3 * MIN);
 
   test("dev boots the shell and the deck route", async () => {
-    const port = 44000 + (process.pid % 1000);
+    // --port 0: a free port from the OS, named in the JSON startup line.
     // cwd is the deck itself: with --dir the CLI re-execs a child with that
     // cwd, and killing only the parent would leave the server running.
-    const proc = Bun.spawn([BUN, bin, "dev", "--port", String(port), "--json"], {
-      cwd: deck,
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    let out = "";
-    const drain = (async () => {
-      for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk);
-    })();
+    const dev = spawnServer([BUN, bin, "dev", "--port", "0", "--json"], { cwd: deck, env });
     try {
       const deadline = Date.now() + 2 * MIN;
       let info: { url?: string } | undefined;
       while (!info && Date.now() < deadline) {
-        const line = out.split("\n").find((l) => l.startsWith("{"));
+        const line = dev.streams.stdout.split("\n").find((l) => l.startsWith("{"));
         if (line) info = JSON.parse(line);
+        else if (dev.proc.exitCode !== null) break;
         else await Bun.sleep(500);
       }
-      if (!info?.url) throw new Error(`dev printed no JSON startup line; output so far:\n${out}`);
+      if (!info?.url) throw new Error(`dev printed no JSON startup line; ${dev.report()}`);
       const base = info.url.replace(/(localhost|\d+\.\d+\.\d+\.\d+)/, "127.0.0.1");
       const ping = await waitForHttp(`${base}/__dev/ping`, MIN);
       expect(JSON.parse(ping)).toEqual({ ok: true });
@@ -413,8 +421,8 @@ describe.skipIf(!REGISTRY)("installed CLI, offline surface (registry e2e)", () =
       const shellJs = await fetch(`${base}/__dev/shell.js`);
       expect(shellJs.status).toBe(200);
     } finally {
-      await stopTree(proc);
-      await drain.catch(() => {});
+      await stopTree(dev.proc);
+      await dev.drain;
     }
   }, 3 * MIN);
 
