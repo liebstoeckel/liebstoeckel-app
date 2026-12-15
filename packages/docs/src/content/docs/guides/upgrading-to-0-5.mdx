@@ -1,0 +1,132 @@
+---
+title: Upgrading to 0.5
+description: "Move a deck from liebstoeckel 0.4 to 0.5: the one command to run, the components package that a plain update leaves behind, and what changed for code, scripts and presenters."
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+0.5 brings hand editing in `liebstoeckel dev` (type into a slide, move and resize its parts, add
+text boxes, pictures and shapes, and every edit lands in the slide's file), PowerPoint export and
+import with the new `@liebstoeckel/pptx` package, pictures with [`image add`](/reference/cli/#image-add)
+and the `Image` component, a free layer of items on every layout, and a live server and relay that
+acknowledge each write. This page lists what to do and what behaves differently from 0.4.1.
+
+## Upgrade a deck
+
+<Steps>
+
+1. In each deck, run:
+
+   ```bash
+   liebstoeckel update
+   ```
+
+   It moves every `@liebstoeckel/*` package the deck declares to its latest release, updates a
+   global CLI install, and refreshes the agent skill. It prints one line per package that moved
+   and a link to this page. A plain `bun update` or `npm update` keeps a deck on 0.4: before
+   1.0, `^0.4.1` does not include 0.5.
+
+2. Rebuild the deck (`liebstoeckel build`).
+
+3. If your own code imports `LAYOUT_PARTS`, read the part names from the layout schema instead
+   (see [`LAYOUT_PARTS` is gone](#layout_parts-is-gone)).
+
+</Steps>
+
+### The components package needs the update too
+
+`@liebstoeckel/components` stayed on 0.3 through the 0.4 releases, so a deck that lists it
+writes `"@liebstoeckel/components": "^0.3.4"` (decks that use `Image`, a layout or a chart from
+the registry often do, and so does a deck made with `liebstoeckel import`). 0.5 moves it to a new
+minor, and before 1.0 `^0.3.4` does not reach it: `bun update` leaves the deck's own copy on 0.3
+while the 0.5 engine brings the new one. A deck bundles one copy of each package, so the build
+then refuses, naming the package that pulled in the older copy.
+
+`liebstoeckel update` moves it together with the rest. If you upgrade by hand instead, write the
+new range for `@liebstoeckel/components` yourself.
+
+All `@liebstoeckel/*` packages in a deck have to be on the same release line, as before.
+**Exact pins stay exact**: `"0.4.1"` becomes the new exact version, not a range.
+
+## `LAYOUT_PARTS` is gone
+
+`@liebstoeckel/components` (and its `/markup` subpath) no longer exports `LAYOUT_PARTS`, the
+table of part names per layout that had been deprecated in favour of the schema. Read a layout's
+part names from [`LAYOUT_SCHEMA`](/reference/components/#layout-schema): a prop's `part`, a list's
+`container`, and each list's items from `layoutLists`. Slides that use the layouts need no change.
+
+## Presenting
+
+- **Deck shortcuts are plain keys only.** A key pressed with <kbd>Ctrl</kbd>, <kbd>Cmd</kbd> or
+  <kbd>Alt</kbd> held is no longer a deck shortcut: <kbd>Ctrl</kbd>+<kbd>B</kbd> does not blur the
+  screen, and <kbd>Ctrl</kbd>+<kbd>P</kbd>, <kbd>Cmd</kbd>+<kbd>F</kbd> or <kbd>Alt</kbd>+<kbd>Left</kbd>
+  reach the browser. <kbd>Shift</kbd> still counts as a plain key, since <kbd>?</kbd> is typed with
+  it. The presenter view's <kbd>z</kbd> follows the same rule.
+- **Speaker notes written as a string keep their line breaks** in the presenter view, so notes
+  typed on several lines read as written. A slide without notes says "No notes for this slide."
+- **Skipping a slide.** A slide written as `{ slide, skip: true }` in the deck's list stays in the
+  deck and its overview but is stepped over when presenting (see
+  [Skipping a slide](/guides/authoring/#skipping-a-slide)).
+
+## Live sessions
+
+The live server (`liebstoeckel live`) and the relay now acknowledge each write they apply, and say
+when they refused one. Plugins get where their latest write stands as the optional
+[`delivery` prop](/plugins/state-and-sync/#when-a-write-has-arrived), and the built-in poll, Q&A
+and reactions say "received" only once the server has the write.
+
+Old and new mix in both directions: a deck built with 0.4 works on a 0.5 relay or live server and
+gets no `delivery`, and a 0.5 deck on an older relay works as before, treating a connected socket
+as received. Rebuild a deck to get the acknowledgements.
+
+## CLI changes for scripts and agents
+
+| Change | 0.4.1 | 0.5 |
+| --- | --- | --- |
+| `export` output | prose only | JSON like the other commands when piped or with `--json` (one document on stdout, errors with a `code` and a `hint`; PNG and PDF list the files they wrote); `--no-json` keeps the prose |
+| `export` usage errors | exit `1` | exit `2` |
+| `export -o deck.pptx` | wrote PNGs into a folder named `deck.pptx` | writes an editable PowerPoint file; the format follows the extension (`.pdf`, `.pptx`, else PNG) |
+| New commands | | [`import`](/reference/cli/#import), [`image add`](/reference/cli/#image-add), and the cloud command [`attach`](/reference/cli/#attach) (coming soon) |
+
+**The agent skill follows the deck,** as in 0.4: a 0.5 CLI keeps a deck's installed skill as it
+is while the deck's engine is still on 0.4 (the 0.5 skill tells agents about hand editing, the
+free layer and the PowerPoint commands, which a 0.4 engine does not have). `liebstoeckel update`
+moves both. `liebstoeckel doctor --json` reports it as `skill.held`.
+
+## The CLI's Bun moves to 1.4.5
+
+The CLI runs on its own pinned Bun, now 1.4.5 (0.4.1 pinned 1.4.3). Nothing to do for the
+default builds; your package manager installs the new one with the CLI. If you installed a
+**variant** next to the CLI (musl on Alpine, or a baseline build for an older CPU), install it
+again at the new version, as the CLI's message says:
+
+```bash
+npm install -g @liebstoeckel/cli @oven/bun-linux-x64-musl@1.4.5
+```
+
+See [Installing the CLI](/guides/installation/#alpine-old-cpus-and-other-variants).
+
+## Signing in to a control plane
+
+This only concerns you if you run the cloud commands against a deployment of your own
+(`--api` or `LIEBSTOECKEL_API`); the hosted service is not open yet.
+
+- **The stored sign-in goes only to the server it was made for.** Every command that sends it
+  (`push`, `pull`, `sync`, `attach`, `decks`, `folders`, `orgs`, `brand`, `dev --live`, and `add`
+  or `new` where they read from your workspace) checks that the server it is about to talk to is
+  the one you signed in to. A different server, named by `--api`, a deck's `package.json`, or a
+  `.liebstoeckel/sync.json` (one copied from someone else's checkout, say), is refused with
+  `server_mismatch` before anything is sent; sign in to that server with
+  `liebstoeckel login --api <origin>`, or delete the copied `sync.json`.
+- **https only, except on this machine.** `login --api` refuses plain `http` unless the host is
+  `localhost`, `127.0.0.1` or `[::1]`, and a stored sign-in for a plain `http` server elsewhere
+  is refused with `insecure_server`. Sign in again over https.
+- **`dev --live` never syncs through a symbolic link** that leads out of the deck folder; such a
+  file is skipped with a notice.
+
+The codes are listed under [error codes](/reference/cli/#error-codes).
+
+<Aside type="note" title="Pre-1.0">
+Until 1.0, a minor release (0.4 to 0.5) may change behaviour; patch releases within 0.5 do not.
+That is why `liebstoeckel update` crosses minors and `bun update` does not.
+</Aside>

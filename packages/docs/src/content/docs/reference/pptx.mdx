@@ -1,0 +1,94 @@
+---
+title: PowerPoint API
+description: "The public exports of @liebstoeckel/pptx, the package behind the .pptx export and import: writePptx, readPptx and its limits, and the cli, spec and walk subpaths."
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+`@liebstoeckel/pptx` writes a deck as an editable `.pptx` file and reads one back. The CLI's
+[`export --format pptx`](/reference/cli/#pptx) and [`import`](/reference/cli/#import) run on it;
+the guide [PowerPoint in and out](/guides/powerpoint/) describes what maps and what a round trip
+keeps. Use the package directly when a tool of your own needs the same files: a script that
+exports many decks, a check that reads a `.pptx`, or a host that imports files on its own.
+
+```bash
+liebstoeckel install @liebstoeckel/pptx   # or: bun add @liebstoeckel/pptx
+```
+
+It runs under Bun (raw TypeScript, like every liebstoeckel package) and never starts a browser
+itself: where a slide has to be drawn, the caller hands in a renderer.
+
+| Import | What it holds |
+| --- | --- |
+| `@liebstoeckel/pptx` | the deck model both directions share, its ids, and `writePptx` |
+| `@liebstoeckel/pptx/read` | `readPptx`, the one way into a file, and the limits it reads under |
+| `@liebstoeckel/pptx/cli` | the export of a deck folder and the import into one, as the CLI runs them |
+| `@liebstoeckel/pptx/spec` | writers of deck sources: slides from layout props, the free layer as a literal |
+| `@liebstoeckel/pptx/walk` | how a slide drawn by its own code is read from the browser, for tools that measure it |
+
+## Writing and reading a file
+
+```ts
+import { writePptx, type DeckModel } from "@liebstoeckel/pptx";
+import { readPptx } from "@liebstoeckel/pptx/read";
+
+const { bytes, report } = writePptx(deck); // deck: DeckModel
+const { deck: back, report: read } = readPptx(bytes);
+```
+
+| Export | Kind | Purpose |
+| --- | --- | --- |
+| `writePptx(deck, { states? })` | fn | write a `DeckModel` as a `.pptx` from XML of its own (no template from another program); returns `{ bytes, report }`, the report listing each slide's part, layout and whether it was carried. `states` records a slide's state as given instead of computing it from the model |
+| `DeckModel`, `SlideModel`, `LayoutModel`, `BrandModel` | types | the deck as both directions see it: positions in EMU on a 1280×720 canvas, colours as brand tones, layouts as placeholders, the free layer, notes, hidden slides and sections |
+| `CANVAS_EMU`, `EMU_PER_PX`, `emuToPx`, `pxToEmu` | consts / fns | the canvas size and the unit conversions |
+| `slideId`, `itemId`, `matchSlides`, `matchItems` | fns | the id rules: a slide or an item keeps its id through edits in another program, carried four ways (shape names, slide names, slide tags and a manifest part); when they disagree, tags win over names and names over the manifest, and a copy is new |
+| `readPptx(bytes, { limits? })` | fn (`/read`) | read a file into `{ deck, report }`: the `DeckModel`, and per slide how its id was found, what was carried and why, and transitions or animations the deck does not show. Throws `PptxError` for a file it will not read |
+| `PptxError`, `TooManyShapes`, `ZipError`, `XmlError` | classes (`/read`) | the refusals: not a presentation, a document type declaration, macros or ActiveX, a slide, layout or master of more than `SHAPES_MAX` (10,000) shapes, or a zip past its limits |
+| `ZIP_LIMITS`, `ZipLimits` | const / type (`/read`) | the limits a zip is held to while it inflates: entries, size per part, total size and compression ratio. Pass smaller ones in `limits` for a service that reads untrusted files |
+
+<Aside type="note" title="A hardened reader">
+`readPptx` never follows a relationship that points outside the file, never carries the
+presentation's structure along with an element (a link to another slide stays a link to that
+slide), normalises part names, and keeps only `http`, `https` and `mailto` links. A file from
+someone else is safe to read; what the reader refuses, it refuses with a plain message.
+</Aside>
+
+## The export and the import (`/cli`)
+
+| Export | Kind | Purpose |
+| --- | --- | --- |
+| `exportPptx({ dir, out?, slides?, renderer?, slidePictures? })` | fn | export a deck folder as a `.pptx`: returns `{ file, bytes, report }`. `renderer` draws what needs a browser (carried slides, the backdrop, slides drawn by their own code); without one, a deck of layouts and free layer slides still exports. Throws `PptxExportError` with a `code` (`not_a_deck`, `no_slides`, `pptx_needs_source`, `chromium_missing`, `no_slides_matched`) and a `hint` |
+| `readInput(file)` | fn | a file's bytes, refused with a stable code when they are no `.pptx` (a `.ppt`, `.key` or `.odp`, an encrypted file) |
+| `planImport({ file, target, brand? })` | fn | the files of a new deck (`target: { kind: "new", dir, name }`) or the changes to the deck the file was exported from (`target: { kind: "update", dir }`), piece by piece, written nowhere yet. Refuses with `PptxImportError` (`conflict` when the file and the deck changed the same piece, `deck_mismatch`, `exists`, `invalid_pptx`, and more; each has a `hint`) |
+| `applyPlan(plan, dir)` | fn | write a plan under its deck folder; every path is checked to stay inside it |
+| `reportLines(report)`, `PptxReport` | fn / type | the report a CLI prints, and its JSON shape (what `export --json` and `import --json` print; see [the report](/guides/powerpoint/#the-report)) |
+
+Elements a deck cannot express are kept as XML under `.liebstoeckel/pptx/` in the deck and put
+back by the next export; the import draws them with DeckCraft's `deckcraft-cli` when it is on the
+PATH (`deckcraft: null` turns that off).
+
+## Deck sources (`/spec`)
+
+Pure and browser-safe: structured slides to TSX source, every value written as a JSON literal.
+
+| Export | Kind | Purpose |
+| --- | --- | --- |
+| `renderDeck(deck, { customBrand? })`, `renderSlide(slide, index, context)` | fns | a deck's files from a `DeckShape` (title, author, date, brand and its slides as `SlideSpec`s: title, bullets, two columns, a big number, a quote, a chart, a section, a closing slide): every slide's source plus `main.tsx`, and the registry items its charts use; or one slide's source |
+| `layerLiteral(items)`, `layerItemLine(item)` | fns | the free layer's items (text boxes, pictures, shapes) as the literal a slide's `layer` prop takes |
+| `CHART_KINDS`, `CHART_BINDINGS` | consts | the charts a slide spec can name and the registry items they bind to |
+
+## Slides drawn by their own code (`/walk`)
+
+A slide made of components, Motion or MDX leaves the export as what the browser draws: its words
+as text boxes, its boxes as shapes, and a chart or anything the format cannot hold as a picture of
+that element alone. `/walk` holds that reading (`walkSlides`, `planSlide`, `capturePage`) and its
+rules, for tools that measure or check it. `exportPptx` uses it already; a renderer you pass is
+the only browser involved.
+
+<Aside type="caution" title="Pre-1.0">
+`/walk` and the model's finer types change as the export learns more; `writePptx`, `readPptx`,
+`exportPptx`, `planImport` and `applyPlan` are the parts to build on.
+</Aside>
+
+PowerPoint is a trademark of Microsoft Corporation. This package is not affiliated with or
+endorsed by Microsoft.

@@ -270,16 +270,16 @@ import { BarChart } from "../charts/BarChart";
 />
 ```
 
-A table of plans, its header row in the accent and every other row banded:
+A table of depots, its header row in the accent and every other row banded:
 
 ```tsx
 <BulletsSlide
-  title="Plans"
-  bullets={["One price per seat"]}
+  title="Depots"
+  bullets={["Two more this year"]}
   layer={[
     {
-      id: "plans", kind: "table", x: 660, y: 200, w: 560, header: true, head: "accent", band: "accent-soft", cols: [2, 1],
-      rows: [["Plan", "Price"], ["Free", "0"], ["Pro **monthly**", { text: "9", align: "end" }], [{ text: "Team, billed yearly", span: 2 }, null]],
+      id: "depots", kind: "table", x: 660, y: 200, w: 560, header: true, head: "accent", band: "accent-soft", cols: [2, 1],
+      rows: [["Depot", "Orders"], ["Vienna", "1,240"], ["Graz **north**", { text: "860", align: "end" }], [{ text: "Linz, opening in May", span: 2 }, null]],
     },
   ]}
 />
@@ -432,6 +432,32 @@ export default function Agenda() {
   );
 }
 ```
+
+## Reveal slots
+
+`@liebstoeckel/components` also exports the context a slide's steps are counted in, so a
+component of your own can reveal parts of itself in the same steps as the slide's `<Step>`s and
+the free layer's `reveal`:
+
+| Export | Kind | Purpose |
+| --- | --- | --- |
+| `useRevealSlots(count)` | hook | claim `count` consecutive reveal slots of the slide and get how many of them are shown, `0` to `count`. Outside a deck's stepping (a thumbnail, a still, a component rendered on its own) every slot is shown |
+| `StepsContext` | context | the slide's reveal slots (`StepsApi`: `step`, `register`, `unregister`, `startOf`). The engine provides it around the active slide (its `StepsProvider`); provide one yourself only to render a component at a given step, in a test or a still |
+| `StepsApi` | type | what `StepsContext` holds |
+
+```tsx
+import { useRevealSlots } from "@liebstoeckel/components";
+
+// Each row appears on a key press of its own.
+export function Rows({ rows }: { rows: string[] }) {
+  const shown = useRevealSlots(rows.length);
+  return <ul>{rows.map((r, i) => <li key={r} style={{ opacity: i < shown ? 1 : 0 }}>{r}</li>)}</ul>;
+}
+```
+
+`useRevealState` from `@liebstoeckel/engine` (see the [Engine API](/reference/engine-api/#authoring))
+counts on the same slots and returns a state index instead, for components such as `CodeMagic`
+that move through states rather than show parts.
 
 ## Plugin UI primitives
 

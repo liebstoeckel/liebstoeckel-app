@@ -5,7 +5,7 @@ description: The monorepo packages, how a deck is built, and how live state flow
 
 import { Aside, LinkCard } from "@astrojs/starlight/components";
 
-liebstoeckel is a small Bun monorepo: reusable **engine / theme / components** packages, a **plugin** stack, **delivery** packages (live server + relay + thumbnails), an umbrella **CLI**, and `presentations/*` decks.
+liebstoeckel is a small Bun monorepo: reusable **engine / theme / components** packages, a **plugin** stack, **delivery** packages (live server + relay + thumbnails), the **PowerPoint** package, the **dev server** with its editor, an umbrella **CLI**, and `presentations/*` decks.
 
 ## Packages & layers
 
@@ -16,13 +16,16 @@ liebstoeckel is a small Bun monorepo: reusable **engine / theme / components** p
 | `engine` | brand-agnostic deck runtime: slides, steps, Magic Move, `CodeMagic`, presenter view, nav, the live/plugin layer |
 | `build` | the build core on esbuild: the single-file build (`bundleDeck`, `checkDeck`) and the dev server with hot reload |
 | `theme` | the token model + brand → CSS-variable pipeline (`defineTheme`, `themeToCss`) |
-| `components` | themed MDX element map, `Magic`, the atmospheric background |
+| `components` | themed MDX element map, the slide layouts and their free layer, `Image`, `Magic`, the atmospheric background, the reveal slots (`useRevealSlots`) |
+| `registry` | the charts and components `liebstoeckel add` copies into a deck as owned source, with the JSON index `liebstoeckel registry` reads |
 | `plugin-sdk` | `definePlugin`, the `schema`/`t` types, `pluginState`, discovery + manifest |
 | `plugin-ui` | brand-styled primitives (`Card`, `Button`, `Bar`, `Stack`, `Eyebrow`) |
 | `plugin-poll` · `plugin-qa` · `plugin-reactions` | the built-in live plugins |
 | `live-server` | LAN session: serve + Yjs `Hub` over WebSocket, presenter/viewer tokens |
 | `present-relay` | public session: opaque-sandbox deck serving; never runs deck code |
-| `thumbnails` | build-time slide capture (Playwright + `Bun.Image` → WebP) |
+| `thumbnails` | build-time slide capture (Playwright + `Bun.Image` → WebP), and the PNG and PDF export |
+| `pptx` | PowerPoint files in and out: `writePptx`, the hardened `readPptx`, the export of a deck folder and the import of a file as a new deck or as a round trip's edits (see the [PowerPoint API](/reference/pptx/)) |
+| `dev-server` | `liebstoeckel dev`: the deck with hot reload behind a shell page, the annotation sidebar an agent picks up, and the editor that writes text typed on the slide, moved parts and new items into the slide's source file |
 | `cli` | the umbrella `liebstoeckel` command |
 
 **Separation of concerns:** `engine` knows nothing about a specific look; `theme` defines looks; `components` consume theme tokens; a `presentation` wires a brand + ordered slides + plugins together.
@@ -37,7 +40,7 @@ The build core (`@liebstoeckel/build`, on [esbuild](https://esbuild.github.io)) 
 
 ![live sync sequence between presenter, relay/hub, and viewers](/diagrams/live-sync.svg)
 
-State lives in one Yjs document per session. The presenter writes the slide index and any plugin state; the `Hub` broadcasts updates; viewers apply them and re-render. A plugin's **server** part (if any) runs only on the presenting machine and writes its effects into the same doc. With a relay, the deck HTML is served from an **opaque origin** and the local machine joins as a privileged runner peer.
+State lives in one Yjs document per session. The presenter writes the slide index and any plugin state; the `Hub` broadcasts updates; viewers apply them and re-render. A plugin's **server** part (if any) runs only on the presenting machine and writes its effects into the same doc. The server acknowledges each write it applies (or says it refused one), so a plugin can tell a vote still sending from one the room has. With a relay, the deck HTML is served from an **opaque origin** and the local machine joins as a privileged runner peer.
 
 <Aside type="note" title="Two transports, one model">
 Standalone decks sync across your own windows via `BroadcastChannel`; live decks sync across devices via Yjs-over-WebSocket. The slide/step/plugin model is identical. Only the transport differs.

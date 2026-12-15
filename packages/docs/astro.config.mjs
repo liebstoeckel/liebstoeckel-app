@@ -91,7 +91,7 @@ export default defineConfig({
       sidebar: [
         {
           label: "Start here",
-          items: ["guides/what-is-liebstoeckel", "guides/installation", "guides/getting-started", "guides/your-first-deck", "guides/upgrading-to-0-4"],
+          items: ["guides/what-is-liebstoeckel", "guides/installation", "guides/getting-started", "guides/your-first-deck", "guides/upgrading-to-0-5", "guides/upgrading-to-0-4"],
         },
         {
           label: "Authoring",
@@ -125,7 +125,7 @@ export default defineConfig({
         },
         {
           label: "Reference",
-          items: ["reference/cli", "reference/engine-api", "reference/components", "reference/file-format"],
+          items: ["reference/cli", "reference/engine-api", "reference/components", "reference/pptx", "reference/file-format"],
         },
       ],
     }),
