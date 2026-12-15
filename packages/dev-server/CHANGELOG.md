@@ -2,19 +2,29 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/dev-server-v0.4.1...dev-server-v0.5.0) (2026-12-15)
 
-
-### ⚠ BREAKING CHANGES
-
-* **components:** `LAYOUT_PARTS` is no longer exported from `@liebstoeckel/components` or `@liebstoeckel/components/markup`. Use `LAYOUT_SCHEMA` and `layoutLists` instead.
-
 ### Features
 
-* **components:** remove the deprecated LAYOUT_PARTS export ([744f578](https://github.com/liebstoeckel/liebstoeckel-app/commit/744f57803845b580d110d85ce055663ad0362172))
-
+* **Hand editing** in `liebstoeckel dev` and in hosts that embed it: text typed into the slide,
+  parts dragged, resized, aligned, snapped, reordered, hidden and deleted, a free layer of text
+  boxes, pictures, shapes, lines, arrows, tables and charts on every layout and MDX slide, a new
+  slide from a gallery of layouts, a slide's layout changed, properties for the slide and the
+  selected part, the brand's palette with tints, underline and highlight, undo and redo, and a
+  keyboard shortcut reference. Every edit is written to the slide's TSX or MDX file.
+* A part the editor cannot change (a chart drawn in code, say) says why on hover and offers to
+  note it for your agent.
+* `dev --live` (cloud, coming soon): the deck id in `package.json`, a fresh clone that merges
+  from the deck checkpoint it matches, presence that names each worker.
 
 ### Bug Fixes
 
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* An undo or redo that no longer fits the file, after an outside change (an agent, an IDE
+  save, a revert), is refused instead of landing at a stale place; the editor says that undo
+  starts over for that file.
+* Typed MDX prose that starts with "import" or "export" stays prose.
+* MDX speaker notes in several paragraphs stay editable.
+* `dev --live` keeps edits made while it starts, and never syncs through a symbolic link that
+  leads out of the deck folder.
+* A test fixture is no longer packed.
 
 
 ### Dependencies

@@ -2,19 +2,33 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/components-v0.3.4...components-v0.5.0) (2026-12-15)
 
+### Breaking changes
 
-### ⚠ BREAKING CHANGES
+* **`LAYOUT_PARTS` is removed** (it was deprecated). Read a layout's part names from
+  `LAYOUT_SCHEMA` instead. Slides that use the layouts need no change.
+* **A new minor.** A deck that lists `"@liebstoeckel/components": "^0.3.4"` does not reach 0.5
+  with `bun update`; run `liebstoeckel update`, or write the new range by hand.
 
-* **components:** `LAYOUT_PARTS` is no longer exported from `@liebstoeckel/components` or `@liebstoeckel/components/markup`. Use `LAYOUT_SCHEMA` and `layoutLists` instead.
+See [Upgrading to 0.5](https://docs.liebstoeckel.app/guides/upgrading-to-0-5/).
 
 ### Features
 
-* **components:** remove the deprecated LAYOUT_PARTS export ([744f578](https://github.com/liebstoeckel/liebstoeckel-app/commit/744f57803845b580d110d85ce055663ad0362172))
-
+* **A free layer on every layout:** text boxes, pictures, shapes (block arrows, braces, words in
+  shapes, turns), lines and arrows, tables and charts, placed freely, layered behind or in front
+  of the content, showing step by step.
+* **Pictures:** the `Image` component with a zoom and a focus; `ImageSlide` keeps its caption on
+  the slide.
+* **Tables** as free layer items.
+* **Charts** from any registry chart as a free item, and any slide can become a chart slide.
+* Layout slides take marks (bold, italic, colour) in their text props and a `parts` prop for
+  what was changed by hand; a part placed freely can be put back.
+* `StepsContext` and `useRevealSlots` are exported for components that step.
+* A line separator breaks the line inside its paragraph; a chart frame sized by hand fits its
+  chart.
 
 ### Bug Fixes
 
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* Table lines no longer make rows taller, and cells anchor top to bottom both ways.
 
 ## [0.3.4](https://github.com/liebstoeckel/liebstoeckel-app/compare/components-v0.3.3...components-v0.3.4) (2026-08-31)
 

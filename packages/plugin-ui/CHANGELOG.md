@@ -2,10 +2,10 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/plugin-ui-v0.4.0...plugin-ui-v0.5.0) (2026-12-15)
 
+### Features
 
-### Bug Fixes
-
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* `DeliveryNote`: a short line saying where the viewer's last write stands (sending,
+  received, offline), announced politely to screen readers.
 
 
 ### Dependencies

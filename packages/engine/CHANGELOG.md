@@ -2,10 +2,26 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/engine-v0.4.1...engine-v0.5.0) (2026-12-15)
 
+### Features
+
+* **Live write acknowledgements.** The live client follows each write to the relay or the live
+  server (protocol 4) and reports it as sending, received or offline; unacknowledged writes go
+  out again after a reconnect. Plugins get it as the `delivery` prop.
+* **Skip a slide when presenting** with `{ slide, skip: true }`: it stays in the deck and its
+  overview.
+* Free layer items can show step by step.
+* A built deck holds each picture once.
+* Adding or removing `#presenter` on an open deck switches between the presenter view and the
+  slides in place, on the same slide and step, with a live connection kept open.
 
 ### Bug Fixes
 
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* Deck shortcuts are plain keys only: a key held with Ctrl, Cmd or Alt reaches the browser
+  (Ctrl+P, Cmd+F, Alt+Left) instead of driving the deck.
+* Speaker notes written as a plain string keep their line breaks; a slide without notes says
+  "No notes for this slide."
+
+See [Upgrading to 0.5](https://docs.liebstoeckel.app/guides/upgrading-to-0-5/).
 
 
 ### Dependencies

@@ -2,10 +2,15 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/thumbnails-v0.4.1...thumbnails-v0.5.0) (2026-12-15)
 
+### Features
 
-### Bug Fixes
+* `export --format pptx` (handed to `@liebstoeckel/pptx`), and JSON output for every export
+  format; usage errors exit with `2`.
+* A frozen clock (CSS and Web Animations included) and a slide visit, so slides drawn by code
+  are captured at their end state for the PowerPoint export.
 
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+See [Upgrading to 0.5](https://docs.liebstoeckel.app/guides/upgrading-to-0-5/) for the
+export changes.
 
 
 ### Dependencies

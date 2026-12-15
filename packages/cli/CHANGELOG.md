@@ -2,10 +2,75 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/cli-v0.4.1...cli-v0.5.0) (2026-12-15)
 
+### Breaking changes
+
+* **`export` speaks JSON like the other commands** when piped or with `--json`: one document on
+  stdout, errors with a `code` and a `hint`; `--no-json` keeps the prose. Usage errors now exit
+  with `2` instead of `1`. `export -o deck.pptx` writes a PowerPoint file (the format follows the
+  extension: `.pdf`, `.pptx`, else PNG); before, it wrote PNGs into a folder of that name.
+* **The CLI's pinned Bun is 1.4.5** (it fixes a use-after-free in HTTP/3 header decoding). The
+  default builds come with the CLI; a variant installed next to it (musl, baseline) has to be
+  installed again at 1.4.5.
+* **The stored sign-in goes only to the server it was made for.** Every command that sends it
+  checks the destination first; a different server, named by `--api`, a deck's `package.json`
+  or a copied `.liebstoeckel/sync.json`, is refused with `server_mismatch` before anything is
+  sent. `login --api` refuses plain `http` except on `localhost`, `127.0.0.1` and `[::1]`
+  (`insecure_server`). This only matters against a control plane of your own; the hosted
+  service is not open yet.
+* **`@liebstoeckel/components` moves to a new minor.** A deck that lists it as `^0.3.4` does not
+  reach it with `bun update`; `liebstoeckel update` moves it with the rest.
+
+See [Upgrading to 0.5](https://docs.liebstoeckel.app/guides/upgrading-to-0-5/) for each of
+them.
+
+### Features
+
+* **Hand editing in `liebstoeckel dev`.** Type into a slide, drag and resize its parts, add text
+  boxes, pictures, shapes, lines, tables and charts, start a slide from a gallery of layouts or
+  change a slide's layout, format text with the brand's palette. Every edit is written to the
+  slide's own file, TSX or MDX, so the source stays the deck
+  ([Dev mode](https://docs.liebstoeckel.app/guides/dev-mode/)).
+* **PowerPoint export.** `liebstoeckel export -o talk.pptx` (or `--format pptx`) writes an
+  editable file: the brand as the master, each layout as a slide layout with named
+  placeholders, text, lists, tables, charts and pictures as native elements, steps as on-click
+  builds, transitions; slides drawn by their own code are walked into native text, shapes and
+  pictures (`--slide-pictures` keeps them as one picture each).
+* **PowerPoint import.** `liebstoeckel import talk.pptx` turns a presentation into a deck, a
+  slide file per slide, with its layouts, pictures, charts, tables and brand; importing a file
+  you exported back into its deck (`--dir <deck>`) brings the edits made in PowerPoint into the
+  slide files, also on slides drawn by code. `--dry` lists what it would add, change and
+  remove. See [PowerPoint in and out](https://docs.liebstoeckel.app/guides/powerpoint/).
+* **Pictures.** `liebstoeckel image add <file>` takes a picture into the deck (the type read
+  from its bytes, turned upright, capped in size, with location, time and camera data
+  dropped), and the `Image` component and Markdown images show it; the built file holds each
+  picture once.
+* **`attach` and `dev --live` (cloud, coming soon).** `liebstoeckel attach <deck id>` clones a
+  cloud deck into a folder, or continues in the folder that has it, and runs `dev --live` there.
+  The deck id is kept in the deck's `package.json` and read first by `push`, `pull`, `sync` and
+  `dev --live`; `dev --live --org` picks the workspace, and a linked deck is found in any of
+  yours.
+* **`liebstoeckel install`** installs a deck's dependencies, or adds packages, with the CLI's own
+  Bun and without running install scripts. It came with 0.4.0 and is listed here for the first
+  time.
+* **Agents are recognised.** The CLI tells whether a person or an agent (Claude Code, Codex,
+  Cursor, Gemini CLI, or one named by `AI_AGENT`) runs it; `--as "<name>"` or
+  `LIEBSTOECKEL_AGENT` names one that sets nothing, `--as person` forces a person, and
+  `liebstoeckel doctor` shows the result.
+* **`update` links every upgrade page the move crosses**, 0.4 and 0.5 in order.
+* **Skip a slide when presenting** with `{ slide, skip: true }` in the deck's list.
+* The agent skill covers hand editing, the free layer and the PowerPoint commands.
 
 ### Bug Fixes
 
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* `dev --live` keeps edits made in the cloud deck while it starts (before, the folder's older
+  copy could undo them and delete a slide added meanwhile).
+* `dev --live`, `pull` and picture uploads never read, write or delete through a symbolic link;
+  such a file is skipped with a notice.
+* `add` and `new` check the stored sign-in like every other command before reading from a
+  workspace.
+* The CLI declares `@liebstoeckel/components`, which `import` resolves; under a strict install
+  layout (pnpm with `hoist=false`, Bun's isolated installs) importing a file with charts failed
+  with "Cannot find module".
 
 
 ### Dependencies

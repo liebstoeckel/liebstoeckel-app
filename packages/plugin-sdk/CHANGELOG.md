@@ -2,10 +2,11 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/plugin-sdk-v0.4.0...plugin-sdk-v0.5.0) (2026-12-15)
 
+### Features
 
-### Bug Fixes
-
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* **The `delivery` prop.** A plugin learns where its latest write stands: sending, received
+  (the relay or live server has applied it) or offline. Optional; on an older server a
+  connected socket counts as received.
 
 ## [0.4.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/plugin-sdk-v0.3.4...plugin-sdk-v0.4.0) (2026-10-22)
 

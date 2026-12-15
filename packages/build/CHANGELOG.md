@@ -2,10 +2,26 @@
 
 ## [0.5.0](https://github.com/liebstoeckel/liebstoeckel-app/compare/build-v0.4.1...build-v0.5.0) (2026-12-15)
 
+### Features
+
+* **Pictures:** `Image` and Markdown images in decks, and `@liebstoeckel/build/image`, which
+  prepares a picture for a deck the way `image add` does; a picture replaced under the same
+  name shows at once.
+* `buildDeckWith` builds a deck in memory with some files read as other text, and a stamped
+  page in memory; MDX files report their text spans. Hand editing and the PowerPoint commands
+  build on these.
+* The dev core as a browser entry, with stylesheets in a lane of their own, and a slide map for
+  hosts.
+* `liebstoeckel dev` keeps the selected part on its file and current stylesheets and problems
+  after every edit.
 
 ### Bug Fixes
 
-* every package declares the Bun it is built and tested on ([8f03f19](https://github.com/liebstoeckel/liebstoeckel-app/commit/8f03f1985d6158b3d8fcd7ec21511363d1fc6b97))
+* The dev core with esbuild-wasm works on a Windows host (it was given `C:\` as its working
+  directory, which the wasm build refuses).
+* Built decks that use `import.meta.hot` keep their line numbers.
+* A removed module's importers name the missing import.
+* A dependency prebuild can leave named specifiers to another import map.
 
 
 ### Dependencies
