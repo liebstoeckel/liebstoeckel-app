@@ -106,6 +106,11 @@ npm install -g @liebstoeckel/cli @oven/bun-linux-x64-musl@1.4.5
 
 See [Installing the CLI](/guides/installation/#alpine-old-cpus-and-other-variants).
 
+The other `@liebstoeckel/*` packages now declare Bun 1.4 or newer as well (`engines.bun`), as
+the CLI has since 0.4: they are built and tested on Bun 1.4 only. This matters only where you
+run them on a Bun of your own, outside the CLI; check with `bun --version` and move with
+`bun upgrade`.
+
 ## Signing in to a control plane
 
 This only concerns you if you run the cloud commands against a deployment of your own

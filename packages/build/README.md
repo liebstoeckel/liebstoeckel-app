@@ -14,7 +14,7 @@ Most people drive it through `liebstoeckel build` and `liebstoeckel dev` in [@li
 bun add @liebstoeckel/build
 ```
 
-> Bun-native. It ships raw TypeScript and runs under **Bun ≥ 1.3**; bundling is done by [esbuild](https://esbuild.github.io), which comes with it.
+> Bun-native. It ships raw TypeScript and runs under **Bun ≥ 1.4**; bundling is done by [esbuild](https://esbuild.github.io), which comes with it.
 
 ## Usage
 

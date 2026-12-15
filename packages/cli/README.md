@@ -18,7 +18,8 @@ npx @liebstoeckel/cli <command>    # or: bunx @liebstoeckel/cli <command>
 
 > Needs **Node.js 18+** (or any Bun) to start. The CLI runs on its own Bun, one exact version
 > installed from npm with it (Oven's `@oven/bun-<platform>` packages), never on a `bun` you
-> have installed. `liebstoeckel --version` shows which one runs.
+> have installed. `liebstoeckel --version` shows which one runs. The other `@liebstoeckel/*`
+> packages, when you run them yourself without the CLI, need Bun 1.4 or newer.
 
 ## Commands
 

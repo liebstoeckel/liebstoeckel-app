@@ -15,7 +15,7 @@ bun add @liebstoeckel/engine
 bun add react react-dom yjs   # peers you provide
 ```
 
-> Bun-native. It ships raw TypeScript and runs under **Bun ≥ 1.3**.
+> Bun-native. It ships raw TypeScript and runs under **Bun ≥ 1.4**.
 
 ## Usage
 
