@@ -69,6 +69,11 @@ describe("docProblem", () => {
     const extra = new Y.Doc();
     extra.getMap("other");
     expect(docProblem(extra)).toContain("unexpected shared type");
+    // The server's record of what is published is a known part of the document.
+    const published = new Y.Doc();
+    setFile(published, "slides/a.mdx", "x");
+    published.getMap("publish").set("published", { version: 1 });
+    expect(docProblem(published)).toBeNull();
   });
 });
 

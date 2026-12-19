@@ -1,7 +1,9 @@
 // The live document of a deck: its source files as Y.Text under `files`, the
 // images it uses under `assets` (one small record per image; the bytes live in
-// the sync service's store, by content hash), and the server's checkpoint
-// records under `checkpoints`. Browser-safe.
+// the sync service's store, by content hash), the server's checkpoint records
+// under `checkpoints`, and, on a hosted deck, the server's record of what is
+// published under `publish` (a map only the server writes; this package never
+// reads it). Browser-safe.
 
 import * as Y from "yjs";
 import { textEdits } from "./diff.ts";
@@ -151,12 +153,13 @@ export function readTree(doc: Y.Doc): FileTree {
 }
 
 /** Why a live document is not an acceptable deck, or null. Checks what a
- *  participant could put there: unknown top-level types, file entries that
+ *  participant could put there: unknown top-level types (`publish` is known: the
+ *  server writes it and refuses any participant's change to it on its own), file entries that
  *  are not text or not safe source paths, and sizes over the caps (counted in
  *  UTF-16 units, which bounds the bytes closely enough and stays cheap). */
 export function docProblem(doc: Y.Doc): string | null {
   for (const name of doc.share.keys()) {
-    if (name !== "files" && name !== "checkpoints" && name !== "assets") return `unexpected shared type: ${name}`;
+    if (name !== "files" && name !== "checkpoints" && name !== "assets" && name !== "publish") return `unexpected shared type: ${name}`;
   }
   const files = filesMap(doc);
   if (files.size > MAX_FILES) return "too many files";
