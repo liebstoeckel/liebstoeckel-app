@@ -484,7 +484,7 @@ does for your audience. Members who may only view the deck open the same page, a
 
 - **Edit** (the pen) opens the workspace straight in Edit mode, which switches on as soon as
   the slide has loaded. The pen is there for the people who may manage the deck; members who
-  may only view see none. Where Edit mode cannot run (a deck our servers build, a phone), the
+  may only view see none. Where Edit mode cannot run (a browser without the preview, a phone), the
   workspace opens in Look and says why.
 - **Open deck** opens the deck's page, as your audience sees it (`/d/<id>`).
 
@@ -498,10 +498,10 @@ On the deck's own page, **Edit** opens the workspace in Edit mode as the pen doe
 slides** for members who may not edit it opens it in Look).
 
 - **The slide list** on the left shows every slide, numbered, with the slide on the stage
-  outlined. Click a slide to show it. Where the preview runs in your browser, the list draws
+  outlined. Click a slide to show it. Where the preview runs, the list draws
   the slides as they are now, each at its last step and without animation: an edit in the
   Code tab or by the assistant shows there as soon as it shows on the stage. Otherwise (the
-  deck needs our servers to build it, or you are on a phone) the list shows pictures of the
+  preview cannot run in this browser, or you are on a phone) the list shows pictures of the
   deck's current version, which follow a moment after each request to the assistant. A slide
   that draws with WebGL keeps its picture in the list.
 - **The stage** in the middle is the live preview: the deck as it is right now, on the slide
@@ -694,8 +694,8 @@ What can never apply to the selection is not shown (a picture has no text button
 that is off for now (Move up on the first bullet) shows off and says why when you hover or tab
 to it. On a narrow stage, what does not fit goes under **...** (More tools), from the end, so
 the selection's own tools are the last to go. The line under the slide says why something was
-not done, or *Saved*, and is otherwise empty. Editing by hand needs the preview in your browser, so it is off for decks our servers
-build, and on phones.
+not done, or *Saved*, and is otherwise empty. Editing by hand needs the preview, so it is off
+where the preview cannot run, and on phones.
 
 ![Edit mode: the toolbar above the slide while words of a bullet are selected: Bold pressed, the size 20, then the bullet's alignment, Hide and Reset](../../../assets/editing/toolbar.png)
 
@@ -1471,19 +1471,28 @@ are still saved: the chat says why and offers to update the page again or to ask
 fix it.
 
 **The preview.** On the workspace's stage the deck runs as you edit it, on the slide and step
-you are on. For a deck that uses only the packages liebstoeckel
-provides (the engine, the components, the plugins, React, Motion, the visx charts and the four
-bundled fonts), the preview is built in your own browser: an edit shows in a fraction of a
-second, without a reload. This needs WebAssembly. Where it is turned off, as in Apple's Lockdown
-Mode or a company policy, or where it starts too slowly, as in Microsoft Edge's enhanced
-security mode, the preview is built on our side instead, and edits take a few seconds to show.
-A deck that declares packages of its own in its `package.json` (a library from the hosted
-package list, a brand font from the catalog beyond the four bundled ones) is built in your
-browser too, once its packages are prepared on our side. The first time a combination of
-packages is used this can take up to a minute, and the preview says *Preparing* with the
-package names meanwhile; after that the same packages are ready at once, also for other decks.
-If they cannot be prepared, the preview is built on our side instead. Packages keep the
-versions they were first resolved to until the deck's `package.json` changes them.
+you are on. The preview is always built in your own browser: an edit shows in a fraction of a
+second, without a reload, and no deck code runs on our side for it. A deck that uses only the
+packages liebstoeckel provides (the engine, the components, the plugins, React, Motion, the
+visx charts and the four bundled fonts) starts at once. A deck that declares packages of its own
+in its `package.json` (a library from the hosted package list, a brand font from the catalog
+beyond the four bundled ones) starts once its packages are prepared on our side. The first time
+a combination of packages is used this can take up to a minute, and the preview says
+*Preparing* with the package names meanwhile (after a minute, that it is taking longer than
+usual; the preview still starts by itself); after that the same packages are ready at once, also
+for other decks. If they cannot be prepared, the preview says so in its place: try again in a few
+minutes, or remove the package from `package.json`. Packages keep the versions they were first
+resolved to until the deck's `package.json` changes them.
+
+**Without WebAssembly there is no preview.** Building the deck in your browser needs
+WebAssembly. Where it is turned off, as in Apple's Lockdown Mode on an iPhone, iPad or Mac, a
+company policy or a browser flag, or where the preview does not start in time (Microsoft Edge's
+enhanced security mode can slow it that much), the stage shows no deck: it says why, in place of
+the preview, with what to do. Open the deck in another browser (a current Chrome, Edge, Firefox
+or Safari), turn off Lockdown Mode for the site, or choose **Try again**. If the preview was
+updated since you opened the page, it asks you to reload the page instead. Your edits are saved
+either way, and the assistant, the Code tab, presenting and share links work as before; editing
+by hand and the live slide list need the preview.
 Build errors are listed under the preview; the deck stays on screen in its last working state
 until the error is fixed. A deck the hosted preview cannot build at all (a package that is not
 on the hosted list, a build-time macro, a `tsconfig.json` that maps import paths) shows why in
