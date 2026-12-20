@@ -58,7 +58,7 @@ The deck appears in your dashboard immediately.
 A deck built without thumbnails (on a machine without Chromium, for example) still gets
 them: the cloud captures the slides after the upload, and the cover shows up in the
 dashboard a few seconds later, marked *Preparing cover* until then. The same happens for
-decks written with the assistant or edited in the dashboard. The captured thumbnails are
+decks published from the dashboard (see [Publishing](#publishing)). The captured thumbnails are
 embedded into the stored deck, so its presenter overview has them too. A new version
 keeps showing the previous cover until its own is ready. Captures are free, but they add
 their images to the deck's stored size.
@@ -260,7 +260,7 @@ so you can bookmark or share a link to it. From there:
 ## Open a deck
 
 **Open deck** shows a deck the way your audience sees it, at `/d/<id>` (an older version at
-`/d/<id>?v=N`), under a slim bar with the way back to the deck's page and **Presenter view**.
+`/d/<id>?v=N`), under a slim bar with the way back to the deck in the dashboard and **Presenter view**.
 
 The deck runs in a sandbox of its own, because it is code its author wrote and the person
 opening it is often someone else. It is loaded from the same separate domain as share links,
@@ -302,10 +302,10 @@ plan. Live sessions follow the same rule.
 
 Turn any hosted deck into a **live, interactive session** straight from the browser, with
 no CLI and no local runtime. Use a deck's **Present** action, or **Start live session** on
-the deck's own page:
+the deck's details page:
 
 - A **presenter view** opens (you drive the slides), and the session's **join card**
-  appears on the deck's page: a QR code of the audience link, the link itself with its
+  appears on the deck's details page: a QR code of the audience link, the link itself with its
   10-character code set large (for example `app.liebstoeckel.app/live/k7m2x9qp4r`), a copy
   button, and how many people are watching right now (with the peak once some have left).
   At your plan's audience cap the card says the session is full. Your audience opens the
@@ -331,7 +331,7 @@ drive navigation or tamper with results.
 **Free** gives you a real, usable live session with a capped audience and duration, and
 **results aren't kept** once the session ends. **Pro / Team** raise the limits, drop the
 audience watermark, and **persist results**: open a past session under **Present live** on
-the deck's page to see decoded poll tallies, the Q&A backlog, and reaction totals. Each past
+the deck's details page to see decoded poll tallies, the Q&A backlog, and reaction totals. Each past
 session also shows its **peak audience**, the most people connected at once.
 
 ### How long a session runs
@@ -344,7 +344,7 @@ Each plan sets how many people can join a session at once and how long it runs:
 | Pro | 500 | 8 hours |
 | Team | 1,000 | 24 hours |
 
-The length counts from the moment you start the session, and the deck's page shows when a
+The length counts from the moment you start the session, and the deck's details page shows when a
 running session ends (for example *ends 18:30*, or *ends tomorrow 09:30*). When the time is
 up, the session ends by itself, just as if you had pressed **End session**: the audience
 sees *The talk has ended*, the presenter view shows **Talk ended**, and on Pro and Team the
@@ -364,7 +364,7 @@ can hold is whatever a participant writes into a question.
 - **Free**: results aren't kept. They are deleted shortly after the session's time limit
   runs out.
 - **Pro / Team**: results are saved for **365 days** after the session ends. Each past
-  session on the deck's page shows the date it is saved until.
+  session on the deck's details page shows the date it is saved until.
 - **After a paid plan ends**: however it ends, saved results are
   **kept for 30 more days** and stay readable and exportable, even though the workspace is on
   Free by then. Subscribe again within those 30 days and nothing is lost; after them the free
@@ -457,7 +457,10 @@ A deck has a **stable identity** across re-pushes. `push` keys a deck by its fol
 (or `--name`), so editing and pushing again **updates the same deck at the same URL**;
 the share link and view counts carry over. `--new` starts a separate deck.
 
-- **Free** keeps the **latest** version (a re-push replaces it; the URL and stats are
+Each upload with `push` stores a version, and so does each **Publish** in the deck workspace
+(see [Publishing](#publishing)): the version viewers see is the deck's current one.
+
+- **Free** keeps the **latest** version (a re-push or a Publish replaces it; the URL and stats are
   preserved).
 - **Pro / Team** keep **full version history** with one-click **rollback**: open a deck's
   **Versions** panel to see every version, preview one (`/d/:id?v=N`), or make an older
@@ -486,15 +489,16 @@ does for your audience. Members who may only view the deck open the same page, a
   the slide has loaded. The pen is there for the people who may manage the deck; members who
   may only view see none. Where Edit mode cannot run (a browser without the preview, a phone), the
   workspace opens in Look and says why.
-- **Open deck** opens the deck's page, as your audience sees it (`/d/<id>`).
+- **Open deck** opens the deck as viewers see it (`/d/<id>`): the version last published.
+  A deck that was never published has no **Open deck** yet.
 
 ![A deck tile in the dashboard: the cover, the title, and the quiet icons under it, the pen (Edit) and Open deck first](../../../assets/editing/deck-tile.png)
 
 A deck pushed without its sources (a built `.html` only) has no workspace: a click on it opens
-its page, and its pen shows dimmed. Point at it, focus it or tap it and it says why: the deck
+it as viewers see it, and its pen shows dimmed. Point at it, focus it or tap it and it says why: the deck
 was published without its source files, so it can't be edited here until you push it once with
 `liebstoeckel push --source` from the deck's folder (see [Live source editing](#live-source-editing)).
-On the deck's own page, **Edit** opens the workspace in Edit mode as the pen does (**View
+On the deck's details page, **Edit** opens the workspace in Edit mode as the pen does (**View
 slides** for members who may not edit it opens it in Look).
 
 - **The slide list** on the left shows every slide, numbered, with the slide on the stage
@@ -502,7 +506,7 @@ slides** for members who may not edit it opens it in Look).
   the slides as they are now, each at its last step and without animation: an edit in the
   Code tab or by the assistant shows there as soon as it shows on the stage. Otherwise (the
   preview cannot run in this browser, or you are on a phone) the list shows pictures of the
-  deck's current version, which follow a moment after each request to the assistant. A slide
+  published version, which follow a moment after each Publish. A slide
   that draws with WebGL keeps its picture in the list.
 - **The stage** in the middle is the live preview: the deck as it is right now, on the slide
   and step you are on, with previous and next under it.
@@ -518,7 +522,7 @@ slides** for members who may not edit it opens it in Look).
   *Changed a part used on slides 3 and 7* (a component several slides share; hover for the
   file), *Added slide 8*, *Removed slide 5*. Its reply ends with small pictures of the slides
   it changed (up to four, then *and N more*); click one to show that slide. The pictures appear
-  once the new version is captured, the slide's title until then.
+  once the changes are published and captured, the slide's title until then.
 - **A whole deck from the first request.** Ask for a deck (a topic, an occasion, an attached
   document) and the assistant writes all of it: usually 5 to 10 slides, 8 to 14 from a
   document, or the number you name. When it stops at the title slide, it carries on in a
@@ -566,7 +570,7 @@ slides** for members who may not edit it opens it in Look).
   sizes when it was (*4.1 MB to 380 KB*). The picture is stored as a smaller copy (at most
   2560 pixels on its longest side) without what the camera wrote into the file: no place, no
   time, no camera model. It is a file of the deck from then on (`assets/counter.webp`): the
-  preview, the deck's page, an offline build and `pull` all show it, and it stays when the
+  preview, the published deck, an offline build and `pull` all show it, and it stays when the
   chat ends, while your other attached files are still deleted then. A picture you attach only
   to be read (a chart, a scan, a screenshot of a table) is not put into the deck; the assistant
   uses what it says. An iPhone photo in HEIC, an SVG drawing and a GIF cannot be attached:
@@ -591,19 +595,19 @@ slides** for members who may not edit it opens it in Look).
   hand keep their role (*accent*, *primary*, a chart colour) and take the new brand's colours;
   where the new brand has no such colour (a second accent, chart colours) they show its
   nearest one. An organization brand brings its fonts along, so the stage takes a moment to
-  load them. The deck's page changes when it is updated: **Update the page** in the notice,
-  or the next request to the assistant. Your organization's brands are listed on plans with a
+  load them. Viewers see the new brand once you publish (see [Publishing](#publishing)).
+  Your organization's brands are listed on plans with a
   shared brand (see *Shared brand* above); a deck already in a brand the list no longer offers
   keeps it, shown as *this deck's own*, and once you switch away only Undo or **Versions**
   bring it back. The control is off while the assistant works, and on a deck whose code sets
   its brand in another way (ask the assistant there). On a phone the brand is not shown.
-- **Present** opens the deck's page in a new tab. That page shows the version built after the
-  assistant's last request; **Update the page from the latest edits** builds it from your
-  edits first. Owners and admins start a live session from the same menu.
+- **Publish** and **Present** are in the header beside **Share**: Publish makes your edits the
+  version viewers see, Present opens that version in a new tab, and owners and admins start a
+  live session from the same menu. See [Publishing](#publishing).
 - **On a phone** the page has two tabs, **Slides** and **Assistant**: the stage with the
   slides as a strip under it, and the chat.
 - **Viewers** (members who may not edit this deck) see the slides as pictures and the list
-  of versions, without the chat, the code or Restore.
+  of versions, without the chat, the code, Restore or Publish.
 
 The links of the former pages still work: `/decks/<id>/assistant` opens the workspace on the
 Assistant tab, `/decks/<id>/source` on the Code tab. `?slide=3` opens it on slide 3, and
@@ -658,6 +662,65 @@ which one the CLI sees. Details in the
 [CLI reference](/reference/cli/#who-runs-the-cli-a-person-or-an-agent). The marker is a hint
 for the others, not a permission: what a folder may do depends on the account signed in,
 whoever runs it.
+
+### Publishing
+
+What you change in the workspace is a **draft** shared by everyone who edits the deck: every
+edit is saved at once, and the others see it on their stage. Viewers see something else: the
+**published version**. Share links, `/d/<id>`, live sessions and the cover in your deck list
+all show that version, and it changes only when someone presses **Publish**.
+
+**Publish** sits in the workspace header beside **Share** and **Present**. It saves the pending
+edits as a version, builds the deck and stores it as the version viewers see; the button shows
+the steps (*Saving a version*, *Building*) and then *Published*. The cover and the slide
+pictures follow a moment later. Publish changes what viewers see, not who can see it: that stays
+as set in **Share**. Point at the button for the version viewers see now. While there is
+something to publish the button stands out; when viewers already see the latest edits it stays
+quiet, and still publishes again (useful after a change to your organization's brand).
+
+**The status line** under the deck's name says where things stand, before the save state:
+
+- *Published* (*Published v3* on Pro and Team): viewers see the latest edits. A version
+  uploaded with `liebstoeckel push` or from an AI app counts as published too, and says so
+  (*Published v4 from the command line*).
+- *Unpublished changes since 14:02 (you, Dana)*: the draft differs from what viewers see, since
+  when and whose edits.
+- *Publishing: Building...* while a Publish runs, for everyone in the workspace.
+- *Not published: slide 3 does not build*: the last Publish stored nothing. Viewers still see the
+  version before; the deck's own build problems are in the assistant's chat.
+- *Not published yet*: nobody has published this deck. Its first request to the assistant
+  publishes it (below); a deck you write by hand you publish yourself.
+
+**Who can publish.** Anyone who may edit the deck. Publish takes the whole draft, everyone's
+edits, so when others are working on the deck it names them first (*Dana is editing slide 4.
+Publish anyway?*) with **Not now** and **Publish anyway**. If someone else published or pushed
+a version while yours was building, yours stores nothing and the status line says so: look at
+the deck, then publish again.
+
+**Versions per plan.** On Pro and Team each Publish stores a new numbered version (v1, v2 and so
+on), as a push does, and **Versions** in the workspace marks the saved versions a published one
+was built from (*Published v3, viewers see this*). On Free a Publish replaces the one version in
+place, and **Versions** marks only the saved version viewers see (*Published*). See
+[Versions](#versions).
+
+**Presenting.** **Present** says which version viewers see. With unpublished changes, **Open
+what viewers see** and **Start a live session** first ask: **Publish and present** publishes
+your changes, then opens the deck or starts the session, and **Present the published version
+(11:40)** presents what viewers already see. After a failed build only the second is offered.
+A live session that runs keeps the version it started with: a Publish never changes it. A deck
+that was never published has nothing to present yet: publish it first.
+
+**The assistant.** A request that changes a published deck ends with *Publish these changes?*
+and a **Publish** button in the chat: the changes are in the workspace for everyone editing, and
+viewers see them once you publish. After a Publish the chat says *Published v4*; when the build
+fails it shows why, with **Ask the assistant to fix it** and **Publish again**. The one exception
+is a new deck: the first request that writes it publishes it at once (*Published. This new deck
+was published right away...*), so it has a cover and a link that works from the start.
+
+**In your deck list** a deck with unpublished changes carries *Unpublished changes* on its cover
+(and in the list view), since the cover still shows the published version; a deck nobody has
+published says *Not published*. Changes count once they are saved as a version, which happens
+on its own a few seconds after you stop typing.
 
 ## Editing by hand
 
@@ -1224,8 +1287,8 @@ placeholder words selected, so you type over them; the other placeholder words (
 caption) are there to be replaced the same way, and bullets and figures are added and removed
 as on any slide. In Edit mode, words that still say what the layout started them with ("Title",
 "First point", "New figure") show dimmed with a dashed underline; in Look mode and on the
-deck's page they look as they will for the audience. **Present** names the slides that still
-hold such words ("Slide 7 still says "First point"") before it opens the deck's page or starts
+published deck they look as they will for the audience. **Present** names the slides that still
+hold such words ("Slide 7 still says "First point"") before it opens the deck or starts
 a live session, with **Go to slide** and **Present anyway**; skipped slides are left out. A
 deck with no slide yet, or none its main file names plainly, shows **Add a slide** in the list,
 which adds the new slide first. On a narrow window the strip of slides above the stage has a
@@ -1465,10 +1528,11 @@ progress list says *Checked in your browser*, and the assistant also learns how 
 for example text running off a slide. With no preview open, or one that does not answer within
 about half a minute, the deck is built on our side instead (*Checked on our side*), and the
 assistant cannot see the slides. A teammate's open preview can answer with build results, never
-with what their screen shows. When the assistant is done, the deck is built once more on our side
-for its page, the version share links and the deck list show. If that build fails, your changes
-are still saved: the chat says why and offers to update the page again or to ask the assistant to
-fix it.
+with what their screen shows. On a deck that was never published, the first request that writes
+it ends with one more build on our side, stored as the version viewers see; after that, a request
+ends with the offer to publish its changes (see [Publishing](#publishing)). If a build for a
+Publish fails, your changes are still saved: the chat says why and offers to publish again or to
+ask the assistant to fix it.
 
 **The preview.** On the workspace's stage the deck runs as you edit it, on the slide and step
 you are on. The preview is always built in your own browser: an edit shows in a fraction of a
@@ -1534,7 +1598,8 @@ environment variables, not in slides.
 
 **History.** Edits turn into checkpoints on their own (after a short pause, after each
 request to the assistant, and on **Save version**), credited to whoever edited. The
-workspace's **Versions** tab lists them, newest first, with who and when. **Restore** brings
+workspace's **Versions** tab lists them, newest first, with who and when, and marks the ones a
+published version was built from. **Restore** brings
 an older one back for everyone editing: the edits since the last checkpoint are saved first,
 then the files go back to that version, and the restore is saved as a new version
 (*Restored the version of today, 14:02*), so nothing after it is lost and you can restore the
