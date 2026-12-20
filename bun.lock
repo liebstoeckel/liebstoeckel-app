@@ -528,6 +528,7 @@
         "@astrojs/sitemap": "^3.7.0",
         "@fontsource-variable/jetbrains-mono": "^5.2.8",
         "@fontsource-variable/schibsted-grotesk": "^5.2.8",
+        "@liebstoeckel/control-core": "workspace:*",
         "@liebstoeckel/corporate-design": "workspace:*",
         "astro": "7.4.7",
         "sharp": "0.35.5",
@@ -537,6 +538,7 @@
       "name": "@liebstoeckel/landing-dist",
       "version": "0.0.0",
       "dependencies": {
+        "@liebstoeckel/control-core": "workspace:*",
         "@liebstoeckel/landing": "workspace:*",
       },
     },
