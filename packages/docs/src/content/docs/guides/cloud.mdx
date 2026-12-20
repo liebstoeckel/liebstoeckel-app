@@ -36,8 +36,12 @@ liebstoeckel login --api https://<your-control-plane-host>
 
 The token is stored in `~/.config/liebstoeckel/credentials.json` (mode `600`).
 
-A new account accepts the terms of service once, in the dashboard, before it can create
-or change anything. Until then, reading works (`decks`, `orgs`, `pull`), but `push`,
+A new account accepts the terms of service ([AGB](https://liebstoeckel.app/agb/)) once, in
+the dashboard, before it can create or change anything. The service is for people aged 16
+and over; under 18, only with a parent's consent. The footer of every dashboard page, the
+sign-in page included, links the terms, the refund policy, the privacy policy, the data
+processing agreement (AVV), the list of subprocessors and the Impressum, and, where billing
+runs, the page to cancel a plan without signing in. Until then, reading works (`decks`, `orgs`, `pull`), but `push`,
 moves, deletes and every other change are refused with the code `terms_not_accepted`
 and a link to the dashboard: open it, sign in with the same email, accept, and run the
 command again. `dev --live` follows the live deck read-only until then.
