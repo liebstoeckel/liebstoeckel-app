@@ -538,7 +538,6 @@
       "name": "@liebstoeckel/landing-dist",
       "version": "0.0.0",
       "dependencies": {
-        "@liebstoeckel/control-core": "workspace:*",
         "@liebstoeckel/landing": "workspace:*",
       },
     },
