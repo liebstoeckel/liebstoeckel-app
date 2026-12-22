@@ -210,20 +210,23 @@ date.
 
 - **Adding** needs a recent sign-in in your browser, and we email you when a passkey is added.
   If you already have one, choose **Confirm with a passkey** while adding: then the new one can
-  confirm changes right away. An account can have up to 10 passkeys.
-- **Removing a new passkey** that can't confirm changes yet takes effect right away, without
-  confirming anything. It needs a sign-in in the last 24 hours, and we email you that the passkey
-  was removed. After more than 20 of these in one day, the next ones wait 7 days as described below.
+  confirm changes right away. An account can have up to 10 passkeys, and up to 10 can be added
+  without confirming in 24 hours. After that, you can still add one by confirming with a passkey.
+- **Removing a new passkey** that can't confirm changes yet always takes effect right away,
+  without confirming anything. It needs a sign-in in the last 24 hours, and we email you that the
+  passkey was removed.
 - **Removing a passkey that confirms changes** takes effect right away when you confirm with a
   passkey, either the one you remove or another. If you have none at hand, choose **Remove in 7 days**: we email you at once
   with a link to stop it, every page of the dashboard shows the date, and you can keep the
   passkey on the account page until then. If the removal is stopped, we email you that too. After many such emails in one day, the next follows within a day, and
   the 7 days count from it.
 
-If you see a removal you didn't ask for, choose **Keep it**, then **Sign out everywhere**, and
-make sure your email account is safe. If we email you that a passkey was removed and it wasn't you,
-choose **Sign out everywhere**, make sure your email account is safe, then sign in and add a passkey
-again.
+**Someone else in your account?** First remove every passkey you don't know, then choose **Sign out
+everywhere**. The order matters: a passkey that is still there can sign in again, and removing one
+doesn't sign out the browsers it was used in. Then make sure your email account is safe.
+
+If you see a removal you didn't ask for, choose **Keep it** before you do that. If we email you that
+a passkey was removed and it wasn't you, sign in afterwards and add a passkey again.
 
 ### Sign-in emails and protection
 
@@ -231,8 +234,8 @@ We email you, from the same address as your sign-in codes, when:
 
 - your account is signed in to from a browser or device it hasn't used in the last 90
   days (the first `liebstoeckel login` on a machine counts as one). The mail names the
-  browser and platform and the time in UTC. If it wasn't you, open **Account** and choose
-  **Sign out everywhere**.
+  browser and platform and the time in UTC. If it wasn't you, open **Account**, remove any
+  passkey you don't know, then choose **Sign out everywhere**.
 - a passkey is added, a new one is removed without confirming with a passkey, someone asks to
   remove another one that way, or such a removal is stopped.
 - your email address was changed, or a change was undone.
