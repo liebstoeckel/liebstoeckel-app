@@ -142,13 +142,32 @@ Open **Account** from the menu behind your avatar (top right; on a phone, the â‹
 
 - **Passkeys:** add a passkey to sign in with your fingerprint, face or device PIN
   instead of an emailed code, and remove the ones you no longer use. Sign-in codes keep
-  working either way. Adding a passkey needs a recent sign-in, and we email you when one
-  is added. On the sign-in page, choose **Sign in with a passkey**.
+  working either way. On the sign-in page, choose **Sign in with a passkey**. More in
+  [Adding and removing passkeys](#adding-and-removing-passkeys).
 - **Where you're signed in:** every browser and CLI session of your account. Sign out
   one of them, or choose **Sign out everywhere**, which also signs out this browser and
   the CLI and disconnects connected assistants (they ask you to connect again).
 - **Recent activity:** sign-ins (with browser and platform), sign-ins from a new device,
-  warnings about wrong codes, signing out everywhere and new passkeys, kept for 90 days.
+  warnings about wrong codes, signing out everywhere, and passkeys added, removed or going
+  to be removed, kept for 90 days.
+
+### Adding and removing passkeys
+
+A passkey signs you in, and it can also confirm that it's really you when you change how you
+sign in. So that nobody who gets into your email can quietly swap your passkeys, a new one
+signs you in at once but **confirms changes only after 7 days**. The account page shows the
+date.
+
+- **Adding** needs a recent sign-in in your browser, and we email you when a passkey is added.
+  If you already have one, choose **Confirm with a passkey** while adding: then the new one can
+  confirm changes right away.
+- **Removing** takes effect right away when you confirm with a passkey, either the one you
+  remove or another. If you have none at hand, choose **Remove in 7 days**: we email you at once
+  with a link to stop it, every page of the dashboard shows the date, and you can keep the
+  passkey on the account page until then.
+
+If you see a removal you didn't ask for, choose **Keep it**, then **Sign out everywhere**, and
+make sure your email account is safe.
 
 ### Sign-in emails and protection
 
@@ -158,11 +177,13 @@ We email you, from the same address as your sign-in codes, when:
   days (the first `liebstoeckel login` on a machine counts as one). The mail names the
   browser and platform and the time in UTC. If it wasn't you, open **Account** and choose
   **Sign out everywhere**.
+- a passkey is added, or someone asks to remove one without confirming with a passkey.
 - several wrong sign-in codes are entered for your address within an hour. Nobody can
   sign in without a code sent to you or one of your passkeys, so this needs no action if
   it was you.
 
-These emails never ask you to click through to sign in or to enter a code.
+These emails never ask you to enter a code. The link in the one about removing a passkey only
+stops that removal; it doesn't sign you in.
 
 The sign-in page runs a short, invisible check in your browser before it sends a code
 (no cookies, nothing sent to anyone else). It needs a current browser; if it fails, reload
