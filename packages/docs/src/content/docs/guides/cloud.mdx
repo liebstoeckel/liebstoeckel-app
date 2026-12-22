@@ -176,6 +176,9 @@ they are, and where you pay for a workspace, your invoices go to the new address
 - **A new passkey can't confirm a change for its first 7 days**, even if it's your only one,
   unless you confirmed it with another passkey while adding it. The account page shows from which
   date you can change the address.
+- **After a new passkey was removed without confirming it**, a code to your mailbox can't confirm a
+  change for up to 7 days, in case it wasn't you who removed it. The account page shows from when it
+  can. A passkey that confirms changes still works for this right away.
 - **An invitation to a team** that was sent to your old address stays with that address. Ask for a
   new one.
 
@@ -208,14 +211,19 @@ date.
 - **Adding** needs a recent sign-in in your browser, and we email you when a passkey is added.
   If you already have one, choose **Confirm with a passkey** while adding: then the new one can
   confirm changes right away. An account can have up to 10 passkeys.
-- **Removing** takes effect right away when you confirm with a passkey, either the one you
-  remove or another. If you have none at hand, choose **Remove in 7 days**: we email you at once
+- **Removing a new passkey** that can't confirm changes yet takes effect right away, without
+  confirming anything. It needs a sign-in in the last 24 hours, and we email you that the passkey
+  was removed. After more than 20 of these in one day, the next ones wait 7 days as described below.
+- **Removing a passkey that confirms changes** takes effect right away when you confirm with a
+  passkey, either the one you remove or another. If you have none at hand, choose **Remove in 7 days**: we email you at once
   with a link to stop it, every page of the dashboard shows the date, and you can keep the
   passkey on the account page until then. If the removal is stopped, we email you that too. After many such emails in one day, the next follows within a day, and
   the 7 days count from it.
 
 If you see a removal you didn't ask for, choose **Keep it**, then **Sign out everywhere**, and
-make sure your email account is safe.
+make sure your email account is safe. If we email you that a passkey was removed and it wasn't you,
+choose **Sign out everywhere**, make sure your email account is safe, then sign in and add a passkey
+again.
 
 ### Sign-in emails and protection
 
@@ -225,8 +233,8 @@ We email you, from the same address as your sign-in codes, when:
   days (the first `liebstoeckel login` on a machine counts as one). The mail names the
   browser and platform and the time in UTC. If it wasn't you, open **Account** and choose
   **Sign out everywhere**.
-- a passkey is added, someone asks to remove one without confirming with a passkey, or such a
-  removal is stopped.
+- a passkey is added, a new one is removed without confirming with a passkey, someone asks to
+  remove another one that way, or such a removal is stopped.
 - your email address was changed, or a change was undone.
 - several wrong sign-in codes are entered for your address within an hour. Nobody can
   sign in without a code sent to you or one of your passkeys, so this needs no action if
