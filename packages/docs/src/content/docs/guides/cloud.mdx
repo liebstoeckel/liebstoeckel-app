@@ -140,6 +140,8 @@ An **owner** can delete a workspace, a team or their personal one, at the foot o
 
 Open **Account** from the menu behind your avatar (top right; on a phone, the â‹® menu).
 
+- **Email address:** where your sign-in codes go. You can move your account to another
+  address. More in [Changing your email address](#changing-your-email-address).
 - **Passkeys:** add a passkey to sign in with your fingerprint, face or device PIN
   instead of an emailed code, and remove the ones you no longer use. Sign-in codes keep
   working either way. On the sign-in page, choose **Sign in with a passkey**. More in
@@ -148,8 +150,44 @@ Open **Account** from the menu behind your avatar (top right; on a phone, the â‹
   one of them, or choose **Sign out everywhere**, which also signs out this browser and
   the CLI and disconnects connected assistants (they ask you to connect again).
 - **Recent activity:** sign-ins (with browser and platform), sign-ins from a new device,
-  warnings about wrong codes, signing out everywhere, and passkeys added, removed or going
-  to be removed, kept for 90 days.
+  warnings about wrong codes, signing out everywhere, a changed email address, and passkeys
+  added, removed or going to be removed, kept for 90 days.
+
+### Changing your email address
+
+Choose **Change email address** on the account page, in a browser you signed in with:
+
+1. Enter the new address and the code we email there.
+2. Confirm that it's you. If your account has a passkey, that takes a passkey. Without one,
+   enter a second code, which we email to your current address.
+
+The change **signs out every other browser and the `liebstoeckel` CLI, and disconnects connected
+assistants**. The browser you used stays signed in. Your workspaces, decks and share links stay as
+they are, and where you pay for a workspace, your invoices go to the new address from then on.
+
+- **We email your old address** that the address was changed, without naming the new one. If you
+  confirmed with a code from there, the email has a link that undoes the change for 7 days. Until
+  then, you can't change the address again.
+- **If you confirmed with a passkey**, there is no undo link, so nobody who can only read your
+  old mailbox can take the account back.
+- **Your old address stays reserved for 7 days.** Nobody can use it for an account in that time,
+  and you can't go back to it either, except with the undo link.
+- **A new passkey can't confirm a change for its first 7 days**, even if it's your only one,
+  unless you confirmed it with another passkey while adding it. The account page shows from which
+  date you can change the address.
+- **An invitation to a team** that was sent to your old address stays with that address. Ask for a
+  new one.
+
+**You can no longer read your old mailbox?** While you're still signed in, add a passkey (a sign-in
+in the last 24 hours is needed for that). After 7 days, it confirms the change instead of the old
+mailbox. If you already have a passkey, sign in with it and change the address right away.
+
+**You didn't change it?** Open the undo link in the email and choose **Undo the change**. It works
+without signing in, also if your account was deleted in the meantime: the account is restored with
+your address, everyone is signed out, and all its passkeys are removed. If you no longer have the
+email, ask for a sign-in code with your old address, and we send the link again. Then make sure your
+email account is safe, sign in and add a passkey. If the email has no undo link, write to
+[contact@liebstoeckel.app](mailto:contact@liebstoeckel.app).
 
 ### Adding and removing passkeys
 
@@ -180,12 +218,13 @@ We email you, from the same address as your sign-in codes, when:
   **Sign out everywhere**.
 - a passkey is added, someone asks to remove one without confirming with a passkey, or such a
   removal is stopped.
+- your email address was changed, or a change was undone.
 - several wrong sign-in codes are entered for your address within an hour. Nobody can
   sign in without a code sent to you or one of your passkeys, so this needs no action if
   it was you.
 
-These emails never ask you to enter a code. The link in the one about removing a passkey only
-stops that removal; it doesn't sign you in.
+These emails never ask you to enter a code. The links in the ones about removing a passkey and
+about a changed address only stop that removal or undo that change; they don't sign you in.
 
 The sign-in page runs a short, invisible check in your browser before it sends a code
 (no cookies, nothing sent to anyone else). It needs a current browser; if it fails, reload
