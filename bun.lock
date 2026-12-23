@@ -651,6 +651,7 @@
         "@liebstoeckel/app-ui": "workspace:*",
         "@liebstoeckel/mail": "workspace:*",
         "@liebstoeckel/model-route": "workspace:*",
+        "@liebstoeckel/status": "workspace:*",
         "@modelcontextprotocol/server": "2.3.0",
         "@simplewebauthn/browser": "13.3.0",
         "@simplewebauthn/server": "13.3.2",
