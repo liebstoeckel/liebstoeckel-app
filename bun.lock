@@ -814,6 +814,9 @@
         "@liebstoeckel/mail": "workspace:*",
       },
       "devDependencies": {
+        "@liebstoeckel/control-core": "workspace:*",
+        "@liebstoeckel/engine": "workspace:*",
+        "@liebstoeckel/present-relay": "workspace:*",
         "@liebstoeckel/release-tests": "workspace:*",
         "fast-xml-parser": "^5.12.1",
         "playwright-core": "1.60.0",
