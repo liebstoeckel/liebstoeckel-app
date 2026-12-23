@@ -648,6 +648,7 @@
       "dependencies": {
         "@earendil-works/pi-agent-core": "0.87.1",
         "@earendil-works/pi-ai": "0.87.1",
+        "@fontsource-variable/schibsted-grotesk": "^5.2.8",
         "@liebstoeckel/app-ui": "workspace:*",
         "@liebstoeckel/mail": "workspace:*",
         "@liebstoeckel/model-route": "workspace:*",
