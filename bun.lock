@@ -805,6 +805,13 @@
         "zod": "4.6.6",
       },
     },
+    "packages/status": {
+      "name": "@liebstoeckel/status",
+      "version": "0.0.0",
+      "dependencies": {
+        "@liebstoeckel/mail": "workspace:*",
+      },
+    },
     "packages/theme": {
       "name": "@liebstoeckel/theme",
       "version": "0.4.0",
@@ -1533,6 +1540,8 @@
     "@liebstoeckel/release-tests": ["@liebstoeckel/release-tests@workspace:packages/release-tests"],
 
     "@liebstoeckel/slide-spec": ["@liebstoeckel/slide-spec@workspace:packages/slide-spec"],
+
+    "@liebstoeckel/status": ["@liebstoeckel/status@workspace:packages/status"],
 
     "@liebstoeckel/step-lab": ["@liebstoeckel/step-lab@workspace:presentations/step-lab"],
 
