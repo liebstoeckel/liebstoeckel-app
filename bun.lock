@@ -809,7 +809,14 @@
       "name": "@liebstoeckel/status",
       "version": "0.0.0",
       "dependencies": {
+        "@fontsource-variable/schibsted-grotesk": "^5.2.8",
+        "@liebstoeckel/corporate-design": "workspace:*",
         "@liebstoeckel/mail": "workspace:*",
+      },
+      "devDependencies": {
+        "@liebstoeckel/release-tests": "workspace:*",
+        "fast-xml-parser": "^5.12.1",
+        "playwright-core": "1.60.0",
       },
     },
     "packages/theme": {
